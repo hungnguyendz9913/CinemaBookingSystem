@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="880" viewBox="0 0 1440 880">
+  <rect x="0" y="0" width="1440" height="880" rx="0" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <rect x="0" y="0" width="1440" height="64" rx="0" fill="#0F172A" stroke="none" stroke-width="1.2"/>
+  <text x="28" y="28" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="start">SCR-ADM-09 / 10 / 11 / 12 — Bảng giá vé &amp; Combo bắp nước (Admin)</text>
+  <text x="28" y="49" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="400" fill="#CBD5E1" text-anchor="start">Low-Fidelity Wireframe | Responsive: 1280px, 768px | States: OPERATIONS-01/02/03/04</text>
+  <text x="28" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-ADM-09: Danh sách bảng giá (1280px)</text>
+  <text x="708" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/admin/prices</text>
+  <rect x="28" y="100" width="680" height="340" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="28" y="100" width="140" height="340" rx="0" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>
+  <text x="40" y="122" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#475569" text-anchor="start">Điều hướng</text>
+  <rect x="36" y="134" width="124" height="26" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1"/>
+  <text x="44" y="151" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="start">Cụm rạp</text>
+  <rect x="36" y="166" width="124" height="26" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1"/>
+  <text x="44" y="183" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="start">Phim</text>
+  <rect x="36" y="198" width="124" height="26" rx="4" fill="#1E293B" stroke="#64748B" stroke-width="1"/>
+  <text x="44" y="215" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#FFFFFF" text-anchor="start">Bảng giá</text>
+  <rect x="36" y="230" width="124" height="26" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1"/>
+  <text x="44" y="247" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="start">Combo</text>
+  <text x="184" y="128" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#0F172A" text-anchor="start">Cấu hình bảng giá vé (VND)</text>
+  <rect x="552" y="110" width="140" height="28" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="622.0" y="128.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">+ Tạo bảng giá</text>
+  <rect x="184" y="152" width="508" height="78" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1"/>
+  <rect x="184" y="152" width="508" height="26" rx="0" fill="#E2E8F0" stroke="#64748B" stroke-width="1"/>
+  <text x="192.0" y="169" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Tên / Tiêu chí</text>
+  <text x="293.6" y="169" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Thường</text>
+  <text x="395.2" y="169" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">VIP</text>
+  <text x="496.79999999999995" y="169" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Đôi</text>
+  <text x="598.4" y="169" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Trạng thái</text>
+  <line x1="184" y1="178" x2="692" y2="178" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="192.0" y="195" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Chuẩn 2D</text>
+  <text x="293.6" y="195" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">75.000 ₫</text>
+  <text x="395.2" y="195" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">100.000 ₫</text>
+  <text x="496.79999999999995" y="195" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">190.000 ₫</text>
+  <text x="598.4" y="195" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Hợp lệ</text>
+  <line x1="184" y1="204" x2="692" y2="204" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="192.0" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Cuối tuần 2D</text>
+  <text x="293.6" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">95.000 ₫</text>
+  <text x="395.2" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">120.000 ₫</text>
+  <text x="496.79999999999995" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">230.000 ₫</text>
+  <text x="598.4" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">[!] Xung đột</text>
+  <rect x="184" y="270" width="508" height="44" rx="6" fill="#E2E8F0" stroke="#334155" stroke-width="1.2"/>
+  <text x="194" y="289" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">OPERATIONS-03: Cảnh báo xung đột bảng giá (BR-83)</text>
+  <text x="194" y="305" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Không tự chọn giá thấp nhất khi nhiều bảng giá trùng tiêu chí.</text>
+  <text x="736" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-ADM-10: Tạo / Sửa bảng giá</text>
+  <text x="1412" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/admin/prices/new</text>
+  <rect x="736" y="100" width="676" height="340" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <text x="756" y="142" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Tiêu chí áp dụng (Accommodated)</text>
+  <rect x="756" y="148" width="300" height="28" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="764" y="166" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">Định dạng / Ngày / Độ ưu tiên</text>
+  <text x="1080" y="142" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Giá vé Thường / VIP / Đôi (VND)</text>
+  <rect x="1080" y="148" width="310" height="28" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="1088" y="166" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">75.000 / 100.000 / 190.000</text>
+  <rect x="756" y="206" width="130" height="32" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="821.0" y="226.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Lưu bảng giá</text>
+  <rect x="898" y="206" width="110" height="32" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="953.0" y="226.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Hủy</text>
+  <rect x="756" y="260" width="636" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+  <text x="766" y="279" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">BR-24 / BR-84</text>
+  <text x="766" y="295" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Thay đổi bảng giá không sửa hồi tố các booking đã khóa/xác nhận.</text>
+  <text x="28" y="470" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-ADM-11: Danh sách Combo bắp nước</text>
+  <text x="708" y="470" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/admin/combos</text>
+  <rect x="28" y="480" width="680" height="350" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <text x="44" y="508" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#0F172A" text-anchor="start">Danh sách Combo (VND)</text>
+  <rect x="552" y="492" width="140" height="28" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="622.0" y="510.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">+ Tạo combo</text>
+  <rect x="44" y="532" width="648" height="78" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1"/>
+  <rect x="44" y="532" width="648" height="26" rx="0" fill="#E2E8F0" stroke="#64748B" stroke-width="1"/>
+  <text x="52.0" y="549" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Tên combo</text>
+  <text x="268.0" y="549" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Đơn giá (VND)</text>
+  <text x="484.0" y="549" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Thao tác</text>
+  <line x1="44" y1="558" x2="692" y2="558" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="52.0" y="575" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Combo 1 (1 Bắp + 1 Nước)</text>
+  <text x="268.0" y="575" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">65.000 ₫</text>
+  <text x="484.0" y="575" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Sửa (ADM-12)</text>
+  <line x1="44" y1="584" x2="692" y2="584" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="52.0" y="601" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Combo Đôi (1 Bắp + 2 Nước)</text>
+  <text x="268.0" y="601" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">85.000 ₫</text>
+  <text x="484.0" y="601" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Sửa (ADM-12)</text>
+  <text x="736" y="470" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-ADM-12: Tạo / Sửa Combo &amp; Tablet 768px</text>
+  <text x="1412" y="470" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/admin/combos/new</text>
+  <rect x="736" y="480" width="676" height="350" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <text x="756" y="522" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Tên combo *</text>
+  <rect x="756" y="528" width="300" height="28" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="764" y="546" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">Combo 1</text>
+  <text x="1080" y="522" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Giá cấu hình (VND) *</text>
+  <rect x="1080" y="528" width="310" height="28" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="1088" y="546" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">65000</text>
+  <rect x="756" y="580" width="120" height="32" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="816.0" y="600.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Lưu combo</text>
+  <rect x="888" y="580" width="110" height="32" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="943.0" y="600.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Hủy</text>
+  <rect x="756" y="636" width="636" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+  <text x="766" y="655" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Tablet 768px Adaptation</text>
+  <text x="766" y="671" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Bảng giá &amp; Combo co giãn từ 768px với bảng cuộn ngang và không có module tồn kho/xóa dây chuyền.</text>
+</svg>

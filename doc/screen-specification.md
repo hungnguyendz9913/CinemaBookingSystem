@@ -1104,8 +1104,8 @@ Each screen identifier has a corresponding entry in the
 Together, these entries define where the screen is reached, who can access it,
 what the user can do, and how the interface responds to each relevant outcome.
 
-Cross-checking these screen transitions against the User Flow artifact in issue
-#10 is pending. This includes alternate paths for Guest authorization, payment
+Cross-checking these screen transitions against the [User Flow artifact](user-flows.md#14-cross-check-against-screen-specification-and-ui-states) in issue
+#10 is completed. This includes alternate paths for Guest authorization, payment
 uncertainty, recovery after an unusable successful payment, expiry, and competing
 cancellation/check-in operations. The traceability artifact in
 issue #11 relates those flows to the requirements and business rules. The

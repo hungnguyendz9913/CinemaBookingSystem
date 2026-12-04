@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="880" viewBox="0 0 1440 880">
+  <rect x="0" y="0" width="1440" height="880" rx="0" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <rect x="0" y="0" width="1440" height="64" rx="0" fill="#0F172A" stroke="none" stroke-width="1.2"/>
+  <text x="28" y="28" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="start">SCR-SYS-01 &amp; Responsive Shells — Điều hướng &amp; Phản hồi lỗi truy cập</text>
+  <text x="28" y="49" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="400" fill="#CBD5E1" text-anchor="start">Low-Fidelity Wireframe | Customer (360/768/1280) &amp; Operational (768/1280) | States: COMMON-05/12, AUTH-07..10</text>
+  <text x="28" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">Navigation Shells: Customer (360/768/1280) &amp; Operational (768/1280)</text>
+  <rect x="28" y="100" width="680" height="320" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="44" y="126" width="310" height="270" rx="4" fill="#F8FAFC" stroke="#64748B" stroke-width="1.2"/>
+  <text x="58" y="150" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Customer Shell (Mobile-first)</text>
+  <text x="58" y="174" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">• 1280px: Header đầy đủ + container max 1200px</text>
+  <text x="58" y="194" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">• 768px: Header gọn + lưới linh hoạt</text>
+  <text x="58" y="214" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">• 360px: Menu nút bấm + Filter Sheet + 1 cột</text>
+  <text x="58" y="240" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="start">Skip link + Landmarks + Focus ring &gt;= 2px</text>
+  <rect x="374" y="126" width="318" height="270" rx="4" fill="#F8FAFC" stroke="#64748B" stroke-width="1.2"/>
+  <text x="388" y="150" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Operational / Admin Shell</text>
+  <text x="388" y="174" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">• 1280px: Sidebar cố định trái + vùng làm việc</text>
+  <text x="388" y="194" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">• 768px: Sidebar thu gọn (Drawer) + bảng cuộn</text>
+  <text x="388" y="218" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">• Chỉ hiện mục điều hướng đúng vai trò</text>
+  <text x="388" y="242" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">• Nút Đăng xuất luôn sẵn có trên shell</text>
+  <text x="736" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-SYS-01 (401 / 403 / 404 / Route Error)</text>
+  <text x="1412" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/forbidden | /*</text>
+  <rect x="736" y="100" width="676" height="320" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="754" y="130" width="310" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+  <text x="764" y="149" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">401: Chưa đăng nhập (AUTH-07)</text>
+  <text x="764" y="165" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Chuyển về SCR-AUTH-01 + return URL hợp lệ.</text>
+  <rect x="1084" y="130" width="310" height="44" rx="6" fill="#E2E8F0" stroke="#334155" stroke-width="1.2"/>
+  <text x="1094" y="149" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">403: Không đủ quyền (AUTH-09)</text>
+  <text x="1094" y="165" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Thông báo an toàn -&gt; Về trang chủ theo role.</text>
+  <rect x="754" y="200" width="310" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2" stroke-dasharray="5,3"/>
+  <text x="764" y="219" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">404: Không tìm thấy / Ngoài phạm vi</text>
+  <text x="764" y="235" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">COMMON-12: Giống hệt nhau, không lộ chủ sở hữu.</text>
+  <rect x="1084" y="200" width="310" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2" stroke-dasharray="5,3"/>
+  <text x="1094" y="219" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">500 / Route Error Boundary</text>
+  <text x="1094" y="235" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">COMMON-05: Thử lại an toàn, không lộ stack trace.</text>
+  <rect x="754" y="280" width="180" height="32" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="844.0" y="300.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Về trang được phép</text>
+  <rect x="946" y="280" width="140" height="32" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="1016.0" y="300.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Quay lại</text>
+  <text x="28" y="446" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-SYS-01 Responsive Variants (1280px, 768px, 360px)</text>
+  <rect x="28" y="456" width="1384" height="380" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="48" y="488" width="430" height="318" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <rect x="48" y="488" width="430" height="40" rx="0" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>
+  <text x="60" y="512" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">[Logo] Cinema Booking</text>
+  <rect x="387" y="496" width="79" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="426.5" y="512" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Đăng nhập</text>
+  <rect x="293" y="496" width="86" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="336.0" y="512" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Tra cứu vé</text>
+  <rect x="223" y="496" width="62" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="254.0" y="512" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Phim</text>
+  <text x="68" y="560" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">1280px Desktop — SCR-SYS-01</text>
+  <rect x="68" y="580" width="390" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2" stroke-dasharray="5,3"/>
+  <text x="78" y="599" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Không tìm thấy trang / Không có quyền truy cập</text>
+  <text x="78" y="615" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Không tạo vòng lặp chuyển hướng tự động khi 403.</text>
+  <rect x="68" y="650" width="190" height="34" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="163.0" y="671.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Về trang chủ hợp lệ</text>
+  <rect x="68" y="696" width="190" height="32" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="163.0" y="716.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Đăng nhập tài khoản khác</text>
+  <rect x="503" y="488" width="430" height="318" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <rect x="503" y="488" width="430" height="40" rx="0" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>
+  <text x="515" y="512" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">[Logo] Cinema Booking</text>
+  <rect x="842" y="496" width="79" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="881.5" y="512" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Đăng nhập</text>
+  <rect x="748" y="496" width="86" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="791.0" y="512" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Tra cứu vé</text>
+  <rect x="678" y="496" width="62" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="709.0" y="512" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Phim</text>
+  <text x="523" y="560" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">768px Tablet — SCR-SYS-01</text>
+  <rect x="523" y="580" width="390" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2" stroke-dasharray="5,3"/>
+  <text x="533" y="599" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Không tìm thấy trang / Không có quyền truy cập</text>
+  <text x="533" y="615" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Không tạo vòng lặp chuyển hướng tự động khi 403.</text>
+  <rect x="523" y="650" width="190" height="34" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="618.0" y="671.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Về trang chủ hợp lệ</text>
+  <rect x="523" y="696" width="190" height="32" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="618.0" y="716.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Đăng nhập tài khoản khác</text>
+  <rect x="958" y="488" width="430" height="318" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <rect x="958" y="488" width="430" height="40" rx="0" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>
+  <text x="970" y="512" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">[Logo] Cinema Booking</text>
+  <rect x="1346" y="496" width="30" height="24" rx="4" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="1361" y="512" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Menu</text>
+  <text x="978" y="560" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">360px Mobile — SCR-SYS-01</text>
+  <rect x="978" y="580" width="390" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2" stroke-dasharray="5,3"/>
+  <text x="988" y="599" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Không tìm thấy trang / Không có quyền truy cập</text>
+  <text x="988" y="615" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Không tạo vòng lặp chuyển hướng tự động khi 403.</text>
+  <rect x="978" y="650" width="390" height="34" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="1173.0" y="671.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Về trang chủ hợp lệ</text>
+  <rect x="978" y="696" width="390" height="32" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="1173.0" y="716.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Đăng nhập tài khoản khác</text>
+</svg>

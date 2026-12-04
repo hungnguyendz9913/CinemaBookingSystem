@@ -413,12 +413,12 @@ primary specialization and meaningful recovery destination.
 | Booking/cancellation | BOOKING family, independent compensation, concurrency scenarios |
 | Invalid/duplicate check-in | ADMISSION family with authoritative once-only admission |
 | Feedback/recovery for important screens | All 37 screens mapped in section 14 |
-| Refinement during User Flow analysis | Pending cross-check with the artifact of issue #10 |
+| Refinement during User Flow analysis | Completed cross-check against [doc/user-flows.md](user-flows.md#14-cross-check-against-screen-specification-and-ui-states) (issue #10) |
 
-**User Flow cross-check status: Pending.** This revision has not yet been
-compared with the `doc/user-flows.md` deliverable of issue #10. Consequently,
-the acceptance step concerning refinement during User Flow analysis is not
-recorded as completed.
+**User Flow cross-check status: Completed (2026-12-04).** This revision has been
+compared with the `doc/user-flows.md` deliverable of issue #10 in
+[User Flow Design section 14](user-flows.md#14-cross-check-against-screen-specification-and-ui-states),
+and all six recovery scenarios below align without requiring state-model changes.
 
 The pending comparison covers user actions and authorized recovery destinations,
 including Guest authorization restoration, direct payment links, expired holds

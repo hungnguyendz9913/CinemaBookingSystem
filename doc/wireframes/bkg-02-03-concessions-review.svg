@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="880" viewBox="0 0 1440 880">
+  <rect x="0" y="0" width="1440" height="880" rx="0" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <rect x="0" y="0" width="1440" height="64" rx="0" fill="#0F172A" stroke="none" stroke-width="1.2"/>
+  <text x="28" y="28" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="start">SCR-BKG-02 / 03 — Bắp nước &amp; Rà soát thông tin đặt vé</text>
+  <text x="28" y="49" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="400" fill="#CBD5E1" text-anchor="start">Low-Fidelity Wireframe | Responsive: 1280px, 768px, 360px | States: CHECKOUT-01..09</text>
+  <text x="28" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-BKG-02: Chọn combo bắp nước (1280px)</text>
+  <text x="688" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/checkout/:bookingId/concessions</text>
+  <rect x="28" y="100" width="660" height="440" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="28" y="100" width="660" height="40" rx="0" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>
+  <text x="40" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">[Logo] Cinema Booking</text>
+  <rect x="597" y="108" width="79" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="636.5" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Đăng nhập</text>
+  <rect x="503" y="108" width="86" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="546.0" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Tra cứu vé</text>
+  <rect x="433" y="108" width="62" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="464.0" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Phim</text>
+  <text x="44" y="162" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Bước 2/4: Chọn bắp nước (Tùy chọn) | Giữ ghế: 08:30</text>
+  <rect x="44" y="180" width="380" height="62" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="56" y="204" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Combo 1: 1 Bắp + 2 Nước</text>
+  <text x="56" y="224" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="start">65.000 ₫</text>
+  <rect x="300" y="196" width="30" height="28" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="315.0" y="214.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">-</text>
+  <text x="345" y="214" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="middle">1</text>
+  <rect x="360" y="196" width="30" height="28" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="375.0" y="214.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">+</text>
+  <rect x="44" y="254" width="380" height="62" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="56" y="278" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Combo 2: 1 Bắp + 2 Nước</text>
+  <text x="56" y="298" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="start">65.000 ₫</text>
+  <rect x="300" y="270" width="30" height="28" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="315.0" y="288.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">-</text>
+  <text x="345" y="288" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="middle">1</text>
+  <rect x="360" y="270" width="30" height="28" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="375.0" y="288.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">+</text>
+  <rect x="44" y="340" width="380" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+  <text x="54" y="359" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">CHECKOUT-03 (Nếu chưa có combo)</text>
+  <text x="54" y="375" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Cho phép tiếp tục không cần bắp nước.</text>
+  <rect x="440" y="180" width="232" height="340" rx="4" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+  <text x="454" y="206" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">Tóm tắt đơn</text>
+  <text x="454" y="232" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#0F172A" text-anchor="start">Vé (2): 200.000 ₫</text>
+  <text x="454" y="254" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#0F172A" text-anchor="start">Bắp nước: 65.000 ₫</text>
+  <text x="454" y="286" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#0F172A" text-anchor="start">Tổng: 265.000 ₫</text>
+  <rect x="454" y="330" width="204" height="34" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="556.0" y="351.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Tiếp tục -&gt; Rà soát</text>
+  <rect x="454" y="376" width="204" height="30" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="556.0" y="395.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Quay lại (khi chưa khóa)</text>
+  <text x="716" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-BKG-03: Thông tin liên hệ &amp; Rà soát (1280px)</text>
+  <text x="1412" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/checkout/:bookingId/review</text>
+  <rect x="716" y="100" width="696" height="440" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="716" y="100" width="696" height="40" rx="0" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>
+  <text x="728" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">[Logo] Cinema Booking</text>
+  <rect x="1321" y="108" width="79" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="1360.5" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Đăng nhập</text>
+  <rect x="1227" y="108" width="86" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="1270.0" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Tra cứu vé</text>
+  <rect x="1157" y="108" width="62" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="1188.0" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Phim</text>
+  <text x="732" y="162" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Bước 3/4: Kiểm tra thông tin trước thanh toán | Giữ ghế: 07:15</text>
+  <rect x="732" y="180" width="410" height="340" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="746" y="204" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Nhánh Guest: Nhập thông tin liên hệ (không cần tài khoản)</text>
+  <text x="746" y="230" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Họ tên người nhận vé *</text>
+  <rect x="746" y="236" width="382" height="28" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="754" y="254" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">Nguyễn Văn B</text>
+  <text x="746" y="292" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Email nhận vé QR *</text>
+  <rect x="746" y="298" width="382" height="28" rx="4" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.8"/>
+  <text x="754" y="316" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">guest@example.com</text>
+  <text x="746" y="338" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#1E293B" text-anchor="start">[!] CHECKOUT-02: Email không hợp lệ</text>
+  <rect x="746" y="360" width="382" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+  <text x="756" y="379" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Nhánh Customer: Tự điền sẵn (Prefill)</text>
+  <text x="756" y="395" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Rà soát thông tin tài khoản trước khi khóa đơn.</text>
+  <rect x="746" y="424" width="382" height="44" rx="6" fill="#E2E8F0" stroke="#334155" stroke-width="1.2"/>
+  <text x="756" y="443" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Lưu ý khóa đơn ([Proposed] BR-84)</text>
+  <text x="756" y="459" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Sau khi chuyển sang thanh toán, ghế/combo/giá sẽ bị khóa.</text>
+  <rect x="1156" y="180" width="240" height="340" rx="4" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+  <text x="1170" y="206" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">Tổng kết &amp; Xác nhận</text>
+  <text x="1170" y="236" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Vé + Bắp: 265.000 ₫</text>
+  <rect x="1170" y="256" width="212" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2" stroke-dasharray="5,3"/>
+  <text x="1180" y="275" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">CHECKOUT-04 (Lỗi giá)</text>
+  <text x="1180" y="291" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Thiếu/trùng bảng giá -&gt; Chặn thanh toán.</text>
+  <rect x="1170" y="330" width="212" height="34" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="1276.0" y="351.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Xác nhận &amp; Thanh toán</text>
+  <rect x="1170" y="376" width="212" height="30" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="1276.0" y="395.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Quay lại chỉnh bắp nước</text>
+  <text x="28" y="566" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">Responsive 768px &amp; 360px + Locked / Context States</text>
+  <rect x="28" y="576" width="1384" height="270" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="48" y="608" width="430" height="214" rx="4" fill="#F8FAFC" stroke="#64748B" stroke-width="1.2"/>
+  <text x="62" y="632" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">768px (SCR-BKG-02 / 03): 1 cột hoặc summary gọn</text>
+  <text x="62" y="654" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">Form thông tin xếp trên, tóm tắt đơn và CTA ngay dưới.</text>
+  <rect x="504" y="608" width="430" height="214" rx="4" fill="#F8FAFC" stroke="#64748B" stroke-width="1.2"/>
+  <text x="518" y="632" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">360px (SCR-BKG-02 / 03): 1 cột toàn chiều rộng</text>
+  <rect x="518" y="764" width="402" height="34" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="719.0" y="785.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Xác nhận &amp; Thanh toán (Full width)</text>
+  <rect x="960" y="608" width="430" height="214" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2" stroke-dasharray="4,2"/>
+  <text x="974" y="632" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">CHECKOUT-05 (Đã khóa) &amp; CHECKOUT-09 (Deep link)</text>
+  <rect x="974" y="652" width="402" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+  <text x="984" y="671" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">CHECKOUT-05: Chỉ đọc khi Back từ thanh toán</text>
+  <text x="984" y="687" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Không cho sửa ghế/combo; giữ nguyên deadline cũ.</text>
+  <rect x="974" y="718" width="402" height="30" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2" stroke-dasharray="5,3"/>
+  <text x="984" y="737" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">CHECKOUT-09: Thiếu ngữ cảnh -&gt; SCR-BKG-06 / SCR-PUB-02</text>
+</svg>

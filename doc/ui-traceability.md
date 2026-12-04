@@ -1,0 +1,190 @@
+# Requirements Traceability Matrix — Cinema Ticket Booking System
+
+Deliverable for [UX-05 — Requirements Traceability Matrix](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/11).
+
+## 1. Purpose, sources, and resolution model
+
+**Sources:** [Software Requirements](requirement.md), [Actor Analysis](actor-analysis.md),
+[Business Rules](business-rules.md), [Domain Model](domain-model.md),
+[Use Case Analysis](use-cases.md), [State Analysis](state-models.md),
+[Business Process Analysis](business-processes.md), [System Architecture](system-architecture.md),
+[Design System](design-system.md), [Sitemap](sitemap.md),
+[Screen Specification](screen-specification.md), [UI State Analysis](ui-states.md),
+and [User Flow Design](user-flows.md).
+
+This matrix establishes bidirectional traceability across requirements, business rules,
+use cases, user flows, screens, and UI states so that low-fidelity wireframes (`#13`)
+and subsequent high-fidelity Figma designs can be systematically reviewed.
+
+### 1.1 Issue dependencies and their application
+
+| Dependency specified in issue #11 | Source sections | Application in this document |
+| --- | --- | --- |
+| #4 - SA-01: Use Case Analysis | [Use case catalog](use-cases.md#2-use-case-catalog-and-actors), [Traceability](use-cases.md#7-requirement-and-acceptance-traceability), [Upstream gaps](use-cases.md#8-upstream-gaps-and-decisions-requiring-confirmation) | Sections 2, 3, and 6 map `UC-01`–`UC-23` and carry forward upstream specification gaps |
+| #8 - UX-02: Screen Inventory and Specification | [Screens](screen-specification.md#4-public-screens), [Coverage](screen-specification.md#9-requirement-and-use-case-coverage), [Limitations](screen-specification.md#10-upstream-limitations-affecting-screens) | Maps all 37 `SCR-*` identifiers to `FR-01`–`FR-18` and `BR-01`–`BR-92` |
+| #9 - UX-03: UI State Analysis | [State families](ui-states.md#4-common-shared-states), [Per-screen matrix](ui-states.md#14-per-screen-state-applicability) | Connects each requirement and rule to observable UI feedback and recovery states |
+| #10 - UX-04: User Flow Design | [Composite workflows](user-flows.md#2-five-mandatory-composite-business-workflows), [User flows](user-flows.md#3-user-flow-catalog) | Maps `UF-01`–`UF-11` and `UC-01`–`UC-05` to screens and functional requirements |
+
+### 1.2 Gap-resolution status definitions
+
+Per [AGENTS.md](../AGENTS.md), this document
+does not silently invent or alter upstream business policies. Gaps and open items are
+classified into three explicit statuses:
+
+| Status | Meaning | Design & #11 review impact |
+| --- | --- | --- |
+| `Resolved` | UX/documentation gap within UX scope (flows, screens, states, or traceability links) that is now covered in `user-flows.md`, `ui-traceability.md`, or `wireframes.md`. | Resolved for UX design |
+| `Accommodated` | Upstream policy is still unfinalized, but the UX layout and states safely support all documented candidate variants without prematurely picking one. | Resolved at UX/wireframe level; policy sign-off still required before high-fidelity/implementation |
+| `Escalated` | Cannot be designed without an upstream business, security, or scope decision. Reported without modifying upstream docs. | Blocked for affected high-fidelity details until team decision |
+
+## 2. Functional requirements (`FR-01` – `FR-18`) traceability matrix
+
+| FR | Requirement summary | Use cases | User flows | Screens (`SCR-*`) | Key UI state families | Coverage status |
+| --- | --- | --- | --- | --- | --- | --- |
+| `FR-01` | Movie/showtime browsing, details, search & autocomplete | `UC-06`; `UC-03`, `UC-04` | `UF-03` | `SCR-PUB-01`, `SCR-PUB-02` | `COMMON-01/02/03/04/05` | Covered |
+| `FR-02` | Filter by cinema, date, 2D/3D/IMAX format & time slot | `UC-06`; `UC-03`, `UC-04` | `UF-03` | `SCR-PUB-01`, `SCR-PUB-02` | `COMMON-01/04/06` | Covered |
+| `FR-03` | Visual seat map; Regular, VIP, and Couple seats | `UC-10`, `UC-16`; `UC-03`–`05` | `UF-04`, `UF-05`, `UF-08` | `SCR-BKG-01`, `SCR-ADM-05` | `SEAT-01/02/05/06/10` | Covered |
+| `FR-04` | Continuous seat sync, controlled hold, anti-abuse | `UC-10`, `UC-12` | `UF-04`, `UF-05`, `UF-06` | `SCR-BKG-01`–`SCR-BKG-05` | `SEAT-03/04/07/08/09`, `CHECKOUT-06/08`, `COMMON-11` | Covered (`[Proposed]` rules) |
+| `FR-05` | Select showtime, seats, combos & review details before payment | `UC-10`, `UC-11`, `UC-12`; `UC-03`–`04` | `UF-04`, `UF-05` | `SCR-BKG-01`–`SCR-BKG-04` | `CHECKOUT-01`–`09` | Covered |
+| `FR-06` | Guest checkout without account & code lookup | `UC-11`, `UC-14`; `UC-04` | `UF-05`, `UF-07` | `SCR-BKG-03`, `SCR-BKG-06`, `SCR-BKG-07` | `CHECKOUT-02/09`, `BOOKING-01/02` | Covered (extra proof `Escalated`) |
+| `FR-07` | Simulated payment integration in booking flow | `UC-12`; `UC-03`, `UC-04` | `UF-06` | `SCR-BKG-04`, `SCR-BKG-05` | `PAYMENT-01`–`12` | Covered (`[Proposed]` rules) |
+| `FR-08` | QR e-ticket delivery via email after confirmation | `UC-13`; `UC-03`, `UC-04` | `UF-06` | `SCR-BKG-05`, `SCR-BKG-07` | `BOOKING-04/05` | Covered (Couple QR count `Accommodated`) |
+| `FR-09` | Code lookup & policy-based cancellation with PII protection | `UC-14`, `UC-15` | `UF-07` | `SCR-BKG-06`, `SCR-BKG-07`, `SCR-BKG-08` | `BOOKING-01/02/06`–`11`, `PAYMENT-09/10/11`, `COMMON-11/12` | Covered (`[Proposed]` policy) |
+| `FR-10` | Registration, email verification, sign-in/out, profile, history & session security | `UC-07`, `UC-08`, `UC-09`, `UC-11`, `UC-14`; `UC-02`, `UC-03` | `UF-01`, `UF-02`, `UF-04` | `SCR-AUTH-01`–`03`, `SCR-ACC-01`, `SCR-ACC-02` (+ shell sign-out) | `AUTH-01`–`10`, `COMMON-06/07/08/11` | Covered (account policy gaps `Escalated`) |
+| `FR-11` | Admin manages cinema clusters, rooms & seat maps | `UC-16`; `UC-01` | `UF-08` | `SCR-ADM-01`–`SCR-ADM-05` | `OPERATIONS-01/02/04`, `COMMON-04/06/09` | Covered (destructive rules `Escalated`) |
+| `FR-12` | Admin manages genres and movies | `UC-17`; `UC-01` | `UF-08` | `SCR-ADM-06`, `SCR-ADM-07`, `SCR-ADM-08` | `OPERATIONS-01/02/04` | **Partial** — entry + movie CRUD covered; genre edit/delete scope `Escalated` |
+| `FR-13` | Admin configures price tables and concession combos | `UC-18`, `UC-11`; `UC-01` | `UF-08` | `SCR-ADM-09`–`SCR-ADM-12` | `OPERATIONS-01/02/03/04`, `CHECKOUT-04` | Covered (criteria/priority `Accommodated`) |
+| `FR-14` | Admin/Manager manage showtimes, rooms & `on_sale`/`started`/`completed` | `UC-19`; `UC-01`, `UC-05` | `UF-08`, `UF-09` | `SCR-OPS-01`, `SCR-OPS-02`, `SCR-OPS-03` | `OPERATIONS-01`–`06`, `COMMON-12` | Covered (`[Proposed]` lifecycle) |
+| `FR-15` | Admin manages bookings system-wide; Manager views cluster bookings | `UC-20` | `UF-08`, `UF-09` | `SCR-OPS-05`, `SCR-OPS-06` | `OPERATIONS-01`, `BOOKING-*`, `PAYMENT-*`, `COMMON-12` | **Partial** — scoped viewing covered; Admin mutation commands `Escalated` |
+| `FR-16` | Admin manages users and role assignments | `UC-21` | `UF-08` | `SCR-ADM-13`, `SCR-ADM-14` | `OPERATIONS-01/02/04/07`, `AUTH-08` | Covered (provisioning/role-change session `Escalated`) |
+| `FR-17` | Staff/Manager ticket check-in & audience lists in assigned cluster | `UC-22`; `UC-05` | `UF-10` | `SCR-OPS-01`, `SCR-OPS-03`, `SCR-OPS-04` | `ADMISSION-01`–`11`, `OPERATIONS-01`, `COMMON-11/12` | Covered |
+| `FR-18` | Revenue, ticket sales & occupancy reports (scoped for Manager, global for Admin) | `UC-23` | `UF-08`, `UF-09` | `SCR-OPS-07` | `REPORT-01`–`04` | Covered (metric formulas `Accommodated`) |
+
+## 3. Five mandatory workflows and use case coverage
+
+### 3.1 Five mandatory workflows (`UC-01` – `UC-05`)
+
+| Workflow | User flows | Screen sequence |
+| --- | --- | --- |
+| `UC-01` System setup | `UF-02`, `UF-08`, `UF-09` | `SCR-AUTH-01` → `SCR-ADM-01/02` → `SCR-ADM-03/04/05` → `SCR-ADM-06/07/08` → `SCR-ADM-09/10/11/12` → `SCR-OPS-01/02/03` |
+| `UC-02` Customer account | `UF-01`, `UF-02` | `SCR-AUTH-02` → `SCR-AUTH-03` → `SCR-AUTH-01` → `SCR-ACC-02` (+ `SCR-ACC-01`) |
+| `UC-03` Customer booking | `UF-03`, `UF-04`, `UF-06` | `SCR-PUB-01/02` → `SCR-BKG-01` → `SCR-BKG-02` → `SCR-BKG-03` → `SCR-BKG-04` → `SCR-BKG-05` → `SCR-BKG-07` |
+| `UC-04` Guest booking | `UF-03`, `UF-05`, `UF-06`, `UF-07` | `SCR-PUB-01/02` → `SCR-BKG-01` → `SCR-BKG-02` → `SCR-BKG-03` → `SCR-BKG-04` → `SCR-BKG-05` → `SCR-BKG-06` → `SCR-BKG-07` |
+| `UC-05` Showtime operation | `UF-09`, `UF-04`/`05`, `UF-06`, `UF-10` | `SCR-OPS-01/02/03` (`draft` → `on_sale`) → `SCR-BKG-01..05` → `SCR-OPS-04` → `SCR-OPS-03` (`started` → `completed`) |
+
+### 3.2 Supporting use cases (`UC-06` – `UC-23`)
+
+- `UC-06` → `UF-03` → `SCR-PUB-01`, `SCR-PUB-02`
+- `UC-07` → `UF-01` → `SCR-AUTH-02`, `SCR-AUTH-03`
+- `UC-08` → `UF-02` → `SCR-AUTH-01`, shell sign-out, `SCR-SYS-01`
+- `UC-09` → `UF-02` → `SCR-ACC-01`, `SCR-ACC-02`
+- `UC-10` → `UF-04`, `UF-05` → `SCR-BKG-01`
+- `UC-11` → `UF-04`, `UF-05` → `SCR-BKG-02`, `SCR-BKG-03`
+- `UC-12` → `UF-06` → `SCR-BKG-04`, `SCR-BKG-05`
+- `UC-13` → `UF-06` → `SCR-BKG-05`, `SCR-BKG-07` (+ email infrastructure)
+- `UC-14` → `UF-07` → `SCR-BKG-06`, `SCR-BKG-07`, `SCR-ACC-02`
+- `UC-15` → `UF-07` → `SCR-BKG-07`, `SCR-BKG-08`
+- `UC-16` → `UF-08` → `SCR-ADM-01`–`SCR-ADM-05`
+- `UC-17` → `UF-08` → `SCR-ADM-06`–`SCR-ADM-08`
+- `UC-18` → `UF-08` → `SCR-ADM-09`–`SCR-ADM-12`
+- `UC-19` → `UF-08`, `UF-09` → `SCR-OPS-01`–`SCR-OPS-03`
+- `UC-20` → `UF-08`, `UF-09` → `SCR-OPS-05`, `SCR-OPS-06`
+- `UC-21` → `UF-08` → `SCR-ADM-13`, `SCR-ADM-14`
+- `UC-22` → `UF-10` → `SCR-OPS-01`, `SCR-OPS-03`, `SCR-OPS-04`
+- `UC-23` → `UF-08`, `UF-09` → `SCR-OPS-07`
+
+## 4. Business rules (`BR-01` – `BR-92`) traceability
+
+| Rule range | Topic & classification | UI-observable screens & states | Server / backend enforcement |
+| --- | --- | --- | --- |
+| `BR-01`–`BR-07` | Seat map, types, continuous sync, held/booked states, single showtime, complete Couple unit (`BR-01`–`03` `[Required]`; `BR-04`–`07` `[Proposed]`) | `SCR-BKG-01`, `SCR-ADM-05`; `SEAT-01`–`10` | Serialized hold creation & couple-unit atomicity in Core |
+| `BR-08`–`BR-12` | 10-minute expiry, release only held seats, no refresh/retry extension, server time (`[Proposed]`) | `SCR-BKG-01`–`05`; `CHECKOUT-06`, `SEAT-04` | Server-time deadline check & periodic cleanup |
+| `BR-13`–`BR-17`, `BR-85`–`BR-88` | Isolated-seat rules, segments, couple unit evaluation (`BR-13` `[Required]`; rest `[Proposed]`) | `SCR-BKG-01`, `SCR-ADM-05`; `SEAT-07` | Server-side segment validation & required unit tests (`QA-01`) |
+| `BR-18`–`BR-24`, `BR-81`–`BR-84` | Pricing, VND, combos, server formulas, snapshots, single-table resolution, pre-payment lock (`BR-18`–`22` `[Required]`; rest `[Proposed]`) | `SCR-BKG-02`–`05`, `SCR-BKG-07`, `SCR-ADM-09`–`12`; `CHECKOUT-03/04/05`, `OPERATIONS-03` | Server-side calculation, conflict rejection, immutable lock |
+| `BR-25`–`BR-35`, `BR-73`–`BR-76` | Checkout paths, Guest/Customer contact, simulated payment, QR email, lookup, booking states, idempotency, scoped operational booking (`BR-25`–`30`, `73`–`76` `[Required]`; `BR-31`–`35` `[Proposed]`) | `SCR-BKG-01`–`07`, `SCR-OPS-05`–`06`; `CHECKOUT-02`, `PAYMENT-01`–`07`, `BOOKING-01`–`05` | Payment association, unique booking code, deduplication, `scopeToCinema` |
+| `BR-36`–`BR-42` | Cancellation eligibility, ownership/code, full-booking scope, full simulated refund, seat release (`BR-36`–`37` `[Required]`; `BR-38`–`42` `[Proposed]`) | `SCR-BKG-07`, `SCR-BKG-08`; `BOOKING-06`–`09`, `PAYMENT-09`–`11` | Serialized cancellation vs check-in; idempotent refund |
+| `BR-43`–`BR-50` | Audience lists, QR check-in once, cluster scope, pre-start `on_sale` window, audit (`BR-43`–`45` `[Required]`; `BR-46`–`50` `[Proposed]`) | `SCR-OPS-01`, `SCR-OPS-03`, `SCR-OPS-04`; `ADMISSION-01`–`11` | Serialized check-in, unique QR validation, `scopeToCinema` |
+| `BR-51`–`BR-60` | Showtime management, room assignment, `draft → on_sale → started → completed`, non-overlap, edit locks (`BR-51`–`54`, `58` `[Required]`; rest `[Proposed]`) | `SCR-OPS-01`–`03`, `SCR-PUB-02`, `SCR-BKG-01`; `OPERATIONS-03/05/06`, `CHECKOUT-07` | Cluster validation, overlap check, transition guards |
+| `BR-61`–`BR-72`, `BR-77`–`BR-80`, `BR-91`–`BR-92` | Exceptional concurrency, late/duplicate/wrong-amount payment reversals, email retry, rate limiting, PII masking, 404 cross-cluster (`BR-67`, `69`–`71`, `91` `[Required]`; rest `[Proposed]`) | `SCR-BKG-01/04/05/06/07`, `SCR-OPS-04`, `SCR-SYS-01`; `SEAT-08`, `PAYMENT-03/08/12`, `BOOKING-02/05`, `COMMON-11/12` | Core serialized commit/expiry, Payment reversal, rate limits, DTO masking |
+| `BR-89`–`BR-90` | Scoped Manager reports & global Admin reports (`[Required]`) | `SCR-OPS-07`; `REPORT-01`–`04` | Server-side cluster filtering on aggregations |
+
+## 5. Three-way classification of non-screen requirements
+
+### 5.1 UI and wireframe-visible requirements
+
+| Requirement | Observable UI / wireframe impact | Verification target |
+| --- | --- | --- |
+| `UI-01` | Visual hierarchy, prominent primary CTA, alignment, spacing scale, consistent shadcn/ui structure | `doc/wireframes.md` & `design-system.md` |
+| `UI-02` | Loading/empty/success/error feedback, destructive confirmation modal (`SCR-BKG-08`, showtime transitions) | `ui-states.md` & wireframe state panels |
+| `UI-03` | Responsive customer layouts at `360 / 768 / 1280 px`; operational/admin layouts at `768 / 1280 px` | Responsive frames in `doc/wireframes/*.svg` |
+| `UI-04` | Visible form labels & adjacent errors, WCAG AA contrast, keyboard navigation, image `alt`, non-color seat markers | `design-system.md` & wireframe annotations |
+| `UI-05`, `ARC-07` | Vietnamese UI copy, `Intl` VND (`95.000 ₫`), `DD/MM/YYYY`, 24h time (`Asia/Ho_Chi_Minh`) | Sample Vietnamese labels in wireframes |
+| `UI-06` | Reusable modular components, Flexbox/Grid, Tailwind layout structure | Component structure in wireframes & code |
+| `PERF-03`, `PERF-04`, `PERF-08` | Fixed `2:3` poster slots, lazy poster loading, route splitting, Lighthouse ≥ 80 | Wireframe poster placeholders & implementation audit |
+| `SEC-03`, `SEC-04`, `SEC-08` (UI surface) | Role-scoped navigation, identical `404` (`COMMON-12`), masked PII on `SCR-BKG-07`, escaped content, no secrets/codes in URL | `sitemap.md`, `SCR-BKG-06/07`, `SCR-SYS-01` |
+
+### 5.2 Frontend non-wireframe requirements
+
+| Requirement | Frontend technical responsibility (not drawn in wireframes) |
+| --- | --- |
+| `ARC-01` | Single React SPA using CSR; no Next.js or React Router framework mode for main app |
+| `ARC-06` | No secrets in `VITE_*` client bundle variables |
+| `SEC-01` | Store 15-minute JWT access token in memory only (never `localStorage` or URL) |
+| `SEC-02`, `SEC-05` | Cookie-based refresh rotation handling, Origin checks on refresh/logout (`AUTH-08`, `AUTH-10`), `Authorization` header usage |
+| `PERF-05` | TanStack Query 5 caching, invalidation, and bounded seat polling (`AD-05`) |
+| `QA-03`, `QA-04` | React Testing Library component tests (forms, SeatMap, DataTable) and Playwright E2E for `UC-01`–`UC-05` |
+
+### 5.3 Backend-only, infrastructure, and optional requirements
+
+| Requirement | Responsibility outside frontend UI |
+| --- | --- |
+| `ARC-02`–`ARC-05`, `AD-01`–`AD-04`, `AD-09` | Three Express 5 MVC services (Core, Payment, Notification), isolated PostgreSQL 17 databases, OpenAPI 3.1 from Zod 4, durable outbox/inbox, optional sharing-page SSR renderer in Core (`AD-09`, no dedicated `SCR-*`) |
+| `SEC-06`, `SEC-07`, `SEC-09` | Rate limits, body limits, `pageSize ≤ 100`, DB `statement_timeout`, constant-time API keys, Ed25519 service tokens (60 s), HMAC webhooks (5 min window), secret redaction, `npm audit` |
+| `PERF-01`, `PERF-02`, `PERF-06`, `PERF-07` | DB indexes, N+1 prevention, Knex pooling, HTTP compression, `< 200 ms` list APIs, `< 100 ms` seat-status API, `EXPLAIN ANALYZE` |
+| `QA-01`, `QA-02`, `QA-05`–`07` | Vitest unit tests (≥ 8 cases/module), Supertest API integration tests, security verification, ≥ 60% coverage (clarify `services/api` wording across 3 services), GitHub Actions PR CI |
+| `OPS-01`–`07` | Env validation, `/health`, `pino` structured logs with request ID, `docker compose up` with Mailpit & seed data, cloud deployment, READMEs; verify `React Router 8` package availability |
+| `EXT-01`–`05` | Optional WebSocket seat sync, real payment gateway, LLM assistant, Google login, `autocannon` load tests (excluded from baseline wireframes) |
+
+## 6. Missing coverage, inconsistencies, and resolution register
+
+| Item / source | Type | Classification | Handling in UX deliverables |
+| --- | --- | --- | --- |
+| `UC-05` composite flow, Admin operational paths, Guest reload restoration, 6 `ui-states.md §15` pending scenarios | Missing UX coverage | `Resolved` | Explicitly added in `doc/user-flows.md` Sections 2, 7–14; upstream `Pending` flags preserved until team updates `#8`/`#9` |
+| Non-screen requirement separation (`SEC-01/02/05`, `PERF-05`, `ARC-01/06`, `QA-03/04`) | Traceability gap | `Resolved` | Separated into UI-visible, Frontend non-wireframe, and Backend-only in Section 5 |
+| Couple ticket QR cardinality (`domain-model.md §6`) | Upstream ambiguity | `Accommodated` | `SCR-BKG-07` and `SCR-OPS-04` support either 1 QR/pair or 1 QR/physical seat without choosing one |
+| Report metric formulas, refund treatment, time basis, Couple occupancy (`UC-23`) | Upstream ambiguity | `Accommodated` | `SCR-OPS-07` includes filter/definition banner and table/chart slots without hardcoding formulas |
+| Price-table criteria & conflict precedence (`BR-81`–`83`) | Upstream ambiguity | `Accommodated` | `SCR-ADM-09/10` and `SCR-BKG-03` handle generic criteria and server conflict alerts (`OPERATIONS-03`, `CHECKOUT-04`) |
+| Pre-payment hold revision strategy (`SR-04`) | Upstream ambiguity | `Accommodated` | `CHECKOUT-08` re-reads authoritative hold ownership without promising old-hold retention |
+| Failed refund user-facing interim UX (`state-models.md §6.2`) | Upstream gap | `Accommodated` | `PAYMENT-09/11` show separate unverified refund status; backend retry/recovery remains escalated |
+| Admin booking mutation commands (`FR-15` / `UC-20`) | Missing policy (affects `FR-15`) | `Escalated` | `SCR-OPS-06` shows read-only inspection; no Admin mutation buttons invented |
+| Genre management scope: `FR-12` ("manage") vs `actor-analysis.md` ("enter") | Upstream inconsistency (affects `FR-12`) | `Escalated` | `SCR-ADM-06` provides list + entry form only; edit/delete awaits decision |
+| Account policies (verification resend/expiry, editable profile fields, email change, password reset, Staff/Manager provisioning, role-change session impact) | Missing policy | `Escalated` | `SCR-AUTH-01/02/03`, `SCR-ACC-01`, `SCR-ADM-13/14` omit unapproved resend/reset/provisioning actions |
+| Booking-code additional verification proof (`UC-14`) | Missing security policy | `Escalated` | `SCR-BKG-06` includes booking-code input only; no OTP flow assumed |
+| Destructive edits/deletions for referenced clusters, rooms, layouts, movies, combos | Missing policy | `Escalated` | Admin screens omit Delete buttons and cascading warnings |
+| Formal team approval of `[Proposed]` business rules & `AD-01`–`AD-09` | Team sign-off | `Escalated` | Wireframes reflect current `[Proposed]` rules while keeping `[Proposed]` labels |
+
+## 7. Team decisions needed (in-repo sign-off)
+
+Team members can review the open decisions below and record the agreed choice
+directly in this table (or during PR review) **without creating additional GitHub issues**:
+
+| ID | Topic & affected scope | Options to decide | Status / Decision |
+| --- | --- | --- | --- |
+| `DEC-01` | **Genre management (`FR-12` vs `actor-analysis.md`, `SCR-ADM-06`):** `requirement.md` says "manage", while `actor-analysis.md` specifies entry-only | **A:** Entry + list only (current wireframe) / **B:** Add edit & delete | `Pending` |
+| `DEC-02` | **Admin booking mutations (`FR-15` / `UC-20`, `SCR-OPS-06`):** Allowed booking actions for Admin beyond viewing | **A:** View-only / **B:** Specific actions (e.g., admin cancel with full refund) | `Pending` |
+| `DEC-03` | **Account & verification policies (`FR-10`, `SCR-AUTH-01..03`, `SCR-ACC-01`):** Resend/expiry for verification email, editable profile fields, email/password change, password reset | Confirm exact rules & fields for high-fidelity forms | `Pending` |
+| `DEC-04` | **Staff/Manager provisioning & role changes (`FR-16`, `SCR-ADM-13/14`):** How operational accounts are created and what happens to active sessions on role change | **A:** Seeded/DB-provisioned only / **B:** Admin create form + revoke session on role change | `Pending` |
+| `DEC-05` | **Booking-code lookup security (`FR-06`, `FR-09`, `SCR-BKG-06`):** Whether booking code + rate limiting + masked PII is sufficient | **A:** Booking code only / **B:** Require extra proof (e.g., email/phone match) | `Pending` |
+| `DEC-06` | **Destructive configuration changes (`FR-11`–`FR-13`, `SCR-ADM-*`):** Deleting/editing clusters, rooms, seat maps, movies, or combos already referenced by showtimes/bookings | **A:** Block when referenced / **B:** Soft-archive only | `Pending` |
+| `DEC-07` | **Couple ticket QR cardinality (`domain-model.md §6`, `SCR-BKG-07`, `SCR-OPS-04`):** Number of QR tickets issued per Couple Seat Selection | **A:** 1 QR ticket per pair / **B:** 2 QR tickets (1 per physical seat) | `Pending` |
+| `DEC-08` | **Report formulas & `[Proposed]` rules (`FR-18`, `SCR-OPS-07`, `business-rules.md`, `AD-01`–`AD-09`):** Revenue/refund/time basis, Couple occupancy counting, 10-min hold, isolated-seat rule, cancellation window | Confirm definitions & approve `[Proposed]` baseline | `Pending` |
+
+## 8. Design coverage checklist (for `#13` Wireframes & Figma review)
+
+- [ ] All 37 `SCR-*` screens have corresponding low-fidelity wireframes linked from `doc/wireframes.md`.
+- [ ] All customer-facing screens (`SCR-PUB-*`, `SCR-AUTH-*`, `SCR-ACC-*`, `SCR-BKG-*`, `SCR-SYS-01`) are verified across `360 px`, `768 px`, and `1280 px`.
+- [ ] All operational/admin screens (`SCR-OPS-*`, `SCR-ADM-*`) are verified across `768 px` and `1280 px`.
+- [ ] Every `UF-01`–`UF-11` step and `UC-01`–`UC-05` E2E path can be traversed across the wireframes.
+- [ ] Exceptional UI states (`COMMON-04/05/06/11/12/13`, `SEAT-07/08/09`, `CHECKOUT-04/06/07`, `PAYMENT-03/04/08/09/11`, `BOOKING-05/09`, `ADMISSION-05`–`11`, `REPORT-03/04`) are visibly represented.
+- [ ] Vietnamese copy, `2:3` poster ratio, non-color seat markers, and labelled form errors follow `design-system.md` & `UI-01`–`UI-06`.
+- [ ] Escalated items in Section 6 are resolved before moving from low-fidelity wireframes to high-fidelity Figma screens.

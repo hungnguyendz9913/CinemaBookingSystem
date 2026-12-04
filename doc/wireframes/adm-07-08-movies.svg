@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="740" viewBox="0 0 1440 740">
+  <rect x="0" y="0" width="1440" height="740" rx="0" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <rect x="0" y="0" width="1440" height="64" rx="0" fill="#0F172A" stroke="none" stroke-width="1.2"/>
+  <text x="28" y="28" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="start">SCR-ADM-07 / 08 — Danh sách &amp; Biểu mẫu phim (Admin)</text>
+  <text x="28" y="49" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="400" fill="#CBD5E1" text-anchor="start">Low-Fidelity Wireframe | Responsive: 1280px, 768px | States: OPERATIONS-01/02/04</text>
+  <text x="28" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-ADM-07: Danh sách phim (1280px)</text>
+  <text x="708" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/admin/movies</text>
+  <rect x="28" y="100" width="680" height="420" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="28" y="100" width="140" height="420" rx="0" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>
+  <text x="40" y="122" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#475569" text-anchor="start">Điều hướng</text>
+  <rect x="36" y="134" width="124" height="26" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1"/>
+  <text x="44" y="151" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="start">Cụm rạp</text>
+  <rect x="36" y="166" width="124" height="26" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1"/>
+  <text x="44" y="183" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="start">Thể loại</text>
+  <rect x="36" y="198" width="124" height="26" rx="4" fill="#1E293B" stroke="#64748B" stroke-width="1"/>
+  <text x="44" y="215" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#FFFFFF" text-anchor="start">Phim</text>
+  <rect x="36" y="230" width="124" height="26" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1"/>
+  <text x="44" y="247" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="start">Bảng giá</text>
+  <text x="184" y="128" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#0F172A" text-anchor="start">Quản lý phim</text>
+  <rect x="562" y="110" width="130" height="28" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="627.0" y="128.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">+ Thêm phim</text>
+  <rect x="184" y="152" width="508" height="78" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1"/>
+  <rect x="184" y="152" width="508" height="26" rx="0" fill="#E2E8F0" stroke="#64748B" stroke-width="1"/>
+  <text x="192.0" y="169" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Poster</text>
+  <text x="319.0" y="169" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Tên phim</text>
+  <text x="446.0" y="169" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Thể loại</text>
+  <text x="573.0" y="169" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Thao tác</text>
+  <line x1="184" y1="178" x2="692" y2="178" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="192.0" y="195" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">[2:3]</text>
+  <text x="319.0" y="195" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Phim A</text>
+  <text x="446.0" y="195" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Hành động</text>
+  <text x="573.0" y="195" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Sửa (ADM-08)</text>
+  <line x1="184" y1="204" x2="692" y2="204" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="192.0" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">[2:3]</text>
+  <text x="319.0" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Phim B</text>
+  <text x="446.0" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Hoạt hình</text>
+  <text x="573.0" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Sửa (ADM-08)</text>
+  <text x="736" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-ADM-08: Tạo / Sửa phim (1280px)</text>
+  <text x="1412" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/admin/movies/new</text>
+  <rect x="736" y="100" width="676" height="420" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <text x="756" y="142" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Tiêu đề phim *</text>
+  <rect x="756" y="148" width="380" height="28" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="764" y="166" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">Phim A</text>
+  <text x="756" y="206" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Mô tả phim *</text>
+  <rect x="756" y="212" width="380" height="28" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="764" y="230" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">Nội dung mô tả (escape khi hiển thị)...</text>
+  <rect x="756" y="260" width="380" height="64" rx="4" fill="#F8FAFC" stroke="#64748B" stroke-width="1.2"/>
+  <text x="768" y="282" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Chọn thể loại có sẵn (Multi-select):</text>
+  <text x="768" y="304" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">[x] Hành động   [ ] Tình cảm   [x] Phiêu lưu</text>
+  <rect x="756" y="344" width="120" height="32" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="816.0" y="364.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Lưu phim</text>
+  <rect x="888" y="344" width="110" height="32" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="943.0" y="364.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Hủy</text>
+  <rect x="756" y="396" width="636" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+  <text x="766" y="415" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Ghi chú phạm vi (UC-17)</text>
+  <text x="766" y="431" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Không có module upload media hay nút Xóa phim đang có suất chiếu.</text>
+  <text x="28" y="546" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">Tablet 768px — SCR-ADM-07 / 08</text>
+  <rect x="28" y="556" width="1384" height="140" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <text x="48" y="594" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">768px: Sidebar thu gọn; bảng phim cuộn ngang; form phim xếp 1 cột, giữ dữ liệu hợp lệ khi lỗi validation.</text>
+</svg>

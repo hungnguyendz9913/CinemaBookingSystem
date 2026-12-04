@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="920" viewBox="0 0 1440 920">
+  <rect x="0" y="0" width="1440" height="920" rx="0" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <rect x="0" y="0" width="1440" height="64" rx="0" fill="#0F172A" stroke="none" stroke-width="1.2"/>
+  <text x="28" y="28" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="start">SCR-PUB-01 — Khám phá phim &amp; suất chiếu</text>
+  <text x="28" y="49" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="400" fill="#CBD5E1" text-anchor="start">Low-Fidelity Wireframe | Responsive: 1280px, 768px, 360px | States: COMMON-01/04/05</text>
+  <text x="28" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">Desktop 1280px — SCR-PUB-01</text>
+  <text x="708" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/</text>
+  <rect x="28" y="100" width="680" height="440" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="28" y="100" width="680" height="40" rx="0" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>
+  <text x="40" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">[Logo] Cinema Booking</text>
+  <rect x="617" y="108" width="79" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="656.5" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Đăng nhập</text>
+  <rect x="523" y="108" width="86" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="566.0" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Tra cứu vé</text>
+  <rect x="453" y="108" width="62" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="484.0" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Phim</text>
+  <text x="44" y="164" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Tìm kiếm phim / suất chiếu (Autocomplete)</text>
+  <rect x="44" y="170" width="380" height="28" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="52" y="188" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">Nhập tên phim... [Dropdown gợi ý]</text>
+  <rect x="44" y="200" width="380" height="42" rx="4" fill="#F8FAFC" stroke="#64748B" stroke-width="1.2" stroke-dasharray="3,2"/>
+  <text x="54" y="218" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Gợi ý: [Phim A - 19:30]  |  [Phim B - 20:15]</text>
+  <text x="54" y="234" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="9" font-weight="400" fill="#64748B" text-anchor="start">Hỗ trợ bàn phím (Up/Down/Enter)</text>
+  <rect x="438" y="170" width="90" height="28" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="483.0" y="188.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Tìm</text>
+  <rect x="536" y="170" width="110" height="28" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="591.0" y="188.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Xóa bộ lọc</text>
+  <rect x="44" y="252" width="648" height="34" rx="4" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="54" y="273" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="start">Bộ lọc: [Rạp v]  [Ngày 20/12/2026 v]  [2D / 3D / IMAX v]  [Khung giờ v]</text>
+  <rect x="44" y="298" width="204" height="226" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <rect x="56" y="308" width="76" height="114" rx="4" fill="#E2E8F0" stroke="#64748B" stroke-width="1"/>
+  <line x1="56" y1="308" x2="132" y2="422" stroke="#94A3B8" stroke-width="1"/>
+  <line x1="132" y1="308" x2="56" y2="422" stroke="#94A3B8" stroke-width="1"/>
+  <text x="94.0" y="369.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#334155" text-anchor="middle">2:3</text>
+  <text x="142" y="326" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Tên phim 1</text>
+  <text x="142" y="344" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="9" font-weight="400" fill="#475569" text-anchor="start">Thể loại • 120p</text>
+  <rect x="142" y="354" width="71.6" height="20" rx="10" fill="#E2E8F0" stroke="#64748B" stroke-width="1"/>
+  <text x="177.8" y="368" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">2D / IMAX</text>
+  <text x="56" y="444" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="start">Suất: [19:30] [21:00]</text>
+  <rect x="56" y="480" width="180" height="28" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="146.0" y="498.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Xem chi tiết</text>
+  <rect x="262" y="298" width="204" height="226" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <rect x="274" y="308" width="76" height="114" rx="4" fill="#E2E8F0" stroke="#64748B" stroke-width="1"/>
+  <line x1="274" y1="308" x2="350" y2="422" stroke="#94A3B8" stroke-width="1"/>
+  <line x1="350" y1="308" x2="274" y2="422" stroke="#94A3B8" stroke-width="1"/>
+  <text x="312.0" y="369.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#334155" text-anchor="middle">2:3</text>
+  <text x="360" y="326" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Tên phim 2</text>
+  <text x="360" y="344" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="9" font-weight="400" fill="#475569" text-anchor="start">Thể loại • 120p</text>
+  <rect x="360" y="354" width="71.6" height="20" rx="10" fill="#E2E8F0" stroke="#64748B" stroke-width="1"/>
+  <text x="395.8" y="368" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">2D / IMAX</text>
+  <text x="274" y="444" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="start">Suất: [19:30] [21:00]</text>
+  <rect x="274" y="480" width="180" height="28" rx="5" fill="#E2E8F0" stroke="#475569" stroke-width="1.2"/>
+  <text x="364.0" y="498.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Xem chi tiết</text>
+  <rect x="480" y="298" width="204" height="226" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <rect x="492" y="308" width="76" height="114" rx="4" fill="#E2E8F0" stroke="#64748B" stroke-width="1"/>
+  <line x1="492" y1="308" x2="568" y2="422" stroke="#94A3B8" stroke-width="1"/>
+  <line x1="568" y1="308" x2="492" y2="422" stroke="#94A3B8" stroke-width="1"/>
+  <text x="530.0" y="369.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#334155" text-anchor="middle">2:3</text>
+  <text x="578" y="326" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Tên phim 3</text>
+  <text x="578" y="344" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="9" font-weight="400" fill="#475569" text-anchor="start">Thể loại • 120p</text>
+  <rect x="578" y="354" width="71.6" height="20" rx="10" fill="#E2E8F0" stroke="#64748B" stroke-width="1"/>
+  <text x="613.8" y="368" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">2D / IMAX</text>
+  <text x="492" y="444" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="start">Suất: [19:30] [21:00]</text>
+  <rect x="492" y="480" width="180" height="28" rx="5" fill="#E2E8F0" stroke="#475569" stroke-width="1.2"/>
+  <text x="582.0" y="498.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Xem chi tiết</text>
+  <text x="736" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">Tablet 768px — SCR-PUB-01</text>
+  <text x="1116" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/</text>
+  <rect x="736" y="100" width="380" height="440" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="736" y="100" width="380" height="40" rx="0" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>
+  <text x="748" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">[Logo] Cinema Booking</text>
+  <rect x="1025" y="108" width="79" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="1064.5" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Đăng nhập</text>
+  <rect x="952" y="108" width="65" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="984.5" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Tra cứu</text>
+  <rect x="882" y="108" width="62" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="913.0" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Phim</text>
+  <text x="752" y="164" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Tìm kiếm (Autocomplete)</text>
+  <rect x="752" y="170" width="348" height="28" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="760" y="188" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">Nhập tên phim...</text>
+  <rect x="752" y="210" width="348" height="30" rx="4" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="760" y="229" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">[Rạp v] [Ngày v] [Định dạng v] [Giờ v]</text>
+  <rect x="752" y="252" width="168" height="220" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <rect x="764" y="262" width="64" height="96" rx="4" fill="#E2E8F0" stroke="#64748B" stroke-width="1"/>
+  <line x1="764" y1="262" x2="828" y2="358" stroke="#94A3B8" stroke-width="1"/>
+  <line x1="828" y1="262" x2="764" y2="358" stroke="#94A3B8" stroke-width="1"/>
+  <text x="796.0" y="314.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#334155" text-anchor="middle">2:3</text>
+  <text x="836" y="282" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Phim 1</text>
+  <text x="764" y="384" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">Suất: [19:30] [21:00]</text>
+  <rect x="764" y="428" width="144" height="28" rx="5" fill="#E2E8F0" stroke="#475569" stroke-width="1.2"/>
+  <text x="836.0" y="446.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Chi tiết</text>
+  <rect x="930" y="252" width="168" height="220" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <rect x="942" y="262" width="64" height="96" rx="4" fill="#E2E8F0" stroke="#64748B" stroke-width="1"/>
+  <line x1="942" y1="262" x2="1006" y2="358" stroke="#94A3B8" stroke-width="1"/>
+  <line x1="1006" y1="262" x2="942" y2="358" stroke="#94A3B8" stroke-width="1"/>
+  <text x="974.0" y="314.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#334155" text-anchor="middle">2:3</text>
+  <text x="1014" y="282" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Phim 2</text>
+  <text x="942" y="384" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">Suất: [19:30] [21:00]</text>
+  <rect x="942" y="428" width="144" height="28" rx="5" fill="#E2E8F0" stroke="#475569" stroke-width="1.2"/>
+  <text x="1014.0" y="446.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Chi tiết</text>
+  <text x="752" y="520" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="start">Phân trang: &lt; 1  2  3 &gt;</text>
+  <text x="1144" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">Mobile 360px — SCR-PUB-01</text>
+  <text x="1412" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/</text>
+  <rect x="1144" y="100" width="268" height="440" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="1144" y="100" width="268" height="40" rx="0" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>
+  <text x="1156" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">[Logo] Cinema Booking</text>
+  <rect x="1370" y="108" width="30" height="24" rx="4" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="1385" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Menu</text>
+  <text x="1158" y="162" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Tìm kiếm phim</text>
+  <rect x="1158" y="168" width="240" height="28" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="1166" y="186" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">Nhập tên phim...</text>
+  <rect x="1158" y="206" width="240" height="30" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="1278.0" y="225.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Mở bộ lọc (Sheet)</text>
+  <rect x="1158" y="246" width="240" height="168" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <rect x="1168" y="256" width="68" height="102" rx="4" fill="#E2E8F0" stroke="#64748B" stroke-width="1"/>
+  <line x1="1168" y1="256" x2="1236" y2="358" stroke="#94A3B8" stroke-width="1"/>
+  <line x1="1236" y1="256" x2="1168" y2="358" stroke="#94A3B8" stroke-width="1"/>
+  <text x="1202.0" y="311.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#334155" text-anchor="middle">2:3</text>
+  <text x="1246" y="274" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Tên phim 1</text>
+  <text x="1246" y="292" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="start">2D • 120 phút</text>
+  <text x="1246" y="316" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="start">[19:30] [21:00]</text>
+  <rect x="1168" y="372" width="220" height="28" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="1278.0" y="390.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Chọn suất / Chi tiết</text>
+  <rect x="1158" y="424" width="240" height="100" rx="4" fill="#F8FAFC" stroke="#64748B" stroke-width="1.2" stroke-dasharray="4,2"/>
+  <text x="1168" y="444" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Filter Sheet (khi bấm Mở bộ lọc):</text>
+  <text x="1168" y="464" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">Rạp / Ngày / Định dạng / Giờ</text>
+  <rect x="1168" y="482" width="220" height="28" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="1278.0" y="500.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Áp dụng bộ lọc</text>
+  <text x="28" y="570" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">UI States: Empty / Filter No-Match / Read Failure (SCR-PUB-01)</text>
+  <rect x="28" y="580" width="1384" height="300" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="48" y="608" width="430" height="244" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="64" y="632" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">COMMON-04: Không có kết quả khớp bộ lọc</text>
+  <rect x="64" y="650" width="398" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+  <text x="74" y="669" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Không tìm thấy suất chiếu phù hợp</text>
+  <text x="74" y="685" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Phân biệt với lỗi hệ thống; giữ nguyên bộ lọc đang chọn.</text>
+  <rect x="64" y="714" width="180" height="32" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="154.0" y="734.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Xóa bộ lọc</text>
+  <rect x="504" y="608" width="430" height="244" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="520" y="632" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">COMMON-05: Lỗi tải dữ liệu / Offline</text>
+  <rect x="520" y="650" width="398" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2" stroke-dasharray="5,3"/>
+  <text x="530" y="669" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Không thể tải danh sách phim</text>
+  <text x="530" y="685" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Không thay thế bằng danh sách rỗng giả.</text>
+  <rect x="520" y="714" width="180" height="32" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="610.0" y="734.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Thử tải lại</text>
+  <rect x="960" y="608" width="430" height="244" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="976" y="632" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">Role Boundary (Staff / Manager / Admin)</text>
+  <rect x="976" y="650" width="398" height="44" rx="6" fill="#E2E8F0" stroke="#334155" stroke-width="1.2"/>
+  <text x="986" y="669" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Chỉ xem công khai (Không có nút đặt vé)</text>
+  <text x="986" y="685" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Vai trò vận hành cần đăng xuất để đặt vé Guest (sitemap §2).</text>
+  <rect x="976" y="714" width="210" height="32" rx="5" fill="#E2E8F0" stroke="#475569" stroke-width="1.2"/>
+  <text x="1081.0" y="734.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Về trang vận hành</text>
+</svg>

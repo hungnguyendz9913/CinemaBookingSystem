@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="740" viewBox="0 0 1440 740">
+  <rect x="0" y="0" width="1440" height="740" rx="0" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <rect x="0" y="0" width="1440" height="64" rx="0" fill="#0F172A" stroke="none" stroke-width="1.2"/>
+  <text x="28" y="28" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="start">SCR-ADM-13 / 14 — Quản lý người dùng &amp; Phân quyền (Admin)</text>
+  <text x="28" y="49" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="400" fill="#CBD5E1" text-anchor="start">Low-Fidelity Wireframe | Responsive: 1280px, 768px | States: OPERATIONS-01/02/04/07, AUTH-08</text>
+  <text x="28" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-ADM-13: Danh sách người dùng (1280px)</text>
+  <text x="708" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/admin/users</text>
+  <rect x="28" y="100" width="680" height="420" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="28" y="100" width="140" height="420" rx="0" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>
+  <text x="40" y="122" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#475569" text-anchor="start">Điều hướng</text>
+  <rect x="36" y="134" width="124" height="26" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1"/>
+  <text x="44" y="151" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="start">Cụm rạp</text>
+  <rect x="36" y="166" width="124" height="26" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1"/>
+  <text x="44" y="183" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="start">Phim</text>
+  <rect x="36" y="198" width="124" height="26" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1"/>
+  <text x="44" y="215" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="start">Bảng giá</text>
+  <rect x="36" y="230" width="124" height="26" rx="4" fill="#1E293B" stroke="#64748B" stroke-width="1"/>
+  <text x="44" y="247" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#FFFFFF" text-anchor="start">Người dùng</text>
+  <text x="184" y="128" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#0F172A" text-anchor="start">Quản lý tài khoản &amp; vai trò</text>
+  <rect x="184" y="152" width="508" height="104" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1"/>
+  <rect x="184" y="152" width="508" height="26" rx="0" fill="#E2E8F0" stroke="#64748B" stroke-width="1"/>
+  <text x="192.0" y="169" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Họ tên</text>
+  <text x="293.6" y="169" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Email</text>
+  <text x="395.2" y="169" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Vai trò</text>
+  <text x="496.79999999999995" y="169" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Cụm rạp</text>
+  <text x="598.4" y="169" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Xem</text>
+  <line x1="184" y1="178" x2="692" y2="178" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="192.0" y="195" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Trần Staff</text>
+  <text x="293.6" y="195" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">staff@rap.vn</text>
+  <text x="395.2" y="195" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Staff</text>
+  <text x="496.79999999999995" y="195" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Cụm Q1</text>
+  <text x="598.4" y="195" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Sửa</text>
+  <line x1="184" y1="204" x2="692" y2="204" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="192.0" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Lê Manager</text>
+  <text x="293.6" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">mgr@rap.vn</text>
+  <text x="395.2" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Manager</text>
+  <text x="496.79999999999995" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Cụm Q1</text>
+  <text x="598.4" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Sửa</text>
+  <line x1="184" y1="230" x2="692" y2="230" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="192.0" y="247" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Nguyễn KH</text>
+  <text x="293.6" y="247" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">kh@mail.vn</text>
+  <text x="395.2" y="247" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Customer</text>
+  <text x="496.79999999999995" y="247" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">—</text>
+  <text x="598.4" y="247" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Sửa</text>
+  <rect x="184" y="290" width="508" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+  <text x="194" y="309" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">SEC-08</text>
+  <text x="194" y="325" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Không bao giờ hiển thị password_hash hay token_hash.</text>
+  <text x="736" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-ADM-14: Chi tiết &amp; Gán vai trò</text>
+  <text x="1412" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/admin/users/:userId</text>
+  <rect x="736" y="100" width="676" height="420" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <text x="756" y="142" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Vai trò gán (1 vai trò / tài khoản)</text>
+  <rect x="756" y="148" width="300" height="28" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="764" y="166" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">Customer / Staff / Manager / Admin</text>
+  <text x="1080" y="142" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Cụm rạp (Bắt buộc với Staff / Manager)</text>
+  <rect x="1080" y="148" width="310" height="28" rx="4" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.8"/>
+  <text x="1088" y="166" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">Cụm rạp Quận 1</text>
+  <text x="1080" y="188" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#1E293B" text-anchor="start">[!] OPERATIONS-02 nếu thiếu cụm</text>
+  <rect x="756" y="210" width="150" height="32" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="831.0" y="230.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Lưu phân quyền</text>
+  <rect x="918" y="210" width="110" height="32" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="973.0" y="230.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Hủy</text>
+  <rect x="756" y="266" width="636" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+  <text x="766" y="285" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">OPERATIONS-07 &amp; Escalated Policy</text>
+  <text x="766" y="301" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Nếu khóa/đổi mật khẩu phải thu hồi refresh sessions (SEC-02). Cấp tài khoản S/M mới &amp; tác động phiên khi đổi role đang Escalated.</text>
+  <text x="28" y="546" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">Tablet 768px — SCR-ADM-13 / 14</text>
+  <rect x="28" y="556" width="1384" height="140" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <text x="48" y="594" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">768px: Sidebar thu gọn; bảng người dùng cuộn ngang; form gán vai trò &amp; cụm rạp xếp 1-2 cột rõ nhãn.</text>
+</svg>

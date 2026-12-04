@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="920" viewBox="0 0 1440 920">
+  <rect x="0" y="0" width="1440" height="920" rx="0" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <rect x="0" y="0" width="1440" height="64" rx="0" fill="#0F172A" stroke="none" stroke-width="1.2"/>
+  <text x="28" y="28" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="start">SCR-BKG-06 / 07 / 08 — Tra cứu mã, Vé điện tử QR &amp; Hủy đặt vé</text>
+  <text x="28" y="49" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="400" fill="#CBD5E1" text-anchor="start">Low-Fidelity Wireframe | Responsive: 1280px, 768px, 360px | States: BOOKING-01..11, PAYMENT-09..11</text>
+  <text x="28" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-BKG-06: Tra cứu mã đặt chỗ</text>
+  <text x="448" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/booking-lookup</text>
+  <rect x="28" y="100" width="420" height="430" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="28" y="100" width="420" height="40" rx="0" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>
+  <text x="40" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">[Logo] Cinema Booking</text>
+  <rect x="357" y="108" width="79" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="396.5" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Đăng nhập</text>
+  <rect x="263" y="108" width="86" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="306.0" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Tra cứu vé</text>
+  <rect x="193" y="108" width="62" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="224.0" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Phim</text>
+  <text x="44" y="166" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#0F172A" text-anchor="start">Tra cứu vé không cần đăng nhập</text>
+  <text x="44" y="196" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Mã đặt chỗ *</text>
+  <rect x="44" y="202" width="388" height="28" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="52" y="220" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">Nhập mã đặt chỗ (không đưa lên URL)</text>
+  <rect x="44" y="246" width="388" height="34" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+  <text x="238.0" y="267.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Tra cứu đặt chỗ</text>
+  <rect x="44" y="296" width="388" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2" stroke-dasharray="5,3"/>
+  <text x="54" y="315" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">BOOKING-02 / COMMON-12</text>
+  <text x="54" y="331" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Mã sai hoặc không có quyền -&gt; Thông báo chung, không lộ PII.</text>
+  <rect x="44" y="358" width="388" height="44" rx="6" fill="#E2E8F0" stroke="#334155" stroke-width="1.2"/>
+  <text x="54" y="377" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">COMMON-11 (Rate limit 429)</text>
+  <text x="54" y="393" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Giới hạn số lần thử; không giả định bước OTP nếu chưa chốt.</text>
+  <text x="476" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-BKG-07: Chi tiết đơn &amp; Vé QR</text>
+  <text x="976" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/bookings/:bookingId</text>
+  <rect x="476" y="100" width="500" height="430" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="476" y="100" width="500" height="40" rx="0" fill="#F8FAFC" stroke="#64748B" stroke-width="1"/>
+  <text x="488" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">[Logo] Cinema Booking</text>
+  <rect x="885" y="108" width="79" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="924.5" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Đăng nhập</text>
+  <rect x="791" y="108" width="86" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="834.0" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Tra cứu vé</text>
+  <rect x="721" y="108" width="62" height="24" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="752.0" y="124" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="600" fill="#0F172A" text-anchor="middle">Phim</text>
+  <text x="492" y="162" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#0F172A" text-anchor="start">Đơn BK-901 • Trạng thái: Đã xác nhận</text>
+  <text x="492" y="184" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="start">Liên hệ (Che PII): Ng*** V** B • g***@example.com</text>
+  <rect x="492" y="200" width="468" height="130" rx="4" fill="#F8FAFC" stroke="#64748B" stroke-width="1.2"/>
+  <rect x="506" y="214" width="86" height="86" rx="2" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.5"/>
+  <rect x="514" y="222" width="70" height="70" rx="0" fill="#E2E8F0" stroke="#334155" stroke-width="1" stroke-dasharray="3,2"/>
+  <text x="549.0" y="261.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="middle">QR</text>
+  <text x="608" y="232" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Vé điện tử #TK-1001 (Chừa vùng trắng quanh QR)</text>
+  <text x="608" y="252" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">Ghế: C1-C2 (Đôi) | Trạng thái: Hợp lệ</text>
+  <text x="608" y="272" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="9" font-weight="400" fill="#475569" text-anchor="start">[Accommodated: 1 QR/cặp hoặc 1 QR/ghế theo Domain §6]</text>
+  <text x="492" y="352" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Tổng snapshot: 265.000 ₫ (Không tính lại theo giá mới)</text>
+  <rect x="492" y="376" width="180" height="34" rx="5" fill="#334155" stroke="#0F172A" stroke-width="1.2" stroke-dasharray="4,2"/>
+  <text x="582.0" y="397.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Hủy đặt vé -&gt; SCR-BKG-08</text>
+  <rect x="492" y="424" width="468" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+  <text x="502" y="443" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">PAYMENT-09/10/11 (Khi đã hủy)</text>
+  <text x="502" y="459" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Hiển thị riêng trạng thái hoàn tiền: Chờ xác minh / Đã hoàn / Timeout.</text>
+  <text x="1004" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-BKG-08: Modal xác nhận hủy</text>
+  <text x="1412" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">Dialog on SCR-BKG-07</text>
+  <rect x="1004" y="100" width="408" height="430" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="1024" y="136" width="368" height="350" rx="4" fill="#FFFFFF" stroke="#0F172A" stroke-width="2"/>
+  <text x="1042" y="166" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0F172A" text-anchor="start">Xác nhận hủy toàn bộ đặt vé (BOOKING-06)</text>
+  <rect x="1042" y="182" width="332" height="44" rx="6" fill="#E2E8F0" stroke="#334155" stroke-width="1.2"/>
+  <text x="1052" y="201" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Ảnh hưởng toàn bộ vé &amp; bắp nước</text>
+  <text x="1052" y="217" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Hủy toàn đơn BK-901; vô hiệu hóa mọi mã QR; hoàn tiền giả lập đủ.</text>
+  <text x="1042" y="252" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">Điều kiện (G-07): Trước giờ chiếu, suất on_sale, chưa soát vé.</text>
+  <rect x="1042" y="286" width="160" height="34" rx="5" fill="#334155" stroke="#0F172A" stroke-width="1.2" stroke-dasharray="4,2"/>
+  <text x="1122.0" y="307.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Xác nhận hủy vé</text>
+  <rect x="1214" y="286" width="160" height="34" rx="5" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="1294.0" y="307.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="middle">Giữ lại đặt vé</text>
+  <rect x="1042" y="342" width="332" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2" stroke-dasharray="5,3"/>
+  <text x="1052" y="361" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">BOOKING-09 (Nếu từ chối)</text>
+  <text x="1052" y="377" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Ví dụ: Vé đã được soát (BOOKING-11) hoặc quá giờ chiếu.</text>
+  <text x="28" y="556" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">Responsive 768px &amp; 360px + Cancelled / Checked-in States</text>
+  <rect x="28" y="566" width="1384" height="314" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
+  <rect x="48" y="598" width="430" height="254" rx="4" fill="#F8FAFC" stroke="#64748B" stroke-width="1.2"/>
+  <text x="62" y="622" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">768px &amp; 360px — SCR-BKG-06 / 07 / 08</text>
+  <text x="62" y="646" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">• SCR-BKG-06: Input + CTA 100% rộng.</text>
+  <text x="62" y="668" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">• SCR-BKG-07: Thẻ QR xếp dọc, giữ quiet area &gt;= 8px.</text>
+  <text x="62" y="690" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#0F172A" text-anchor="start">• SCR-BKG-08: Modal cuộn nội bộ vừa viewport, trả focus khi đóng.</text>
+  <rect x="504" y="598" width="430" height="254" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2" stroke-dasharray="4,2"/>
+  <text x="518" y="622" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">BOOKING-08: Vé đã hủy</text>
+  <rect x="518" y="640" width="402" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2" stroke-dasharray="5,3"/>
+  <text x="528" y="659" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">QR bị vô hiệu / ẩn để không dùng nhầm khi vào rạp</text>
+  <text x="528" y="675" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Hoàn tiền tách biệt: PAYMENT-09 (Đang chờ) hoặc PAYMENT-10 (Xong).</text>
+  <rect x="960" y="598" width="430" height="254" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="974" y="622" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">BOOKING-11: Vé đã soát (Checked-in)</text>
+  <rect x="974" y="640" width="402" height="44" rx="6" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+  <text x="984" y="659" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Đã vào rạp — Ẩn/vô hiệu nút Hủy đặt vé</text>
+  <text x="984" y="675" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Tuân thủ ràng buộc không hủy sau khi bất kỳ vé nào đã soát.</text>
+</svg>
