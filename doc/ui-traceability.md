@@ -134,7 +134,7 @@ classified into three explicit statuses:
 | `PERF-05` | TanStack Query 5 caching, invalidation, and bounded seat polling (`AD-05`) |
 | `QA-03`, `QA-04` | React Testing Library component tests (forms, SeatMap, DataTable) and Playwright E2E for `UC-01`–`UC-05` |
 
-### 5.3 Backend-only, infrastructure, and optional requirements
+### 5.3 Backend-only, infrastructure, and in-scope extensions (`EXT-01`–`05`)
 
 | Requirement | Responsibility outside frontend UI |
 | --- | --- |
@@ -143,7 +143,7 @@ classified into three explicit statuses:
 | `PERF-01`, `PERF-02`, `PERF-06`, `PERF-07` | DB indexes, N+1 prevention, Knex pooling, HTTP compression, `< 200 ms` list APIs, `< 100 ms` seat-status API, `EXPLAIN ANALYZE` |
 | `QA-01`, `QA-02`, `QA-05`–`07` | Vitest unit tests (≥ 8 cases/module), Supertest API integration tests, security verification, ≥ 60% coverage (clarify `services/api` wording across 3 services), GitHub Actions PR CI |
 | `OPS-01`–`07` | Env validation, `/health`, `pino` structured logs with request ID, `docker compose up` with Mailpit & seed data, cloud deployment, READMEs; verify `React Router 8` package availability |
-| `EXT-01`–`05` | Optional WebSocket seat sync, real payment gateway, LLM assistant, Google login, `autocannon` load tests (excluded from baseline wireframes) |
+| `EXT-01`–`05` | In-scope team extensions: WebSocket seat sync (`EXT-01`), real payment gateway (`EXT-02`), LLM virtual assistant (`EXT-03`), Google OAuth (`EXT-04`), and `autocannon` load tests (`EXT-05`) | Queued for UI/wireframe delta updates on `SCR-BKG-01`, `SCR-BKG-04/05`, `SCR-AUTH-01/02`, and Storefront Assistant Drawer (`EXT-03`); `EXT-05` is backend-only |
 
 ## 6. Missing coverage, inconsistencies, and resolution register
 
@@ -188,3 +188,4 @@ directly in this table (or during PR review) **without creating additional GitHu
 - [ ] Exceptional UI states (`COMMON-04/05/06/11/12/13`, `SEAT-07/08/09`, `CHECKOUT-04/06/07`, `PAYMENT-03/04/08/09/11`, `BOOKING-05/09`, `ADMISSION-05`–`11`, `REPORT-03/04`) are visibly represented.
 - [ ] Vietnamese copy, `2:3` poster ratio, non-color seat markers, and labelled form errors follow `design-system.md` & `UI-01`–`UI-06`.
 - [ ] Escalated items in Section 6 are resolved before moving from low-fidelity wireframes to high-fidelity Figma screens.
+- [ ] In-scope extension deltas (`EXT-01`–`EXT-04` controls/states on `SCR-AUTH-01/02`, `SCR-BKG-01`, `SCR-BKG-04/05`, and Storefront Assistant Drawer) are added to wireframes/Figma before Frontend implementation.

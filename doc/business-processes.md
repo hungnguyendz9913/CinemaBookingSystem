@@ -22,15 +22,18 @@ respective scope. No upstream document is modified by this analysis.
   are entry/exit outcomes. Each activity identifies its responsible actor or
   service. A subprocess reference means the detailed behavior is specified in
   that process; it is not a new API or screen requirement.
-- **Proposed policies remain proposed.** Any rule marked `[Proposed]` in Business
-  Rules, or vocabulary marked Proposed here in State Analysis, retains that
-  classification. In particular, diagrams using the 10-minute hold, booking
-  states, cancellation/refund policy, time cutoffs, or concurrency rules are
-  conditional on team approval. This analysis does not approve them.
-- Core, simulated Payment, and Notification Services are internal system
-  components. Mailpit supports the demonstration email environment. No real
-  payment gateway, Google identity provider, or other optional integration is
-  required here. The verification-email sender remains an architectural choice.
+- **Approved business policies and extension scope:** Policies marked
+  `[Approved]` in Business Rules (10-minute hold, booking states,
+  cancellation/refund policy, time cutoffs, concurrency rules, and 1 Ticket
+  per Couple pair) form the active baseline; state labels marked `Proposed here`
+  in State Analysis remain modeling proposals pending implementation sign-off.
+- Core, Payment, and Notification Services are internal system components.
+  Mailpit supports the demonstration email environment. Under the team's
+  extension opt-in decision (`EXT-01`–`EXT-05`), WebSocket seat sync
+  (`EXT-01`), Real Payment Gateway (`EXT-02`), LLM-based Virtual Assistant
+  (`EXT-03`), and Google Identity Provider (`EXT-04`) are in project scope
+  behind `Core` and `Payment` boundaries. The verification-email sender remains
+  an architectural choice.
 - Server time governs expiry and eligibility. User-facing text is Vietnamese;
   displayed time uses `Asia/Ho_Chi_Minh` and money uses VND.
 - An end outcome can mean rejection or an unresolved service operation. It does
@@ -49,6 +52,7 @@ respective scope. No upstream document is modified by this analysis.
 | BP-06 | Pay, confirm, and issue tickets | Guest/Customer initiates; Core, Payment, Notification | Locked pending booking, identified payment attempt, verified result | One confirming payment, booked seats, issued/delivered QR tickets |
 | BP-07 | Cancel an eligible booking | Guest/Customer; Core and Payment | Authorized booking, cancellation confirmation | Cancelled booking, invalid tickets, released seats, full simulated refund |
 | BP-08 | View audience and check in | Staff/Manager; Core | Scoped showtime and QR ticket | Authorized audience list and one attributable successful Check-in |
+| BP-09 | Query virtual assistant (`EXT-03`) | All roles; Core and external LLM service | Natural-language movie/showtime question | Sanitized guidance grounded in public catalog/showtime data without PII or secrets |
 
 Public discovery is available to all roles. Customer inherits Guest capabilities;
 Manager inherits Staff capabilities within the assigned cluster. Admin configures
@@ -152,9 +156,12 @@ behavior, and email-change policy require confirmation; no OTP or reset workflow
 is invented. Failed login creates no session; empty history is a successful result.
 
 **Outcome and state handoff:** A verified Customer and authenticated session
-exist. UC-08 governs 15-minute in-memory access tokens, refresh rotation/reuse
-detection, logout, and revocation; SA-02 does not define an account state machine,
-so no invented account transition IDs are used here.
+exist. Under `EXT-04`, Guest may alternatively authenticate via Google OAuth
+(`Core` validates `state`/`nonce` and Google's verified email claim, creating
+or linking a Customer account per approved linking policy) before receiving the
+same `UC-08` session tokens. UC-08 governs 15-minute in-memory access tokens,
+refresh rotation/reuse detection, logout, and revocation; SA-02 does not define
+an account state machine, so no invented account transition IDs are used here.
 
 ## 5. BP-03 — Customer booking
 
@@ -331,9 +338,9 @@ BR-63–BR-66, BR-72, BR-77–BR-80, BR-84; ARC-04, SEC-07.
 
 | Step | Responsibility | Activity and handoff |
 | --- | --- | --- |
-| 1 | Guest/Customer → Core | Request simulated payment. Core rechecks hold/showtime eligibility and uses the locked booking amount. |
+| 1 | Guest/Customer → Core | Request payment (simulated or `EXT-02` real gateway). Core rechecks hold/showtime eligibility and uses the locked booking amount. |
 | 2 | Core → Payment | Initiate/reuse the uniquely identified attempt associated with this booking and amount; repeated requests for that attempt must not charge twice. |
-| 3 | Payment → Core | Process the attempt and deliver an authoritative authenticated result; an HTTP timeout alone is not a failed payment. |
+| 3 | Payment → Core | Process the simulated attempt or adapt the `EXT-02` gateway request, verify any external IPN/callback signature, and deliver an authoritative authenticated result; an HTTP timeout or browser redirect alone is not a confirmed/failed payment. |
 | 4 | Core | Authenticate/validate the event and association, distinguish a previously processed payment from a new result, and preserve previously established effects on repeats. |
 | 5 | Core | For a new successful result, serialize confirmation against expiry/showtime changes; check exact booking/amount, valid owned hold, eligible showtime, pending booking, and absence of another confirming payment at commit. |
 | 6 | Core | If all checks pass, confirm once, consume the hold, mark its seats booked, and issue the booking's QR tickets once. |
@@ -376,7 +383,7 @@ flowchart TD
 | Wrong amount for the correct booking | Reject confirmation and reverse that unused success. Booking remains pending if still eligible; otherwise expire it. |
 | Other new confirmation guard fails | Do not confirm or issue tickets; reverse the unused successful payment under BR-78. A still-eligible pending booking is not automatically expired solely because one payment was unusable. |
 | Refund/reversal fails or times out | Retain the outstanding obligation and do not report completion; service recovery and interim behavior need an approved design. |
-| Email fails or delivery request repeats | Preserve confirmed booking and ticket identities; retry delivery without issuing duplicates. Ticket count for Couple units remains unresolved upstream. |
+| Email fails or delivery request repeats | Preserve confirmed booking and ticket identities; retry delivery without issuing duplicates. Each Couple Seat Selection issues 1 Ticket (1 QR code) for the complete pair. |
 
 **Outcome and state handoff:** Payment attempt uses PA-01–PA-03. Successful
 confirmation uses BK-02/SR-02/SS-03/TK-01; ineligibility uses BK-03/SR-03/SS-04.
@@ -482,6 +489,11 @@ creates its single successful Check-in. Booking remains confirmed; the seat
 remains booked. Tickets still labelled `valid` after scheduled start are denied
 admission by the guard, without inventing a persisted `expired` ticket state.
 
+### Extension process summary (`BP-09` and `EXT-01`–`EXT-04`)
+
+- **WebSocket seat sync (`EXT-01`):** `Core` pushes per-showtime seat availability updates over WebSocket (with REST polling fallback) during `BP-03`/`BP-04`, while transactional holds remain serialized in `Core DB`.
+- **`BP-09` — Virtual assistant (`EXT-03`):** User submits a discovery question → `Core` validates & rate-limits input → grounds context using public catalog/showtime DTOs only → calls external LLM API with server-only credentials → returns sanitized text response without exposing PII, private bookings, or prompt/system secrets.
+
 ## 11. Cross-review against use cases and state models
 
 The following review compares the process steps and diagrams above with the
@@ -544,15 +556,15 @@ they are carried forward explicitly rather than silently finalized here.
 
 | Topic | Upstream reference | Consequence for process design |
 | --- | --- | --- |
-| Proposed timing/cancellation/concurrency policies | Business Rules classification and final decision table | Team must approve proposed policies before implementation contracts/tests treat them as final. |
+| Approved business policies | Business Rules classification and final decision table | Timing (10-min hold), isolated-seat, cancellation/refund, showtime lifecycle, concurrency, and `404` scope policies are approved team baseline. |
 | Payment/refund/reversal recovery | UC-12/15 and Use Case Analysis section 8; State Analysis sections 6/11 | Define durable service recovery, reconciliation, retries, compensation persistence, and truthful interim user feedback; diagrams do not imply distributed atomicity. |
 | Hold revision before payment | State Analysis SR-04 and section 11 | Update-versus-replacement and preservation of old selection on failure remain open; refreshing/retrying never extends expiry. |
-| Verification and provisioning | Actor Analysis account notes; Use Case Analysis section 8 | Confirm Admin/Staff/Manager provisioning and verification expiry/resend/repeated-proof policies; no extra verification mechanism is assumed. |
+| Verification, provisioning & Google OAuth | Actor Analysis account notes; Use Case Analysis section 8 | Confirm Admin/Staff/Manager provisioning, verification expiry/resend/repeated-proof policies, and Google OAuth (`EXT-04`) same-email account-linking policy. |
 | Booking-code protection | SEC-03/08, BR-30/37/67/91 | Specify the code-access verification details while preserving ownership and masked private information. |
-| Couple ticket count | Domain Model relationship table versus its explicit modeling-assumption list | Treat complete Couple reservation as proposed upstream; leave ticket cardinality unresolved without editing the source. |
+| Couple ticket count | Domain Model (`1 : 0..1`) and Business Rules (`BR-29`) | Confirmed as **1 Ticket (1 QR code) per Couple Seat Selection pair** across booking, delivery, cancellation, and check-in. |
 | Configuration changes/removal and genre scope | UC-16–UC-18 and Use Case Analysis section 8 | Confirm destructive-operation rules for referenced data and the intended extent of genre management; do not infer unrestricted CRUD from setup steps. |
 | Lifecycle command timing | State Analysis section 8/11 | Confirm stricter open/start/end command guards if needed; scheduled-time cutoff is independent of manual lifecycle progression. |
-| Administrative mutations and reporting definitions | UC-20/UC-23; State Analysis section 11 | Define approved commands/formulas separately; no override or new state transition is inferred. |
+| Administrative mutations, reports & extension providers | UC-20/UC-23/UC-24; State Analysis section 11 | Define approved Admin booking commands and report formulas separately; confirm exact `EXT-02` payment gateway and `EXT-03` LLM provider configuration. |
 
 The five mandatory success processes, their responsible participants, and their
 decision/exception paths are documented and cross-reviewed. Open policy details

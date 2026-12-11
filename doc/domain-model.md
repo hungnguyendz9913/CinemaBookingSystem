@@ -13,7 +13,7 @@
 | Movie                | Represents a movie available for screening.                        | Title, description                                         |
 | Genre                | Classifies movies into categories.                                 | Name                                                       |
 | Showtime             | Represents a scheduled movie screening.                            | Movie, screening room, start time, format, status          |
-| User Account         | Represents a registered system user.                               | Name, email, verification status, role                     |
+| User Account         | Represents a registered system user.                               | Name, email, verification status, role, optional OAuth identity (`EXT-04`) |
 | Role                 | Defines the user's system permissions.                             | Customer, Staff, Manager, Admin                            |
 | Booking              | Represents a Guest or Customer ticket booking.                     | Booking code, contact information, status, total amount    |
 | Showtime Seat        | Represents a physical seat's availability for a specific showtime. | Seat, showtime, availability status                        |
@@ -22,7 +22,7 @@
 | Concession Combo     | Represents a configurable popcorn/drink combination.               | Name, configured price                                     |
 | Concession Selection | Represents a combo selected in a booking.                          | Combo, quantity, unit price snapshot, subtotal             |
 | Price Table          | Defines configured ticket pricing.                                 | Pricing criteria, ticket prices                            |
-| Payment              | Represents a payment attempt associated with a booking.            | Payment identifier, amount, status, refund/reversal status |
+| Payment              | Represents a payment attempt associated with a booking.            | Payment identifier, provider/mode (`EXT-02`), amount, status, refund/reversal status |
 | Ticket               | Represents an electronic ticket issued after successful booking.   | QR identifier, status                                      |
 | Check-in             | Represents the validation of a ticket at a cinema.                 | Ticket, check-in time, responsible Staff/Manager           |
 
@@ -70,6 +70,8 @@ Cardinality values are written in the same left-to-right order as the entities i
 - Cinema Cluster assignment applies only to Staff and Manager. Each must belong to exactly one cluster. Customer and Admin do not require a cinema assignment.
 - Guest bookings have no User Account association.
 - A Customer booking is associated with the authenticated Customer account.
+- Under `EXT-04` (Google OAuth), a Customer `User Account` may authenticate via an external Google identity without storing a local password.
+- Under `EXT-02` (Real Payment Gateway), `Payment` records its execution mode/gateway reference while keeping Payment Service as the single authoritative payment ledger.
 - Cardinalities not explicitly specified by the assignment are conceptual assumptions and must be confirmed by the team.
 
 ## 3. Business Constraints
@@ -90,6 +92,8 @@ Cardinality values are written in the same left-to-right order as the entities i
 - A Couple Seat Selection produces one Ticket (one QR identifier) for the complete pair when the booking is confirmed.
 - A Guest booking does not require a registered User Account.
 - A Customer booking is associated with the authenticated Customer account.
+- Under `EXT-04` (Google OAuth), a Customer `User Account` may authenticate via an external Google identity without storing a local password.
+- Under `EXT-02` (Real Payment Gateway), `Payment` records its execution mode/gateway reference while keeping Payment Service as the single authoritative payment ledger.
 - Each Concession Selection records its quantity and applicable unit price snapshot.
 - Booking prices and contents are locked before the first payment attempt.
 - Tickets are issued only after successful booking confirmation.

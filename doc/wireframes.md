@@ -119,3 +119,14 @@ items retain their status from [Requirements Traceability Matrix](ui-traceabilit
 | Review gate | Reviewer(s) | Status | Notes |
 | --- | --- | --- | --- |
 | Low-fidelity wireframe & flow walkthrough | Owner (`23120183`) | **Approved** (2026-12-04) | Approved for layout, responsive frames, and flow coverage; resolve `DEC-01`–`DEC-08` in [ui-traceability.md §7](ui-traceability.md#7-team-decisions-needed-in-repo-sign-off) before Figma high-fidelity design |
+
+## 7. Extension wireframe delta pending update (`EXT-01`–`EXT-04`)
+
+The 19 SVG files listed in section 2 represent the **37 baseline screens** created on 2026-12-04. Following the team decision to implement `EXT-01`–`EXT-05`, the following UI deltas are queued for wireframe updates (preserving existing baseline screens):
+
+| Extension | Target SVG / Screen | Planned Wireframe Addition |
+| --- | --- | --- |
+| `EXT-01` | `bkg-01-seat-map.svg` (`SCR-BKG-01`) | Add WebSocket live-sync / fallback status indicator (`EXT-SEAT-01/02`) |
+| `EXT-02` | `bkg-04-05-payment-result.svg` (`SCR-BKG-04/05`) | Add payment-mode selector (Simulated vs. Real Gateway), external redirect cue, and pending-IPN result panel (`EXT-PAY-01/02`) |
+| `EXT-03` | `pub-01-discovery.svg` / `sys-01-and-responsive-shells.svg` | Add Storefront LLM Virtual Assistant floating trigger and responsive drawer (`360/768/1280 px`, `EXT-AI-01/02`) |
+| `EXT-04` | `auth-01-02-03-flows.svg` (`SCR-AUTH-01/02`) | Add `"Tiếp tục với Google"` button, OAuth callback loading/error state (`EXT-AUTH-01/02`) |

@@ -154,8 +154,8 @@ stateDiagram-v2
 and a new reservation. Check-in does not free a booked seat. Showtime completion
 does not make that show's booked seats available to another showtime; each
 showtime has separate availability. Releasing one physical half of a Couple unit
-is invalid. Continuous synchronization (BR-02) reports authoritative changes and
-cannot itself grant a hold.
+is invalid. Continuous synchronization (BR-02), including WebSocket updates (`EXT-01`) and
+REST fallback, reports authoritative changes and cannot itself grant a hold.
 
 ## 5. Booking lifecycle
 
@@ -216,7 +216,9 @@ an upstream booking state for a failed refund.
 
 ## 6. Payment lifecycle
 
-Payment belongs to the simulated Payment Service (BR-28, ARC-04).
+Payment belongs to the Payment Service (BR-28, ARC-04), supporting both the
+simulated payment mode and the integrated real/sandbox payment gateway adapter
+under `EXT-02`.
 The Domain Model distinguishes payment status from refund/reversal status.
 This analysis therefore uses two separate dimensions. **All payment status names
 below are Proposed here**; the behaviors derive from BR-32/35/40/64/78/79.
@@ -244,8 +246,9 @@ stateDiagram-v2
     failed --> [*]
 ```
 
-An HTTP timeout or missing callback is not authoritative failure; the result
-remains unresolved until verified. A retry of the same identified request cannot
+An HTTP timeout, browser redirect/return URL, or missing callback/IPN (`EXT-02`)
+is not authoritative success or failure; the result remains unresolved until
+verified inside Payment Service. A retry of the same identified request cannot
 charge again. A new attempt after a definitive failure is a distinct Payment
 object for the same locked booking. Provider-specific reconciliation and retry
 protocols are not defined upstream and must preserve these invariants.

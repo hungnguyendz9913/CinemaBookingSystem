@@ -433,3 +433,16 @@ record unspecified administrative commands, report formulas, and recovery
 policies without selecting new solutions. They are not runtime UI states. Consequently, the OPERATIONS and REPORT families contain only observable
 interface conditions. Issue #11 relates these conditions to requirement coverage;
 issue #13 represents them in normal and exceptional-state wireframes.
+
+## 16. Extension UI states (`EXT-01`–`EXT-04`)
+
+| State ID | Affected Screen / Surface | Trigger | UI Behavior & Recovery |
+| --- | --- | --- | --- |
+| `EXT-SEAT-01` | `SCR-BKG-01` | WebSocket seat-sync channel connected | Subtle live-sync cue; incoming seat state updates patch display without resetting user's valid local selection or timer |
+| `EXT-SEAT-02` | `SCR-BKG-01` | WebSocket disconnected or unstable | Non-blocking reconnect cue; automatically falls back to bounded REST polling (`AD-05`) until WS recovers |
+| `EXT-PAY-01` | `SCR-BKG-04` | User selects external payment gateway (`EXT-02`) | Shows gateway redirect summary with locked total and original hold deadline (no fake local card inputs for external gateway) |
+| `EXT-PAY-02` | `SCR-BKG-05` | Browser returns from external gateway before IPN verification | Renders explicit pending-verification state (`PAYMENT-03` semantics); never displays confirmed tickets until Core verifies gateway IPN via Payment Service |
+| `EXT-AUTH-01` | `/auth/google/callback`, `SCR-AUTH-01`/`02` | Google OAuth processing or user cancels consent (`EXT-04`) | Shows loading state during callback validation; cancelled/failed consent returns safely to `SCR-AUTH-01` with clear Vietnamese error feedback |
+| `EXT-AUTH-02` | `/auth/google/callback`, `SCR-AUTH-01` | Account-linking conflict or disabled account | Displays safe error without exposing account existence details (`SEC-08`) |
+| `EXT-AI-01` | Storefront Assistant Drawer (`EXT-03`) | Drawer opened (`idle` / `loading`) | Shows Vietnamese prompt suggestions and streaming/loading indicator while preserving keyboard focus trap and Esc close |
+| `EXT-AI-02` | Storefront Assistant Drawer (`EXT-03`) | Rate limited (`429`) or LLM provider error | Displays clear Vietnamese retry/limit notice without blocking movie discovery or checkout flows |
