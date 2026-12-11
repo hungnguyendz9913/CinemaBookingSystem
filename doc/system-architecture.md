@@ -1898,8 +1898,57 @@ by default):
 
 ### 9.1 Local environment (Docker Compose)
 
-> *Template outline — to be completed:*
-> - Add a local Docker Compose topology diagram showing containers (`web`, `core`, `payment`, `notification`, `postgres`, `mailpit`), internal networks, exposed ports, persistent volumes, `healthcheck` + `depends_on` startup ordering, and automatic migration/seed execution.
+```mermaid
+---
+config:
+  layout: dagre
+title: Local Docker Compose Topology, Network Isolation & Startup Order
+---
+flowchart TB
+    DEV(["Host Browser · Playwright E2E ·<br/>autocannon EXT-05"])
+
+    subgraph COMPOSE["Docker Compose Stack (cinema_net internal bridge network)"]
+        direction TB
+
+        subgraph PUBLIC_PORTS["Host-Exposed Services (Configurable Defaults)"]
+            direction LR
+            WEB_C["web Container<br/>(Nginx serving apps/web/dist)<br/>Host port: 3000 (SPA)"]
+            CORE_C["core Container<br/>(Express 5 + WS Hub + SSR)<br/>Host port: 4000 (/api/v1, /share, /docs, WSS)<br/>Boot: Zod env -> Knex migrate &amp; seed -> /health"]
+            MAIL_UI["mailpit Container<br/>(Local Demo Mailbox)<br/>Host UI: 8025 · Internal SMTP: 1025"]
+        end
+
+        subgraph INTERNAL_ONLY["Internal-Only Containers (No Host Public Exposure Required)"]
+            direction LR
+            PAY_C["payment Container<br/>(Express 5, S2S internal: 4001)<br/>Boot: Zod env -> Knex migrate -> /health"]
+            NOTIF_C["notification Container<br/>(Express 5, S2S internal: 4002)<br/>Boot: Zod env -> Knex migrate -> /health"]
+        end
+
+        subgraph DATA_LAYER["Isolated Data &amp; Persistent Storage (Internal Network Only)"]
+            direction LR
+            PG[("postgres Container (PostgreSQL 17, :5432)<br/>Healthcheck: pg_isready<br/>Init script -> 3 isolated DBs &amp; roles:<br/>core_db · payment_db · notification_db<br/>(+ optional *_test DBs for QA-02)")]
+            VOL[("Persistent Volume<br/>pgdata")]
+        end
+    end
+
+    DEV -->|"HTTPS/HTTP SPA"| WEB_C
+    DEV -->|"REST API, SSR, Swagger UI, WSS"| CORE_C
+    DEV -->|"Inspect demo OTP &amp; QR emails"| MAIL_UI
+
+    WEB_C -.->|"depends_on: core (service_healthy)"| CORE_C
+    CORE_C -->|"Ed25519 + API Key [S2S]"| PAY_C & NOTIF_C
+    PAY_C -->|"Signed HMAC webhook [S2S]"| CORE_C
+
+    CORE_C -->|"SQL (core_role) · depends_on healthy"| PG
+    PAY_C -->|"SQL (payment_role) · depends_on healthy"| PG
+    NOTIF_C -->|"SQL (notification_role) · depends_on healthy"| PG
+    NOTIF_C -->|"SMTP :1025 (internal)"| MAIL_UI
+    PG --- VOL
+
+    style COMPOSE fill:#f8fafc,stroke:#64748b,color:#0f172a
+    style PUBLIC_PORTS fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
+    style INTERNAL_ONLY fill:#f5f3ff,stroke:#7c3aed,color:#4c1d95
+    style DATA_LAYER fill:#f0fdf4,stroke:#16a34a,color:#14532d
+```
 
 Proposed Compose topology includes the SPA build/server, Core, Payment,
 Notification, PostgreSQL with three isolated databases/roles, and Mailpit.
@@ -1913,21 +1962,60 @@ are exposed; private service commands still enforce authentication. Provide heal
 checks, startup env validation, persistent data volumes, and separate test DBs.
 Seed fictional data and demo accounts for all five roles, never production secrets.
 
+| Compose Component | Exposure & Startup Gate | Initialization & Runtime Notes |
+| --- | --- | --- |
+| **`postgres` (PostgreSQL 17)** | Internal `:5432` only; `healthcheck` via `pg_isready`; mounted `pgdata` volume | First-boot init SQL provisions separate `core_db`, `payment_db`, `notification_db`, least-privilege roles (`AD-03`), and optional `*_test` schemas (`QA-02`) |
+| **`core` (`services/core`)** | Exposed API/SSR/Swagger/WSS port; waits on `postgres` (`service_healthy`); `/health` readiness check | Validates env (`OPS-01`), runs Core Knex migrations and idempotent 5-role demo seed (`Guest` test data, `Customer`, `Staff`, `Manager`, `Admin` fictional creds), then starts Express + workers |
+| **`payment` (`services/payment`)** | Internal S2S port (`cinema_net` only); waits on `postgres` (`service_healthy`); `/health` readiness check | Runs Payment Knex migrations; defaults to deterministic simulated payment mode locally (with `EXT-02` sandbox adapter configurable via env) |
+| **`notification` (`services/notification`)** | Internal S2S port (`cinema_net` only); waits on `postgres` (`service_healthy`) & `mailpit` | Runs Notification Knex migrations; delivers rendered HTML/QR verification, reset, and e-ticket messages to `mailpit:1025` |
+| **`web` (`apps/web`)** | Exposed static SPA port (`3000`); waits on `core` (`service_healthy`) | Serves production Vite bundle (`dist/`) over Nginx (and can proxy `/api/*` + `/ws` to `core` on same origin to preserve `AD-06` `SameSite=Strict` cookies locally) |
+| **`mailpit`** | Web UI exposed (`8025`); SMTP internal (`1025`) | Captures all local demonstration emails without external SMTP credentials (`OPS-04`) |
+
 ### 9.2 Cloud topology and `SameSite=Strict` compatibility
 
 ```mermaid
+---
+config:
+  layout: dagre
+title: Cloud Deployment Topology, Edge Routing & External Extensions
+---
 flowchart TD
-    B["Browser"] -->|HTTPS| EDGE["Configured frontend hosting and API routing"]
-    EDGE --> SPA["Built CSR SPA"]
-    EDGE --> CORE["Public Core routes and authenticated result callback"]
-    CORE --> PAY["Service-authenticated Payment deployment"]
-    PAY --> CORE
-    CORE --> NOTIFY["Service-authenticated Notification deployment"]
-    CORE --> CDB[("Core PostgreSQL database")]
-    PAY --> PDB[("Payment PostgreSQL database")]
-    NOTIFY --> NDB[("Notification PostgreSQL database")]
-    NOTIFY --> MAIL["Configured demonstration SMTP mailbox"]
-    CORE --> DOCS["Public Swagger UI with safe API specification"]
+    B["End-User Browser<br/>[HTTPS &amp; WSS]"]
+    CRW["Social Crawlers<br/>[HTTPS GET SSR]"]
+    EDGE["Configured Edge Hosting &amp; API Routing<br/>(Vercel SPA + Same-Origin Proxy or Same-Site HTTPS Subdomains, AD-06)<br/>Not a fourth Express business service"]
+
+    SPA["Built CSR SPA<br/>(apps/web/dist/ on Vercel)"]
+    CORE["Public Core Service Deployment<br/>(Render / DigitalOcean)<br/>REST API, SSR /share, Swagger UI, WSS EXT-01, EXT-03, EXT-04"]
+    PAY["Service-Authenticated Payment Deployment<br/>(Render / DigitalOcean)<br/>Simulated + EXT-02 adapter &amp; signed IPN callback"]
+    NOTIFY["Service-Authenticated Notification Deployment<br/>(Render / DigitalOcean)"]
+
+    CDB[("Core PostgreSQL DB")]
+    PDB[("Payment PostgreSQL DB")]
+    NDB[("Notification PostgreSQL DB")]
+    MAIL["Configured Demonstration SMTP Mailbox"]
+    DOCS["Public Swagger UI<br/>(OpenAPI 3.1 Spec)"]
+
+    GGL["Google IdP<br/>[External · EXT-04]"]
+    LLM["External LLM Service<br/>[External · EXT-03]"]
+    PGW["Payment Gateway Sandbox<br/>[External · EXT-02]"]
+
+    B & CRW -->|"HTTPS"| EDGE
+    B -.->|"WSS live seat updates [EXT-01]"| EDGE
+    EDGE -->|"Static SPA assets"| SPA
+    EDGE -->|"Public Core routes, SSR, WSS &amp; verified callback"| CORE
+    CORE -->|"Ed25519 + API Key"| PAY & NOTIFY
+    PAY -->|"Signed HMAC result"| CORE
+    CORE --> DOCS
+
+    CORE -->|"SQL / TLS"| CDB
+    PAY -->|"SQL / TLS"| PDB
+    NOTIFY -->|"SQL / TLS"| NDB
+    NOTIFY -->|"SMTP / TLS"| MAIL
+
+    CORE -.->|"OIDC exchange"| GGL
+    CORE -.->|"Public DTO prompt (0 PII)"| LLM
+    PAY -.->|"Charge &amp; refund [HTTPS]"| PGW
+    PGW -.->|"Signed IPN webhook [HTTPS]"| PAY
 ```
 
 Requirements name Vercel for SPA and Render or DigitalOcean for services/data.
@@ -1941,16 +2029,65 @@ communication, database initialization, and demo email evidence. Configure
 service URLs, DB credentials, SMTP, permitted origins, token settings and secrets
 through validated env variables. Only public configuration belongs in `VITE_*`.
 
+- **WebSocket & cookie routing (`AD-06`, `EXT-01`):** Edge/proxy routing in front of `Core` must support HTTPS WebSocket upgrades (`WSS`) and preserve `Origin` headers without rewriting cookie `Domain`/`Path`/`SameSite=Strict` semantics.
+- **Extension callback surfaces (`EXT-02`–`EXT-04`):** `EXT-04` Google OAuth redirect URIs must align with the deployed same-site HTTPS origin; `Payment` isolates any external `EXT-02` IPN webhook URL with cryptographic gateway signature checks while keeping browser CORS disabled; `LLM_API_KEY` (`EXT-03`) and all signing keys remain server-only env config (`§9.3`).
+
 ### 9.3 Environment variable matrix and CI/CD pipeline
 
-> *Template outline — to be completed:*
-> - Add an environment-variable matrix per service (`Web`, `Core`, `Payment`, `Notification`) and environment (`local`, `test`, `prod`), ensuring separate secrets per environment, `.env.example` only in Git, and public-only `VITE_*` variables.
-> - Add a GitHub Actions CI/CD pipeline diagram (`lint → unit → API integration → component → coverage ≥ 60% → OpenAPI drift check → npm audit → Docker Compose + Playwright E2E → deploy`).
+All configuration uses validated environment variables with **separate secret sets**
+across services and environments (`local`, `test`, `prod`). Only non-secret template
+keys live in `.env.example`; real `.env` files and credentials are never committed
+to Git (`ARC-06`, `SEC-09`). Variable names below illustrate the intended contract;
+final keys are frozen in `.env.example` during implementation.
+
+#### Environment variable allocation matrix
+
+| Component | `local` / `test` / `prod` Differences | Public Variables (`VITE_*` Allowed) | Server-Only Secrets & Config (Strict `0` Exposure in Browser / `dist/`) |
+| --- | --- | --- | --- |
+| **`apps/web` (`Web`)** | `local`: Compose proxy/origin; `test`: E2E base URL; `prod`: Vercel HTTPS origin (`AD-06`) | `VITE_API_BASE_URL`, `VITE_WS_URL` (`EXT-01`), public `VITE_GOOGLE_CLIENT_ID` (`EXT-04`), `VITE_PAYMENT_GATEWAY_ENABLED` (`EXT-02`) | **None permitted** (`ARC-06`: all `VITE_*` variables are compiled into static client JS chunks) |
+| **`services/core` (`Core`)** | Separate DB (`core_db` / `core_db_test` / managed PostgreSQL), separate signing keys per env; `DEMO_SEED_ENABLED` off in `prod` | N/A | `PORT`, `NODE_ENV`, `CORE_DATABASE_URL`, `CORS_ALLOWED_ORIGINS`, `APP_ORIGIN`, `JWT_ACCESS_SECRET` (`≥ 32 B`), `JWT_ISSUER`, `JWT_AUDIENCE`, `REFRESH_TOKEN_PEPPER`, `COOKIE_SECURE`, `PAYMENT_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `S2S_ED25519_PRIVATE_KEY`, `PAYMENT_S2S_API_KEY`, `NOTIFICATION_S2S_API_KEY`, `PAYMENT_WEBHOOK_HMAC_SECRET`, `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_CALLBACK_URL` (`EXT-04`), `LLM_PROVIDER_URL` / `LLM_API_KEY` / `LLM_MODEL` (`EXT-03`) |
+| **`services/payment` (`Payment`)** | Separate DB (`payment_db` / `payment_db_test` / managed PostgreSQL); `PAYMENT_MODE=simulated` default (`local`/`test`) or `gateway` (`EXT-02`) | N/A | `PORT`, `NODE_ENV`, `PAYMENT_DATABASE_URL`, `CORE_WEBHOOK_URL` (fixed config destination), `CORE_S2S_ED25519_PUBLIC_KEY`, `CORE_S2S_API_KEY_HASH`, `CORE_WEBHOOK_HMAC_SECRET`, `PAYMENT_MODE`, `PAYMENT_GATEWAY_URL`, `PAYMENT_GATEWAY_API_KEY`, `PAYMENT_GATEWAY_IPN_SECRET` (`EXT-02`) |
+| **`services/notification` (`Notification`)** | Separate DB (`notification_db` / `notification_db_test` / managed PostgreSQL); `mailpit:1025` in `local`/`test` vs. demo SMTP in `prod` | N/A | `PORT`, `NODE_ENV`, `NOTIFICATION_DATABASE_URL`, `CORE_S2S_ED25519_PUBLIC_KEY`, `CORE_S2S_API_KEY_HASH`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` |
+
+#### GitHub Actions CI/CD pipeline (`QA-07`, `OPS-06`)
+
+```mermaid
+---
+config:
+  layout: dagre
+title: GitHub Actions PR Verification & Deployment Pipeline
+---
+flowchart LR
+    PR(["Pull Request / Push to main"]) --> PREP["1. Setup &amp; Lint<br/>(ESLint, Node 22 ESM install)"]
+
+    PREP --> UNIT["2a. Unit &amp; Component Tests<br/>(Vitest shared/BE/FE >= 8/module,<br/>RTL >= 2 components)"]
+    PREP --> SPEC["2b. Contract &amp; Security Scan<br/>(zod-to-openapi gen, Redocly CLI drift check,<br/>npm audit / equivalent)"]
+    PREP --> INTEG["2c. API Integration Tests<br/>(Vitest + Supertest on isolated test DBs,<br/>enforce >= 60% coverage across all 3 services)"]
+
+    UNIT & SPEC & INTEG --> BUILD["3. Build Artifacts &amp; Bundle Audit<br/>(Vite build <= 250 KB init gzip,<br/>grep 0 secrets in apps/web/dist/)"]
+    BUILD --> E2E["4. Integrated E2E &amp; Load Check<br/>(Clean docker compose up -> /health -> migrate/seed<br/>-> Playwright UC-01..UC-05 + autocannon EXT-05)"]
+    E2E --> GATE{"All PR Checks<br/>Green &amp; main branch?"}
+    GATE -->|"No (PR feedback)"| STOP(["Block merge &amp; report failures"])
+    GATE -->|"Yes (Deploy Gate)"| DEPLOY["5. Deploy Cloud Targets<br/>(Vercel SPA + Render/DO services,<br/>post-deploy /health verification)"]
+
+    style PREP fill:#f8fafc,stroke:#64748b,color:#0f172a
+    style BUILD fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
+    style E2E fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
+    style DEPLOY fill:#f0fdf4,stroke:#16a34a,color:#14532d
+```
+
+- Every Pull Request runs linting, Vitest unit tests, React Testing Library component checks, isolated-DB Supertest integration suites (enforcing `≥ 60%` coverage across `services/core`, `services/payment`, and `services/notification`), OpenAPI 3.1 drift detection (`Redocly CLI`), dependency auditing (`npm audit`, or lecturer-confirmed equivalent if `pnpm` is used per `§12.2`), `apps/web/dist/` size/secret checks, and Playwright E2E (`UC-01`–`UC-05`) on Docker Compose (`QA-07`).
 
 ### 9.4 Observability, CI, and cross-cutting concerns
 
-> *Template outline — to be completed:*
-> - Document cross-cutting middleware & startup mechanisms: fail-fast env schema validation (`OPS-01`), per-service `/health` endpoints, `pino` log redaction rules, and centralized error handling without stack traces.
+#### Cross-cutting startup, health, logging, and error-handling standards
+
+| Mechanism | Required Behavior & Implementation Contract | Verified Drivers |
+| --- | --- | --- |
+| **Fail-fast env validation (`OPS-01`)** | Each service validates `process.env` against a service-specific `zod` 4 schema before creating DB pools or binding Express listeners (verifying URL formats, `JWT_ACCESS_SECRET ≥ 32 B`, key material, and non-wildcard credentialed CORS origins). Missing/invalid variables log safe key names only and exit with status `≠ 0` | `OPS-01`, `SEC-09`, `QAS-18` |
+| **Per-service `/health` probe (`OPS-01`)** | Every Express service exposes `GET /health` running a bounded `SELECT 1` probe against its owned PostgreSQL DB. Returns `200 OK` (`{ status: "ok", service, db: "up", timestamp }`) or `503 Service Unavailable` (`{ status: "degraded", service, db: "down", timestamp }`) with zero DB URLs, credentials, or stack traces | `OPS-01`, `OPS-04`, `QAS-18` |
+| **`pino` tracing & log redaction (`OPS-02`, `SEC-09`)** | `pino-http` assigns or propagates `X-Request-Id` (`requestId`) across browser calls, outbound S2S headers (`Ed25519`/`HMAC`), and durable outbox/inbox rows (`operation_id`, `event_id`, `delivery_id`). Global `pino.redact` masks `req.headers.authorization`, `req.headers.cookie`, `req.headers['x-api-key']`, `*.password`, `*.password_hash`, `*.token`, `*.refreshToken`, `*.token_hash`, `*.hmac`, `*.secret`, `*.client_secret`, and sensitive PII/codes | `OPS-02`, `SEC-09`, `QAS-19` |
+| **Centralized error handler & timeouts (`SEC-06`, `SEC-08`)** | Terminal Express error middleware maps domain/validation/middleware exceptions (`400`, `401`, `403`, `404`, `409`, `413`, `422`, `429`, `500`) to the uniform JSON envelope (`{ code, message, requestId, details? }`). Internal stack traces, raw SQL/`pg` messages, and upstream URLs stay in redacted server logs only, alongside `Helmet` headers, `Cache-Control: no-store` on personal endpoints, HTTP `compression`, PostgreSQL `statement_timeout`, and bounded S2S timeouts | `SEC-06`, `SEC-08`, `PERF-02`, `QAS-12`, `QAS-13` |
 
 - Pino/pino-http structured logs carry a request ID through service calls and
   durable work. Payment/event/job IDs support reconciliation without logging
