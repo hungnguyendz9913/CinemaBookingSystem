@@ -431,7 +431,7 @@ stateDiagram-v2
         sh_completed --> [*]
     }
 
-    state "Core: Booking, Hold &amp; Seat" as BKH {
+    state "Core: Booking, Hold and Seat" as BKH {
         state "pending" as bk_pending
         state "confirmed" as bk_confirmed
         state "expired" as bk_expired
@@ -784,13 +784,96 @@ and any operator recovery permissions still require implementation decisions.
 
 ### 6.1 Account registration, email verification, and session lifecycle
 
-> *Template outline — to be completed:*
-> - Add sequence diagrams for `UC-02` (account registration → Core durable verification job → Notification → Mailpit → email verification) and `SEC-01`/`SEC-02` (sign-in, refresh-token rotation, and family reuse revocation).
+**Diagram A — Customer Registration, Email Verification (`UC-02`), and Google OAuth (`EXT-04`):**
+
+```mermaid
+---
+title: Account Registration, Email Verification & Google OAuth Flow
+---
+sequenceDiagram
+    actor User as Guest / Customer
+    participant SPA as React SPA
+    participant Google as Google Identity Provider
+    participant Core as Core Service
+    participant CDB as Core DB
+    participant Notify as Notification Service
+    participant Email as Email Delivery System
+
+    alt Standard email registration (UC-02)
+        User->>SPA: Submit registration form (SCR-AUTH-02)
+        SPA->>Core: POST /api/v1/auth/register
+        Core->>CDB: Validate, check duplicate email, save unverified user, proof and outbox job
+        Core-->>SPA: 201 Created (verification pending)
+        Note over Core,Notify: Async outbox relay (AD-04), SMTP failure does not block 201
+        Core->>Notify: Deliver verification email job [API Key + Ed25519]
+        Notify->>Email: Submit verification email [SMTP]
+        Email-->>User: Deliver verification link/proof
+        User->>SPA: Open verification link (SCR-AUTH-03)
+        SPA->>Core: Submit verification proof
+        Core->>CDB: Validate proof and mark Customer verified
+        Core-->>SPA: 200 OK (account verified, proceed to sign-in)
+    else Google OAuth onboarding or sign-in (EXT-04)
+        Note over User,Core: Scoped to Customer onboarding/sign-in by default (Staff/Manager/Admin remain role-provisioned)
+        User->>SPA: Click Continue with Google
+        SPA->>Core: Initiate OAuth (create CSRF state and nonce)
+        Core-->>SPA: Redirect URL + bound state/nonce cookie
+        SPA->>Google: Redirect browser for Google consent
+        Google-->>SPA: Redirect to /auth/google/callback with code and state
+        SPA->>Core: Forward authorization code and state
+        Core->>Google: Exchange code and verify ID token + verified email [OIDC]
+        Core->>CDB: Validate state/nonce, authenticate or create/link Customer
+        Core-->>SPA: 200 OK (15m RAM JWT + Strict refresh cookie)
+    end
+```
+
+**Diagram B — Session Sign-In, Refresh Rotation & Reuse Revocation (`UC-08`, `SEC-01`, `SEC-02`, `SEC-05`):**
+
+```mermaid
+---
+title: Session Lifecycle, Refresh Rotation & Reuse Detection
+---
+sequenceDiagram
+    actor User as Authenticated User
+    participant SPA as React SPA
+    participant Core as Core Service
+    participant CDB as Core DB
+
+    User->>SPA: Submit sign-in credentials (SCR-AUTH-01)
+    SPA->>Core: POST /api/v1/auth/login (rate-limited)
+    Core->>CDB: Verify password hash, verified status, role and cluster scope, store hashed refresh token and family_id
+    Core-->>SPA: 200 OK (15m access JWT in RAM + HttpOnly/Secure/SameSite=Strict cookie)
+
+    SPA->>Core: Protected request (Authorization Bearer JWT)
+    Core->>Core: Verify signature, iss, aud, exp, alg allowlist + authorize/scopeToCinema
+
+    SPA->>Core: POST /api/v1/auth/refresh (Strict cookie + Origin header)
+    alt Untrusted Origin (SEC-05)
+        Core-->>SPA: 403 Forbidden (CSRF/Origin check failed)
+    else Valid Origin
+        Core->>CDB: Lookup hashed refresh token and family_id
+        alt Active unused refresh token
+            Core->>CDB: Rotate token (invalidate old hash, store new hash in same family)
+            Core-->>SPA: 200 OK (new 15m RAM JWT + rotated Strict cookie)
+        else Reused or already rotated refresh token (SEC-02)
+            Core->>CDB: Revoke entire token family (all sessions in family invalidated)
+            Core-->>SPA: 401 Unauthorized (clear refresh cookie, force re-login)
+        end
+    end
+
+    User->>SPA: Sign out
+    SPA->>Core: POST /api/v1/auth/logout (with Origin check)
+    Core->>CDB: Revoke active refresh token family
+    Core-->>SPA: 204 No Content (clear cookie, SPA discards RAM JWT)
+    Note over Core,CDB: Password changes or Admin account locks also revoke active refresh families server-side (SEC-02)
+```
 
 Core validates registration and owns verification proofs and verified status.
-Under this proposal it sends a durable verification-email request to Notification;
-the sending-service assignment was left open by Actor Analysis. Proof expiry,
-resend, and repeated-link policies remain business/security decisions.
+Under `AD-01` and `AD-04`, Core dispatches durable verification-email requests
+(and any enabled `forgot-password` reset emails, rate-limited under `SEC-06`)
+to Notification Service via its outbox; Actor Analysis left the sending service
+open, and proof expiry, resend, and repeated-link policies remain open in §12.2.
+Google OAuth (`EXT-04`) is scoped to Customer onboarding/sign-in by default,
+preserving explicit cluster/role provisioning for Staff, Manager, and Admin.
 
 Verified Customers and provisioned operational users sign in through Core.
 Access tokens are valid for 15 minutes and remain only in browser memory.
@@ -808,87 +891,257 @@ to make unrelated frontend/API hosting domains work.
 ### 6.2 Reservation, payment, and ticket delivery
 
 ```mermaid
+---
+title: Reservation, Payment & Ticket Delivery Flow
+---
 sequenceDiagram
     actor User as Guest or Customer
     participant SPA as React SPA
     participant Core as Core Service
-    participant CDB as Core database
+    participant CDB as Core DB
     participant Pay as Payment Service
     participant Notify as Notification Service
-    participant Mail as Mailpit
+    participant Email as Email Delivery System
+
     User->>SPA: Select showtime, seats and optional combos
     SPA->>Core: Request reservation and reviewed checkout
     Core->>CDB: Validate and commit hold, pending booking and locked price
     Core-->>SPA: Booking reference and authoritative expiry
-    SPA->>Core: Initiate simulated payment
+    Core-->>SPA: Broadcast held seats after commit [WSS, EXT-01]
+    SPA->>Core: Initiate payment (default simulated or EXT-02 gateway)
     Core->>CDB: Recheck eligibility and persist identified payment work
-    Core->>Pay: Deliver identified attempt through REST
-    Pay->>Pay: Persist outcome and result delivery work
-    Pay->>Core: Authenticated signed payment result
-    Core->>CDB: Deduplicate and serialize confirmation guards
+    Core->>Pay: Deliver identified attempt [API Key + Ed25519]
+    Pay->>Pay: Process simulated payment or EXT-02 gateway + IPN, persist in Payment DB
+    Pay->>Core: Deliver signed payment result [HMAC + timestamp + event_id]
+    Core->>CDB: Deduplicate and serialize confirmation guards (Core DB NOW)
     alt New success and all confirmation guards hold
-        Core->>CDB: Confirm, consume hold, book seats, issue tickets and delivery work
-        Core->>Notify: Deliver identified request with existing ticket data
-        Notify->>Mail: Submit QR ticket email
+        Core->>CDB: Confirm, consume hold, book seats, issue tickets (1 QR/unit) and outbox
+        Core-->>SPA: Broadcast booked seats [WSS, EXT-01]
+        Core->>Notify: Deliver identified email request with ticket snapshot [API Key + Ed25519]
+        Notify->>Email: Submit QR e-ticket email [SMTP]
         Notify-->>Core: Stored submission outcome when queried
     else Successful payment cannot confirm
         Core->>CDB: Preserve established booking or expire ineligible pending booking
         Core->>Pay: Durable identified reversal of unused success
     else Definitive payment failure
-        Core->>CDB: No confirmation; expire only when eligibility ends
+        Core->>CDB: No confirmation, expire only when eligibility ends
     end
-    SPA->>Core: Read authoritative booking result
+    SPA->>Core: Read authoritative booking result (SCR-BKG-05)
     Core-->>SPA: Booking, ticket and compensation information allowed to caller
 ```
 
 The diagram groups activity for readability; reservation and final checkout
 locking are separate guarded steps (UC-10/11). Pricing and information are locked
-before first payment initiation. Unknown outcomes and duplicate callbacks follow
+before first payment initiation. When external gateway mode (`EXT-02`) is active,
+`SPA` redirects the user to the gateway checkout page and returns to `SCR-BKG-05`
+while `Payment Service` verifies the signed gateway IPN before emitting its
+internal HMAC event to `Core`. Unknown outcomes and duplicate callbacks follow
 section 5, not the new-result branches above.
 
 At commit, Core verifies the exact payment/booking association, locked amount,
-unexpired owned hold, `on_sale` status, current time before scheduled start,
-and absence of another confirming payment (BR-32/56/80). A browser return URL
-cannot establish success. A valid repeat of confirming payment A preserves its
-result even after start; a different successful payment B is reversed separately.
-A wrong-booking payment cannot alter either booking's legitimate association.
+unexpired owned hold, `on_sale` status, authoritative `Core DB NOW()` strictly
+before scheduled start, and absence of another confirming payment (BR-32/56/80).
+A browser return URL cannot establish success. A valid repeat of confirming
+payment A preserves its result even after start; a different successful payment B
+is reversed separately. A wrong-booking payment cannot alter either booking's
+legitimate association.
 
-WebSocket seat updates (`EXT-01`) with bounded REST polling fallback update
-displayed availability, while reservation acceptance remains transactional. Expired
-holds require a new valid booking attempt. Customer bookings use authenticated
-ownership/prefill; Guest bookings have no account association and retain
-code-based protected lookup. Email failure preserves confirmed bookings and
-ticket identities.
+WebSocket seat updates (`EXT-01`) emitted after Core commits, together with
+bounded REST polling fallback, update displayed availability while reservation
+acceptance remains transactional. Expired holds require a new valid booking
+attempt. Customer bookings use authenticated ownership/prefill; Guest bookings
+have no account association and retain code-based protected lookup. Each confirmed
+`SeatSelection` (including a Couple pair) issues one QR ticket, and email
+delivery failure preserves confirmed bookings and ticket identities.
 
 ### 6.3 Lookup, cancellation, compensation, and check-in
 
-> *Template outline — to be completed:*
-> - Add sequence diagrams for Guest booking-code lookup (`UC-14` with masked PII), eligible booking cancellation and simulated refund (`UC-15`/`BP-07`), and Staff/Manager QR check-in (`UC-22`/`BP-08`).
+**Diagram A — Authorized Booking Lookup with Masked PII (`UC-14`, `SCR-BKG-06` / `SCR-BKG-07`):**
 
-- Core validates Guest/Customer cancellation authorization, presents the terms,
-  and serializes the confirmed-booking cancellation against check-in. Approved
-  eligibility requires `on_sale`, strictly before scheduled start, and no checked-in
-  ticket. The whole booking, including concessions, is cancelled.
-- A successful local cancellation invalidates tickets, releases booked seats,
-  and records one full-refund obligation with outbound Payment work in Core.
-  Payment executes the refund idempotently; Core learns completion through
-  authenticated result delivery/verification. A cancelled Booking is distinct
-  from a completed refund. User feedback reflects the verified outcome.
-- Unused successful payments are reversed through the same compensation
-  interface, with a different reason and operation identity. Failed/unknown
-  compensation does not recreate a booking or restore cancelled tickets.
-- Staff/Manager check-in checks cluster, QR identity, showtime, confirmed booking,
-  unused ticket, and time/status. One atomic Core update records the successful
-  Check-in and responsible account (1 QR check-in admits the complete pair for a
-  Couple Seat Selection). Cancellation and check-in cannot both win.
-- Audience-list viewing is scoped independently of admission's time window.
-  Check-in does not release a booked seat or change Booking to a new state.
+```mermaid
+---
+title: Authorized Booking Lookup Flow (UC-14)
+---
+sequenceDiagram
+    actor User as Guest or Customer
+    participant SPA as React SPA
+    participant Core as Core Service
+    participant CDB as Core DB
+
+    alt Guest or Customer submits booking code (SCR-BKG-06)
+        User->>SPA: Enter booking code and lookup proof
+        SPA->>Core: POST booking lookup request (code kept out of URL)
+    else Authenticated Customer views own history (SCR-ACC-02)
+        User->>SPA: Select owned booking
+        SPA->>Core: GET /api/v1/bookings/:bookingId [JWT]
+    end
+    Core->>Core: Enforce rate limit (BR-71) and check code proof or Customer userId
+    Core->>CDB: Fetch booking, seats, combos, tickets, and refund status
+    alt Authorized caller and matching booking
+        Core->>Core: Evaluate cancellation eligibility using Core DB NOW and mask contact PII
+        Core-->>SPA: 200 OK (masked contacts, 1 QR per unit if confirmed, cancellation flag)
+    else Invalid code, unknown resource, or another user booking (BR-67, BR-70)
+        Core-->>SPA: 404 Not Found (no PII or resource existence disclosed)
+    end
+```
+
+**Diagram B — Whole-Booking Cancellation & Full Compensation (`UC-15` / `BP-07`, `SCR-BKG-08`):**
+
+```mermaid
+---
+title: Whole-Booking Cancellation & Refund Flow (UC-15)
+---
+sequenceDiagram
+    actor User as Guest or Customer
+    participant SPA as React SPA
+    participant Core as Core Service
+    participant CDB as Core DB
+    participant Pay as Payment Service
+    participant PDB as Payment DB
+
+    User->>SPA: Review terms and confirm whole-booking cancellation (SCR-BKG-08)
+    SPA->>Core: POST /api/v1/bookings/:bookingId/cancel [Idempotency-Key]
+    Core->>Core: Verify code authorization or Customer ownership
+    Core->>CDB: Begin TX and lock booking, showtime, and ticket rows (serialize vs UC-22)
+    Core->>CDB: Check confirmed status, showtime on_sale, Core DB NOW before start, 0 checked_in tickets
+    alt Eligible and guards hold at commit
+        Core->>CDB: Transition booking cancelled, tickets cancelled, seats released, record PC-02 refund outbox
+        CDB-->>Core: Commit transaction
+        Core-->>SPA: Broadcast released seats [WSS, EXT-01]
+        Core-->>SPA: 200 OK (booking cancelled, refund status pending)
+        Note over Core,Pay: Durable outbox relay (AD-04), booking cancelled stays distinct from completed refund
+        Core->>Pay: Deliver identified full-refund job [API Key + Ed25519]
+        Pay->>PDB: Deduplicate and execute simulated refund or EXT-02 gateway refund
+        Pay->>Core: Deliver signed refund outcome [HMAC + timestamp + event_id]
+        Core->>CDB: Deduplicate event and mark refund completed (PC-04) or keep pending for retry
+    else Booking already cancelled (idempotent repeat, BR-42)
+        CDB-->>Core: Rollback lock
+        Core-->>SPA: 200 OK (existing cancelled state and current refund status, no second refund)
+    else Check-in won race, past start time, or ineligible state
+        CDB-->>Core: Rollback lock
+        Core-->>SPA: 409 Conflict / 422 Unprocessable (no cancellation or refund)
+    else Unauthorized or another user booking (BR-70)
+        CDB-->>Core: Rollback lock
+        Core-->>SPA: 404 Not Found
+    end
+```
+
+**Diagram C — Scoped Audience List & Single QR Check-in (`UC-22` / `BP-08`, `SCR-OPS-04`):**
+
+```mermaid
+---
+title: Operational Audience List & QR Check-in Flow (UC-22)
+---
+sequenceDiagram
+    actor Ops as Staff or Manager
+    participant SPA as React SPA
+    participant Core as Core Service
+    participant CDB as Core DB
+
+    Ops->>SPA: Open showtime check-in console (SCR-OPS-04)
+    SPA->>Core: GET /api/v1/operations/showtimes/:showtimeId/audience [JWT]
+    Core->>Core: Verify role (Staff or Manager) and derived cinema_id scope
+    alt Wrong role (e.g. Admin or Customer, QAS-07)
+        Core-->>SPA: 403 Forbidden
+    else Showtime outside assigned cinema cluster (BR-92)
+        Core-->>SPA: 404 Not Found (no existence leak)
+    else Scoped Staff or Manager
+        Core->>CDB: Query paginated audience list (independent of check-in time window)
+        Core-->>SPA: 200 OK (audience list and ticket admission states)
+    end
+
+    Ops->>SPA: Scan or submit ticket QR identifier
+    SPA->>Core: POST /api/v1/operations/showtimes/:showtimeId/check-in [JWT]
+    Core->>Core: Enforce scan rate limit (BR-71), role, and cinema scope
+    Core->>CDB: Begin TX and lock ticket, booking, and showtime rows (serialize vs UC-15)
+    Core->>CDB: Check showtime match, confirmed booking, valid ticket, on_sale, Core DB NOW before start
+    alt All admission guards hold
+        Core->>CDB: Update ticket checked_in (1 QR admits full Couple pair) and insert CheckIn record
+        CDB-->>Core: Commit transaction
+        Core-->>SPA: 200 OK (admitted, timestamp, responsible account)
+    else Invalid, cancelled, wrong showtime, already checked in, or time window closed (BR-68)
+        CDB-->>Core: Rollback lock
+        Core-->>SPA: 409 Conflict / 422 Unprocessable (no CheckIn created, state unchanged)
+    end
+```
+
+**Behavioral and concurrency invariants:**
+
+- **Protected lookup (`UC-14`, `BR-30`, `BR-67`, `BR-70`, `BR-91`):** Booking codes are sent in request payloads rather than URL paths or query strings (`SCR-BKG-06`) and protected by rate limiting (`BR-71`). Authorized responses return masked contact PII, show valid QR identifiers (`1 QR/unit`) only while confirmed, hide/invalidate cancelled or expired QR tickets (`SCR-BKG-07`), and compute cancellation eligibility against `Core DB NOW()`. Unauthorized or cross-owner lookups return `404 Not Found` without leaking existence or private data.
+- **Cancellation serialization and full scope (`UC-15`, `BR-36`–`BR-42`, `BR-80`):** Core validates Guest/Customer cancellation authorization, presents terms and full-booking consequences (`SCR-BKG-08`), and serializes the confirmed-booking cancellation against check-in using row locks in `Core DB`. Approved eligibility requires `on_sale`, `Core DB NOW()` strictly before scheduled start, and no checked-in ticket. The whole booking, including concessions, is cancelled; cancelled booking state alone never implies a completed refund.
+- **Local cancellation, seat release, and compensation (`BP-07`, `AD-04`, `EXT-01`, `EXT-02`):** A successful local cancellation transitions Booking to `cancelled` (`BK-04`), invalidates all associated tickets (`TK-03`), releases booked seats (`SS-05`) with a post-commit `WSS` availability broadcast (`EXT-01`) alongside polling fallback, and records one full-refund obligation (`PC-02`) with durable outbox work in Core. Payment executes the simulated refund (or `EXT-02` gateway refund when enabled) idempotently; Core learns completion through authenticated HMAC result delivery/verification (`PC-04`). User feedback reflects the verified outcome.
+- **Unused-payment reversal consistency (`BR-78`–`BR-79`):** Unused successful payments are reversed through the same compensation interface, with a distinct reason and operation identity (`PC-03`). Failed or unknown compensation stays pending for bounded retry and never recreates a booking or restores cancelled tickets.
+- **Scoped audience viewing and atomic QR check-in (`UC-22`, `BR-43`–`BR-50`, `BR-68`–`BR-69`, `BR-92`):** Staff/Manager check-in verifies rate limits (`BR-71`), role (`403 Forbidden` for `Admin` or non-operational callers), derived `cinema_id` scope (`404 Not Found` for resources outside the assigned cluster), QR identity, showtime match, confirmed booking, unused ticket, `on_sale` status, and `Core DB NOW() < scheduled_start`. One atomic Core transaction records the single `CheckIn` row with server timestamp and responsible account (1 QR check-in admits the complete pair for a Couple Seat Selection). Cancellation and check-in cannot both win. Audience-list viewing is scoped independently of admission's time window, and check-in neither releases a booked seat nor changes Booking state (`TK-02`).
 
 ### 6.4 Seat synchronization and isolated-seat / couple-seat concurrency
 
-> *Template outline — to be completed:*
-> - Document how bounded periodic REST polling via TanStack Query (`AD-05`) avoids overlapping requests without replacing Core transactional guards.
-> - Document atomic couple-unit hold/release semantics (`BR-07`, `BR-87`) and segment-based isolated-seat validation (`BR-13`–`BR-17`, `BR-85`–`BR-88`) shared via pure domain functions.
+```mermaid
+---
+title: Real-Time Seat Sync, Polling Fallback & Guarded Hold Flow (UC-10)
+---
+sequenceDiagram
+    actor User as Guest or Customer
+    participant SPA as React SPA
+    participant Shared as Shared Domain Rules
+    participant Core as Core Service
+    participant CDB as Core DB
+
+    User->>SPA: Open showtime seat map (SCR-BKG-01)
+    SPA->>Core: GET /api/v1/showtimes/:id/seats [TanStack Query]
+    Core->>CDB: Read current ShowtimeSeat states and segment layout
+    Core-->>SPA: 200 OK (authoritative seat map snapshot)
+    SPA->>Core: Subscribe WSS showtime channel [EXT-01]
+
+    par Continuous seat synchronization (QAS-03)
+        alt WebSocket healthy (EXT-01 primary)
+            Core-->>SPA: Push committed seat delta [WSS, post-commit only]
+            SPA->>SPA: Reconcile TanStack Query seat cache
+        else WebSocket unavailable or disconnected (AD-05 fallback)
+            loop Bounded non-overlapping poll (paused in background tab)
+                SPA->>Core: Poll seats via TanStack Query [AbortSignal dedupe]
+                Core-->>SPA: 200 OK (latest seat states, <= 5s freshness target)
+            end
+        end
+    and Seat selection and hold submission
+        User->>SPA: Toggle Regular, VIP, or Couple unit
+        SPA->>Shared: Run pure Couple and segment isolated-seat check
+        Shared-->>SPA: Instant UI validation feedback
+        User->>SPA: Confirm seat selection
+        SPA->>Core: POST /api/v1/showtimes/:id/holds [unitIds]
+        Core->>Core: Enforce rate limit (BR-71) and hold-cap per session/IP (QAS-12)
+        Core->>CDB: Begin TX and lock Showtime -> Booking -> ShowtimeSeat
+        Core->>CDB: Re-read seats and verify on_sale and Core DB NOW before start
+        Core->>Shared: Expand Couple pairs and run pure segment check on locked rows
+        alt All seats free, Couple intact, and no new isolated gap created
+            Core->>CDB: Reserve unit seats (expires_at = Core DB NOW + 10 min)
+            CDB-->>Core: Commit transaction
+            Core-->>SPA: Broadcast held seats to channel subscribers [WSS, EXT-01]
+            Core-->>SPA: 201 Created (hold ID, locked unit list, authoritative expiresAt)
+        else Competing hold won, hold-cap exceeded, or rule failed (BR-61, BR-86)
+            CDB-->>Core: Rollback lock
+            Core-->>SPA: 409 Conflict or 422 Unprocessable (fresh seat availability)
+        end
+    end
+```
+
+#### 1. Real-time synchronization and bounded polling fallback (`EXT-01`, `AD-05`, `QAS-03`)
+
+- **Post-commit WebSocket emission (`EXT-01`):** `Core Service` hosts per-showtime WebSocket channels (`AD-11`) and broadcasts seat-state changes only **after** `Core DB` commits a hold creation (`SS-02`), expiry/scheduled-start release (`SS-03`), booking confirmation (`SS-04`), or cancellation release (`SS-05`). Uncommitted in-flight selections are never broadcast.
+- **Bounded non-overlapping polling (`AD-05`):** `React SPA` manages seat-map reads with `TanStack Query 5`. When WebSocket is connected and healthy, periodic REST polling is throttled/disabled; when WebSocket disconnects or degrades, bounded REST polling activates (`≤ 5 s` fallback target in `QAS-03` vs. `≤ 1 s` push via `WSS`). `TanStack Query` avoids overlapping network requests through key-based request deduplication, `AbortSignal` cancellation of superseded fetches, and disabling background-tab polling (`refetchIntervalInBackground: false`). On WebSocket reconnect or window refocus, `SPA` performs one authoritative REST query resync so missed events never leave stale seat states cached.
+- **Advisory UI vs. transactional authority (`QAS-12`, `QAS-14`):** Neither `WSS` updates nor polling responses reserve seats in the browser. Two competing users clicking the same seat within network latency both reach `Core`, where deterministic lock ordering (`§4.3`) and the unique per-showtime seat ownership constraint guarantee **at most `1` winner** while the losing client receives `409 Conflict` plus updated availability to re-render `SeatMap`. Rate limiting (`BR-71`) and per-session/IP active-hold limits (`BR-03`, `QAS-12`) prevent phantom seat locking.
+
+#### 2. Atomic Couple-seat semantics (`BR-07`, `BR-87`, `DEC-07`)
+
+- **Single reservation unit:** A `Couple` pair maps two adjacent physical seats in `SeatMap` to **one logical selectable unit**. Both `SPA` (`SeatMap` + `bookingReducer`) and `Core` hold/release APIs operate on unit identifiers or validated complete pairs; requests naming half of a Couple pair are rejected (`422`).
+- **All-or-nothing lifecycle coupling:** Holding (`SS-02`), expiring (`SS-03`), confirming (`SS-04`), and releasing upon whole-booking cancellation (`SS-05`) mutate both physical `ShowtimeSeat` rows within the same `Core DB` transaction. Upon confirmation (`BK-02`), one Couple `SeatSelection` produces **1 `Ticket` (1 QR identifier)** (`DEC-07`), and one `TK-02` check-in admits the complete pair (`UC-22`).
+
+#### 3. Shared segment-based isolated-seat validation (`BR-13`–`BR-17`, `BR-85`–`BR-88`)
+
+- **Continuous seating segments (`BR-15`, `BR-88`):** Seat layouts partition each row into ordered **seating segments** split wherever an aisle, structural gap, or row boundary occurs. Units across separate segments are never treated as adjacent, and a `Couple` unit counts as one contiguous selectable node within its segment (`BR-87`).
+- **Before-vs-after differential invariant (`BR-14`, `BR-16`, `BR-85`, `BR-86`):** Every unit `booked` or `held` by *another* caller is treated as unavailable; the requesting caller's own active holds are overlaid with their requested final selection (`BR-85`). An `available` unit is isolated when it has no `available` neighbor within the same segment. The server compares isolated units *before* and *after* applying the requested selection:
+  - **Rejected (`422`):** Any selection that introduces at least one **new** isolated available unit (`isolated(after) \ isolated(before) ≠ ∅`).
+  - **Permitted:** Any selection leaving zero new isolated units, including selections that fill or preserve a pre-existing isolated gap (`BR-16`).
+- **Single pure domain implementation (`packages/shared`, `QA-01`, `AVS-06`):** Both segment partitioning and isolated-seat diff evaluation live as pure, side-effect-free JavaScript functions in `packages/shared`. `React SPA` runs them locally before dispatch for immediate UX guidance, while `Core Service` re-executes the identical function inside its serialized `Core DB` transaction over locked seat rows (`BR-17`). Keeping the logic pure guarantees FE/BE parity and lets Vitest verify edge cases (aisles, row edges, Couple units, existing holds, pre-existing gaps) without a database.
 
 ## 7. Development view — Internal backend and frontend architecture
 
