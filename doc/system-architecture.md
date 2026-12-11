@@ -686,16 +686,69 @@ Generate per-service OpenAPI 3.1 from shared validation schemas as required.
 
 ### 5.2 REST API conventions and OpenAPI 3.1
 
-> *Template outline — to be completed:*
-> - Specify REST conventions (`ARC-05`): `/api/v1` versioning, HTTP method and status code standards, pagination (`pageSize ≤ 100`), sort-column allowlists, and standardized JSON error responses without stack traces or SQL details.
-> - Specify automated OpenAPI 3.1 generation from shared `zod` 4 schemas (`zod-to-openapi`), public Swagger UI exposure (`swagger-ui-express`), and drift checking (`Redocly CLI` / CI).
+All three Express services (`Core`, `Payment`, `Notification`) follow uniform
+REST/JSON conventions (`ARC-03`, `ARC-05`, `ARC-07`) and derive machine-readable
+OpenAPI 3.1 specifications directly from shared validation schemas rather than
+hand-maintained documentation. Exact route paths and field schemas belong to
+subsequent API implementation and generated OpenAPI artifacts.
+
+- **Versioning & resource naming:** Endpoints are mounted under `/api/v1` using
+  plural English resource nouns and English JSON fields (`ARC-07`), while
+  user-facing validation/UI text remains Vietnamese in the presentation tier.
+  HTTP verbs match standard semantics (`GET` safe reads, `POST` resource
+  creation/commands, `PATCH`/`PUT` updates, `DELETE` removals where permitted).
+- **Pagination, filtering, and sort allowlists (`SEC-04`, `SEC-06`, `PERF-01`):**
+  Every list/report endpoint enforces bounded pagination (`pageSize ≤ 100`,
+  rejecting out-of-range values with `400`/`422`), `zod`-validated filter
+  parameters, and strict per-endpoint **sort-column allowlists** mapped to
+  parameterized Knex queries (`0` raw string interpolation in `ORDER BY`).
+- **DTO allowlists & uniform JSON error envelope (`SEC-08`, `OPS-02`):**
+  Responses are shaped through explicit DTO mappers (excluding `password_hash`,
+  `token_hash`, internal keys, and masking PII on guest booking lookup). Errors
+  return a single JSON structure (`code`, `message`, `requestId`, and optional
+  field-level `details` for `400`/`422`) without stack traces or SQL messages.
+
+| HTTP Status | Standard Architectural Usage |
+| --- | --- |
+| `200` / `201` / `204` | Successful query/mutation (`200`), resource creation (`201`), or empty-body action (`204`) |
+| `400` / `422` | Malformed request or `zod` schema/domain validation failure (e.g., `pageSize > 100`, isolated-seat or incomplete Couple unit rejection) |
+| `401` | Missing, tampered, expired, or `alg: none` JWT (`SEC-01`); reused refresh token (`SEC-02`); invalid/stale S2S or HMAC credentials (`SEC-07`); invalid OAuth state/email (`EXT-04`) |
+| `403` | Authenticated caller lacks required role (`SEC-03`), or untrusted `Origin` on `/auth/refresh` / `/auth/logout` (`SEC-05`) |
+| `404` | Nonexistent resource, another user's private booking/ticket (`BR-70`), or individual operational resource outside assigned cinema cluster (`BR-92`) |
+| `409` | Concurrency or state conflict (seat already held/booked `BR-61`, duplicate check-in `BR-48`, showtime room overlap `BR-57`, or locked booking edit `BR-84`) |
+| `413` | Request payload exceeds configured Express body-size limit (`SEC-06`) |
+| `429` | Global or per-route rate limit exceeded (`login`, `forgot-password`, `lookup`, `hold`, `check-in`, `EXT-03` assistant) (`SEC-06`) |
+| `500` / `502` / `504` | Unexpected internal error (sanitized, no stack trace) or bounded upstream service/gateway timeout (`SEC-06`, `SEC-08`) |
+
+- **Automated OpenAPI 3.1 pipeline (`ARC-05`, `OPS-03`, `QAS-17`):**
+  Shared `zod` 4 request/response schemas in `packages/shared` feed
+  `zod-to-openapi` generators inside each service to emit OpenAPI 3.1
+  documents served via `swagger-ui-express`. Public Swagger UI exposes safe
+  API specifications only (private S2S endpoints still enforce §5.3 credentials),
+  and GitHub Actions PR CI validates OpenAPI syntax and blocks schema/spec
+  drift using `Redocly CLI`.
 
 ### 5.3 Server-to-server security contract (`SEC-07`)
 
-> *Template outline — to be completed:*
-> - Define the S2S authentication contract:
->   - `Core → Payment / Notification`: constant-time API key comparison + Ed25519-signed service token (`aud`, `scope`, 60-second expiry).
->   - `Payment → Core` (webhook/result delivery): service authentication + HMAC signature + `timestamp` + `event_id` (reject signatures older than 5 minutes or invalid with `401`), combined with fixed configured callback destinations.
+Internal service endpoints (`Payment`, `Notification`, and `Core`'s payment
+result callback) never trust end-user JWTs or browser-originated requests. Every
+inter-service call enforces cryptographic authentication, replay bounds, and
+fixed destination pinning (`SEC-07`, `QAS-11`):
+
+| Channel | Authentication & Integrity Controls | Required Claims / Headers & Replay Bounds | Failure & Anti-SSRF Policy |
+| --- | --- | --- | --- |
+| **`Core → Payment`** (commands & verification) | Constant-time API key comparison (`crypto.timingSafeEqual`) **+** `Ed25519`-signed service JWT | `X-API-Key`; `Authorization: Bearer <token>` with `iss`, `aud: payment-service`, `scope` (least-privilege), `iat`, `exp ≤ 60 s`; `X-Request-Id` | Reject invalid/expired key, signature, `aud`, or `scope` with `401` (`403` on valid token lacking scope) |
+| **`Core → Notification`** (job intake & status read) | Constant-time API key comparison (`crypto.timingSafeEqual`) **+** `Ed25519`-signed service JWT | `X-API-Key`; `Authorization: Bearer <token>` with `iss`, `aud: notification-service`, `scope`, `iat`, `exp ≤ 60 s`; `X-Request-Id` | Reject invalid/expired key, signature, `aud`, or `scope` with `401`; reject client-supplied callback targets |
+| **`Payment → Core`** (result webhook events) | Service authentication **+** `HMAC` signature over canonical payload (`timestamp` + `event_id` + body) | `X-Timestamp` (Unix time), `X-Event-Id` (unique event ID), `X-Signature` (HMAC), plus S2S credentials and `X-Request-Id` | Reject invalid signature or timestamp skew `> 5 min` (`300 s`) with **`401` prior to inbox deduplication**; callback URL fixed via server env only |
+| **`Payment Gateway (EXT-02) → Payment`** (external IPN) | Gateway-native signature/checksum verification (plus provider IP allowlist where supported) | Provider transaction reference, amount, signature/checksum, and event timestamp | Unverified IPNs or browser return-URL parameters are never trusted; `Payment` verifies authenticity before emitting internal HMAC events |
+
+- **Secret isolation & key hygiene (`SEC-07`, `SEC-09`):** API keys, `Ed25519`
+  signing keys, `HMAC` secrets, and `EXT-02` gateway secrets are server-only
+  environment variables, separated per service and per environment
+  (`local`/`test`/`prod`), and never embedded in `VITE_*` client bundles or logs.
+- **Correlation across hops (`OPS-02`, `QAS-19`):** Every S2S call forwards
+  `X-Request-Id` so `pino` logs trace checkout, compensation, and notification
+  work end-to-end without exposing secrets or PII.
 
 ### 5.4 Delivery guarantees — AD-04 proposal
 
