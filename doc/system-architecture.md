@@ -330,31 +330,255 @@ if the SPA has hidden routes/buttons.
 
 ## 3. Logical view and domain alignment
 
-> *Template outline — reference [Domain Model](domain-model.md) and [State Analysis](state-models.md) without redefining conceptual entities or state machines.*
+This section bridges the conceptual analyses in [Domain Model](domain-model.md)
+and [State Analysis](state-models.md) to the three-service SOA boundary (`ARC-02`,
+`ARC-04`) without duplicating full class/state diagrams or prescribing SQL table
+schemas (which belong to §4 and the subsequent Database Design deliverable).
 
 ### 3.1 Domain entity allocation across services
 
-> *Template outline — to be completed:*
-> - Map conceptual entities from [Domain Model](domain-model.md) to their owning service domain:
->   - **Core domain:** `CinemaCluster`, `ScreeningRoom`, `SeatMap`, `Seat`, `Movie`, `Genre`, `Showtime`, `ShowtimeSeat`, `PriceTable`, `ConcessionCombo`, `UserAccount`, `Role`, `SeatReservation`, `Booking`, `SeatSelection`, `ConcessionSelection`, `Ticket` (1 Ticket / 1 QR per `SeatSelection`, including Couple pairs), `Check-in`.
->   - **Payment domain:** `Payment` (attempt and compensation ledger).
->   - **Notification domain:** `NotificationJob`, `DeliveryAttempt`.
+Each conceptual business entity is assigned to a single authoritative bounded
+context matching `AD-02`, `AD-03`, and `AD-11`. Physical database tables, column
+types, and internal foreign-key/index definitions are deferred to Database Design
+in accordance with these boundaries.
+
+```mermaid
+---
+config:
+  layout: dagre
+title: Bounded Context & Domain Entity Allocation
+---
+flowchart TB
+    subgraph CORE_CTX["Core Domain (Local Transactional Boundary — AD-02)"]
+        direction LR
+        subgraph ID_PKG["Package: Identity &amp; Access"]
+            ID_ENT["UserAccount (incl. OAuth EXT-04)<br/>Role<br/>RefreshTokenFamily"]
+        end
+        subgraph CAT_PKG["Package: Venue &amp; Catalog"]
+            CAT_ENT["CinemaCluster · ScreeningRoom<br/>SeatMap · Seat<br/>Movie · Genre"]
+        end
+        subgraph PR_PKG["Package: Pricing &amp; Showtimes"]
+            PR_ENT["PriceTable · ConcessionCombo<br/>Showtime · ShowtimeSeat"]
+        end
+        subgraph BKG_PKG["Package: Booking, Ticketing &amp; Admission"]
+            BKG_ENT["SeatReservation · Booking (locked snapshot)<br/>SeatSelection · ConcessionSelection<br/>Ticket (1 QR / SeatSelection, incl. Couple)<br/>Check-in · Derived Report"]
+        end
+
+        CAT_ENT -->|"Assigns room, seats &amp; movie"| PR_ENT
+        ID_ENT -->|"Customer ownership / Staff check-in"| BKG_ENT
+        PR_ENT -->|"Showtime, seats &amp; prices"| BKG_ENT
+    end
+
+    subgraph PAY_CTX["Payment Domain (ARC-04)"]
+        subgraph PAY_PKG["Package: Payment &amp; Compensation"]
+            PAY_ENT["Payment (Attempt + EXT-02 Gateway Ref<br/>+ Compensation: refund / reversal)<br/>Inbox / Outbox"]
+        end
+    end
+
+    subgraph NOTIFY_CTX["Notification Domain (ARC-04)"]
+        subgraph NOTIF_PKG["Package: Email Delivery"]
+            NOTIF_ENT["NotificationJob · DeliveryAttempt<br/>Inbox (Deduplication)"]
+        end
+    end
+
+    BKG_ENT -.->|"Cross-context IDs only: booking_id,<br/>locked_total, operation_id"| PAY_ENT
+    PAY_ENT -.->|"Verified outcome event:<br/>payment_id, status"| BKG_ENT
+    BKG_ENT -.->|"Immutable ticket &amp; contact snapshot:<br/>booking_id, ticket QR, email"| NOTIF_ENT
+    ID_ENT -.->|"Verification &amp; reset snapshot:<br/>user_id, email, proof"| NOTIF_ENT
+
+    style CORE_CTX fill:#eff6ff,stroke:#2563eb,color:#0f172a
+    style PAY_CTX fill:#f0fdf4,stroke:#16a34a,color:#0f172a
+    style NOTIFY_CTX fill:#fefce8,stroke:#ca8a04,color:#0f172a
+```
+
+| Service Domain | Logical Sub-domain / Module | Owned Entities & Concepts | Domain Coupling & Boundary Rationale |
+| --- | --- | --- | --- |
+| **Core** | Identity & Access | `UserAccount` (with optional `EXT-04` Google OAuth linkage), `Role`, refresh-token family sessions | Keeps authentication, `authorize`, `scopeToCinema`, and session revocation centralized behind Core (`SEC-01`–`SEC-03`) |
+| **Core** | Venue & Catalog | `CinemaCluster`, `ScreeningRoom`, `SeatMap`, `Seat`, `Movie`, `Genre` | Shared reference catalog read by discovery, SSR sharing (`AD-09`), and public-grounded LLM assistant (`EXT-03`) |
+| **Core** | Pricing & Showtimes | `PriceTable`, `ConcessionCombo`, `Showtime`, `ShowtimeSeat` | `ShowtimeSeat` tracks per-showtime availability independently of physical `Seat` configuration (`BR-04`) |
+| **Core** | Booking, Ticketing & Admission | `SeatReservation`, `Booking`, `SeatSelection`, `ConcessionSelection`, `Ticket` (**1 Ticket / 1 QR per `SeatSelection`**, including Couple pairs), `Check-in`, and derived `Report` views | Co-located inside Core's single transactional boundary (`AD-02`) so competing holds, price locking (`BR-84`), confirmation (`BR-80`), cancellation, and QR check-in serialize locally without distributed 2PC |
+| **Payment** | Payment & Compensation | `Payment` (attempt outcome ledger, `EXT-02` gateway mode/references, and independent compensation ledger) | Isolated payment authority (`ARC-04`); Core retains only verified payment references/outcomes without touching Payment storage |
+| **Notification** | Email Delivery | `NotificationJob`, `DeliveryAttempt` | Isolated delivery tracking using minimal immutable snapshots from Core; SMTP failures or retries never alter Core booking or ticket validity (`BR-66`) |
+
+**Extension domain placement (`AD-11`):**
+- **`EXT-01` (WebSocket sync):** Operates over `ShowtimeSeat` updates emitted by Core after local DB commits; never mutates holds outside Core transactions.
+- **`EXT-02` (Real Payment Gateway):** Extends `Payment` with gateway provider/reference attributes inside `Payment`'s domain; `Payment` remains the sole ledger for payment attempts, IPN verification, and refunds/reversals.
+- **`EXT-03` (LLM Virtual Assistant):** Reads strictly public `Venue & Catalog`, `Showtime`, and `PriceTable` DTOs inside Core; introduces no new authoritative business entities.
+- **`EXT-04` (Google OAuth):** Extends `UserAccount` identity linkage inside Core; `Staff`/`Manager`/`Admin` operational roles remain governed by explicit Core cluster/role assignment.
 
 ### 3.2 Canonical state machine alignment
 
-> *Template outline — to be completed:*
-> - Align service implementations strictly to the canonical states defined in [State Analysis](state-models.md):
->   - **Showtime:** `draft → on_sale → started → completed` (no `scheduled` or `cancelled` state).
->   - **Booking:** `pending → confirmed / expired`, and `confirmed → cancelled` (no `paid` booking state; payment outcomes remain on `Payment`).
->   - **Seat Reservation:** `active → consumed / expired / released`.
->   - **Showtime Seat:** `available ↔ held → booked` (and `booked → available` on valid cancellation).
->   - **Payment (two independent dimensions):** Attempt `pending → succeeded / failed`; Compensation `none → required → completed` (`refund` vs. `reversal`).
->   - **Ticket:** `valid → checked_in / cancelled` (email failure does not alter ticket validity).
+All services must enforce the exact states, transitions, and guards defined in
+[State Analysis](state-models.md) (`SA-02`), without renaming states or merging
+distinct lifecycle dimensions. Downstream Database Design translates these
+canonical state sets into service-local enum/check constraints.
+
+```mermaid
+---
+title: Canonical Composite State Machine (SA-02 Alignment)
+---
+stateDiagram-v2
+    state "Core: Showtime Lifecycle" as SH {
+        state "draft" as sh_draft
+        state "on_sale" as sh_on_sale
+        state "started" as sh_started
+        state "completed" as sh_completed
+
+        [*] --> sh_draft : SH-01 schedule
+        sh_draft --> sh_on_sale : SH-02 open sales
+        sh_on_sale --> sh_started : SH-03 manual start
+        sh_started --> sh_completed : SH-04 manual end
+        sh_completed --> [*]
+    }
+
+    state "Core: Booking, Hold &amp; Seat" as BKH {
+        state "pending" as bk_pending
+        state "confirmed" as bk_confirmed
+        state "expired" as bk_expired
+        state "cancelled" as bk_cancelled
+
+        [*] --> bk_pending : BK-01 create with hold
+        bk_pending --> bk_confirmed : BK-02 G-06 valid + payment succeeded
+        bk_pending --> bk_expired : BK-03 expiry or cutoff
+        bk_confirmed --> bk_cancelled : BK-04 G-07 cancel whole booking
+        bk_expired --> [*]
+        bk_cancelled --> [*]
+        --
+        state "active (Proposed here)" as sr_active
+        state "consumed (Proposed here)" as sr_consumed
+        state "expired (Proposed here)" as sr_expired
+        state "released (Proposed here)" as sr_released
+
+        [*] --> sr_active : SR-01 10-min hold
+        sr_active --> sr_consumed : SR-02 confirm
+        sr_active --> sr_expired : SR-03 deadline / cutoff
+        sr_active --> sr_released : SR-04 pre-pay change
+        sr_consumed --> [*]
+        sr_expired --> [*]
+        sr_released --> [*]
+        --
+        state "available" as ss_avail
+        state "held" as ss_held
+        state "booked" as ss_booked
+
+        [*] --> ss_avail : SS-01 init room seats
+        ss_avail --> ss_held : SS-02 reserve
+        ss_held --> ss_booked : SS-03 confirm
+        ss_held --> ss_avail : SS-04 expire / release
+        ss_booked --> ss_avail : SS-05 cancel booking
+    }
+
+    state "Core: Ticket Lifecycle (Proposed here)" as TK {
+        state "valid" as tk_valid
+        state "checked_in" as tk_checked_in
+        state "cancelled" as tk_cancelled
+
+        [*] --> tk_valid : TK-01 issue 1 QR per SeatSelection
+        tk_valid --> tk_checked_in : TK-02 serialized G-08 scan
+        tk_valid --> tk_cancelled : TK-03 booking cancelled
+        tk_checked_in --> [*]
+        tk_cancelled --> [*]
+    }
+
+    state "Payment Service: Payment (2D Orthogonal, Proposed here)" as PAY {
+        state "pending" as pa_pending
+        state "succeeded" as pa_succeeded
+        state "failed" as pa_failed
+
+        [*] --> pa_pending : PA-01 initiate attempt
+        pa_pending --> pa_succeeded : PA-02 sim / verified IPN
+        pa_pending --> pa_failed : PA-03 definitive failure
+        pa_succeeded --> [*]
+        pa_failed --> [*]
+        --
+        state "none" as pc_none
+        state "required" as pc_required
+        state "completed" as pc_completed
+
+        [*] --> pc_none : PC-01 init
+        pc_none --> pc_required : PC-02 refund / PC-03 reversal
+        pc_required --> pc_completed : PC-04 verified compensation
+        pc_completed --> [*]
+    }
+```
+
+| Entity | Canonical States (`SA-02`) | Owning Service | Architectural Guards & Modeling Constraints |
+| --- | --- | --- | --- |
+| **Showtime** | `draft → on_sale → started → completed` | Core | No `scheduled` or `cancelled` state. Transitions require explicit authorized `Admin`/`Manager` commands (`SH-01`–`SH-04`); scheduled start time closes booking/cancellation/check-in eligibility (`BR-56`) without automatically flipping status to `started`. |
+| **Seat Reservation** | `active → consumed / expired / released` *(vocabulary `Proposed here`)* | Core | 10-minute hold (`BR-08`); invalid at `NOW() >= reservationExpiresAt` (`BR-12`). Refresh/payment retry never extends expiry (`BR-10`). Couple units hold and release together (`BR-07`). |
+| **Showtime Seat** | `available ↔ held → booked`; `booked → available` on valid cancel | Core | Enforced per `(showtime_id, seat_id)` inside Core transactions; WebSocket (`EXT-01`) / REST sync only reflects committed states and never grants holds. |
+| **Booking** | `pending → confirmed / expired`; `confirmed → cancelled` | Core | No `paid`, `failed`, `checked_in`, or `refunded` booking states (`AD-08`). Contents and prices lock before first payment initiation (`BR-84`). |
+| **Payment** | Attempt: `pending → succeeded / failed`; Compensation: `none → required → completed` *(vocabulary `Proposed here`)* | Payment | Two orthogonal dimensions (`AD-08`): `refund` (eligible cancellation) vs. `reversal` (unusable success). Browser redirects or unverified `EXT-02` IPNs leave attempt `pending`. |
+| **Ticket** | `valid → checked_in / cancelled` *(vocabulary `Proposed here`)* | Core | Issued once at confirmation (`1 Ticket / 1 QR` per `SeatSelection`, including Couple pairs). Email delivery failure leaves tickets `valid`; check-in serializes against whole-booking cancellation. |
+
+**Cross-entity state choreography (authoritative transitions):**
+
+| Business Event | Core State Effects (Atomic Local Tx) | Cross-Service State Effects |
+| --- | --- | --- |
+| **Confirm Booking (`BK-02`)** | `Booking`: `pending → confirmed`; `SeatReservation`: `active → consumed`; `ShowtimeSeat`: `held → booked`; `Ticket`: `→ valid` (once); Core outbox job queued | Triggered after `Payment` attempt is `succeeded` (`PA-02`); `Notification` creates `NotificationJob` asynchronously (`BR-66` keeps tickets `valid` if SMTP fails) |
+| **Hold Expiry / Start Cutoff (`BK-03`)** | `Booking`: `pending → expired`; `SeatReservation`: `active → expired`; `ShowtimeSeat`: `held → available` (only seats still owned by this hold) | Any late/wrong-amount/duplicate `succeeded` payment triggers `Payment` compensation `none → required` (`reversal`, `PC-03 → PC-04`) |
+| **Eligible Cancellation (`BK-04`)** | `Booking`: `confirmed → cancelled`; all `Ticket`: `valid → cancelled`; `ShowtimeSeat`: `booked → available`; Core outbox refund queued | `Payment` compensation `none → required → completed` (`refund`, `PC-02 → PC-04`) asynchronously; `Booking` remains `cancelled` even if refund retries |
+| **QR Check-in (`TK-02`)** | `Ticket`: `valid → checked_in` (records `Check-in` once); serialized against `BK-04`; `Booking` & `ShowtimeSeat` unchanged | None (purely inside Core; for Couple units, 1 QR check-in admits the complete pair) |
+
+Infrastructure tracking states (Core/Payment/Notification `outbox`/`inbox` records
+and `EXT-01` WebSocket connection states) remain operational metadata and never
+introduce new domain states on `Booking` or `Ticket`.
 
 ### 3.3 CSR and SSR execution model
 
-> *Template outline — to be completed:*
-> - Specify the runtime rendering split under `AD-01` and `AD-09`: interactive application flows run as a client-rendered React SPA (CSR), while any sharing-page SSR is served through a minimal public HTML route on Core (or edge routing without adding a fourth Express service) using escaped public DTOs and no personal/booking data.
+Under `ARC-01`, `AD-01`, `AD-09`, and `AD-11`, the presentation tier splits cleanly
+between the interactive CSR SPA and the required public sharing SSR path without
+introducing Next.js, React Router framework mode, or a fourth Express service:
+
+```mermaid
+---
+config:
+  layout: dagre
+title: Hybrid CSR / SSR Execution & Routing Flow
+---
+flowchart LR
+    subgraph PATH_A["Path A: Interactive CSR Flow (Main Application)"]
+        direction LR
+        USR_A(["Guest / Customer /<br/>Staff / Manager / Admin"])
+        SPA_A["React SPA (CSR)<br/>React Router 8 lazy() · TanStack Query 5<br/>BookingContext + useReducer · RAM JWT<br/>React JSX escaping (SEC-04)"]
+        CORE_A["Core API &amp; Realtime<br/>REST/JSON + WSS (EXT-01)<br/>authorize + scopeToCinema<br/>Cache-Control: no-store (private)"]
+        DB_A[("Core DB")]
+
+        USR_A -->|"Browse, book, check-in, admin [HTTPS]"| SPA_A
+        SPA_A -->|"REST/JSON + WSS [HTTPS/WSS]"| CORE_A
+        CORE_A -->|"Authorized tx &amp; queries [SQL]"| DB_A
+    end
+
+    subgraph PATH_B["Path B: Public Sharing SSR Flow (Share Pages — AD-09)"]
+        direction LR
+        USR_B(["Guest (Share Recipient)<br/>or Social Crawler"])
+        SSR_B["Core Public SSR Route<br/>Stateless HTTPS GET<br/>(no auth cookies read)"]
+        DTO_B["Public DTO Allowlist<br/>&amp; HTML Escaper (SEC-04)<br/>0 PII · 0 booking data"]
+        HTML_B["SSR HTML Response<br/>Open Graph (og:*) tags<br/>+ Deep link CTA to CSR"]
+
+        USR_B -->|"Open share URL [HTTPS GET]"| SSR_B
+        SSR_B -->|"Read public catalog only"| DB_A
+        SSR_B --> DTO_B --> HTML_B
+    end
+
+    HTML_B -.->|"User clicks Book / View Showtime CTA"| SPA_A
+
+    style PATH_A fill:#eff6ff,stroke:#2563eb,color:#0f172a
+    style PATH_B fill:#f0fdf4,stroke:#16a34a,color:#0f172a
+```
+
+- **Primary interactive path (CSR — `React SPA`):** All discovery, live seat maps (`EXT-01` WebSocket + REST fallback), checkout (`SCR-BKG-01`–`08`), LLM assistant drawer (`EXT-03`), customer account pages, and Staff/Manager/Admin operations run in the client-side React SPA using React Router 8 Data Router (`loader`/`action`, route `lazy()` splitting) and TanStack Query 5 against Core JSON APIs.
+- **Public sharing path (SSR — `Core` public renderer):** When a `Guest` (shared-link recipient) or `Social Platform Crawler` (Facebook, Zalo) opens a public sharing URL (movie/showtime share link), `Core` queries only published public movie/showtime catalog fields from `Core DB`, filters through a strict public DTO allowlist, HTML-escapes all untrusted strings (`SEC-04`), and renders lightweight HTML containing Open Graph tags (`og:title`, `og:description`, `og:image`, canonical URL) plus a deep link into the corresponding CSR discovery/booking route on the `React SPA`.
+
+| Aspect | Main Application (`CSR` — `React SPA`) | Public Sharing Page (`SSR` — `Core`) |
+| --- | --- | --- |
+| **Serving container** | Static bundle (`React SPA`) backed by `Core` JSON REST & WSS APIs | Lightweight public HTML route inside `Core` (`AD-09`) |
+| **Allowed data scope** | Public catalog + authenticated/authorized user, booking, operational, and report DTOs | Strictly published public movie/showtime metadata (`0` PII, `0` booking/seat-hold secrets) |
+| **Session & transport** | In-memory 15-minute JWT (`Authorization` header) + `SameSite=Strict` refresh cookie; `EXT-04` Google OAuth | Stateless public `HTTPS GET` (no auth cookies read or embedded into rendered HTML) |
+| **Caching headers** | Private/personal endpoints enforce `Cache-Control: no-store` (`SEC-08`) | Safe public cacheability with escaped DTO output; never caches authenticated data |
+| **XSS protection** | React JSX escaping + no `dangerouslySetInnerHTML` on user data (`SEC-04`) | Explicit server-side HTML/attribute escaping on all dynamic catalog fields (`SEC-04`) |
+
+*(The CSR vs. SSR measurement and benchmark plan is defined in §10.2.)*
 
 ## 4. Data ownership and transactional scope
 
