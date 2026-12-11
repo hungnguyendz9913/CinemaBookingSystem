@@ -198,22 +198,107 @@ flowchart TB
 
 ### 2.2 C4 Level 2 — Container Diagram
 
+- **Scope:** Internal runtime containers (`React SPA`, `Core`, `Payment`, `Notification`, and three isolated PostgreSQL databases) plus their external integrations matching §2.1.
+- **Version / Date:** `v1.2 — 2026-12-11`
+- **Legend:** Diagram colors follow C4 conventions (`#08427b` Person, `#438dd5` Container, `#8a8a8a` External System). Solid arrows denote mandatory baseline paths; dashed arrows denote extension interactions (`EXT-01`–`EXT-04`).
+
 ```mermaid
-flowchart LR
-    U["Guest, Customer, Staff, Manager, Admin"] --> SPA["React SPA: CSR"]
-    SPA -->|HTTPS REST JSON + WSS EXT-01| CORE["Core Service: cinema business operations, WS, OAuth, LLM"]
-    CORE -->|Authenticated REST JSON| PAY["Payment Service: simulated & gateway adapter"]
-    PAY -->|Authenticated signed result events| CORE
-    CORE -->|Authenticated REST JSON| NOTIFY["Notification Service: email delivery"]
-    CORE --> CDB[("Core database")]
-    PAY --> PDB[("Payment database")]
-    NOTIFY --> NDB[("Notification database")]
-    NOTIFY -->|SMTP| MAIL["Email Delivery System: Mailpit / SMTP"]
-    CORE -.->|OAuth2/OIDC EXT-04| GOOGLE["Google Identity Provider"]
-    CORE -.->|HTTPS API EXT-03| LLM["External LLM Service"]
-    PAY -.->|HTTPS API & IPN EXT-02| PGW["Real Payment Gateway"]
-    SHARE["Share Link Recipient / Social Crawler"] -->|Public sharing SSR HTML HTTPS GET| CORE
+---
+config:
+  layout: dagre
+title: Container diagram — Cinema Ticket Booking System
+---
+flowchart TB
+    %% Persons (same as Level 1)
+    GUEST(["Guest<br/>[Person]<br/>Unauthenticated visitor or<br/>shared-link recipient"])
+    CUSTOMER(["Customer<br/>[Person]<br/>Registered, email-verified account"])
+    STAFF(["Staff<br/>[Person]<br/>Employee of an assigned cinema cluster"])
+    MANAGER(["Manager<br/>[Person]<br/>Manager of an assigned cinema cluster"])
+    ADMIN(["Admin<br/>[Person]<br/>System-wide administrator"])
+
+    %% Software System Boundary
+    subgraph SYS["Cinema Ticket Booking System [Software System]"]
+        SPA["React SPA<br/>[Container: React 19, Vite, React Router 8, TanStack Query]<br/>CSR discovery, booking flow incl. simulated checkout,<br/>live seat map, operations &amp; admin UI"]
+        CORE["Core Service<br/>[Container: Node.js 22, Express 5, MVC]<br/>Auth &amp; sessions, cinemas, showtimes, holds, bookings,<br/>tickets, check-in, reports, SSR share pages,<br/>WS (EXT-01), LLM (EXT-03), Google OAuth (EXT-04)<br/>+ in-process jobs: outbox relay, hold &amp; cutoff expiry<br/>· OpenAPI / Swagger UI"]
+        PAY["Payment Service<br/>[Container: Node.js 22, Express 5, MVC]<br/>Simulated payment, gateway adapter (EXT-02),<br/>refunds &amp; reversals, IPN verification<br/>+ in-process outbox relay · OpenAPI / Swagger UI"]
+        NOTIFY["Notification Service<br/>[Container: Node.js 22, Express 5, MVC]<br/>Email job intake, templates &amp; QR rendering<br/>+ in-process SMTP retry · OpenAPI / Swagger UI"]
+
+        CDB[("Core Database<br/>[Container: PostgreSQL 17]<br/>Users, venues, showtimes, holds,<br/>bookings, tickets, check-ins, inbox/outbox")]
+        PDB[("Payment Database<br/>[Container: PostgreSQL 17]<br/>Payment attempts, gateway refs,<br/>refunds/reversals, inbox/outbox")]
+        NDB[("Notification Database<br/>[Container: PostgreSQL 17]<br/>Email jobs, ticket snapshots,<br/>SMTP attempts, inbox/deduplication")]
+    end
+
+    %% External Systems (same as Level 1)
+    EMAIL["Email Delivery System<br/>[External System]<br/>Transactional email service"]
+    CRAWLER["Social Platform Crawler<br/>[External System]<br/>Facebook &amp; Zalo link-preview bots"]
+    GOOGLE["Google Identity Provider<br/>[External System · Extension: EXT-04]<br/>OAuth / OIDC authentication"]
+    PGW["Payment Gateway<br/>[External System · Extension: EXT-02]<br/>Online payment &amp; refund processing"]
+    LLM["External LLM Service<br/>[External System · Extension: EXT-03]<br/>AI virtual assistant provider"]
+
+    %% Persons -> Containers & Browser Redirects
+    GUEST -->|"Browse, book/cancel by code,<br/>register, ask AI [HTTPS]"| SPA
+    GUEST -->|"Open shared link, SSR page [HTTPS GET]"| CORE
+    CUSTOMER -->|"Book &amp; cancel, profile, history, ask AI [HTTPS]"| SPA
+    STAFF & MANAGER & ADMIN -->|"Check-in, showtimes, config, reports [HTTPS]"| SPA
+    CUSTOMER -.->|"Authenticate via Google redirect [HTTPS, EXT-04]"| GOOGLE
+    GUEST & CUSTOMER -.->|"Gateway checkout redirect &amp; return URL [HTTPS, EXT-02]"| PGW
+
+    %% SPA -> Core (SPA never calls Payment or Notification directly)
+    SPA -->|"API calls [HTTPS, REST/JSON, Public / JWT]"| CORE
+    CORE -.->|"Push live seat updates, REST fallback [WSS, EXT-01]"| SPA
+
+    %% Service-to-service
+    CORE -->|"Create payment, refund &amp; verify [REST/JSON,<br/>API Key + Ed25519 service token]"| PAY
+    PAY -->|"Payment result event [REST/JSON,<br/>HMAC webhook + event ID]"| CORE
+    CORE -->|"Submit email job &amp; read status [REST/JSON,<br/>API Key + Ed25519 service token]"| NOTIFY
+
+    %% Containers -> owned databases
+    CORE -->|"Read/write [SQL via Knex pool]"| CDB
+    PAY -->|"Read/write [SQL via Knex pool]"| PDB
+    NOTIFY -->|"Read/write [SQL via Knex pool]"| NDB
+
+    %% Containers <-> external systems
+    CRAWLER -->|"Fetch SSR HTML &amp; Open Graph tags [HTTPS GET]"| CORE
+    NOTIFY -->|"Send verification, e-ticket &amp; reset emails [SMTP]"| EMAIL
+    EMAIL -->|"Deliver e-tickets, verification &amp; reset emails"| GUEST & CUSTOMER
+    EMAIL -->|"Deliver password-reset emails"| STAFF & MANAGER & ADMIN
+    CORE -.->|"Exchange code &amp; verify ID token [HTTPS, OIDC, EXT-04]"| GOOGLE
+    CORE -.->|"Public movie/showtime prompts, no PII [HTTPS, EXT-03]"| LLM
+    PAY -.->|"Create charge &amp; refund [HTTPS, EXT-02]"| PGW
+    PGW -.->|"Signed IPN / webhook result [HTTPS, EXT-02]"| PAY
+
+    %% Legend
+    subgraph LEGEND["Legend"]
+        direction LR
+        LP(["Person"])
+        LC["Container (app / service)"]
+        LD[("Container (database)")]
+        LE["External System"]
+        LN["Dashed arrow = extension (EXT-01..04)<br/>Dashed box = system boundary"]
+    end
+
+    classDef person fill:#08427b,stroke:#052e56,color:#ffffff
+    classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
+    classDef external fill:#8a8a8a,stroke:#5f5f5f,color:#ffffff
+    classDef note fill:none,stroke:none,color:#5f5f5f
+
+    style SYS fill:#f8fafc,stroke:#64748b,stroke-dasharray: 5 5,color:#0f172a
+
+    class GUEST,CUSTOMER,STAFF,MANAGER,ADMIN,LP person
+    class SPA,CORE,PAY,NOTIFY,CDB,PDB,NDB,LC,LD container
+    class EMAIL,CRAWLER,GOOGLE,PGW,LLM,LE external
+    class LN note
 ```
+
+| Container | Technology Stack | Architectural Role |
+| --- | --- | --- |
+| **React SPA** | React 19, Vite, React Router 8 (Data Router), TanStack Query 5, Tailwind CSS 4, shadcn/ui, Recharts | Client-rendered SPA covering public discovery, booking & simulated checkout UI (`SCR-BKG-04`), WebSocket seat sync (`EXT-01`), assistant drawer (`EXT-03`), and role-scoped operational/admin UI |
+| **Core Service** | Node.js 22 LTS+, Express 5 (ESM, MVC), `zod` 4, `jose`, `ws` | Primary business/auth API, transaction coordinator (`Core DB`), public sharing SSR route (`AD-09`), WebSocket seat broadcaster (`EXT-01`), Google OAuth (`EXT-04`), LLM orchestrator (`EXT-03`), in-process outbox relay and hold/cutoff expiry workers, and Swagger UI |
+| **Payment Service** | Node.js 22 LTS+, Express 5 (ESM, MVC), `zod` 4 | Authoritative payment execution (default simulated mode and configurable `EXT-02` gateway adapter), IPN verification, refund/reversal handling, in-process outbox relay for HMAC result callbacks, and Swagger UI |
+| **Notification Service** | Node.js 22 LTS+, Express 5 (ESM, MVC), Nodemailer, `qrcode` | Email job intake/deduplication, HTML template and QR rendering from Core-issued ticket data, SMTP delivery with in-process retry worker, and Swagger UI |
+| **Core Database** | PostgreSQL 17, Knex 3 | Exclusive persistence for accounts/tokens, cinema/room/seat catalog, pricing, showtimes, per-showtime seats, reservations, bookings/snapshots, tickets, check-ins, and Core inbox/outbox |
+| **Payment Database** | PostgreSQL 17, Knex 3 | Exclusive persistence for payment attempts, gateway references, compensation (`refund`/`reversal`) outcomes, and Payment inbox/outbox |
+| **Notification Database** | PostgreSQL 17, Knex 3 | Exclusive persistence for email jobs, minimal ticket/recipient snapshots, SMTP delivery attempts, and request deduplication (`inbox`) |
 
 Arrows represent logical interfaces, not permission to inspect another service's
 database. Reply traffic is implicit. SMTP is an infrastructure interface; it
@@ -222,7 +307,10 @@ the mandatory three-service Express boundary (`ARC-02`), WebSocket seat sync
 (`EXT-01`), LLM assistant orchestration (`EXT-03`), Google OAuth (`EXT-04`), and
 the public sharing SSR route (`AD-09`) run inside **Core**, while the real
 payment gateway adapter (`EXT-02`) runs inside **Payment** (switchable via
-environment configuration alongside the default simulated mode).
+environment configuration alongside the default simulated mode). Showtime status
+transitions (`draft → on_sale → started → completed`) remain explicit authorized
+Admin/Manager actions rather than automatic background transitions; scheduled
+start time triggers pending-booking expiry (`BR-72`).
 
 ### 2.3 Service responsibilities, exclusions, and core authorization boundaries
 
