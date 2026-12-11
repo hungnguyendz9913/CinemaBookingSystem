@@ -596,9 +596,42 @@ a subsequent database design consistent with it.
 
 ### 4.2 Cross-service reference rules and indexing direction
 
-> *Template outline — to be completed:*
-> - Document cross-database reference rules (no cross-database foreign keys or SQL queries; only reference IDs and immutable snapshots such as booking price snapshots under `BR-24` and notification email/QR snapshots).
-> - Identify core indexing directions required to meet `PERF-01`, `PERF-06`, and `PERF-07` (movie/showtime filtering and sorting, `ShowtimeSeat` by `showtime_id`, `booking_code` lookup, `refresh_tokens` by hash/family, and outbox/inbox deduplication keys). Detailed table schemas, constraints, and migrations belong to the subsequent Database Design deliverable.
+Exact table definitions, column types, internal foreign keys, and Knex migrations
+belong to the subsequent Database Design deliverable; this subsection establishes
+the binding cross-database rules and indexing directions required by `ARC-04`,
+`AD-03`, `AD-04`, `PERF-01`, `PERF-06`, and `PERF-07`.
+
+**Cross-service reference and snapshot rules:**
+
+- **Strict database isolation (`ARC-04`, `AD-03`):** Services never declare
+  cross-database `FOREIGN KEY` constraints or execute SQL reads/writes against
+  another service's database. Even when local Docker Compose hosts three databases
+  on one PostgreSQL server, each service authenticates with a distinct
+  least-privilege database role scoped strictly to its own schema/database.
+- **Opaque IDs vs. immutable snapshots:** Cross-service associations store opaque
+  identifiers only (`booking_id`, `payment_id`, `ticket_id`, `operation_id`).
+  Immutable snapshots are stored only where business correctness (`BR-24`,
+  `BR-84`) or autonomous service retries (`AD-04`, `BR-66`) require them, while
+  minimizing retained PII (`SEC-08`):
+
+| Data Flow / Boundary | Reference / Snapshot Stored | Rationale & Architectural Rule |
+| --- | --- | --- |
+| **Core internal (`Booking` lock)** | Immutable snapshot of selected `ShowtimeSeat` prices, `ConcessionCombo` unit prices, and locked totals on `SeatSelection`/`ConcessionSelection`/`Booking` | Locked before first payment initiation (`BR-24`, `BR-84`) so subsequent `PriceTable` or combo edits by Admin never alter existing bookings (`AVS-06`) |
+| **Core ↔ Payment** | Opaque `booking_id`, `operation_id`, `payment_id`, locked amount, and gateway reference (`EXT-02`) | `Payment DB` never queries `Core DB`; `Core DB` stores only verified confirming/compensation references and never acts as Payment's ledger |
+| **Core → Notification** | `booking_id` / `ticket_id` references plus minimal immutable email payload snapshot (recipient address, movie/cinema/showtime display fields, booking code, Core-issued QR payload) | Enables `Notification` to render and retry SMTP delivery independently (`BR-66`) without querying `Core DB`; snapshots contain only fields required by templates (`SEC-08`) |
+| **Identity (`EXT-04` Google OAuth)** | External provider identifier and verified subject ID linked to `UserAccount` inside `Core DB` | Isolates OAuth linkage inside `Core`; upstream Google tokens are not persisted as long-lived application session credentials |
+
+**Indexing and constraint direction for performance and concurrency:**
+
+| Service DB | Hot Access Path / Invariant | Required Indexing & Constraint Direction | Target Driver |
+| --- | --- | --- | --- |
+| **Core DB** | Movie search/autocomplete and showtime filtering (`cinema`, `date`, `format`, `time slot`, `status`) | Indexes on filter, sort, and join columns across movies, genres, rooms, and showtimes (avoiding N+1 queries) | `PERF-01`, `PERF-06`, `QAS-01` |
+| **Core DB** | Per-showtime seat availability map & competing hold/booking serialization | Index `ShowtimeSeat` by `showtime_id`; enforce unique seat ownership so at most one active reservation or confirmed booking holds each `(showtime_id, seat_id)` | `PERF-07`, `BR-61`, `QAS-02`, `QAS-14` |
+| **Core DB** | Hold expiry (`BR-08`) and scheduled-start cutoff (`BR-72`) cleanup | Composite index on reservation/booking `(status, expires_at)` and showtime `(status, scheduled_start)` | `BR-08`, `BR-72`, `QAS-15` |
+| **Core DB** | Guest lookup (`BR-34`), auth session family (`SEC-02`), and once-only QR check-in (`BR-48`) | Unique index on `booking_code`, `UserAccount` email / OAuth `(provider, subject)`, `refresh_tokens` `(token_hash)` & `(family_id)`, unique `Ticket` QR identifier, and unique successful `Check-in` per `ticket_id` | `SEC-02`, `BR-34`, `BR-48`, `QAS-07` |
+| **Core DB** | Scoped operational bookings & `FR-18` reports (`Manager` cluster scope vs. `Admin` global) | Indexes supporting cluster-scoped joins/aggregations over `(cinema_cluster_id, showtime_id, created_at, status)` | `FR-15`, `FR-18`, `QAS-01`, `AVS-07` |
+| **Payment DB** | Attempt lookup by `booking_id`, `EXT-02` gateway reference, and outbox/inbox reliability | Index on `booking_id` and unique external gateway reference (`EXT-02`); unique sender-scoped inbox key `(sender, operation_id)` and outbox scan `(status, next_retry_at)` | `AD-04`, `EXT-02`, `QAS-16` |
+| **Notification DB** | Job deduplication & SMTP retry scheduling | Unique sender-scoped inbox key `(sender, delivery_id)` and SMTP retry scan `(status, next_retry_at)` | `AD-04`, `BR-66`, `QAS-16` |
 
 ### 4.3 Cinema transactions in Core
 
