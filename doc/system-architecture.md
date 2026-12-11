@@ -2135,28 +2135,91 @@ measurement plan, not performance claims.
 
 ### 10.3 Architecture-level testing strategy (`QA-01`–`QA-07`)
 
-> *Template outline — to be completed:*
-> - Map the Test Pyramid to mandatory requirements:
->   - **Unit (Vitest):** pure functions (`bookingReducer`, isolated-seat rules, pricing, HMAC/Ed25519 verification, `zod` schemas) with at least 8 cases per module.
->   - **API integration (Vitest + Supertest):** dedicated test PostgreSQL database, success and error cases (`400/401/403/404/409/422`) per principal endpoint, and controlled peer-service stubs/mocks.
->   - **Component (React Testing Library):** at least 2 components (`Form` validation/server errors, `SeatMap`, `DataTable`).
->   - **End-to-end (Playwright):** all five mandatory workflows (`UC-01`–`UC-05`) executed against Docker Compose.
->   - **Security & coverage:** all `SEC-01`–`SEC-09` test cases, `npm audit`, and minimum 60% coverage across backend services.
+Testing follows a layered pyramid aligned with the monorepo package boundaries (`§7.1`)
+and executed automatically on every Pull Request (`§9.3`):
+
+| Test Layer | Tooling & Isolation Scope | Target Coverage & Verified Architectural Properties | Minimum Threshold & Evidence |
+| --- | --- | --- | --- |
+| **Unit Tests** | `Vitest` in `packages/shared`, `apps/web`, and `services/*` domain helpers (zero DB or network) | Pure rules (`bookingReducer`, segment-based isolated-seat check, Couple normalization, `BR-23` VND pricing), canonical state guards, `zod` 4 schemas, `Intl` formatters, `Ed25519`/`HMAC` helpers, HTML escaping (`SEC-04`) | `≥ 8` test cases per module (`QA-01`, `QAS-21`) |
+| **Component Tests** | `Vitest` + `React Testing Library` (`RTL`) in `apps/web` with mocked API fixtures | Reusable UI primitives: `Form` (`react-hook-form` + `zod` validation & server-error mapping), `SeatMap` (Regular/VIP/Couple selection & live status visuals), and `DataTable` (pagination, filter, allowlisted sort) | `≥ 2` components required; all three primary primitives targeted (`QA-03`, `QAS-21`) |
+| **API Integration, Security & Concurrency** | `Vitest` + `Supertest` per Express service against dedicated `*_test` PostgreSQL DBs and controlled peer/provider stubs | Positive + error cases (`400/401/403/404/409/422`) on every principal endpoint (`QA-02`); full `SEC-01`–`SEC-09` & `QAS-06`–`QAS-13`/`QAS-22`–`QAS-23` negative suite; competing holds (`BR-61`), late-callback `BR-80`, cancel vs. check-in races, and `AD-04` outbox crash/retry | **Minimum `60%` coverage** enforced across `services/core`, `services/payment`, and `services/notification` (`QA-06`, `§12.2`) |
+| **End-to-End (E2E)** | `Playwright` in `e2e/` against clean Docker Compose stack (`web`, 3 services, `postgres`, `mailpit`) | All 5 mandatory workflows (`UC-01`–`UC-05` / `AVS-01`–`AVS-06`), including 5-role demo seed, Mailpit email verification/QR delivery, `WSS` + fallback seat sync (`QAS-03`), `1 QR/Couple unit` check-in, and masked Guest lookup | All 5 E2E workflows passing on Compose (`QA-04`, `OPS-04`) |
+| **Performance, Contract & Supply-Chain** | `autocannon` (`EXT-05`), `EXPLAIN ANALYZE`, `Lighthouse`, `Vite` bundle check, `Redocly CLI`, `npm audit` | API `p95 < 200 ms` (list) & `< 100 ms` (seat status); initial JS `≤ 250 KB` gzip & `0` secrets in `dist/`; homepage Lighthouse `≥ 80`; OpenAPI 3.1 parity; dependency audit (`npm audit` or agreed equivalent) | CI PR gates + final evidence report (`QA-05`, `QA-07`, `PERF-01`–`PERF-08`) |
+
+- **Cross-service stubbing boundary:** Integration suites for `Core` stub HTTP responses from `Payment`, `Notification`, `Google IdP`, and `External LLM` using contract shapes validated against `packages/shared`; `Payment` and `Notification` integration suites stub `Core` callbacks and SMTP (`Mailpit` or mock transport). No integration test reads or writes across another service's test database (`ARC-04`).
 
 ## 11. Architecture Decision Records (ADRs)
 
-> *Template outline — to be completed:*
-> - Expand each architectural decision into a concise ADR (*Context → Decision → Alternatives Considered → Consequences / Trade-offs*):
->   - `AD-01`: Browser calls Core only (`SCR-BKG-04` simulated payment UI lives in the React SPA; SPA never calls Payment/Notification directly, and Payment/Notification expose S2S-only endpoints without browser CORS).
->   - `AD-02`: Core owns booking, seat allocation, ticket identity, and check-in in one local transactional boundary.
->   - `AD-03`: Separate PostgreSQL databases and least-privilege credentials for all three services.
->   - `AD-04`: Synchronous REST + durable internal outbox/inbox (no message broker, no 2PC).
->   - `AD-05`: Bounded periodic REST polling for baseline seat synchronization (WebSocket deferred to `EXT-01`).
->   - `AD-06`: Same-origin routing or same-site HTTPS subdomains for `SameSite=Strict` refresh cookies.
->   - `AD-07`: Domain-modular organization inside Core and MVC layering across all three Express services.
->   - `AD-08`: Separate payment-attempt outcome, compensation outcome, and notification delivery from Booking state.
->   - `AD-09`: CSR for the main SPA; SSR restricted to public sharing pages via Core/edge.
->   - `AD-10` *(implementation decision)*: Monorepo layout and `packages/shared` for shared `zod` 4 schemas and pure FE/BE domain rules.
+The eleven decisions below justify the architectural choices summarized in `§1.3` and
+trace how extension features (`EXT-01`–`EXT-05`) fit within the mandatory project
+constraints. Decisions labelled `AD-*` remain team architectural proposals until final
+implementation review (`§12.2`).
+
+### `AD-01`: Core-Mediated Browser Communication (No Direct SPA Calls to Payment or Notification)
+- **Context:** The system splits backend responsibilities across `Core`, `Payment`, and `Notification`, while the SPA renders checkout and payment simulation UI (`SCR-BKG-04`) and needs confirmation/lookup feedback.
+- **Decision:** The React SPA communicates exclusively with `Core` (plus public browser redirects when `EXT-02` external gateway mode is used). `Payment` and `Notification` expose S2S-only endpoints without browser CORS or user-JWT authentication.
+- **Alternatives Considered:** Letting the browser call `Payment` directly with a user JWT for checkout and polling. Rejected because it expands CORS/CSRF/XSS trust surfaces (`SEC-05`, `AD-01`), forces user-auth awareness into `Payment`, and tempts client-authoritative payment confirmation before `Core` transaction guards run (`BR-32`, `BR-80`).
+- **Consequences / Trade-offs:** Centralizes end-user auth, rate limits, and booking state authority in `Core`; increases `Core`'s orchestration responsibility (`AD-04`) without delaying `Payment` settlement isolation (`ARC-04`).
+
+### `AD-02`: Single Transactional Boundary in Core for Booking, Holds, Tickets, and Check-in
+- **Context:** Seat holds (`BR-08`), isolated-seat/Couple invariants (`BR-17`, `BR-87`), booking price locking (`BR-84`), payment confirmation races (`BR-80`), cancellation (`BR-38`), and QR check-in (`BR-48`) compete concurrently over the same showtime and ticket entities.
+- **Decision:** Co-locate cinema configuration, showtimes, seat holds, bookings, ticket issuance, and check-in inside `Core Service` backed by `Core DB` using deterministic lock ordering (`§4.3`) and `Core DB NOW()` at commit.
+- **Alternatives Considered:** Extracting a separate Booking or Check-in microservice, or using distributed 2PC/sagas across services for hold vs. confirmation vs. check-in. Rejected because it would violate `ARC-02` (exactly three Express services) and introduce distributed lock failures on tightly coupled operations.
+- **Consequences / Trade-offs:** Guarantees atomic serialization (`1` winner on competing holds, `1` winner between cancel and check-in) with standard PostgreSQL ACID transactions; concentrates domain complexity inside `Core`, mitigated via internal modular boundaries (`AD-07`).
+
+### `AD-03`: Separate PostgreSQL Databases and Least-Privilege Roles per Service
+- **Context:** `ARC-04` prohibits any service from reading or writing data owned by another service, while local Compose (`OPS-04`) favors a compact footprint.
+- **Decision:** Provision three logically isolated PostgreSQL databases (`core_db`, `payment_db`, `notification_db`) with dedicated least-privilege database roles and separate Knex migration/seed histories, hosted on one PostgreSQL 17 instance in local Compose or separate managed instances in cloud.
+- **Alternatives Considered:** Shared database schemas queried across services with table prefixes. Rejected because cross-schema joins violate `ARC-04` and erode service isolation over time.
+- **Consequences / Trade-offs:** Enforces strict database ownership at the DB credential layer (`Z5`); cross-service data needs (`Core ↔ Payment`, `Core → Notification`) use explicit REST contracts and immutable snapshots (`§4.2`, `§5.1`).
+
+### `AD-04`: Synchronous REST with Durable Internal Outbox / Inbox (No Broker, No 2PC)
+- **Context:** `Core`, `Payment`, and `Notification` must exchange commands/outcomes reliably across crashes, timeouts, and retries without losing payment reversals, refunds, or QR e-tickets, while staying within the required REST + Express/PostgreSQL stack.
+- **Decision:** Persist outbound integration work (`outbox`) inside the sender's local domain transaction and relay asynchronously/idempotently over authenticated REST (`API Key + Ed25519` / `HMAC + event_id`), paired with receiver-side durable deduplication (`inbox` keyed by `(sender, operation_id)` + payload digest).
+- **Alternatives Considered:** (a) Introducing Kafka/RabbitMQ message brokers (rejected as unmandated operational overhead in Compose/cloud); (b) Distributed two-phase commit (`2PC`) across DBs (rejected for availability and complexity); (c) Fire-and-forget HTTP calls (rejected because crashes lose refunds/tickets).
+- **Consequences / Trade-offs:** Survives service restarts without losing obligations (`QAS-16`) using only PostgreSQL and Express; adds outbox/inbox tables and in-process relay loops, and leaves exact retry/alert/retention tuning for implementation (`§12.2`).
+
+### `AD-05`: Core-Hosted WebSocket Seat Sync (`EXT-01`) with Bounded REST Polling Fallback
+- **Context:** `FR-04` requires continuous seat availability updates during selection, and the team opted into real-time WebSocket updates (`EXT-01`) alongside reliable degradation if `WSS` connections drop or proxy environments block upgrades.
+- **Decision:** Host per-showtime WebSocket channels inside `Core` (`AD-11`) emitting strictly post-commit seat deltas (`≤ 1 s` target), paired with bounded, non-overlapping `TanStack Query` REST polling (`≤ 5 s` fallback target, `refetchIntervalInBackground: false`, `AbortSignal` deduplication, resync on reconnect). Neither transport grants client holds.
+- **Alternatives Considered:** (a) Polling-only without WebSocket (leaves `EXT-01` unused); (b) WebSocket-only without REST fallback or authoritative DB checks (fragile across proxy disconnects and unsafe under race conditions).
+- **Consequences / Trade-offs:** Achieves low-latency UX under `EXT-01` while remaining resilient on degraded networks (`QAS-03`); adds WebSocket room broadcast hooks after `Core DB` commits (`§6.4`).
+
+### `AD-06`: Same-Origin or Explicitly Verified Same-Site HTTPS Routing for `SameSite=Strict` Cookies
+- **Context:** `SEC-02` mandates `HttpOnly`, `Secure`, `SameSite=Strict`, and restricted-`Path` refresh cookies, whereas cloud deployments split SPA hosting (Vercel) and APIs (Render/DigitalOcean).
+- **Decision:** Route SPA and public `Core` endpoints behind one HTTPS origin where feasible (e.g., edge `/api/*` & `/ws` proxy), or explicitly configure and verify same-site HTTPS subdomains (`CORS` allowlist + `Origin` check + `WSS` forwarding) in deployment; never weaken `SameSite=Strict` to `None`.
+- **Alternatives Considered:** Storing refresh tokens in `localStorage` or loosening cookies to `SameSite=None`. Rejected as direct violations of `SEC-02` and `SEC-05`.
+- **Consequences / Trade-offs:** Preserves strong cookie CSRF protection; creates a deployment verification dependency (`§9.2`, `§12.2`) across selected cloud providers.
+
+### `AD-07`: Domain-Modular Organization in Core and Uniform MVC Layering Across Services
+- **Context:** `ARC-02` limits the backend to three Express services while `Core` houses nine functional domains and requires high testability (`≥ 60%` coverage).
+- **Decision:** Organize all three Express 5 services with identical MVC layers (`routes → middlewares → controllers → domain services → Knex repositories → DTOs/renderers`, `§7.2`) and isolate `Core` into cohesive domain modules sharing deterministic transaction locks (`§4.3`).
+- **Alternatives Considered:** Fat Express route handlers mixing SQL and validation directly, or splitting `Core` into extra HTTP services. Rejected as untestable or non-compliant with `ARC-02`.
+- **Consequences / Trade-offs:** Enables isolated unit tests without DBs, straightforward Supertest repository/service integration tests, and clean OpenAPI generation (`QAS-17`, `QAS-21`).
+
+### `AD-08`: Decouple Payment Attempts, Compensation, and Email Delivery from Booking State
+- **Context:** Confirmed bookings must survive email delivery outages (`BR-66`), and cancelled bookings can exist before refunds settle (`BP-07`, `SA-02`), while multiple payment attempts (`Payment A` vs. `Payment B`) require independent reversal handling (`BR-78`–`BR-79`).
+- **Decision:** Keep `Booking` (`pending`, `confirmed`, `expired`, `cancelled`) and `Ticket` (`valid`, `checked_in`, `cancelled`) cleanly separated from `Payment` attempt/compensation ledgers and `Notification` delivery states.
+- **Alternatives Considered:** Collapsing payment/refund/email flags into overloaded `Booking` states (e.g., `paid` or `refund_pending`). Rejected because it contradicts `state-models.md` (`SA-02`) and breaks `BR-66`/`BR-79`.
+- **Consequences / Trade-offs:** Preserves canonical state machines and prevents email failures from cancelling valid tickets; requires UI (`SCR-BKG-05`, `SCR-BKG-07`) to render booking, ticket, and compensation statuses truthfully without conflating them.
+
+### `AD-09`: CSR for Primary SPA with SSR Scoped Strictly to Public Sharing Pages
+- **Context:** `ARC-01` requires a React CSR SPA (`React Router 8` Data Router) and explicitly forbids Next.js / React Router framework mode for the main app, while requiring SSR link previews (`Facebook`/`Zalo` crawlers) and measured CSR vs. SSR comparison data (`§10.2`).
+- **Decision:** Keep the entire booking/auth/ops/admin product in the `Vite` React CSR SPA (`apps/web`), and serve lightweight SSR HTML pages (`/share/:id` with escaped public movie/showtime DTOs and Open Graph tags) directly from `Core` (`§3.3`).
+- **Alternatives Considered:** Migrating to Next.js or React Router SSR framework mode. Rejected by `ARC-01`.
+- **Consequences / Trade-offs:** Satisfies crawler Open Graph previews and provides an apples-to-apples CSR/SSR benchmark surface (`§10.2`) with zero risk of leaking authenticated PII into public SSR caches.
+
+### `AD-10`: Pure `ES2023` Monorepo Layout with `packages/shared` *(Implementation Decision)*
+- **Context:** Frontend (`SeatMap`, checkout price preview, `react-hook-form`) and Backend (`Core` transaction guards, `zod-to-openapi`, `Payment`/`Notification` S2S validators) must share validation schemas, VND/timezone `Intl` formatters, Couple unit rules, and segment-based isolated-seat logic without duplicating code (`QA-01`, `ARC-05`).
+- **Decision:** Organize the repository as a single JavaScript (`"type": "module"`) monorepo (`apps/web`, `services/core`, `services/payment`, `services/notification`, `packages/shared`), using subpath `exports` so `packages/shared` stays dependency-free and tree-shakeable (`§7.1`).
+- **Alternatives Considered:** Separate repositories or copy-pasted validation/isolated-seat code between FE and BE. Rejected due to high risk of schema/rule drift (`QAS-17`) and duplicated test effort.
+- **Consequences / Trade-offs:** Guarantees FE/BE parity on `BR-17`, `BR-23`, `BR-87` and simplifies PR CI (`QA-07`); requires keeping `services/core`, `services/payment`, and `services/notification` strictly isolated from each other and ensuring all three meet `services/api ≥ 60%` CI coverage (`§12.2`).
+
+### `AD-11`: Embed Extensions (`EXT-01`–`EXT-04`) Within the Existing Three Express Services
+- **Context:** The team opted into WebSocket seat sync (`EXT-01`), real/sandbox payment gateway integration (`EXT-02`), an LLM virtual assistant (`EXT-03`), and Google OAuth (`EXT-04`), while `ARC-02` strictly bounds the architecture to three Express services.
+- **Decision:** Embed `EXT-01`, `EXT-03`, and `EXT-04` as isolated internal modules inside `Core Service`, and embed the `EXT-02` gateway adapter/IPN verifier inside `Payment Service` alongside simulated mode.
+- **Alternatives Considered:** Creating standalone Express microservices for WebSocket, AI Gateway, or Auth Proxy. Rejected as a direct breach of `ARC-02` and unnecessary Compose/cloud deployment complexity.
+- **Consequences / Trade-offs:** Preserves the 3-service boundary and database ownership (`ARC-04`); requires strict rate limiting, bounded external timeouts, and fault isolation so `EXT-03`/`EXT-04`/`EXT-02` outages never degrade core local flows (`QAS-23`).
 
 ## 12. Verification, traceability, unresolved findings, and appendix
 
@@ -2224,6 +2287,33 @@ remain subsequent work.
 
 ### 12.3 Appendix — Technical risks and glossary
 
-> *Template outline — to be completed:*
-> - **Technical risks and debt register:** Track key implementation risks (React Router 8 availability, Strict cookie cross-domain routing, polling load under peak concurrency, three-service CI coverage mapping).
-> - **Glossary:** Unified English–Vietnamese terminology table aligned with upstream `doc/` documents.
+#### Technical risks and architectural debt register
+
+| Risk ID | Risk Description & Architectural Impact | Severity | Mitigation & Contingency | Linked Section / Item |
+| --- | --- | :---: | --- | --- |
+| **`RISK-01`** | **React Router 8 package availability:** Assignment mandates React Router 8 (`requirement.md §5.1`), which must be verified against actual npm registry versions during project initialization | Medium | Verify package version early before scaffolding routes; escalate to lecturer if version adjustment is required rather than silently altering the spec | `§1.2`, `§7.3`, `§12.2` |
+| **`RISK-02`** | **Cross-domain `SameSite=Strict` refresh cookies (`AD-06`):** Separate default cloud domains (e.g., `vercel.app` vs. `onrender.com`) can treat requests as cross-site, blocking `SameSite=Strict` refresh cookies | High | Prefer edge same-origin proxy routing for `/api/*` + `/ws`, or verify custom same-site HTTPS subdomains in real deployment before submission; never weaken to `None` | `§8.3`, `§9.2`, `§12.2` |
+| **`RISK-03`** | **`WSS` fallback polling load & proxy drops:** Cloud proxies closing idle `WSS` connections trigger REST polling fallback, increasing `Core` read load during peak showtime sales | Medium | Use `TanStack Query` `AbortSignal` deduplication, pause background tabs (`refetchIntervalInBackground: false`), index `ShowtimeSeat(showtime_id)`, and benchmark with `autocannon` (`EXT-05`) | `§6.4`, `§9.2`, `§10.1` |
+| **`RISK-04`** | **Backend coverage & audit wording drift:** Split monorepo folders (`services/core`, `payment`, `notification`) vs. `services/api ≥ 60%` and `pnpm` vs. `npm audit` | Low | Enforce `≥ 60%` coverage across **all three** backend packages in CI and confirm `npm audit` / package-manager command compliance with lecturer | `§7.1`, `§10.3`, `§12.2` |
+| **`RISK-05`** | **Extension dependency flakiness (`EXT-02`–`EXT-04`):** External LLM latency/prompt injection, sandbox gateway IPN delays, or ambiguous `EXT-04` same-email Google OAuth account linking | Medium | Keep strict server-only timeouts, rate limits, public-DTO LLM grounding (`0` PII), optional fallback to simulated payment, and resolve `EXT-04` linking policy before implementation | `§8.2`, `§11 AD-11`, `§12.2` |
+| **`RISK-06`** | **Unresolved upstream functional policies:** Missing `FR-15` Admin booking mutation scope, `FR-18` report revenue/refund/occupancy formulas, and booking-code proof / operational account seeding policies | Medium | Maintain read-only `FR-15` boundaries and lock `Core DB`-only `FR-18` ownership (`AVS-07`) without inventing unapproved permissions until product/team finalization | `§8.4`, `§12.2` |
+
+#### Canonical domain and architecture glossary (English ↔ Vietnamese)
+
+Aligned strictly with [Domain Model](domain-model.md) and [State Analysis](state-models.md):
+
+| English Identifier / Term | Vietnamese Equivalent | Canonical Meaning & Boundary |
+| --- | --- | --- |
+| **Cinema Cluster** | Cụm rạp | Operational cinema unit governing `Staff`/`Manager` access scope (`scopeToCinema`) |
+| **Screening Room** | Phòng chiếu | Physical screening room inside one cluster, owning one `Seat Map` |
+| **Seat Map / Seating Segment** | Sơ đồ ghế / Phân đoạn ghế | Visual seat layout partitioned at aisles/gaps/row edges for isolated-seat checks (`BR-15`) |
+| **Showtime (`draft` / `on_sale` / `started` / `completed`)** | Suất chiếu | Scheduled movie screening (`scheduled` is disallowed; booking/cancel/check-in require `on_sale` and `Core DB NOW() < scheduled_start`) |
+| **Showtime Seat (`available` / `held` / `booked`)** | Trạng thái ghế theo suất chiếu | Per-showtime availability of a physical seat (`SS-01`–`SS-05`) |
+| **Seat Reservation (Hold)** | Giữ chỗ tạm thời | 10-minute temporary lock (`active`, `consumed`, `expired`, `released`; invalid at `NOW() >= expires_at`) |
+| **Seat Selection (`Regular` / `VIP` / `Couple`)** | Đơn vị chọn ghế | Logical seat unit (`1` physical seat, or `2` paired seats for `Couple`); each confirmed unit issues **1 `Ticket` (1 QR)** (`DEC-07`) |
+| **Booking (`pending` / `confirmed` / `expired` / `cancelled`)** | Đơn đặt vé | Transaction record with locked contents/VND total (`BR-84`; `paid` is not a Booking state) |
+| **Booking Code** | Mã đặt vé | Unique unpredictable lookup identifier for Guest/authorized retrieval (`BR-34`, kept out of URLs) |
+| **Concession Combo / Selection** | Combo bắp nước / Mục bắp nước | Optional food/drink add-on locked with unit-price snapshot prior to payment (`BR-84`) |
+| **Payment Attempt & Compensation (`refund` / `reversal`)** | Giao dịch thanh toán & Bồi hoàn | `Payment Service` ledger entities separate from `Booking` state (`AD-08`: `refund` for cancelled bookings, `reversal` for unused successes) |
+| **Ticket (`valid` / `checked_in` / `cancelled`) & Check-in** | Vé điện tử (QR) & Soát vé | Single-admission QR ticket and its attributable admission record (`BR-48`, `BR-50`) |
+| **Outbox / Inbox (`AD-04`)** | Hàng đợi gửi / Nhật ký chống trùng | Infrastructure tables in each service DB ensuring durable S2S delivery and idempotent processing without 2PC |
