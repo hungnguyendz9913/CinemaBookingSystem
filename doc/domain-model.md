@@ -56,7 +56,7 @@ Cardinality values are written in the same left-to-right order as the entities i
 | Concession Combo — Concession Selection | 1 : 0..\*    | A combo may appear in multiple bookings.                                                                                                             |
 | Booking — Payment                       | 1 : 0..\*    | A booking may have multiple payment attempts.                                                                                                        |
 | Booking — Ticket                        | 1 : 0..\*    | A booking may have no tickets before confirmation and one or more tickets after successful booking.                                                  |
-| Seat Selection — Ticket                 | 1 : 0..1     | A selected seat unit may produce one ticket.                                                                                                         |
+| Seat Selection — Ticket                 | 1 : 0..1     | A selected seat unit (Regular, VIP, or one paired Couple unit) produces one ticket when confirmed.                                                   |
 | Ticket — Check-in                       | 1 : 0..1     | A ticket may have at most one successful check-in.                                                                                                   |
 | User Account — Check-in                 | 1 : 0..\*    | Staff or Manager may perform multiple check-ins.                                                                                                     |
 | Price Table — Seat Selection            | 1 : 0..\*    | A price table may be used to calculate multiple seat selections.                                                                                     |
@@ -87,6 +87,7 @@ Cardinality values are written in the same left-to-right order as the entities i
 - A Regular/VIP Seat Selection contains exactly one Showtime Seat.
 - A Couple Seat Selection contains exactly two physical seats belonging to the same couple-seat unit.
 - Both seats in a Couple Seat Selection must be held or released together.
+- A Couple Seat Selection produces one Ticket (one QR identifier) for the complete pair when the booking is confirmed.
 - A Guest booking does not require a registered User Account.
 - A Customer booking is associated with the authenticated Customer account.
 - Each Concession Selection records its quantity and applicable unit price snapshot.
@@ -177,7 +178,7 @@ The original assignment does not explicitly define the following details:
 - Whether each Screening Room has exactly one Seat Map.
 - Whether a Booking can have multiple payment attempts.
 - Whether each User Account can have multiple Roles. This model assumes one assigned role per account.
-- Whether a Couple Seat Selection produces one ticket for the pair or a ticket for each physical seat.
+- Confirmed decision: a Couple Seat Selection produces one Ticket (one QR identifier) for the pair, consistent with `Seat Selection — Ticket (1 : 0..1)`.
 - Whether one Cinema Cluster represents one cinema or contains multiple separately identified cinemas.
 - Whether historical Seat Reservations and Seat Selections are retained after expiration or cancellation.
 

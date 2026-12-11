@@ -1,6 +1,8 @@
 # System Architecture Design — Cinema Ticket Booking System
 
-## 1. Purpose, sources, and decision status
+## 1. Purpose, sources, and architectural drivers
+
+### 1.1 Sources and decision status
 
 This document defines the proposed implementation architecture for the required
 Cinema Ticket Booking System. It is an architecture deliverable, not evidence
@@ -11,13 +13,18 @@ that services, deployments, security controls, or performance tests exist.
 [Domain Model](domain-model.md).
 **Behavioral cross-review:** [Use Case Analysis](use-cases.md),
 [State Analysis](state-models.md), and [Business Process Analysis](business-processes.md).
+**UI/UX alignment:** [Information Architecture and Sitemap](sitemap.md).
 
-Requirements are binding. Policies already marked Proposed upstream retain that
-status. Decisions labelled **AD** below are new architectural proposals for team
-review; they do not approve unresolved business policies or change permissions.
-No upstream document is modified.
+Requirements are binding. Upstream business policies marked `[Approved]` in
+[Business Rules](business-rules.md) (including the 10-minute hold, isolated-seat
+rules, pre-payment price lock, cancellation/refund policy, showtime lifecycle,
+concurrency controls, and `404` scope) and the confirmed **1 Ticket (1 QR code)
+per Couple Seat Selection** cardinality in [Domain Model](domain-model.md) form
+the approved team baseline. Decisions labelled **AD** below remain architectural
+proposals for team review; they do not approve unresolved policies (such as Admin
+booking mutations or report formulas) or change permissions.
 
-### 1.1 Required baseline
+### 1.2 Required baseline
 
 - One React SPA using CSR; SSR is confined to sharing pages (ARC-01).
 - Exactly three Express services: Core, Payment, Notification, organized with
@@ -30,7 +37,7 @@ No upstream document is modified.
 - Vietnamese UI, English code/API identifiers, VND, and display time zone
   `Asia/Ho_Chi_Minh` (ARC-07).
 
-### 1.2 Proposed decisions
+### 1.3 Proposed architectural decisions summary
 
 | Decision | Proposal | Reason / tradeoff |
 | --- | --- | --- |
@@ -44,7 +51,30 @@ No upstream document is modified.
 | AD-08 | Keep payment-attempt outcome, compensation outcome, and notification delivery separate from Booking state | Preserves SA-02 states and truthful failure reporting |
 | AD-09 | If sharing-page SSR is implemented, serve the limited public renderer through Core and compare it with equivalent CSR content | Avoids a fourth Express service; requires public DTO filtering and separate measurements |
 
+### 1.4 Quality attribute scenarios
+
+> *Template outline — to be completed:*
+> - Define measurable quality attribute scenarios driving the architecture across performance (`< 200 ms` list APIs, `< 100 ms` seat-status APIs, `≤ 250 KB` gzip initial SPA bundle, Lighthouse `≥ 80`), security (refresh token reuse `→ 401` and family revocation, invalid/stale HMAC or Ed25519 `→ 401`, private/out-of-scope IDOR `→ 404`), and concurrency/reliability (competing seat holds, crash recovery after local commit).
+
+### 1.5 Architectural verification scenarios (+1 view)
+
+> *Template outline — to be completed:*
+> - Summarize and reference key high-risk scenarios from [Use Case Analysis](use-cases.md) (`UC-01`–`UC-23`) without duplicating full use-case diagrams or user stories:
+>   1. Account registration and email verification (`UC-02`).
+>   2. Full booking, seat hold, simulated payment, and QR e-ticket delivery (`UC-03`, `UC-10`–`UC-13`).
+>   3. Guest checkout, PII masking, and booking-code lookup/cancellation (`UC-04`, `UC-14`, `UC-15`).
+>   4. Session lifecycle and refresh-token rotation/reuse detection (`SEC-01`, `SEC-02`).
+>   5. Showtime operation and cancellation vs. QR check-in contention (`UC-05`, `UC-19`, `UC-22`).
+
 ## 2. System context and service boundaries
+
+### 2.1 C4 Level 1 — System Context Diagram
+
+> *Template outline — to be completed:*
+> - Add a C4 Level 1 System Context diagram treating the Cinema Ticket Booking System as a single system block surrounded by the five user roles (`Guest`, `Customer`, `Staff`, `Manager`, `Admin`), demonstration email infrastructure (`SMTP/Mailpit`), and public sharing clients/crawlers.
+> - Explicitly place optional extensions (`EXT-01`–`EXT-05`: WebSocket, real payment gateway, LLM assistant, Google OAuth) outside the mandatory baseline boundary.
+
+### 2.2 C4 Level 2 — Container Diagram
 
 ```mermaid
 flowchart LR
@@ -64,6 +94,8 @@ Arrows represent logical interfaces, not permission to inspect another service's
 database. Reply traffic is implicit. SMTP is an infrastructure interface; it
 does not replace REST/JSON communication between application services.
 
+### 2.3 Service responsibilities, exclusions, and core authorization boundaries
+
 | Component | Responsibilities | Exclusions |
 | --- | --- | --- |
 | SPA | Discovery, account and booking forms, synchronized seat display, role-appropriate operational UI, charts | No direct database access, service secrets, or authoritative seat/payment decisions |
@@ -78,7 +110,37 @@ Staff/Manager check in tickets; Admin is not granted check-in or dedicated
 audience-list permission by default. These restrictions apply inside Core even
 if the SPA has hidden routes/buttons.
 
-## 3. Data ownership and transactional scope
+## 3. Logical view and domain alignment
+
+> *Template outline — reference [Domain Model](domain-model.md) and [State Analysis](state-models.md) without redefining conceptual entities or state machines.*
+
+### 3.1 Domain entity allocation across services
+
+> *Template outline — to be completed:*
+> - Map conceptual entities from [Domain Model](domain-model.md) to their owning service domain:
+>   - **Core domain:** `CinemaCluster`, `ScreeningRoom`, `SeatMap`, `Seat`, `Movie`, `Genre`, `Showtime`, `ShowtimeSeat`, `PriceTable`, `ConcessionCombo`, `UserAccount`, `Role`, `SeatReservation`, `Booking`, `SeatSelection`, `ConcessionSelection`, `Ticket` (1 Ticket / 1 QR per `SeatSelection`, including Couple pairs), `Check-in`.
+>   - **Payment domain:** `Payment` (attempt and compensation ledger).
+>   - **Notification domain:** `NotificationJob`, `DeliveryAttempt`.
+
+### 3.2 Canonical state machine alignment
+
+> *Template outline — to be completed:*
+> - Align service implementations strictly to the canonical states defined in [State Analysis](state-models.md):
+>   - **Showtime:** `draft → on_sale → started → completed` (no `scheduled` or `cancelled` state).
+>   - **Booking:** `pending → confirmed / expired`, and `confirmed → cancelled` (no `paid` booking state; payment outcomes remain on `Payment`).
+>   - **Seat Reservation:** `active → consumed / expired / released`.
+>   - **Showtime Seat:** `available ↔ held → booked` (and `booked → available` on valid cancellation).
+>   - **Payment (two independent dimensions):** Attempt `pending → succeeded / failed`; Compensation `none → required → completed` (`refund` vs. `reversal`).
+>   - **Ticket:** `valid → checked_in / cancelled` (email failure does not alter ticket validity).
+
+### 3.3 CSR and SSR execution model
+
+> *Template outline — to be completed:*
+> - Specify the runtime rendering split under `AD-01` and `AD-09`: interactive application flows run as a client-rendered React SPA (CSR), while any sharing-page SSR is served through a minimal public HTML route on Core (or edge routing without adding a fourth Express service) using escaped public DTOs and no personal/booking data.
+
+## 4. Data ownership and transactional scope
+
+### 4.1 Service database ownership and permitted references
 
 | Owner | Authoritative data | Permitted references / snapshots |
 | --- | --- | --- |
@@ -90,7 +152,13 @@ The Domain Model remains conceptual. This ownership table proposes allocation,
 not a finalized ERD. Exact tables, constraints, retention, and migrations require
 a subsequent database design consistent with it.
 
-### 3.1 Cinema transactions in Core
+### 4.2 Cross-service reference rules and indexing direction
+
+> *Template outline — to be completed:*
+> - Document cross-database reference rules (no cross-database foreign keys or SQL queries; only reference IDs and immutable snapshots such as booking price snapshots under `BR-24` and notification email/QR snapshots).
+> - Identify core indexing directions required to meet `PERF-01`, `PERF-06`, and `PERF-07` (movie/showtime filtering and sorting, `ShowtimeSeat` by `showtime_id`, `booking_code` lookup, `refresh_tokens` by hash/family, and outbox/inbox deduplication keys). Detailed table schemas, constraints, and migrations belong to the subsequent Database Design deliverable.
+
+### 4.3 Cinema transactions in Core
 
 For a seat allocation or business transition, Core performs authorization and
 domain validation inside its own database transaction. Proposed implementation:
@@ -115,12 +183,15 @@ the guards and measured targets. Local transactions do not provide an atomic
 commit across three databases.
 
 Expiry uses both request-time checks and recoverable periodic cleanup. Under
-proposed BR-08/12, a hold lasts 10 minutes and is invalid at equality with its
+approved BR-08/12, a hold lasts 10 minutes and is invalid at equality with its
 expiry. Cleanup lag cannot make it eligible. Starting a showtime or reaching its
 scheduled start expires pending bookings; a confirmed booking and consumed hold
-must be protected from stale cleanup. Couple units are changed together.
+must be protected from stale cleanup. Couple units are changed together and
+issue one Ticket (one QR identifier) per Couple Seat Selection upon confirmation.
 
-## 4. API communication and recovery contract
+## 5. API communication and recovery contract
+
+### 5.1 Interface catalog
 
 All route names below are responsibilities, not a finalized endpoint catalog.
 Generate per-service OpenAPI 3.1 from shared validation schemas as required.
@@ -138,7 +209,20 @@ Generate per-service OpenAPI 3.1 from shared validation schemas as required.
 | Notification requests | Core → Notification | Stable delivery ID, template type, required recipient/content snapshot, existing ticket identities; authenticated and validated |
 | Notification result | Core → Notification | Read stored job/submission result; no database inspection or booking mutation |
 
-### 4.1 Delivery guarantees — AD-04 proposal
+### 5.2 REST API conventions and OpenAPI 3.1
+
+> *Template outline — to be completed:*
+> - Specify REST conventions (`ARC-05`): `/api/v1` versioning, HTTP method and status code standards, pagination (`pageSize ≤ 100`), sort-column allowlists, and standardized JSON error responses without stack traces or SQL details.
+> - Specify automated OpenAPI 3.1 generation from shared `zod` 4 schemas (`zod-to-openapi`), public Swagger UI exposure (`swagger-ui-express`), and drift checking (`Redocly CLI` / CI).
+
+### 5.3 Server-to-server security contract (`SEC-07`)
+
+> *Template outline — to be completed:*
+> - Define the S2S authentication contract:
+>   - `Core → Payment / Notification`: constant-time API key comparison + Ed25519-signed service token (`aud`, `scope`, 60-second expiry).
+>   - `Payment → Core` (webhook/result delivery): service authentication + HMAC signature + `timestamp` + `event_id` (reject signatures older than 5 minutes or invalid with `401`), combined with fixed configured callback destinations.
+
+### 5.4 Delivery guarantees — AD-04 proposal
 
 - Each sender records pending outbound work durably in its own database.
   A worker in that existing service retries REST delivery with bounded timeout,
@@ -168,9 +252,12 @@ email submission even when job/ticket issuance is deduplicated; retain the same
 ticket identities and record uncertainty. Retry limits, alerting, retention,
 and any operator recovery permissions still require implementation decisions.
 
-## 5. Main runtime flows
+## 6. Process view — Main runtime flows and concurrency
 
-### 5.1 Account registration and session lifecycle
+### 6.1 Account registration, email verification, and session lifecycle
+
+> *Template outline — to be completed:*
+> - Add sequence diagrams for `UC-02` (account registration → Core durable verification job → Notification → Mailpit → email verification) and `SEC-01`/`SEC-02` (sign-in, refresh-token rotation, and family reuse revocation).
 
 Core validates registration and owns verification proofs and verified status.
 Under this proposal it sends a durable verification-email request to Notification;
@@ -190,7 +277,7 @@ API routing; if separate subdomains are used, verify the full cookie, CORS, and
 Origin behavior in the real browser deployment. Do not silently weaken Strict
 to make unrelated frontend/API hosting domains work.
 
-### 5.2 Reservation, payment, and ticket delivery
+### 6.2 Reservation, payment, and ticket delivery
 
 ```mermaid
 sequenceDiagram
@@ -229,7 +316,7 @@ sequenceDiagram
 The diagram groups activity for readability; reservation and final checkout
 locking are separate guarded steps (UC-10/11). Pricing and information are locked
 before first payment initiation. Unknown outcomes and duplicate callbacks follow
-section 4, not the new-result branches above.
+section 5, not the new-result branches above.
 
 At commit, Core verifies the exact payment/booking association, locked amount,
 unexpired owned hold, `on_sale` status, current time before scheduled start,
@@ -244,10 +331,13 @@ bookings use authenticated ownership/prefill; Guest bookings have no account
 association and retain code-based protected lookup. Email failure preserves
 confirmed bookings and ticket identities.
 
-### 5.3 Cancellation, compensation, and check-in
+### 6.3 Lookup, cancellation, compensation, and check-in
+
+> *Template outline — to be completed:*
+> - Add sequence diagrams for Guest booking-code lookup (`UC-14` with masked PII), eligible booking cancellation and simulated refund (`UC-15`/`BP-07`), and Staff/Manager QR check-in (`UC-22`/`BP-08`).
 
 - Core validates Guest/Customer cancellation authorization, presents the terms,
-  and serializes the confirmed-booking cancellation against check-in. Proposed
+  and serializes the confirmed-booking cancellation against check-in. Approved
   eligibility requires `on_sale`, strictly before scheduled start, and no checked-in
   ticket. The whole booking, including concessions, is cancelled.
 - A successful local cancellation invalidates tickets, releases booked seats,
@@ -260,11 +350,28 @@ confirmed bookings and ticket identities.
   compensation does not recreate a booking or restore cancelled tickets.
 - Staff/Manager check-in checks cluster, QR identity, showtime, confirmed booking,
   unused ticket, and time/status. One atomic Core update records the successful
-  Check-in and responsible account. Cancellation and check-in cannot both win.
+  Check-in and responsible account (1 QR check-in admits the complete pair for a
+  Couple Seat Selection). Cancellation and check-in cannot both win.
 - Audience-list viewing is scoped independently of admission's time window.
   Check-in does not release a booked seat or change Booking to a new state.
 
-## 6. Internal application and frontend structure
+### 6.4 Seat synchronization and isolated-seat / couple-seat concurrency
+
+> *Template outline — to be completed:*
+> - Document how bounded periodic REST polling via TanStack Query (`AD-05`) avoids overlapping requests without replacing Core transactional guards.
+> - Document atomic couple-unit hold/release semantics (`BR-07`, `BR-87`) and segment-based isolated-seat validation (`BR-13`–`BR-17`, `BR-85`–`BR-88`) shared via pure domain functions.
+
+## 7. Development view — Internal backend and frontend architecture
+
+### 7.1 Monorepo structure and package dependencies
+
+> *Template outline — to be completed:*
+> - Define the repository layout (`apps/web`, `services/core` / coverage mapping to `services/api`, `services/payment`, `services/notification`, `packages/shared`) and dependency rules (shared `zod` 4 schemas, OpenAPI helpers, and pure FE/BE domain utilities such as isolated-seat validation, pricing, and `Intl` formatting).
+
+### 7.2 Backend service modules and C4 Level 3 MVC component diagrams
+
+> *Template outline — to be completed:*
+> - Add C4 Level 3 Component diagrams illustrating MVC layering in each service: `routes → middlewares (requestId, auth, authorize, scopeToCinema, zod validate, rateLimit) → controllers → services (domain logic) → repositories (Knex) → PostgreSQL` + `DTOs/mappers` + `outbox/delivery worker`.
 
 Each service separates HTTP controllers, domain/service logic, persistence models
 or repositories, and response DTOs/views. Express controllers validate requests
@@ -276,6 +383,13 @@ reservations, bookings, tickets/check-in, reporting, and integration delivery.
 Payment modules: attempts, simulation, compensation, and result delivery.
 Notification modules: job intake, templates/QR rendering, SMTP, and attempts.
 These are proposed boundaries, not claims about existing directories.
+
+### 7.3 Frontend architecture — routes, components, Flux, and state placement
+
+> *Template outline — to be completed:*
+> - **Route tree:** React Router 8 Data Router nested route tree (`Public`, `Customer Account`, `Checkout`, `Ops`, `Admin`) aligned with `SCR-*` identifiers in [Information Architecture and Sitemap](sitemap.md), noting `loader`, `action`, and `lazy()` bundle splitting (`≤ 250 KB` gzip).
+> - **Component diagram:** Layout shells, `SeatMap`, `DataTable`, forms (`react-hook-form` + `zod`), shadcn/ui primitives, and Recharts.
+> - **Booking Flux data flow:** `Action → dispatch → bookingReducer → BookingContext → View`, synchronized with server-side checkout locking.
 
 | Frontend state | Proposed home | Examples |
 | --- | --- | --- |
@@ -291,13 +405,20 @@ Route guards support usability; server authorization remains mandatory.
 Use route lazy loading, modular shadcn/ui components, responsive layouts at
 360/768/1280 px, accessible form/error feedback, and shared `Intl` formatters.
 
-## 7. Security and trust boundaries
+## 8. Security and trust boundaries
+
+### 8.1 Trust boundary diagram
+
+> *Template outline — to be completed:*
+> - Add a trust-boundary diagram separating Browser (untrusted) ↔ Edge/SPA ↔ Core Service (public & user-authenticated boundary) ↔ Payment/Notification Services (internal service-authenticated boundary) ↔ PostgreSQL databases & Mailpit (isolated data boundary).
+
+### 8.2 Security control allocation (`SEC-01`–`SEC-09`)
 
 | Requirement | Architectural responsibility |
 | --- | --- |
 | SEC-01 | Core signs/validates JWTs, expiry/issuer/audience and algorithm allowlist; key from env at least 32 bytes; SPA keeps access token in memory |
 | SEC-02 | Core owns hashed refresh tokens, restricted secure cookies, rotation, family reuse detection and required revocation |
-| SEC-03 | Core applies `authorize`, `scopeToCinema`, owned-resource/code checks, scoped reports; 404 for another user's private resource; proposed BR-92 for individual cross-cluster resources |
+| SEC-03 | Core applies `authorize`, `scopeToCinema`, owned-resource/code checks, scoped reports; 404 for another user's private resource; approved BR-92 for individual cross-cluster resources |
 | SEC-04 | Each service validates inputs; repositories use parameter binding and sort allowlists; React, email and sharing templates escape untrusted data |
 | SEC-05 | Public APIs use Authorization headers for access tokens; Core checks Origin on refresh/logout and configures explicit credentialed CORS origins |
 | SEC-06 | All HTTP services limit request size/rates and use DB statement/network timeouts; Core additionally limits login, lookup, holds, check-in and any forgot-password endpoint; pageSize at most 100 |
@@ -315,9 +436,23 @@ Credential distribution/rotation, exact JWT algorithm selection, code-lookup
 verification, and account provisioning need detailed security contracts. The
 required mechanisms above cannot be removed by those decisions.
 
-## 8. Deployment and operations
+### 8.3 Token lifecycle and CSRF/CORS controls (`SEC-01`, `SEC-02`, `SEC-05`)
 
-### 8.1 Local environment
+> *Template outline — to be completed:*
+> - Add a token-lifecycle diagram detailing in-memory 15-minute access tokens, hashed refresh tokens in `HttpOnly`/`Secure`/`SameSite=Strict` restricted-path cookies, rotation with family reuse revocation, revocation triggers (logout, password change, account lock), and `Origin`/CORS validation.
+
+### 8.4 Authorization matrix, `scopeToCinema`, and STRIDE threat model (`SEC-03`, `SEC-04`, `SEC-06`–`SEC-09`)
+
+> *Template outline — to be completed:*
+> - Include a `Role × Resource × Action` authorization matrix and explain server-side `authorize` + `scopeToCinema` + HTTP `404` IDOR enforcement (`BR-70`, `BR-92`).
+> - Include a STRIDE threat model table mapped directly to `SEC-01`–`SEC-09` (covering SQLi/XSS/SSR-email escaping, rate limits, body limits, PII masking on guest lookup, and log secret redaction).
+
+## 9. Deployment, operations, and cross-cutting concerns
+
+### 9.1 Local environment (Docker Compose)
+
+> *Template outline — to be completed:*
+> - Add a local Docker Compose topology diagram showing containers (`web`, `core`, `payment`, `notification`, `postgres`, `mailpit`), internal networks, exposed ports, persistent volumes, `healthcheck` + `depends_on` startup ordering, and automatic migration/seed execution.
 
 Proposed Compose topology includes the SPA build/server, Core, Payment,
 Notification, PostgreSQL with three isolated databases/roles, and Mailpit.
@@ -331,7 +466,7 @@ are exposed; private service commands still enforce authentication. Provide heal
 checks, startup env validation, persistent data volumes, and separate test DBs.
 Seed fictional data and demo accounts for all five roles, never production secrets.
 
-### 8.2 Cloud topology
+### 9.2 Cloud topology and `SameSite=Strict` compatibility
 
 ```mermaid
 flowchart TD
@@ -359,7 +494,16 @@ communication, database initialization, and demo email evidence. Configure
 service URLs, DB credentials, SMTP, permitted origins, token settings and secrets
 through validated env variables. Only public configuration belongs in `VITE_*`.
 
-### 8.3 Observability and CI
+### 9.3 Environment variable matrix and CI/CD pipeline
+
+> *Template outline — to be completed:*
+> - Add an environment-variable matrix per service (`Web`, `Core`, `Payment`, `Notification`) and environment (`local`, `test`, `prod`), ensuring separate secrets per environment, `.env.example` only in Git, and public-only `VITE_*` variables.
+> - Add a GitHub Actions CI/CD pipeline diagram (`lint → unit → API integration → component → coverage ≥ 60% → OpenAPI drift check → npm audit → Docker Compose + Playwright E2E → deploy`).
+
+### 9.4 Observability, CI, and cross-cutting concerns
+
+> *Template outline — to be completed:*
+> - Document cross-cutting middleware & startup mechanisms: fail-fast env schema validation (`OPS-01`), per-service `/health` endpoints, `pino` log redaction rules, and centralized error handling without stack traces.
 
 - Pino/pino-http structured logs carry a request ID through service calls and
   durable work. Payment/event/job IDs support reconciliation without logging
@@ -373,7 +517,9 @@ through validated env variables. Only public configuration belongs in `VITE_*`.
   demo accounts and URLs. Deployment and recovery commands require separate
   runnable implementation documentation once code exists.
 
-## 9. Performance and CSR/SSR evaluation
+## 10. Performance, CSR/SSR evaluation, and testing strategy
+
+### 10.1 Performance targets and strategies
 
 Required targets remain: list APIs below 200 ms and seat-status APIs below 100 ms
 with sample data; initial SPA bundle at most 250 KB gzip; homepage desktop
@@ -385,6 +531,8 @@ AD-05 polling must use bounded intervals, avoid overlapping requests, and recove
 from stale results; final cadence follows measurement. Synchronization cannot
 replace transactional reservation checks. WebSocket remains EXT-01, not a new
 mandatory service/dependency. Load testing with autocannon remains optional.
+
+### 10.2 CSR and SSR evaluation plan
 
 CSR remains the main application rendering model. For the required CSR/SSR
 comparison, use equivalent public sharing content and record the environment,
@@ -398,7 +546,34 @@ with Next.js or React Router framework mode.
 No measurements have been collected; these are acceptance targets and a proposed
 measurement plan, not performance claims.
 
-## 10. Verification and requirements traceability
+### 10.3 Architecture-level testing strategy (`QA-01`–`QA-07`)
+
+> *Template outline — to be completed:*
+> - Map the Test Pyramid to mandatory requirements:
+>   - **Unit (Vitest):** pure functions (`bookingReducer`, isolated-seat rules, pricing, HMAC/Ed25519 verification, `zod` schemas) with at least 8 cases per module.
+>   - **API integration (Vitest + Supertest):** dedicated test PostgreSQL database, success and error cases (`400/401/403/404/409/422`) per principal endpoint, and controlled peer-service stubs/mocks.
+>   - **Component (React Testing Library):** at least 2 components (`Form` validation/server errors, `SeatMap`, `DataTable`).
+>   - **End-to-end (Playwright):** all five mandatory workflows (`UC-01`–`UC-05`) executed against Docker Compose.
+>   - **Security & coverage:** all `SEC-01`–`SEC-09` test cases, `npm audit`, and minimum 60% coverage across backend services.
+
+## 11. Architecture Decision Records (ADRs)
+
+> *Template outline — to be completed:*
+> - Expand each architectural decision into a concise ADR (*Context → Decision → Alternatives Considered → Consequences / Trade-offs*):
+>   - `AD-01`: Browser calls Core only; Payment and Notification accept authenticated S2S calls only.
+>   - `AD-02`: Core owns booking, seat allocation, ticket identity, and check-in in one local transactional boundary.
+>   - `AD-03`: Separate PostgreSQL databases and least-privilege credentials for all three services.
+>   - `AD-04`: Synchronous REST + durable internal outbox/inbox (no message broker, no 2PC).
+>   - `AD-05`: Bounded periodic REST polling for baseline seat synchronization (WebSocket deferred to `EXT-01`).
+>   - `AD-06`: Same-origin routing or same-site HTTPS subdomains for `SameSite=Strict` refresh cookies.
+>   - `AD-07`: Domain-modular organization inside Core and MVC layering across all three Express services.
+>   - `AD-08`: Separate payment-attempt outcome, compensation outcome, and notification delivery from Booking state.
+>   - `AD-09`: CSR for the main SPA; SSR restricted to public sharing pages via Core/edge.
+>   - `AD-10` *(implementation decision)*: Monorepo layout and `packages/shared` for shared `zod` 4 schemas and pure FE/BE domain rules.
+
+## 12. Verification, traceability, unresolved findings, and appendix
+
+### 12.1 Verification and requirements traceability
 
 | Required area | Design coverage | Planned verification |
 | --- | --- | --- |
@@ -413,12 +588,12 @@ measurement plan, not performance claims.
 | FR-15–FR-16 | Scoped operational viewing and Admin management/identity modules | Manager read-only booking access and user-role/cluster validation; Admin mutation details still open |
 | FR-17 | Core ticket/check-in authority | Wrong/used/cancelled QR, cross-cluster access, concurrent scans, Admin denial by default |
 | FR-18 | Core scoped report aggregation | Manager source-data scope across filters; approved metric formulas still needed |
-| ARC-01–ARC-07 | Sections 1–9 | Three-service boundary, OpenAPI/DB isolation, CSR comparison, env and locale review |
-| SEC-01–SEC-09 | Section 7 | Required positive/negative security cases from Requirements section 6 |
-| QA-01–QA-07 | Section 8.3 and this section | Required per-module/endpoint/component tests, five E2E flows, coverage and CI evidence |
-| PERF-01–PERF-08 | Section 9 | EXPLAIN ANALYZE, API timings, bundle report, Lighthouse |
-| UI-01–UI-06 | Section 6 | Responsive, accessible Vietnamese UI and feedback checks |
-| OPS-01–OPS-07 | Section 8 | Env/health/log checks, Compose startup/seed, cloud URLs and READMEs |
+| ARC-01–ARC-07 | Sections 1–10 | Three-service boundary, OpenAPI/DB isolation, CSR comparison, env and locale review |
+| SEC-01–SEC-09 | Section 8 | Required positive/negative security cases from Requirements section 6 |
+| QA-01–QA-07 | Section 9.4 and Section 10.3 | Required per-module/endpoint/component tests, five E2E flows, coverage and CI evidence |
+| PERF-01–PERF-08 | Section 10.1 | EXPLAIN ANALYZE, API timings, bundle report, Lighthouse |
+| UI-01–UI-06 | Section 7.3 | Responsive, accessible Vietnamese UI and feedback checks |
+| OPS-01–OPS-07 | Section 9 | Env/health/log checks, Compose startup/seed, cloud URLs and READMEs |
 
 Follow the required QA minima: at least eight cases per module, success/error
 coverage for principal APIs, at least two tested components, and all five E2E
@@ -433,21 +608,33 @@ expiry affects pending bookings; cancellation invalidates tickets/releases seats
 check-in does not change booking/seat ownership. Proposed internal outbox/inbox
 delivery statuses are infrastructure records, not new Booking states.
 
-## 11. Unresolved decisions and consistency findings
+### 12.2 Unresolved decisions and consistency findings
+
+**Confirmed baseline (resolved in Phase 0):**
+
+- **Approved business rules (`business-rules.md`):** Hold duration (10 minutes), equality expiry cutoff, segment-based isolated-seat validation, pre-payment booking/price locking, full-booking cancellation and full simulated refund policy, showtime lifecycle (`draft → on_sale → started → completed`), check-in concurrency guards, and HTTP `404` out-of-scope response (`BR-92`) are confirmed team baseline.
+- **Couple ticket cardinality (`domain-model.md`, `ui-traceability.md DEC-07`):** Confirmed as **1 Ticket (1 QR identifier) per Couple Seat Selection** (`Seat Selection — Ticket = 1 : 0..1`).
+
+**Remaining unresolved items:**
 
 | Topic | Finding / required follow-up |
 | --- | --- |
-| Architecture proposals | AD-01–AD-09 need team review; schema/endpoint details and retry/retention parameters require implementation specifications |
-| Business policy approval | Hold duration, isolated-seat algorithm, price matching/locking, cancellation/refund, check-in timing and concurrency remain Proposed upstream |
-| Account and lookup policy | Initial operational accounts, verification expiry/resend, editable profile fields and booking-code proof need specification |
-| Couple ticket cardinality | Domain Model's one-ticket-per-selection relationship and explicit unresolved per-pair/per-seat assumption require confirmation; do not silently choose a count |
-| Admin booking actions / reports | Required capabilities exist but exact mutation commands and revenue/refund/occupancy formulas are not yet defined; architecture grants no bypass |
+| Architecture proposals | AD-01–AD-10 need team review; schema/endpoint details and retry/retention parameters require implementation specifications |
+| Account and lookup policy | Initial operational accounts, verification link expiry/resend limits, editable profile fields and any additional booking-code proof need specification |
+| Admin booking actions / reports | Required capabilities exist but exact Admin mutation commands (`FR-15`) and revenue/refund/occupancy formulas (`FR-18`) remain unfinalized; architecture grants no bypass |
 | Recovery scope | AD-04 supplies a proposed technical recovery approach; definitive operation contracts, compensation ordering, user feedback and operator permissions still need review |
-| Frontend/API domains | Strict cookie requirement must be verified in actual deployment; unrelated default hosting domains cannot be assumed compatible |
-| Required package/version wording | Requirements flags React Router 8 verification and coverage naming; verify during setup and seek lecturer clarification if unavailable/inapplicable, without editing the source silently |
+| Frontend/API domains | Strict cookie requirement must be verified in actual deployment; unrelated default hosting domains cannot be assumed compatible (`AD-06`) |
+| Required package/version wording | Requirements flags React Router 8 verification and `services/api` coverage naming across three Express services; still unconfirmed by team/lecturer |
 | Hosting and assets | Provider choice, same-site domains, poster/media storage and demonstration SMTP access are not finalized; no paid infrastructure is provisioned here |
 
 The architecture is consistent with the stated three-service boundary, database
-ownership, actor permissions, and existing state/process analyses. Unresolved
-policies are reported rather than treated as approved. Implementation, measured
-validation, and deployment remain subsequent work.
+ownership, actor permissions, confirmed business policies, and existing
+state/process analyses. Remaining unresolved items above are reported rather
+than treated as approved. Implementation, measured validation, and deployment
+remain subsequent work.
+
+### 12.3 Appendix — Technical risks and glossary
+
+> *Template outline — to be completed:*
+> - **Technical risks and debt register:** Track key implementation risks (React Router 8 availability, Strict cookie cross-domain routing, polling load under peak concurrency, three-service CI coverage mapping).
+> - **Glossary:** Unified English–Vietnamese terminology table aligned with upstream `doc/` documents.
