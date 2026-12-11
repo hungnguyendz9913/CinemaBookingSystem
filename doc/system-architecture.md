@@ -1571,43 +1571,54 @@ with [Information Architecture and Sitemap](sitemap.md):
 
 ```mermaid
 ---
+config:
+  layout: dagre
 title: Frontend Shell & Reusable Component Architecture (apps/web)
 ---
 flowchart TB
-    APP["App Root<br/>(RouterProvider + QueryClientProvider +<br/>AuthSessionProvider + BookingProvider + ErrorBoundary)"]
+    APP["App Root<br/>(Router + QueryClient + AuthSession + Booking + ErrorBoundary)"]
 
-    subgraph SHELLS["Layout Shells (Responsive 360 / 768 / 1280 px)"]
-        PUB_S["PublicShell<br/>(Nav header, filters, AI Assistant Drawer EXT-03, Sign-out)"]
-        CHK_S["CheckoutShell<br/>(Step progress, authoritative expiresAt timer, Summary panel)"]
-        OPS_S["OpsAdminShell<br/>(Role-scoped collapsible sidebar, Breadcrumbs, Sign-out)"]
+    subgraph SHELLS["1. Layout Shells (Responsive 360 / 768 / 1280 px)"]
+        direction LR
+        PUB_S["PublicShell<br/>(Nav, filters, AI Drawer EXT-03)"]
+        CHK_S["CheckoutShell<br/>(Step progress, expiresAt timer, Summary)"]
+        OPS_S["OpsAdminShell<br/>(Role-scoped sidebar, Breadcrumbs)"]
     end
 
-    subgraph VIEWS["Feature Screens & Lazy Route Outlets"]
-        V_PUB["Discovery, Movie Detail,<br/>Auth + Google OAuth, Account"]
-        V_BKG["Seat Selection, Combos,<br/>Review, Checkout/Result, Ticket Detail"]
-        V_OPS["Showtimes, QR Check-in,<br/>Scoped Bookings, Reports"]
-        V_ADM["Cinemas, Rooms, Seat-Map Editor,<br/>Movies, Prices, Combos, Users"]
+    subgraph VIEWS["2. Feature Screens (Lazy Route Outlets)"]
+        direction LR
+        V_PUB["Public &amp; Account<br/>(Discovery, Movie, Auth/OAuth, Profile)"]
+        V_BKG["Booking Flow<br/>(Seats, Combos, Checkout, Ticket)"]
+        V_OPS["Cinema Ops<br/>(Showtimes, QR Check-in, Reports)"]
+        V_ADM["System Admin<br/>(Cinemas, Rooms, Seat Editor, Pricing, Users)"]
     end
 
-    subgraph PRIMS["Shared Feature Components & UI Primitives"]
-        SEATMAP["SeatMap Component<br/>(Regular/VIP/Couple tiles, WSS EXT-01 +<br/>polling sync, shared segment validation)"]
-        DATATABLE["DataTable Component<br/>(URL search-param pagination, filters, allowlisted sort)"]
-        FORMS["Form System<br/>(react-hook-form + zod resolver,<br/>accessible field & server-error mapping)"]
-        QR_VIEW["TicketQRCard & Dialogs<br/>(QR quiet zone, readable ID, confirmation modals)"]
-        CHARTS["ReportsCharts (Lazy)<br/>(Recharts revenue, sales & occupancy views)"]
-        SHADCN["shadcn/ui + Tailwind 4 + packages/shared<br/>(Dialog, Sheet, Button, Badge, Intl VND & VN time)"]
+    subgraph PRIMS["3. Shared Feature Components"]
+        direction LR
+        SEATMAP["SeatMap<br/>(Tiles, WSS EXT-01 + polling,<br/>shared segment rules)"]
+        FORMS_TBL["Forms &amp; DataTable<br/>(react-hook-form + zod,<br/>URL pagination &amp; filters)"]
+        QR_VIEW["TicketQRCard &amp; Dialogs<br/>(QR quiet zone, readable ID,<br/>confirmation modals)"]
+        CHARTS["ReportsCharts (Lazy)<br/>(Recharts revenue, sales<br/>&amp; occupancy)"]
     end
+
+    BASE["4. UI Primitives &amp; Shared Utilities<br/>(shadcn/ui + Tailwind 4 + packages/shared: Dialog, Sheet, Button, Badge, VND &amp; VN time)"]
 
     APP --> PUB_S & CHK_S & OPS_S
+
     PUB_S --> V_PUB
     CHK_S --> V_BKG
     OPS_S --> V_OPS & V_ADM
 
-    V_BKG --> SEATMAP & FORMS & QR_VIEW
-    V_OPS --> DATATABLE & QR_VIEW & CHARTS
-    V_ADM --> SEATMAP & DATATABLE & FORMS
-    V_PUB --> FORMS & QR_VIEW
-    SEATMAP & DATATABLE & FORMS & QR_VIEW & CHARTS --> SHADCN
+    V_BKG & V_ADM -->|"Seat grid &amp; editor"| SEATMAP
+    V_BKG & V_OPS & V_PUB -->|"Ticket &amp; modals"| QR_VIEW
+    V_OPS -->|"Analytics"| CHARTS
+    VIEWS -->|"CRUD forms &amp; tables"| FORMS_TBL
+
+    PRIMS --> BASE
+
+    style SHELLS fill:#f8fafc,stroke:#64748b,color:#0f172a
+    style VIEWS fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
+    style PRIMS fill:#f0fdf4,stroke:#16a34a,color:#14532d
 ```
 
 #### Diagram B — Booking Flux data flow synchronized with server lock (`BR-84`)
@@ -1652,43 +1663,236 @@ formatters (`Asia/Ho_Chi_Minh`, `VND`).
 
 ### 8.1 Trust boundary diagram
 
-> *Template outline — to be completed:*
-> - Add a trust-boundary diagram separating Browser (untrusted) ↔ Edge/SPA ↔ Core Service (public & user-authenticated boundary) ↔ Payment/Notification Services (internal service-authenticated boundary) ↔ PostgreSQL databases & Mailpit (isolated data boundary).
+All browser inputs, URL identifiers, client-computed totals, third-party redirects,
+and external provider callbacks are treated as **untrusted** until verified at a
+server perimeter. Internal services and PostgreSQL databases sit behind explicit
+service-authentication and least-privilege isolation boundaries (`ARC-02`, `ARC-04`,
+`SEC-01`–`SEC-09`).
+
+```mermaid
+---
+config:
+  layout: dagre
+title: Security Trust Boundaries & Perimeter Controls
+---
+flowchart TB
+    subgraph Z1["Boundary 1: Untrusted External Zone (Clients &amp; External Systems)"]
+        direction LR
+        BRW(["End-User Browser<br/>(Untrusted client, RAM JWT + Strict cookie)"])
+        CRW["Social Crawlers<br/>(Public SSR GET bots)"]
+        GGL["Google IdP [EXT-04]<br/>(OIDC provider)"]
+        PGW["Payment Gateway [EXT-02]<br/>(Redirect return &amp; IPN sender)"]
+        LLM["External LLM [EXT-03]<br/>(External inference API)"]
+    end
+
+    subgraph Z2["Boundary 2: Edge / Static SPA Zone"]
+        EDGE["Static SPA Edge Hosting<br/>(apps/web dist/ via HTTPS: Nginx / Vercel)<br/>Public VITE_* only · CSP / HSTS · AD-06 origin"]
+    end
+
+    subgraph Z3["Boundary 3: Public &amp; User-Auth Application Zone (Core Service)"]
+        CORE_B["Core Service Perimeter [Express 5 + WS Hub]<br/>Explicit CORS &amp; Origin check · Rate/Body limit ·<br/>jose JWT · Refresh cookie · authorize · scopeToCinema ·<br/>zod validate · SSR HTML escape · LLM grounding"]
+    end
+
+    subgraph Z4["Boundary 4: Internal S2S-Only Zone (No Browser CORS, No User JWT)"]
+        direction LR
+        PAY_B["Payment Service Perimeter [Express 5]<br/>Constant-time API Key + Ed25519 (60s) ·<br/>Signed Gateway IPN verifier · HMAC emitter"]
+        NOTIF_B["Notification Service Perimeter [Express 5]<br/>Constant-time API Key + Ed25519 (60s) ·<br/>HTML &amp; QR escaping · Minimal snapshot intake"]
+    end
+
+    subgraph Z5["Boundary 5: Isolated Data, Mailbox &amp; Secret Zone (Private Network Only)"]
+        direction LR
+        CDB[("Core PostgreSQL<br/>(core_role only)")]
+        PDB[("Payment PostgreSQL<br/>(payment_role only)")]
+        NDB[("Notification PostgreSQL<br/>(notification_role only)")]
+        MAIL["Mailpit / SMTP<br/>(Internal transport)"]
+        SECRETS["Per-Service Env Secrets<br/>(JWT, Refresh, Ed25519,<br/>HMAC, Gateway, LLM keys)"]
+    end
+
+    BRW -->|"Load static CSR SPA [HTTPS]"| EDGE
+    BRW -->|"API REST + Bearer JWT / Strict cookie<br/>+ WSS seat updates [EXT-01]"| CORE_B
+    CRW -->|"GET SSR share HTML [HTTPS]"| CORE_B
+    BRW -.->|"OAuth / Gateway browser redirect<br/>(redirect params never trusted)"| GGL & PGW
+
+    CORE_B -->|"OIDC verify [Server client secret]"| GGL
+    CORE_B -->|"Public movie/showtime prompt [0 PII]"| LLM
+
+    CORE_B -->|"S2S Boundary: API Key + Ed25519 (aud/scope/60s)"| PAY_B & NOTIF_B
+    PAY_B -->|"Webhook Boundary: HMAC + ts (&lt;= 5m) + event_id"| CORE_B
+    PAY_B -->|"Signed charge/refund [Gateway secret]"| PGW
+    PGW -->|"IPN Boundary: Signature verify"| PAY_B
+
+    CORE_B -->|"Bound SQL + statement_timeout"| CDB
+    PAY_B -->|"Bound SQL + statement_timeout"| PDB
+    NOTIF_B -->|"Bound SQL + statement_timeout"| NDB
+    NOTIF_B -->|"Internal SMTP"| MAIL
+    Z3 & Z4 -.->|"Fail-fast env validation at boot (OPS-01)"| SECRETS
+
+    style Z1 fill:#fef2f2,stroke:#dc2626,stroke-dasharray: 5 5,color:#7f1d1d
+    style Z2 fill:#fffbeb,stroke:#d97706,stroke-dasharray: 5 5,color:#78350f
+    style Z3 fill:#eff6ff,stroke:#2563eb,stroke-dasharray: 5 5,color:#1e3a8a
+    style Z4 fill:#f5f3ff,stroke:#7c3aed,stroke-dasharray: 5 5,color:#4c1d95
+    style Z5 fill:#f0fdf4,stroke:#16a34a,stroke-dasharray: 5 5,color:#14532d
+```
+
+| Boundary Crossing | Exposed Surface | Mandatory Security Gate | Explicit Prohibitions |
+| --- | --- | --- | --- |
+| **External → Edge (`Z1 → Z2`)** | Static HTML/JS/CSS (`apps/web/dist/`) | HTTPS transport, security headers (`CSP`, `nosniff`, `HSTS`), build-time public `VITE_*` filtering (`SEC-08`, `SEC-09`) | Zero API keys, DB URLs, S2S secrets, or server code in `dist/` |
+| **External → Core (`Z1 → Z3`)** | `/api/v1/*`, `/share/:id`, `/auth/google/callback`, `WSS` | Explicit credentialed CORS allowlist + `Origin` check (`SEC-05`), rate/body limits (`SEC-06`), JWT verification (`SEC-01`), hashed `Strict` refresh cookies (`SEC-02`), `authorize` + `scopeToCinema` + `404` IDOR (`SEC-03`), `zod` + HTML escaping (`SEC-04`), prompt sanitization (`EXT-03`) | Browser never trusts client totals/states (`BR-23`, `BR-84`); Guest lookup codes stay out of URLs; redirect returns never confirm payments |
+| **Core ↔ Auxiliary Services (`Z3 ↔ Z4`)** | Internal REST commands & HMAC result callbacks | Constant-time `X-API-Key` + short-lived `Ed25519` service token (`60 s`, `aud`/`scope`); webhook callbacks add `HMAC` + `timestamp ≤ 5 min` + `event_id` (`SEC-07`) + configured destinations | End-user JWTs and browser CORS are rejected at `Payment` and `Notification` (`AD-01`); services never accept client-supplied callback URLs |
+| **External Gateways → Payment (`Z1 → Z4`)** | `EXT-02` gateway IPN webhook endpoint | Gateway cryptographic IPN signature/checksum verification + idempotent attempt matching before emitting HMAC event to `Core` | Raw browser return URL parameters cannot mark a payment attempt successful |
+| **Services → Data & Secrets (`Z3/Z4 → Z5`)** | PostgreSQL TCP, internal SMTP, process environment | Separate database & least-privilege DB role per service (`AD-03`), Knex parameter bindings + `statement_timeout`, `pino` log redaction, separate secrets per service/env (`SEC-09`) | Zero cross-service SQL (`ARC-04`); zero unredacted secrets/tokens in logs or `.env` commits |
 
 ### 8.2 Security control allocation (`SEC-01`–`SEC-09`)
 
-| Requirement | Architectural responsibility |
+| Requirement / Scope | Architectural responsibility |
 | --- | --- |
-| SEC-01 | Core signs/validates JWTs, expiry/issuer/audience and algorithm allowlist; key from env at least 32 bytes; SPA keeps access token in memory |
-| SEC-02 | Core owns hashed refresh tokens, restricted secure cookies, rotation, family reuse detection and required revocation |
-| SEC-03 | Core applies `authorize`, `scopeToCinema`, owned-resource/code checks, scoped reports; 404 for another user's private resource; approved BR-92 for individual cross-cluster resources |
-| SEC-04 | Each service validates inputs; repositories use parameter binding and sort allowlists; React, email and sharing templates escape untrusted data |
-| SEC-05 | Public APIs use Authorization headers for access tokens; Core checks Origin on refresh/logout and configures explicit credentialed CORS origins |
-| SEC-06 | All HTTP services limit request size/rates and use DB statement/network timeouts; Core additionally limits login, lookup, holds, check-in and any forgot-password endpoint; pageSize at most 100 |
-| SEC-07 | Service requests use API keys with constant-time comparison and Ed25519 service tokens with audience/scope and 60-second lifetime; webhook-style result delivery additionally uses HMAC, timestamp and event ID; stale signatures over five minutes are rejected |
-| SEC-08 | DTO allowlists and masked lookup PII; no stack/DB errors; Helmet headers, HTTPS, no-store on personal data; minimize notification snapshots |
-| SEC-09 | Validate env configuration, keep separate secrets per environment/service, commit only examples, redact secrets in logs, run required dependency audit in CI |
+| SEC-01 | Core signs/validates 15-minute access JWTs (`exp`, `iss`, `aud`, algorithm allowlist); signing key from env ≥ 32 bytes; SPA keeps access token strictly in memory |
+| SEC-02 | Core owns hashed refresh tokens, restricted `HttpOnly`/`Secure`/`SameSite=Strict` cookies, rotation, family reuse detection, and mandatory revocation (logout, password change, account lock) |
+| SEC-03 | Core applies `authorize`, `scopeToCinema`, owned-resource/code checks, scoped reports; returns `404` for another user's private resource or approved `BR-92` out-of-cluster resource (`403` on role mismatch) |
+| SEC-04 | Each service validates inputs via `zod`; repositories use Knex parameter binding and sort allowlists; React JSX avoids `dangerouslySetInnerHTML` on untrusted input; SSR share pages and email templates escape untrusted data |
+| SEC-05 | Public APIs use `Authorization` headers for access tokens; Core validates `Origin` on `/auth/refresh` and `/auth/logout` and configures explicit credentialed CORS origins (no `*` with credentials) |
+| SEC-06 | All HTTP services enforce body/rate limits and DB `statement_timeout` / HTTP timeouts; Core additionally rate-limits login, forgot-password, lookup, holds, and check-in, enforces `pageSize ≤ 100`, and caps active holds per session/IP against phantom-hold abuse |
+| SEC-07 | S2S requests use constant-time API keys and Ed25519 service tokens (`aud`, `scope`, 60-second lifetime); webhook result delivery additionally uses HMAC, timestamp, and `event_id` (stale signatures `> 5` minutes rejected with `401`) |
+| SEC-08 | DTO allowlists and masked guest-lookup PII; no stack traces or DB error leakage; Helmet headers (`CSP`, `HSTS`, `nosniff`), HTTPS, `Cache-Control: no-store` on personal data, and minimal notification snapshots |
+| SEC-09 | Fail-fast env validation, separate secrets per service/environment, `.env.example` only in Git, secret/token redaction in `pino` logs, zero secrets in `apps/web/dist/`, and required CI dependency audit (`npm audit`) |
+| EXT-01 (WebSocket sync) | Core enforces `Origin` check and connection/subscription rate limits on `WSS` handshakes; broadcasts strictly post-commit sanitized seat deltas with zero PII or private booking details |
+| EXT-02 (Gateway IPN) | Payment verifies cryptographic gateway IPN signatures and matches stored attempt/booking IDs before emitting signed HMAC events to Core; browser redirect query parameters are never trusted |
+| EXT-03 (LLM assistant) | Core enforces dedicated rate limits (`429`), prompt input validation/length bounds against prompt injection, strict public movie/showtime DTO grounding (`0` PII or private records), and server-only `LLM_API_KEY` |
+| EXT-04 (Google OAuth) | Core enforces server-side OAuth `state`/`nonce` validation, verifies Google OIDC ID token signature, `aud`, and verified-email claim (`QAS-22`), and keeps OAuth client secrets server-only |
 
-API keys, HMAC secrets, and service-token signing material are server-only. Normal
-end-user JWTs cannot call private payment/notification commands. An exposed result
-callback still requires service authentication and does not trust browser-supplied
-amounts or status. Payment/Notification do not accept arbitrary user-provided
-URLs for callback delivery; destinations are configured.
+API keys, HMAC secrets, OAuth client secrets, `LLM_API_KEY`, gateway keys, and
+service-token signing material are strictly server-only. Normal end-user JWTs
+cannot call private payment/notification commands. Exposed result or gateway IPN
+callbacks still require cryptographic verification and never trust browser-supplied
+amounts or status. Payment and Notification never accept arbitrary client-provided
+callback URLs; destinations come from validated configuration.
 
-Credential distribution/rotation, exact JWT algorithm selection, code-lookup
-verification, and account provisioning need detailed security contracts. The
-required mechanisms above cannot be removed by those decisions.
+Credential distribution/rotation, exact user JWT signing algorithm (`HS256`/asymmetric),
+additional booking-code verification proof, initial operational account provisioning,
+and `EXT-04` Google OAuth same-email account-linking policy need detailed security/implementation
+contracts (`§12.2`). Those decisions cannot remove any required controls above.
 
 ### 8.3 Token lifecycle and CSRF/CORS controls (`SEC-01`, `SEC-02`, `SEC-05`)
 
-> *Template outline — to be completed:*
-> - Add a token-lifecycle diagram detailing in-memory 15-minute access tokens, hashed refresh tokens in `HttpOnly`/`Secure`/`SameSite=Strict` restricted-path cookies, rotation with family reuse revocation, revocation triggers (logout, password change, account lock), and `Origin`/CORS validation.
+Complementing the runtime sequence in `§6.1`, the control model below separates
+**short-lived bearer authentication** (memory-only JWT for business APIs) from
+**stateful refresh session rotation** (restricted cookie + server-side token family)
+and pairs both with strict `Origin`/CORS gates (`AD-06`, `QAS-06`–`QAS-08`, `QAS-22`).
+
+```mermaid
+---
+config:
+  layout: dagre
+title: Token Lifecycle, Rotation, Reuse Revocation & CSRF/CORS Controls
+---
+flowchart TB
+    subgraph ISSUE["1. Session Issuance (POST /auth/login or Google OAuth EXT-04)"]
+        CREDS["Credentials Verified / OIDC ID Token +<br/>state &amp; nonce Validated (QAS-22)"]
+        SIGN["Core signs 15-min Access JWT<br/>(iss, aud, exp, alg allowlist, >= 32B env key)"]
+        RT_GEN["Generate CSPRNG Refresh Token -> Store token_hash<br/>&amp; family_id in Core DB (status = active)"]
+        CREDS --> SIGN & RT_GEN
+    end
+
+    subgraph ACCESS["2. Protected Business APIs (SEC-01, SEC-05)"]
+        RAM["SPA Memory Only (AuthSessionContext)<br/>Never localStorage, sessionStorage, or URL"]
+        API_REQ["Authorization: Bearer JWT<br/>(No session cookie sent to non-auth routes)"]
+        JWT_CHK{"Core jose Verifier<br/>Valid sig, iss, aud, exp<br/>&amp; non-'none' alg?"}
+        API_OK["200..204 Business Handler<br/>(+ authorize &amp; scopeToCinema)"]
+        API_401["401 Unauthorized (QAS-06)<br/>0 state change"]
+
+        RAM --> API_REQ --> JWT_CHK
+        JWT_CHK -->|"Yes"| API_OK
+        JWT_CHK -->|"Tampered / Expired / alg:none"| API_401
+    end
+
+    subgraph REFRESH["3. Refresh, Rotation, Reuse Detection & Revocation (SEC-02, SEC-05)"]
+        COOKIE["Browser Cookie (HttpOnly, Secure,<br/>SameSite=Strict, Path=/api/v1/auth)"]
+        ORIG{"Explicit CORS &amp;<br/>Origin Check<br/>on /refresh &amp; /logout"}
+        CSR_403["403 Forbidden (QAS-08)<br/>Untrusted Origin blocked"]
+        DB_CHK{"Lookup token_hash<br/>&amp; family_id in Core DB"}
+        ROTATE["Rotate Token (Single-Use)<br/>Mark old hash used, insert new token_hash<br/>in same family_id -> Issue new 15m JWT + cookie"]
+        REUSE["REUSE / REPLAY DETECTED (QAS-07)<br/>Token already rotated or revoked -> 401"]
+        TRIG["Mandatory Revocation Triggers<br/>Logout · Password Change · Admin Account Lock"]
+        REVOKE["Revoke Token Family in Core DB<br/>Clear refresh cookie &amp; wipe RAM JWT"]
+
+        COOKIE --> ORIG
+        ORIG -->|"Untrusted Origin / CORS mismatch"| CSR_403
+        ORIG -->|"Allowlisted Origin"| DB_CHK
+        DB_CHK -->|"Active &amp; Unused"| ROTATE
+        DB_CHK -->|"Already Rotated / Revoked"| REUSE
+        REUSE --> REVOKE
+        TRIG -->|"Origin-checked on /logout"| REVOKE
+    end
+
+    SIGN --> RAM
+    RT_GEN --> COOKIE
+    ROTATE -.->|"Next 15m window"| RAM
+    ROTATE -.->|"Updated cookie"| COOKIE
+
+    style ISSUE fill:#f8fafc,stroke:#64748b,color:#0f172a
+    style ACCESS fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
+    style REFRESH fill:#fef2f2,stroke:#dc2626,color:#7f1d1d
+```
+
+#### Token parameters and browser storage contract (`SEC-01`, `SEC-02`)
+
+| Control Attribute | Access Token (`SEC-01`) | Refresh Token (`SEC-02`) |
+| --- | --- | --- |
+| **Format & Lifetime** | Signed JWT (`15 minutes`), verified by `jose` | CSPRNG opaque random string; bounded session TTL |
+| **Validated Claims / Fields** | Cryptographic signature, `iss`, `aud`, `exp`, explicit algorithm allowlist (`alg: none` rejected with `401`) | Stored as one-way `token_hash` linked to `user_id`, `family_id`, `expires_at`, and `revoked_at`/`used_at` in `Core DB` |
+| **Key Material** | Env secret/key `≥ 32 bytes`, separate per environment (`SEC-09`) | Hash verification + random secret material strictly in `Core` env |
+| **Client Storage & Transport** | **React memory only** (`AuthSessionContext`); transmitted via `Authorization: Bearer` header | Cookie only: `HttpOnly`, `Secure` (HTTPS), `SameSite=Strict`, restricted `Path=/api/v1/auth` |
+| **Reuse & Revocation** | Short TTL limits exposure; discarded immediately in SPA on logout or `401` | Single-use rotation; reusing a rotated token triggers **`401` + full `family_id` revocation**; logout, password change, and Admin account lock revoke active families server-side |
+
+#### CSRF, CORS, and OAuth edge controls (`SEC-05`, `AD-06`, `QAS-08`, `QAS-22`)
+
+- **Why business APIs avoid CSRF:** Non-auth API endpoints authenticate exclusively via `Authorization: Bearer` headers rather than cookies, and the refresh cookie's restricted `Path` stops browsers from attaching it outside auth endpoints.
+- **`Origin` & CORS perimeter:** Core rejects credentialed wildcard `*` CORS configurations, maintains an explicit allowlist of trusted frontend origins, and validates `Origin` (or `Referer` only if absent per policy check) on `/api/v1/auth/refresh` and `/api/v1/auth/logout`, returning `403 Forbidden` to untrusted cross-site callers (`QAS-08`).
+- **Google OAuth (`EXT-04`) session parity:** Before minting a JWT or refresh cookie, Core's OAuth callback verifies server-generated `state` and `nonce` (`401`/`403` on mismatch/replay) and confirms a verified Google email claim (`QAS-22`), then issues the standard 15-minute RAM JWT + `SameSite=Strict` refresh family.
+- **Same-site deployment constraint (`AD-06`):** `SameSite=Strict` cookie behavior requires same-origin routing (e.g., edge proxy forwarding `/api/*` to Core) or explicitly verified same-site HTTPS subdomains (`§9.2`); deployments must never weaken `Strict` to `None` to paper over unrelated hosting domains.
 
 ### 8.4 Authorization matrix, `scopeToCinema`, and STRIDE threat model (`SEC-03`, `SEC-04`, `SEC-06`–`SEC-09`)
 
-> *Template outline — to be completed:*
-> - Include a `Role × Resource × Action` authorization matrix and explain server-side `authorize` + `scopeToCinema` + HTTP `404` IDOR enforcement (`BR-70`, `BR-92`).
-> - Include a STRIDE threat model table mapped directly to `SEC-01`–`SEC-09` (covering SQLi/XSS/SSR-email escaping, rate limits, body limits, PII masking on guest lookup, and log secret redaction).
+#### Role × Resource × Action authorization matrix
+
+Aligned with [Actor Analysis](actor-analysis.md), access is determined strictly on the
+server (`Public` = unauthenticated/open data, `Own` = authenticated user's own records,
+`Code` = validated booking-code authorization, `Cinema` = caller's server-assigned
+`cinema_cluster_id`, `All` = system-wide, `—` = denied / `N/S` = unspecified and denied
+by default):
+
+| Resource & Capability Group | Guest | Customer | Staff | Manager | Admin | Enforcement Notes |
+| --- | :---: | :---: | :---: | :---: | :---: | --- |
+| **Movie/showtime discovery, SSR share & LLM assistant (`EXT-03`)** | Public | Public | Public | Public | Public | Published DTOs only (`0` PII or private bookings) |
+| **Customer sign-up, verification & Google OAuth (`EXT-04`)** | ✓ | — | N/S | N/S | N/S | Operational OAuth denied unless explicitly provisioned |
+| **Customer profile & booking history** | — | Own | N/S | N/S | N/S | Foreign private resources return `404` (`BR-70`) |
+| **Seat selection, holds, booking & checkout (`BR-25`, `EXT-01`/`EXT-02`)** | ✓ | ✓ | — | — | — | Operational roles do not book under default role permissions (`actor-analysis.md`) |
+| **Booking-code lookup & policy cancellation (`UC-14`, `UC-15`)** | Code | Code / Own | — | — | — | Separate code proof vs. ownership; masked lookup PII (`BR-91`) |
+| **Showtime audience list & QR check-in (`FR-17`, `UC-22`)** | — | — | Cinema | Cinema | N/S (`403`) | `Admin` denied by default (`BR-50` note); cross-cluster returns `404` (`BR-92`) |
+| **Showtime CRUD, room assignment & lifecycle (`FR-14`, `UC-19`)** | — | — | — | Cinema | All | `Manager` limited to own cluster & own cluster's rooms; no room/seat-map editing |
+| **Operational booking viewing (`FR-15`, `UC-20`)** | — | — | — | Cinema (read) | All (read) | `Manager` read-only (`—` modify); exact `Admin` mutation commands open (`§12.2`) |
+| **Revenue, sales & occupancy reports (`FR-18`, `UC-23`)** | — | — | — | Cinema | All | Movie/date filters cannot bypass `scopeToCinema`; exact formulas open (`§12.2`) |
+| **Cinemas, rooms, seat maps, genres, movies, prices, combos, users (`FR-11`–`FR-13`, `FR-16`)** | — | — | — | — | All | System-wide admin only (`403` for all other roles) |
+
+#### Server-side enforcement: `authorize`, `scopeToCinema`, and IDOR `404` (`BR-70`, `BR-92`, `QAS-09`)
+
+1. **Authentication gate (`auth` middleware):** Verifies the in-memory `Authorization: Bearer` JWT via `jose` against `Core` signing keys and claims (`SEC-01`). Missing, expired, or tampered tokens fail fast with **`401 Unauthorized`**.
+2. **Role gate (`authorize(allowedRoles)`):** Checks the authenticated caller's server-resolved role before accessing protected business handlers. Role mismatches (e.g., `Customer` calling `/admin/*`, `Staff` creating showtimes, or `Admin` calling `/operations/.../check-in`) return **`403 Forbidden`** (`QAS-09`).
+3. **Tenant/cluster & ownership isolation (`scopeToCinema` + ownership/code checks):**
+   - For `Staff` and `Manager`, `scopeToCinema` derives `cinema_cluster_id` strictly from authenticated server account state—never trusting client-supplied `cinemaId`, query filters, or URL segments.
+   - Collection queries and `FR-18` reports bind `WHERE cinema_cluster_id = req.auth.cinemaClusterId`; explicit single-resource requests (`showtime`, `room`, `booking`, `ticket`) belonging to an unassigned cluster return **`404 Not Found`** without revealing existence (`BR-92`, `AVS-05`, `AVS-07`).
+   - Private Customer/Guest lookups or cancellations targeting another owner's resource likewise return **`404 Not Found`** (`BR-70`, `UC-14`).
+
+#### STRIDE threat model mapped to `SEC-01`–`SEC-09` and extensions
+
+| STRIDE Threat | Concrete Attack Vectors | Mitigating Controls (`SEC-*` / `BR-*`) | Primary Component & Verification |
+| --- | --- | --- | --- |
+| **Spoofing** | Tampered/expired/`alg: none` JWT; replayed rotated refresh cookie; spoofed S2S callers or gateway IPNs; forged OAuth `state`/`nonce` | `SEC-01` (`jose` verify + env key `≥ 32 B`), `SEC-02` (hashed refresh cookie + family reuse revoke), `SEC-07` (`API Key` constant-time + `Ed25519` `60 s`), gateway IPN signature verify (`EXT-02`), OAuth `state`/`nonce` + verified email (`EXT-04`) | `Core` & `Payment` middlewares (`QAS-06`, `QAS-07`, `QAS-11`, `QAS-22`) |
+| **Tampering** | Client-modified prices/totals or post-payment carts; SQL injection in `q`/`sort`; `<script>` XSS in movie titles, booker names, SSR pages, or emails; tampered gateway redirect URLs | Server pricing & `BR-84` lock; `SEC-04` (Knex parameter binding, sort allowlist, `zod`, JSX auto-escape, zero `dangerouslySetInnerHTML`, SSR & email HTML escaping); S2S `HMAC` + `timestamp ≤ 5 min` (`SEC-07`) + `EXT-02` IPN check | `packages/shared`, `Core`, `Payment`, `Notification` (`QAS-10`, `QAS-11`, `AVS-02`) |
+| **Repudiation** | Disputed check-in attribution; conflicting cancel vs. payment/refund outcomes; untraced failures across services | Attributable `CheckIn` (`Core DB NOW()` + actor `user_id`, `BR-50`); decoupled `Outbox`/`Inbox` logs & signed `event_id` (`AD-04`, `AD-08`); end-to-end `requestId` correlation in `pino` JSON logs (`OPS-02`) | `Core`, `Payment`, `Notification` (`QAS-16`, `QAS-19`) |
+| **Information Disclosure** | Cross-user booking/ticket IDOR or cross-cluster enumeration; unmasked guest PII; `password_hash`/`token_hash` or SQL/stack traces in responses; secrets in `dist/` or logs; LLM prompt injection (`EXT-03`) | `SEC-03` (`404` on foreign/out-of-cluster IDs), `SEC-08` (DTO allowlists, PII masking, centralized error handler, `Helmet` headers, `Cache-Control: no-store`), `SEC-09` (`pino` secret redaction, clean `dist/`), `EXT-03` public-DTO grounding & `0` PII | All Express services & Vite `dist/` (`QAS-09`, `QAS-13`, `QAS-23`) |
+| **Denial of Service** | Floods on login, forgot-password, lookup, holds, check-in, `WSS`, or LLM assistant; phantom seat-holding (`giữ ghế ảo`); huge JSON payloads; `pageSize > 100`; hung queries | `SEC-06` (global & route-specific `express-rate-limit` → `429`, body size cap → `413`, `pageSize ≤ 100`, PostgreSQL `statement_timeout`, bounded HTTP timeouts, per-session/IP active hold cap, `WSS` connection limits, `EXT-03` rate limit) | `Core`, `Payment`, `Notification` (`QAS-12`, `QAS-23`) |
+| **Elevation of Privilege** | `Customer` hitting `/admin/*`; `Manager` editing rooms or querying foreign-cluster `FR-18` reports via filters; `Admin` attempting QR check-in; user JWT sent to `Payment`/`Notification` | `SEC-03` (`authorize`, `scopeToCinema` overwriting untrusted `cinemaId` params), `SEC-07` / `AD-01` (S2S-only `Payment`/`Notification` with no user JWT/CORS), explicit cluster/role provisioning (`Staff`/`Manager`/`Admin` excluded from default `EXT-04` OAuth self-signup) | `Core`, `Payment`, `Notification` (`QAS-09`, `QAS-11`, `QAS-22`) |
 
 ## 9. Deployment, operations, and cross-cutting concerns
 
