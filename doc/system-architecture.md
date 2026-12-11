@@ -1147,45 +1147,506 @@ sequenceDiagram
 
 ### 7.1 Monorepo structure and package dependencies
 
-> *Template outline — to be completed:*
-> - Define the repository layout (`apps/web`, `services/core` / coverage mapping to `services/api`, `services/payment`, `services/notification`, `packages/shared`) and dependency rules (shared `zod` 4 schemas, OpenAPI helpers, and pure FE/BE domain utilities such as isolated-seat validation, pricing, and `Intl` formatting).
+Following `AD-10`, the codebase uses a single JavaScript (`ES2023`, ESM `"type": "module"`) monorepo separating the browser client, the three independent Express 5 services, and a strictly pure shared package. Workspace tooling (such as `pnpm` or `npm` workspaces) is a team implementation choice outside the prompt's prescribed stack and must be paired with consistent CI enforcement.
+
+#### Proposed monorepo directory layout
+
+*(Proposed module boundaries below define target code organization; they do not claim pre-existing source directories prior to implementation.)*
+
+```text
+CinemaBookingSystem/
+├── apps/
+│   └── web/                  # React 19 SPA (Vite, CSR)
+├── services/
+│   ├── core/                 # Core Service (Express 5, Knex 3)
+│   ├── payment/              # Payment Service (Express 5, Knex 3)
+│   └── notification/         # Notification Service (Express 5, Knex 3)
+├── packages/
+│   └── shared/               # Pure ESM contracts & domain logic
+│       ├── schemas/          # zod 4 + OpenAPI 3.1 helpers
+│       ├── contracts/        # Canonical enums & S2S envelopes
+│       ├── domain/           # Seat, Couple & pricing rules
+│       └── formatters/       # Intl time, VND & mask helpers
+├── e2e/                      # Playwright E2E (UC-01..UC-05)
+├── docker-compose.yml        # Local full-stack Compose setup
+├── .env.example              # Non-secret env templates (ARC-06)
+└── .github/workflows/        # Automated PR CI/CD workflows
+```
+
+| Workspace / Path | Tech Stack | Primary Responsibilities |
+| --- | --- | --- |
+| `apps/web` | React 19, Vite, React Router 8, TanStack Query 5, Flux, shadcn/ui, Recharts | CSR discovery, live `SeatMap`, booking/checkout flow, operations & admin UI (`SCR-*`) |
+| `services/core` | Node.js 22, Express 5, Knex 3, `pino`, `jose`, `ws` | Auth & `EXT-04` Google OAuth, catalog/pricing, showtimes, holds & `EXT-01` WS sync, bookings, QR check-in, reports, SSR share pages, `EXT-03` LLM assistant, outbox & hold-expiry workers |
+| `services/payment` | Node.js 22, Express 5, Knex 3, `pino` | Payment attempts, simulated checkout, `EXT-02` gateway adapter & IPN verification, compensation/refunds, signed result outbox |
+| `services/notification` | Node.js 22, Express 5, Knex 3, Nodemailer, `qrcode` | Email job intake/inbox deduplication, escaped HTML templates, QR rendering, SMTP delivery & retry outbox |
+| `packages/shared` | Pure ES2023 modules (`zod` 4, `zod-to-openapi`) | Shared validation schemas, OpenAPI registry helpers, canonical enums/error codes, pure isolated-seat/Couple/`BR-23` rules, `Asia/Ho_Chi_Minh` & VND formatters |
+
+#### UML package diagram — Monorepo compile-time dependencies
+
+```mermaid
+---
+config:
+  layout: dagre
+title: UML Package Diagram — Monorepo Compile-Time & Subpath Dependencies
+---
+flowchart TB
+    subgraph CONSUMERS["Workspace Consumer Packages (Zero Lateral Imports)"]
+        direction LR
+        WEB["«package»<br/>apps/web<br/>(React 19 Vite SPA)"]
+        CORE["«package»<br/>services/core<br/>(Express 5 + WS + SSR)"]
+        PAY["«package»<br/>services/payment<br/>(Express 5 + EXT-02)"]
+        NOTIF["«package»<br/>services/notification<br/>(Express 5 + SMTP + QR)"]
+        E2E["«package»<br/>e2e/<br/>(Playwright &amp; autocannon)"]
+    end
+
+    subgraph SHARED_PKG["«package» packages/shared (Pure ES2023 ESM — Zero Framework, DB, DOM, or Secrets)"]
+        direction LR
+        P_SCH["«package» ./schemas<br/>zod 4 DTOs &amp; OpenAPI helpers"]
+        P_CTR["«package» ./contracts<br/>Canonical enums, errors &amp; S2S envelopes"]
+        P_DOM["«package» ./domain<br/>Isolated-seat, Couple &amp; BR-23 rules"]
+        P_FMT["«package» ./formatters<br/>Intl VN time, VND &amp; PII maskers"]
+    end
+
+    WEB -.->|"«import» tree-shaken client subpaths"| P_SCH & P_DOM & P_FMT
+    CORE -.->|"«import» all subpaths"| SHARED_PKG
+    PAY -.->|"«import» S2S contracts, schemas, money utils"| P_CTR & P_SCH & P_FMT
+    NOTIF -.->|"«import» job contracts, schemas, formatters"| P_CTR & P_SCH & P_FMT
+    E2E -.->|"«use» assertions &amp; formatters (black-box)"| P_SCH & P_FMT
+
+    style CONSUMERS fill:#f8fafc,stroke:#64748b,color:#0f172a
+    style SHARED_PKG fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
+```
+
+#### Dependency, purity, and coverage rules
+
+| Rule / Concern | Architectural Constraint | Rationale & Driver |
+| --- | --- | --- |
+| **Strict DAG into `packages/shared`** | Only `apps/web` and `services/*` import from `packages/shared`. Lateral imports (`core ↔ payment`, `core ↔ notification`, `web → services/*`) are forbidden at lint/package level | Enforces service independence (`ARC-02`, `ARC-04`) and prevents browser builds from pulling server code (`QAS-04`, `ARC-06`) |
+| **Zero side effects in `packages/shared`** | `packages/shared` imports no `express`, `knex`, `pg`, `fs`, `window`/`document`, or `process.env` secrets; functions take explicit inputs/clocks | Allows Vitest unit tests (`≥ 8` cases/module) to run without DBs and guarantees FE/BE parity on `BR-17`, `BR-23`, and `BR-87` (`QAS-17`, `QAS-21`) |
+| **Client bundle hygiene** | Only public `VITE_*` configuration and client-safe shared modules enter `apps/web/dist/`; backend env schemas and S2S secrets stay inside `services/*` | Prevents credential leakage in SPA bundles (`SEC-09`, `ARC-06`, `QAS-13`) and protects the `≤ 250 KB` gzip initial payload budget (`QAS-04`) |
+| **Backend coverage mapping (`services/api`)** | The specification's `services/api ≥ 60%` coverage requirement (`QA-06`) applies across **all three** backend packages (`services/core`, `services/payment`, `services/notification`), measured and gated in CI | Ensures directory split (`AD-10`) satisfies the assignment's `services/api` intent without exempting any Express service (`§12.2`) |
+
+#### External library boundaries and tech stack allocation
+
+All workspaces target `Node.js >= 22 LTS` with native ESM (`"type": "module"`) and `ES2023` JavaScript (`.js`/`.jsx`, retaining React Router 8 package verification and `pnpm` audit clarification in `§12.2`). External libraries are scoped per package so browser bundles never include server dependencies and shared code stays pure:
+
+| Package / Scope | Allocated External Dependencies | Isolation & Tree-Shaking Rule |
+| --- | --- | --- |
+| **`packages/shared`** | `zod` 4, `zod-to-openapi` (via dedicated subpath `exports`: `./schemas`, `./contracts`, `./domain`, `./formatters`) | Zero framework, DB, DOM, or `process.env` imports; subpath `exports` let Vite drop OpenAPI registry metadata from the client bundle |
+| **`apps/web`** | `react` 19, `react-dom`, `react-router` (Data Router v8), `@tanstack/react-query` 5, `react-hook-form`, `@hookform/resolvers`, `tailwindcss` 4, copied `shadcn/ui` primitives, `recharts`, `vite` | Browser-only runtime (`PERF-03` initial bundle `≤ 250 KB` gzip); receives only public `VITE_*` config (`ARC-06`) |
+| **`services/core`** | `express` 5, `knex` 3, `pg` (PostgreSQL 17), `jose`, `bcrypt`, `cookie-parser`, `helmet`, `cors`, `express-rate-limit`, `pino`, `pino-http`, `swagger-ui-express`, `ws` (`EXT-01`), Node built-in `crypto`/`fetch` (S2S Ed25519/HMAC, OAuth `EXT-04`, LLM `EXT-03`) | Owns browser auth, CORS/Origin checks, `scopeToCinema`, and WebSocket seat hub; never exposes DB driver or private keys to `apps/web` |
+| **`services/payment`** | `express` 5, `knex` 3, `pg`, `helmet`, `express-rate-limit`, `pino`, `pino-http`, `swagger-ui-express`, Node built-in `crypto`/`fetch` (S2S auth, HMAC webhook, `EXT-02` gateway HTTP/IPN) | No browser CORS or session cookies (`AD-01`); accepts S2S commands and signed gateway IPNs only |
+| **`services/notification`** | `express` 5, `knex` 3, `pg`, `helmet`, `express-rate-limit`, `pino`, `pino-http`, `swagger-ui-express`, `nodemailer`, `qrcode` | No browser CORS; renders escaped HTML/QR e-tickets and dispatches via SMTP |
+| **Monorepo root (`devDependencies`)** | `eslint`, `vitest`, `supertest`, `@testing-library/react`, `@playwright/test`, `redocly` CLI (OpenAPI lint/drift), `autocannon` (`EXT-05`), `npm audit` | QA, contract verification, and load tooling stay outside runtime container layers |
+
+#### Build outputs, test layout, and packaging artifacts
+
+- **Build & OpenAPI contract pipeline:** Because all packages use pure `ES2023` JavaScript, `packages/shared` is consumed directly via workspace ESM `exports` without an extra TypeScript build step. During build/CI, each Express service generates its `OpenAPI 3.1` document from shared `zod` 4 schemas via `zod-to-openapi` (served via `swagger-ui-express` and verified with `Redocly CLI`), while `apps/web` runs `vite build` to emit static assets under `apps/web/dist/` with route-level `lazy()` chunks (`≤ 250 KB` gzip entry budget).
+- **Test placement in the repository:**
+  - *Unit & component suites:* `Vitest` unit specs (`*.test.js`, `≥ 8` cases/module) and React Testing Library (`RTL`, `≥ 2` components) live inside `packages/shared`, `apps/web`, and `services/*` domain layers (`QA-01`, `QA-03`).
+  - *API integration suites:* `Vitest + Supertest` suites live under `services/*/tests/integration/`, executing against isolated test PostgreSQL databases with controlled peer-service stubs (`QA-02`, enforcing `≥ 60%` coverage across all three services).
+  - *End-to-end & load suites:* `Playwright` specs (`UC-01`–`UC-05`) and `autocannon` benchmarks (`EXT-05`) live at root `e2e/` and run against the integrated Docker Compose stack (`QA-04`).
+- **Deployable packaging artifacts:** Builds produce **four** clean runtime artifacts:
+  1. **Static SPA bundle (`apps/web/dist/`):** Deployable to static edge hosting (Vercel in cloud) or the local Nginx/static `web` Compose container.
+  2. **Three Express Docker images (`core`, `payment`, `notification`):** Multi-stage Node 22 LTS container images copying only the owning service, `packages/shared`, its Knex `migrations/` and `seeds/`, and pruned production `node_modules` (excluding test suites, dev tooling, `.env`, and sibling service code).
+
+```mermaid
+---
+config:
+  layout: dagre
+title: Build, Contract Generation & Packaging Artifact Flow
+---
+flowchart LR
+    subgraph SRC["1. Workspace Sources"]
+        direction TB
+        S_WEB["apps/web<br/>(React 19 JSX + Vite)"]
+        S_SH["packages/shared<br/>(Pure ESM: zod 4, rules, Intl)"]
+        S_CORE["services/core<br/>(+ Knex migrations &amp; seeds)"]
+        S_PAY["services/payment<br/>(+ Knex migrations &amp; seeds)"]
+        S_NOTIF["services/notification<br/>(+ Knex migrations &amp; seeds)"]
+        S_E2E["e2e/<br/>(Playwright &amp; autocannon)"]
+    end
+
+    subgraph BLD["2. Build, Contract &amp; Verification Gates"]
+        direction TB
+        B_VITE["Vite Production Build<br/>(lazy chunks, public VITE_* only)"]
+        B_OAPI["OpenAPI 3.1 Generation<br/>(zod-to-openapi + Redocly lint)"]
+        B_TEST["Unit, Integration &amp; E2E Gates<br/>(Vitest, RTL, Supertest &gt;= 60%, Playwright)"]
+        B_DOCKER["Docker Multi-Stage Packaging<br/>(Node 22 slim, prod deps + migrations)"]
+    end
+
+    subgraph ART["3. Packaging &amp; QA Artifacts"]
+        direction TB
+        A_SPA["Static SPA Bundle<br/>apps/web/dist/ (&lt;= 250 KB init gzip)"]
+        A_CORE["core Docker Image<br/>(core + shared + migrations + openapi)"]
+        A_PAY["payment Docker Image<br/>(payment + shared + migrations + openapi)"]
+        A_NOTIF["notification Docker Image<br/>(notify + shared + migrations + openapi)"]
+        A_RPT["Contract &amp; QA Evidence<br/>(openapi.json, coverage, Playwright/autocannon)"]
+    end
+
+    S_WEB & S_SH --> B_VITE --> A_SPA
+    S_SH & S_CORE & S_PAY & S_NOTIF --> B_OAPI
+    SRC -->|"All workspaces"| B_TEST
+
+    B_OAPI & B_TEST -->|"Pass gates"| B_DOCKER
+    B_OAPI & B_TEST --> A_RPT
+
+    B_DOCKER --> A_CORE & A_PAY & A_NOTIF
+
+    style SRC fill:#f8fafc,stroke:#64748b,color:#0f172a
+    style BLD fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
+    style ART fill:#f0fdf4,stroke:#16a34a,color:#14532d
+```
 
 ### 7.2 Backend service modules and C4 Level 3 MVC component diagrams
 
-> *Template outline — to be completed:*
-> - Add C4 Level 3 Component diagrams illustrating MVC layering in each service: `routes → middlewares (requestId, auth, authorize, scopeToCinema, zod validate, rateLimit) → controllers → services (domain logic) → repositories (Knex) → PostgreSQL` + `DTOs/mappers` + `outbox/delivery worker`.
+Each Express 5 service separates HTTP routes and middleware guards, controllers,
+domain/service logic, Knex persistence repositories, and response DTOs/views
+(`AD-07`). Express controllers validate requests and delegate business operations;
+domain services enforce rules and transaction boundaries; Knex repositories
+execute parameterized persistence; DTO mappers and HTML/email renderers define
+permitted output. These are proposed module boundaries, not claims about
+pre-existing source directories.
 
-Each service separates HTTP controllers, domain/service logic, persistence models
-or repositories, and response DTOs/views. Express controllers validate requests
-and delegate business operations; domain functions implement rules; Knex-based
-persistence implements transactions; DTOs/templates define permitted output.
+#### Uniform MVC pipeline across all backend services
 
-Core modules: identity, cinema configuration, catalog, pricing, showtimes,
-reservations, bookings, tickets/check-in, reporting, and integration delivery.
-Payment modules: attempts, simulation, compensation, and result delivery.
-Notification modules: job intake, templates/QR rendering, SMTP, and attempts.
-These are proposed boundaries, not claims about existing directories.
+```mermaid
+---
+title: Standard Express 5 MVC Request & Worker Pipeline
+---
+flowchart LR
+    REQ(["HTTP / S2S Request"]) --> RT["1. Routes & OpenAPI<br/>(/api/v1, /health, Swagger UI)"]
+    RT --> MW["2. Middleware Pipeline<br/>(helmet, cors/Origin, requestId, rateLimit,<br/>JWT/S2S auth, authorize, scopeToCinema, zod)"]
+    MW -->|"Validated input"| CTRL["3. Controllers<br/>(extract actor/scope context,<br/>invoke domain service)"]
+    CTRL --> SVC["4. Domain Services<br/>(TX boundary, §4.3 locks,<br/>packages/shared rules, outbox)"]
+    SVC <--> REPO["5. Knex Repositories<br/>(parameterized SQL, sort allowlists,<br/>trx handle)"]
+    REPO <--> DB[("Owned PostgreSQL<br/>Database")]
+    SVC -->|"Domain result"| DTO["6. DTOs & Renderers<br/>(allowlists, PII mask,<br/>escaped HTML/email)"]
+    DTO --> RES(["HTTP / JSON / HTML<br/>Response"])
+
+    MW -.->|"400 / 401 / 403 / 413 / 429"| ERR["Centralized Error Handler<br/>(uniform JSON + requestId,<br/>0 stack/SQL leaks)"]
+    SVC -.->|"404 / 409 / 422 / 500"| ERR
+    ERR --> RES
+
+    WRK["In-Process Workers<br/>(outbox relay, expiry cleanup, SMTP retry)"] -->|"Poll / execute"| SVC
+```
+
+| Layer | Strict Responsibility | Prohibited Coupling |
+| --- | --- | --- |
+| **Routes & OpenAPI** | Mount `/api/v1/*` and `/health`; register `zod` schemas with `zod-to-openapi` | No business logic, SQL, or direct `req`/`res` HTML building |
+| **Middlewares** | Enforce security headers, `requestId` tracing, rate/body limits, JWT/S2S auth, RBAC `authorize`, `scopeToCinema`, and `zod` input parsing | No DB writes beyond auth/rate-limit checks or silent cross-cluster fallbacks |
+| **Controllers** | Map validated inputs to one service call and serialize via DTO mapper | No Knex queries, raw password/token fields, or `stack` exposure |
+| **Services (Domain)** | Own local TX boundaries (`§4.3`), `Core DB NOW()` guards, `packages/shared` rules, and post-commit triggers (`WSS`, outbox) | No Express `req`/`res` objects or cross-service DB access (`ARC-04`) |
+| **Repositories (Knex)** | Parameterized queries, allowlisted `ORDER BY` columns (`SEC-04`), TX handle (`trx`) propagation | No raw SQL string concatenation or reading sibling-service schemas |
+| **Workers (In-process)** | Outbox relay (`AD-04`), hold-expiry / showtime cutoff cleanup (`Core`), SMTP retry (`Notification`) | No browser-facing state or bypassing `Core` confirmation invariants |
+
+#### Diagram A — C4 Level 3 Component Diagram: Core Service (`services/core`)
+
+```mermaid
+---
+config:
+  layout: dagre
+title: Component diagram — Core Service (C4 Level 3)
+---
+flowchart TB
+    %% External Containers & Systems (Consistent with Level 2)
+    SPA["React SPA<br/>[Container]<br/>Customer &amp; staff web application"]
+    CRAWLER["Social Platform Crawler<br/>[External System]<br/>Facebook &amp; Zalo link-preview bots"]
+    GOOGLE["Google Identity Provider<br/>[External System]<br/>OAuth / OIDC authentication (Extension: EXT-04)"]
+    LLM["External LLM Service<br/>[External System]<br/>AI virtual assistant provider (Extension: EXT-03)"]
+    PAY_EXT["Payment Service<br/>[Container]<br/>Payment &amp; refund orchestration"]
+    NOTIF_EXT["Notification Service<br/>[Container]<br/>Email rendering &amp; delivery"]
+    CDB[("Core Database<br/>[Container: PostgreSQL 17]<br/>Core domain tables, inbox &amp; outbox")]
+
+    %% Container Boundary
+    subgraph CORE_SVC["Core Service [Container: Node.js 22, Express 5]"]
+        direction TB
+
+        subgraph CORE_WEB["HTTP &amp; Realtime Edge"]
+            ROUTES["API &amp; SSR Router<br/>[Component: Express Router]<br/>/api/v1, /share/:id, /health &amp; OpenAPI spec"]
+            MW["Security &amp; Validation Pipeline<br/>[Component: Express Middleware]<br/>CORS, rate limit, JWT/HMAC auth, RBAC &amp; Zod"]
+            CTRL["MVC Controllers &amp; DTO Mappers<br/>[Component: Controllers]<br/>Request orchestration, PII masking &amp; error envelope"]
+            WSS_MOD["Realtime Seat Hub<br/>[Component: WebSocket Server]<br/>Per-showtime rooms &amp; post-commit seat broadcast"]
+        end
+
+        subgraph CORE_DOM["Domain Service Modules"]
+            MOD_ID["Identity &amp; Access Module<br/>[Component: Domain Service]<br/>Auth, refresh token families &amp; Google OIDC"]
+            MOD_CAT["Catalog &amp; Showtime Module<br/>[Component: Domain Service]<br/>Cinemas, rooms, movies, pricing &amp; showtime lifecycle"]
+            MOD_BKG["Reservation &amp; Booking Module<br/>[Component: Domain Service]<br/>Seat holds, Couple rules, booking lock &amp; cancellation"]
+            MOD_TKT["Ticketing, Check-in &amp; Reports<br/>[Component: Domain Service]<br/>QR ticket issuance, admission &amp; scoped analytics"]
+            MOD_PUB["Public Share &amp; AI Assistant<br/>[Component: Domain Service]<br/>Escaped SSR Open Graph pages &amp; grounded LLM prompts"]
+            MOD_INT["Integration &amp; Outbox Module<br/>[Component: Application Service]<br/>Transactional outbox staging &amp; payment webhook inbox"]
+        end
+
+        subgraph CORE_DATA["Persistence &amp; Background Execution"]
+            REPO["Data Access Layer<br/>[Component: Knex Repositories]<br/>Parameterized SQL &amp; row-level locking"]
+            WORKERS["Background Workers<br/>[Component: In-Process Scheduler]<br/>Outbox relay &amp; hold/showtime expiry jobs"]
+        end
+    end
+
+    %% Incoming External Traffic
+    SPA -->|"Makes API calls [HTTPS, REST/JSON]"| ROUTES
+    CRAWLER -->|"Fetches SSR share pages [HTTPS]"| ROUTES
+    PAY_EXT -->|"Delivers signed payment results [HTTPS, Webhook]"| ROUTES
+    SPA <-->|"Subscribes to live seat updates [WSS]"| WSS_MOD
+
+    %% Edge Pipeline
+    ROUTES --> MW --> CTRL
+    CTRL --> CORE_DOM
+
+    %% Internal Domain & Realtime Interactions
+    MOD_BKG & MOD_ID -->|"Stages events &amp; processes webhooks"| MOD_INT
+    MOD_BKG -->|"Emits post-commit seat delta"| WSS_MOD
+    WORKERS -->|"Triggers expired hold &amp; cutoff release"| MOD_BKG
+
+    %% Persistence
+    CORE_DOM -->|"Reads/writes domain &amp; outbox state"| REPO
+    WORKERS -->|"Polls pending outbox &amp; expiry candidates"| REPO
+    REPO -->|"Executes queries [SQL/TCP]"| CDB
+
+    %% Outgoing External Calls
+    MOD_ID -->|"Exchanges auth code &amp; verifies ID token [HTTPS, OIDC]"| GOOGLE
+    MOD_PUB -->|"Sends grounded public movie prompts [HTTPS, REST/JSON]"| LLM
+    WORKERS -->|"Dispatches payment &amp; refund commands [HTTPS, REST/JSON]"| PAY_EXT
+    WORKERS -->|"Dispatches email delivery jobs [HTTPS, REST/JSON]"| NOTIF_EXT
+
+    %% Standard C4 Legend
+    subgraph LEGEND["Legend"]
+        direction LR
+        LC_IN["Component (Internal Module)"]
+        LC_EXT["Container (External Service / DB)"]
+        LE["External System"]
+    end
+
+    classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
+    classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
+    classDef external fill:#8a8a8a,stroke:#5f5f5f,color:#ffffff
+
+    style CORE_SVC fill:#f8fafc,stroke:#64748b,stroke-dasharray: 5 5,color:#0f172a
+    style CORE_WEB fill:#eff6ff,stroke:#93c5fd,color:#1e3a8a
+    style CORE_DOM fill:#eff6ff,stroke:#93c5fd,color:#1e3a8a
+    style CORE_DATA fill:#eff6ff,stroke:#93c5fd,color:#1e3a8a
+
+    class ROUTES,MW,CTRL,WSS_MOD,MOD_ID,MOD_CAT,MOD_BKG,MOD_TKT,MOD_PUB,MOD_INT,REPO,WORKERS,LC_IN component
+    class SPA,PAY_EXT,NOTIF_EXT,CDB,LC_EXT container
+    class CRAWLER,GOOGLE,LLM,LE external
+```
+
+#### Diagram B — C4 Level 3 Component Diagrams: Payment & Notification Services
+
+```mermaid
+---
+config:
+  layout: dagre
+title: Component diagrams — Payment & Notification Services (C4 Level 3)
+---
+flowchart TB
+    %% Sibling Containers & External Systems (Consistent with Level 2)
+    CORE_CALL["Core Service<br/>[Container]<br/>Booking, checkout &amp; refund orchestration"]
+    PGW["Payment Gateway<br/>[External System]<br/>Online payment &amp; refund (Extension: EXT-02)"]
+    EMAIL["Email Delivery System<br/>[External System]<br/>Transactional email service (SMTP)"]
+    PDB[("Payment Database<br/>[Container: PostgreSQL 17]<br/>Attempts, refunds &amp; outbox")]
+    NDB[("Notification Database<br/>[Container: PostgreSQL 17]<br/>Email jobs, templates &amp; logs")]
+
+    subgraph PAY_SVC["Payment Service [Container: Node.js 22, Express 5]"]
+        direction TB
+
+        subgraph P_EDGE["S2S &amp; IPN Edge"]
+            P_ROUTES["Payment &amp; IPN Router<br/>[Component: Express Router]<br/>/api/v1/payments, /ipn, /health &amp; OpenAPI"]
+            P_MW["S2S &amp; IPN Security Pipeline<br/>[Component: Express Middleware]<br/>API Key + Ed25519, signed IPN &amp; Zod"]
+            P_CTRL["Controllers &amp; DTO Mappers<br/>[Component: Controllers]<br/>Command handling &amp; safe DTO responses"]
+        end
+
+        subgraph P_DOM["Domain Service Modules"]
+            P_ATT["Attempts, Simulation &amp; Gateway<br/>[Component: Domain Service]<br/>Charge lifecycle, mock &amp; EXT-02 adapter"]
+            P_COMP["Compensation &amp; Outbox Module<br/>[Component: Domain Service]<br/>Idempotent refund, reversal &amp; inbox dedupe"]
+        end
+
+        subgraph P_DATA["Persistence &amp; Relay"]
+            P_REPO["Data Access Layer<br/>[Component: Knex Repositories]<br/>Parameterized SQL &amp; tx safety"]
+            P_WORK["Outbox Relay Worker<br/>[Component: In-Process Scheduler]<br/>Signed HMAC result delivery"]
+        end
+    end
+
+    subgraph NOTIF_SVC["Notification Service [Container: Node.js 22, Express 5]"]
+        direction TB
+
+        subgraph N_EDGE["S2S API Edge"]
+            N_ROUTES["Notification Router<br/>[Component: Express Router]<br/>/api/v1/notifications, /health &amp; OpenAPI"]
+            N_MW["S2S Security Pipeline<br/>[Component: Express Middleware]<br/>API Key + Ed25519, rateLimit &amp; Zod"]
+            N_CTRL["Controllers &amp; DTO Mappers<br/>[Component: Controllers]<br/>Job intake &amp; delivery status DTOs"]
+        end
+
+        subgraph N_DOM["Domain &amp; Delivery Modules"]
+            N_IN["Job Intake &amp; Inbox Module<br/>[Component: Domain Service]<br/>Idempotent sender + delivery_id guard"]
+            N_TPL["Templates &amp; QR Renderer<br/>[Component: Renderer Service]<br/>Escaped HTML emails &amp; QR generation"]
+            N_SMTP["SMTP Delivery Adapter<br/>[Component: Infrastructure Adapter]<br/>Nodemailer send &amp; attempt recording"]
+        end
+
+        subgraph N_DATA["Persistence &amp; Retry"]
+            N_REPO["Data Access Layer<br/>[Component: Knex Repositories]<br/>Parameterized SQL &amp; delivery logs"]
+            N_WORK["SMTP &amp; Outbox Retry Worker<br/>[Component: In-Process Scheduler]<br/>Bounded retry for failed SMTP jobs"]
+        end
+    end
+
+    %% Payment Service Flows
+    CORE_CALL -->|"Submits payment &amp; refund commands [HTTPS, REST/JSON]"| P_ROUTES
+    PGW -->|"Sends signed IPN webhook [HTTPS]"| P_ROUTES
+    P_ROUTES --> P_MW --> P_CTRL --> P_DOM
+    P_DOM -->|"Reads/writes attempts &amp; outbox"| P_REPO
+    P_ATT -->|"Creates charges &amp; refunds [HTTPS]"| PGW
+    P_WORK -->|"Polls pending payment results"| P_REPO
+    P_WORK -->|"Delivers signed HMAC event [HTTPS, Webhook]"| CORE_CALL
+    P_REPO -->|"Executes queries [SQL/TCP]"| PDB
+
+    %% Notification Service Flows
+    CORE_CALL -->|"Submits verification, ticket &amp; reset jobs [HTTPS, REST/JSON]"| N_ROUTES
+    N_ROUTES --> N_MW --> N_CTRL --> N_IN
+    N_IN --> N_TPL --> N_SMTP
+    N_DOM -->|"Reads/writes jobs &amp; attempts"| N_REPO
+    N_WORK -->|"Polls due retry jobs"| N_REPO
+    N_WORK -->|"Triggers bounded SMTP retry"| N_SMTP
+    N_SMTP -->|"Sends HTML e-tickets &amp; emails [SMTP]"| EMAIL
+    N_REPO -->|"Executes queries [SQL/TCP]"| NDB
+
+    %% Standard C4 Legend
+    subgraph LEGEND["Legend"]
+        direction LR
+        LC_IN["Component (Internal Module)"]
+        LC_EXT["Container (Sibling Service / DB)"]
+        LE["External System"]
+    end
+
+    classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
+    classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
+    classDef external fill:#8a8a8a,stroke:#5f5f5f,color:#ffffff
+
+    style PAY_SVC fill:#f8fafc,stroke:#64748b,stroke-dasharray: 5 5,color:#0f172a
+    style NOTIF_SVC fill:#f8fafc,stroke:#64748b,stroke-dasharray: 5 5,color:#0f172a
+    style P_EDGE fill:#eff6ff,stroke:#93c5fd,color:#1e3a8a
+    style P_DOM fill:#eff6ff,stroke:#93c5fd,color:#1e3a8a
+    style P_DATA fill:#eff6ff,stroke:#93c5fd,color:#1e3a8a
+    style N_EDGE fill:#eff6ff,stroke:#93c5fd,color:#1e3a8a
+    style N_DOM fill:#eff6ff,stroke:#93c5fd,color:#1e3a8a
+    style N_DATA fill:#eff6ff,stroke:#93c5fd,color:#1e3a8a
+
+    class P_ROUTES,P_MW,P_CTRL,P_ATT,P_COMP,P_REPO,P_WORK,N_ROUTES,N_MW,N_CTRL,N_IN,N_TPL,N_SMTP,N_REPO,N_WORK,LC_IN component
+    class CORE_CALL,PDB,NDB,LC_EXT container
+    class PGW,EMAIL,LE external
+```
+
+#### Service module ownership summary
+
+- **Core Service (`services/core`):** Identity & sessions (`EXT-04` Google OAuth), cinema configuration, catalog, pricing, showtimes, reservations (`EXT-01` WSS seat sync), bookings, tickets/check-in, reporting (`FR-18`), SSR public sharing & AI assistant (`EXT-03`), and integration delivery (outbox/inbox + hold-expiry cleanup).
+- **Payment Service (`services/payment`):** Payment attempts, simulation, external gateway adapter & IPN verification (`EXT-02`), compensation (refunds and reversals), and signed HMAC result delivery.
+- **Notification Service (`services/notification`):** Idempotent job intake, escaped HTML template & QR code rendering, Nodemailer SMTP transport, and bounded retry/delivery attempt tracking.
 
 ### 7.3 Frontend architecture — routes, components, Flux, and state placement
 
-> *Template outline — to be completed:*
-> - **Route tree:** React Router 8 Data Router nested route tree (`Public`, `Customer Account`, `Checkout`, `Ops`, `Admin`) aligned with `SCR-*` identifiers in [Information Architecture and Sitemap](sitemap.md), noting `loader`, `action`, and `lazy()` bundle splitting (`≤ 250 KB` gzip).
-> - **Component diagram:** Layout shells, `SeatMap`, `DataTable`, forms (`react-hook-form` + `zod`), shadcn/ui primitives, and Recharts.
-> - **Booking Flux data flow:** `Action → dispatch → bookingReducer → BookingContext → View`, synchronized with server-side checkout locking.
+`apps/web` is a client-rendered (`CSR`) React 19 SPA using Vite, React Router 8 Data
+Router (`createBrowserRouter`, subject to package-version confirmation noted in
+`§12.2`), TanStack Query 5, Context + `useReducer` (Flux), `react-hook-form` +
+`zod`, copied `shadcn/ui` primitives, Tailwind CSS 4, and Recharts. Client route
+guards and pure client validation support responsiveness and usability; server-side
+authentication, RBAC/cinema scoping, and transactional validation in `Core` remain
+authoritative (`AD-01`, `SEC-03`).
+
+#### Nested Data Router tree and bundle-splitting strategy (`SCR-*`, `QAS-04`)
+
+To keep the initial entry bundle `≤ 250 KB` gzip (`PERF-03`, `QAS-04`), public
+discovery routes load eagerly while secondary, checkout, operational, admin, and
+chart-heavy modules load via `lazy()` route boundaries. All route definitions align
+with [Information Architecture and Sitemap](sitemap.md):
+
+| Route Group & Shell | Matched `SCR-*` & Extension Routes | Guard / Context | `loader` / `action` & Bundle Strategy |
+| --- | --- | --- | --- |
+| **Public & Auth** (`PublicShell`) | `/` (`SCR-PUB-01`), `/movies/:movieId` (`SCR-PUB-02`), `/sign-in` (`SCR-AUTH-01` + `EXT-04`), `/register` (`SCR-AUTH-02`), `/verify-email` (`SCR-AUTH-03`), `/auth/google/callback` (`EXT-04`), `/booking-lookup` (`SCR-BKG-06`), contextual AI Drawer (`EXT-03`) | Public / Guest; authenticated callers redirect away from auth forms | Eager core shell; `loader` primes public catalog/showtimes into TanStack Query; `action` submits login/lookup (`POST`, code kept out of URL) |
+| **Customer Account** (`PublicShell`) | `/account/profile` (`SCR-ACC-01`), `/account/bookings` (`SCR-ACC-02`) | Authenticated `Customer` | Route `lazy()` chunk; `loader` requires valid in-memory session (`refresh` recovery if needed) and reads own profile/history |
+| **Checkout & Booking Detail** (`CheckoutShell`) | `/showtimes/:showtimeId/seats` (`SCR-BKG-01` + `EXT-01`), `/checkout/:bookingId/concessions` (`SCR-BKG-02`), `/checkout/:bookingId/review` (`SCR-BKG-03`), `/checkout/:bookingId/payment` (`SCR-BKG-04` + `EXT-02`), `/checkout/:bookingId/result` (`SCR-BKG-05`), `/bookings/:bookingId` (`SCR-BKG-07` + modal `SCR-BKG-08`) | `Guest` / `Customer` with verified booking context (never URL ID alone) | Route `lazy()` chunk; `loader` verifies current server booking/hold state without extending deadlines; `action` commits hold/lock/payment/cancel via `Core` |
+| **Operations** (`OpsAdminShell`) | `/operations/showtimes*` (`SCR-OPS-01`–`03`, `S/M/A`), `.../check-in` (`SCR-OPS-04`, `S/M`), `/operations/bookings*` (`SCR-OPS-05`–`06`, `M/A`), `/operations/reports` (`SCR-OPS-07`, `M/A`) | Authenticated `Staff` / `Manager` / `Admin` (UX role guard; `Core` enforces `403`/`404`) | Separate `lazy()` Ops chunk; `SCR-OPS-07` additionally isolates heavy `Recharts` into a dedicated dynamic chunk |
+| **Admin Setup** (`OpsAdminShell`) | `/admin/cinemas*` (`SCR-ADM-01`–`02`), `.../rooms*` (`SCR-ADM-03`–`04`), `/admin/rooms/:roomId/seat-map` (`SCR-ADM-05`), `/admin/genres` (`SCR-ADM-06`), `/admin/movies*` (`SCR-ADM-07`–`08`), `/admin/prices*` (`SCR-ADM-09`–`10`), `/admin/combos*` (`SCR-ADM-11`–`12`), `/admin/users*` (`SCR-ADM-13`–`14`) | Authenticated `Admin` only | Separate `lazy()` Admin chunk; mutations invalidate relevant TanStack Query keys upon `200`/`201` |
+| **Fallback & Recovery** (`SCR-SYS-01`) | `/forbidden`, unmatched `*`, contextual `errorElement` boundaries | Any caller | Safe feedback with role-preserving recovery links; never leaks private owner or stack details |
+
+#### Diagram A — Component and shell hierarchy
+
+```mermaid
+---
+title: Frontend Shell & Reusable Component Architecture (apps/web)
+---
+flowchart TB
+    APP["App Root<br/>(RouterProvider + QueryClientProvider +<br/>AuthSessionProvider + BookingProvider + ErrorBoundary)"]
+
+    subgraph SHELLS["Layout Shells (Responsive 360 / 768 / 1280 px)"]
+        PUB_S["PublicShell<br/>(Nav header, filters, AI Assistant Drawer EXT-03, Sign-out)"]
+        CHK_S["CheckoutShell<br/>(Step progress, authoritative expiresAt timer, Summary panel)"]
+        OPS_S["OpsAdminShell<br/>(Role-scoped collapsible sidebar, Breadcrumbs, Sign-out)"]
+    end
+
+    subgraph VIEWS["Feature Screens & Lazy Route Outlets"]
+        V_PUB["Discovery, Movie Detail,<br/>Auth + Google OAuth, Account"]
+        V_BKG["Seat Selection, Combos,<br/>Review, Checkout/Result, Ticket Detail"]
+        V_OPS["Showtimes, QR Check-in,<br/>Scoped Bookings, Reports"]
+        V_ADM["Cinemas, Rooms, Seat-Map Editor,<br/>Movies, Prices, Combos, Users"]
+    end
+
+    subgraph PRIMS["Shared Feature Components & UI Primitives"]
+        SEATMAP["SeatMap Component<br/>(Regular/VIP/Couple tiles, WSS EXT-01 +<br/>polling sync, shared segment validation)"]
+        DATATABLE["DataTable Component<br/>(URL search-param pagination, filters, allowlisted sort)"]
+        FORMS["Form System<br/>(react-hook-form + zod resolver,<br/>accessible field & server-error mapping)"]
+        QR_VIEW["TicketQRCard & Dialogs<br/>(QR quiet zone, readable ID, confirmation modals)"]
+        CHARTS["ReportsCharts (Lazy)<br/>(Recharts revenue, sales & occupancy views)"]
+        SHADCN["shadcn/ui + Tailwind 4 + packages/shared<br/>(Dialog, Sheet, Button, Badge, Intl VND & VN time)"]
+    end
+
+    APP --> PUB_S & CHK_S & OPS_S
+    PUB_S --> V_PUB
+    CHK_S --> V_BKG
+    OPS_S --> V_OPS & V_ADM
+
+    V_BKG --> SEATMAP & FORMS & QR_VIEW
+    V_OPS --> DATATABLE & QR_VIEW & CHARTS
+    V_ADM --> SEATMAP & DATATABLE & FORMS
+    V_PUB --> FORMS & QR_VIEW
+    SEATMAP & DATATABLE & FORMS & QR_VIEW & CHARTS --> SHADCN
+```
+
+#### Diagram B — Booking Flux data flow synchronized with server lock (`BR-84`)
+
+```mermaid
+---
+title: Booking Draft Flux Flow & Authoritative Server Lock Handoff
+---
+flowchart LR
+    ACT["UI Action<br/>(toggle seat/Couple, set combo qty, edit contact)"] --> DISP["dispatch(action)<br/>(with packages/shared pure rules)"]
+    DISP --> RED["bookingReducer<br/>(pure draft state transitions,<br/>blocked once serverLocked = true)"]
+    RED --> CTX["BookingContext<br/>(showtimeId, draftUnits, draftCombos,<br/>contact, bookingId, lockStatus)"]
+    CTX --> VIEW["React View<br/>(SeatMap, Concessions, Review, Header Timer)"]
+
+    VIEW -->|"Submit hold or Confirm review"| MUT["React Router action /<br/>TanStack Mutation -> Core API"]
+    MUT -->|"Core commits hold (UC-10) or<br/>locks Booking & price snapshot (BR-84)"| SRV["Core Server State<br/>(Authoritative hold expiresAt, locked total)"]
+    SRV -->|"Invalidate & refetch Query cache +<br/>dispatch(SYNC_SERVER_LOCK)"| RED
+```
+
+- **Pre-lock Flux draft (`SCR-BKG-01`–`SCR-BKG-03`):** User selections flow strictly along `Action → dispatch → bookingReducer → BookingContext → View`, running `packages/shared` Couple, isolated-seat, and VND pricing helpers for instant UI previews without asserting server ownership.
+- **Post-lock read-only enforcement (`BR-84`):** Once the user confirms review and initiates payment (`SCR-BKG-04`), `Core` locks the pending booking contents and price snapshot, returning `lockStatus = locked`. `bookingReducer` blocks local cart mutations (`draft` actions ignored), `TanStack Query` holds the authoritative server snapshot, and back navigation renders read-only review states until a terminal result (`confirmed`, `expired`, `cancelled`) resets the draft.
+
+#### Frontend state placement rules
 
 | Frontend state | Proposed home | Examples |
 | --- | --- | --- |
-| Server-owned resources | TanStack Query | Movies, seat availability, booking results, reports; invalidate/refetch after mutations |
-| Shareable navigation choices | URL/search parameters | Cinema/date/format/time filters, pagination |
-| Cross-component booking draft | Context + useReducer | Selected showtime/seats/combos before server lock; server remains authoritative |
-| Form and transient UI state | Form library / local state | Input validation, open dialog, active tab |
-| Access token | Memory-only session state | Never persist in local storage or URL |
+| Server-owned resources | TanStack Query 5 | Movies, seat availability (`WSS` delta + fallback polling), booking results, scoped reports; invalidate/refetch after mutations |
+| Shareable navigation choices | URL/search parameters | Cinema/date/format/time filters, table pagination, sort parameters (never booking codes or PII) |
+| Cross-component booking draft | Context + `useReducer` | Selected showtime/seats/combos before server lock; transitions read-only once `BR-84` locks checkout |
+| Form and transient UI state | `react-hook-form` / local state | Field validation (`zod`), open modal/drawer (`EXT-03`), active scan tab |
+| Access token | Memory-only session state | Held in React auth context RAM (15-min JWT); never stored in `localStorage`, `sessionStorage`, or URL |
 
 Use React Router Data Router with loaders/actions/nested routes and coordinate
-loader data with the query cache. Components do not duplicate business authority.
-Route guards support usability; server authorization remains mandatory.
-Use route lazy loading, modular shadcn/ui components, responsive layouts at
-360/768/1280 px, accessible form/error feedback, and shared `Intl` formatters.
+loader data with the query cache so reloads re-read authoritative server state.
+Components never duplicate business authority, and route guards remain a UX aid
+behind mandatory server authorization. All views enforce responsive layouts at
+`360` / `768` / `1280` px (`UI-01`–`UI-06`), WCAG AA contrast, keyboard-accessible
+focus restoration across dialogs, clear Vietnamese labels, and shared `Intl`
+formatters (`Asia/Ho_Chi_Minh`, `VND`).
 
 ## 8. Security and trust boundaries
 
