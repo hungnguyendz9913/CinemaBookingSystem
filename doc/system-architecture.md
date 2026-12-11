@@ -20,9 +20,13 @@ Requirements are binding. Upstream business policies marked `[Approved]` in
 rules, pre-payment price lock, cancellation/refund policy, showtime lifecycle,
 concurrency controls, and `404` scope) and the confirmed **1 Ticket (1 QR code)
 per Couple Seat Selection** cardinality in [Domain Model](domain-model.md) form
-the approved team baseline. Decisions labelled **AD** below remain architectural
-proposals for team review; they do not approve unresolved policies (such as Admin
-booking mutations or report formulas) or change permissions.
+the approved team baseline. In addition, the team has opted to implement all
+extension requirements (**`EXT-01`–`EXT-05`**: WebSocket seat sync, real payment
+gateway integration, LLM virtual assistant, Google OAuth, and `autocannon` load
+testing) within the mandatory three-service boundary (`ARC-02`). Decisions
+labelled **AD** below remain architectural proposals for team review; they do
+not approve unresolved policies (such as Admin booking mutations, report
+formulas, or exact external gateway/LLM provider choices) or change permissions.
 
 ### 1.2 Required baseline
 
@@ -36,6 +40,12 @@ booking mutations or report formulas) or change permissions.
   specified React Router 8 version is not silently replaced here.
 - Vietnamese UI, English code/API identifiers, VND, and display time zone
   `Asia/Ho_Chi_Minh` (ARC-07).
+- In-scope team extensions (`EXT-01`–`EXT-05`): WebSocket seat sync (`EXT-01`),
+  LLM virtual assistant (`EXT-03`), and Google OAuth (`EXT-04`) are hosted as
+  modules inside Core; real/sandbox payment gateway integration (`EXT-02`) is
+  hosted inside Payment alongside simulated payment; `autocannon` load testing
+  (`EXT-05`) is included in performance verification — preserving the
+  three-service Express boundary (ARC-02).
 
 ### 1.3 Proposed architectural decisions summary
 
@@ -45,64 +55,184 @@ booking mutations or report formulas) or change permissions.
 | AD-02 | Core owns booking, seat allocation, ticket identity, and check-in in one transactional boundary | Enables local serialization of conflicting cinema operations required by BR-80 |
 | AD-03 | Separate PostgreSQL databases and least-privilege credentials for all three services | Enforces ARC-04; one PostgreSQL server may host the databases in Compose |
 | AD-04 | Persist outbound work with the originating transaction and deliver it through REST using durable outbox/inbox records | Recovers from crashes and lost responses; adds worker and deduplication logic |
-| AD-05 | Use bounded periodic REST polling for seat synchronization in the baseline | Meets continuous synchronization without requiring optional WebSocket infrastructure; interval/load must be measured |
+| AD-05 | Use WebSocket real-time seat synchronization (`EXT-01`) inside Core with bounded periodic REST polling fallback | Delivers real-time seat updates while keeping Core DB transactions authoritative and surviving WebSocket disconnects |
 | AD-06 | Host SPA and public Core routes under one HTTPS origin where practical; otherwise explicitly configure same-site HTTPS subdomains | Supports the required Strict refresh cookie; adds routing/domain configuration |
 | AD-07 | Use a modular organization inside Core and MVC layers in each Express service | Preserves the required three-service boundary while keeping domain logic testable |
 | AD-08 | Keep payment-attempt outcome, compensation outcome, and notification delivery separate from Booking state | Preserves SA-02 states and truthful failure reporting |
-| AD-09 | If sharing-page SSR is implemented, serve the limited public renderer through Core and compare it with equivalent CSR content | Avoids a fourth Express service; requires public DTO filtering and separate measurements |
+| AD-09 | Serve the required sharing-page SSR renderer as a lightweight public HTML route inside Core and compare it with equivalent CSR content | Satisfies CSR/SSR comparison (`ARC-01`) without adding a fourth Express service; requires escaped public DTO filtering |
+| AD-10 | Organize codebase as a monorepo with `packages/shared` for shared `zod` 4 schemas and pure FE/BE domain rules | Prevents FE/BE validation/rule drift; enforces clear package dependency boundaries |
+| AD-11 | Embed `EXT-01`/`EXT-03`/`EXT-04` inside Core and `EXT-02` gateway adapter inside Payment instead of adding new microservices | Preserves the mandatory three-service constraint (`ARC-02`) while delivering all `EXT-01`–`EXT-05` features |
 
 ### 1.4 Quality attribute scenarios
 
-> *Template outline — to be completed:*
-> - Define measurable quality attribute scenarios driving the architecture across performance (`< 200 ms` list APIs, `< 100 ms` seat-status APIs, `≤ 250 KB` gzip initial SPA bundle, Lighthouse `≥ 80`), security (refresh token reuse `→ 401` and family revocation, invalid/stale HMAC or Ed25519 `→ 401`, private/out-of-scope IDOR `→ 404`), and concurrency/reliability (competing seat holds, crash recovery after local commit).
+The scenarios below translate non-functional requirements from [Software Requirements](requirement.md) (§6–§10) into testable architectural drivers following the SEI 6-part Quality Attribute Scenario model (`Source`, `Stimulus`, `Artifact`, `Environment`, `Response`, `Response Measure`), prioritized with an ATAM-style `(Importance, Difficulty)` rating (`H` = High, `M` = Medium, `L` = Low). Each scenario isolates **one stimulus and one measurable response**, traces forward to planned tactics, and maps to its verification mechanism.
+
+**Baseline measurement & environment conventions:** Unless noted otherwise, runtime scenarios are evaluated against the Docker Compose local deployment seeded with sample cinema/showtime data (`OPS-04`). Targets marked *proposed baseline* (such as polling cadence, concurrency profile, and outbox retry bounds) are initial architectural targets to be finalized and measured during implementation rather than pre-existing test results.
+
+| ID | Quality Attribute | Priority (Imp, Diff) | Source & Stimulus | Artifact & Environment | Response & Measurable Target | Planned Tactic → Section | Verified by |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `QAS-01` | Performance (Latency) | (H, M) | `Guest`/`Customer` requests paginated movie or showtime listing (`pageSize ≤ 100`) | `Core` list API + `Core DB` on seeded Docker Compose local dataset (`p95` under single-client & `EXT-05` `autocannon` concurrent load) | Returns filtered page without N+1 queries; **`p95 < 200 ms`** (`PERF-06`, `EXT-05`) | Indexing, pagination, N+1 avoidance, Knex pool, compression → `4.2`, `10.1` | Supertest timing, `EXPLAIN ANALYZE`, `autocannon` (`EXT-05`) |
+| `QAS-02` | Performance (Latency) | (H, M) | Client fetches seat availability map for an active showtime | `Core` seat-status API + `Core DB` on seeded Docker Compose local dataset (`p95` under `EXT-05` `autocannon` concurrent load) | Reads indexed per-showtime seat state cleanly; **`p95 < 100 ms`** (`PERF-07`, `EXT-05`) | `showtime_id` index, lean DTO query, Knex pool → `4.2`, `10.1` | Supertest timing, `EXPLAIN ANALYZE`, `autocannon` (`EXT-05`) |
+| `QAS-03` | Performance (Freshness) | (H, M) | User A holds, books, or releases seats while User B is viewing the same showtime seat map | `SPA` ↔ `Core` WebSocket (`EXT-01`) + fallback polling on Docker Compose local | User B's seat map reflects the authoritative state change in real time via WebSocket (**proposed baseline: `≤ 1 s` push; `≤ 5 s` under REST fallback**) without granting client-side holds (`BR-02`, `EXT-01`) | WebSocket broadcast + bounded TanStack Query fallback (`AD-05`) → `6.4`, `10.1` | Playwright multi-context E2E test + WS/fallback verification |
+| `QAS-04` | Performance (Payload) | (M, L) | Uncached visitor loads initial SPA entry route | `Web` production build (`dist/`) served over HTTPS/local Nginx | Route-level code splitting excludes admin/secondary routes from initial chunk; **initial JS bundle `≤ 250 KB` gzip** (`PERF-03`) | React Router `lazy()` route splitting → `7.3`, `10.1` | Vite build bundle report (`dist/` size check in CI) |
+| `QAS-05` | Performance (UI) | (M, M) | Uncached desktop client opens homepage | Built `SPA` + seeded `Core` on desktop profile | Cached queries, lazy-loaded `2:3` posters with fixed dimensions avoid layout shift; **Lighthouse Performance score `≥ 80`** (`PERF-08`) | TanStack Query cache, `loading="lazy"`, fixed poster dimensions → `7.3`, `10.1` | Lighthouse desktop audit report |
+| `QAS-06` | Security (Authentication) | (H, L) | External client sends tampered payload, expired JWT (`> 15 min`), or `alg: none` token to protected route | `Core` auth middleware on any environment | Signature, `iss`, `aud`, `exp`, and algorithm allowlist validation fails immediately; **returns HTTP `401` with `0` state change** (`SEC-01`) | `jose` verification + in-memory access token → `8.2`, `8.3` | Vitest + Supertest security tests (`SEC-01`) |
+| `QAS-07` | Security (Session Integrity) | (H, H) | Attacker replays a previously rotated refresh token cookie | `Core` `/auth/refresh` + `Core DB` token family store on any environment | Reuse detection invalidates the entire token family; **returns HTTP `401` and revokes all active sessions in that family** (`SEC-02`) | Hashed refresh token rotation + family tracking → `6.1`, `8.3` | Vitest + Supertest reuse-detection tests (`SEC-02`) |
+| `QAS-08` | Security (CSRF / CORS) | (H, M) | Cross-site form or script from an untrusted `Origin` calls `/auth/refresh` or `/auth/logout` with credentials | `Core` CORS & `Origin` validation middleware on any environment | Wildcard `*` is never used with credentials; untrusted `Origin` is rejected; **returns HTTP `403`** (`SEC-05`) | Strict `Origin` check + explicit CORS allowlist → `8.2`, `8.3` | Supertest cross-origin & CSRF checks (`SEC-05`) |
+| `QAS-09` | Security (Authorization / IDOR) | (H, M) | `Customer` invokes an admin route, OR user/Manager requests another user's private booking or an out-of-cluster resource | `Core` `authorize`, `scopeToCinema`, and ownership guards on any environment | Role violation returns **HTTP `403`**; accessing another user's private resource or a resource outside assigned cinema cluster returns **HTTP `404`** (`SEC-03`, `BR-70`, `BR-92`) | Server-side `authorize`, `scopeToCinema`, ownership/code check → `2.3`, `8.4` | Supertest role/scope/IDOR matrix (`SEC-03`) |
+| `QAS-10` | Security (Injection / XSS) | (H, M) | Attacker submits `' OR 1=1 --` in `q`/`sort` or `<script>` in movie title / booker name | `Core` repositories, `zod` validators, `SPA` JSX, SSR share HTML, and `Notification` email templates | Inputs are validated (`zod`), bound via Knex parameters, sorted via allowlist, and HTML-escaped; **`0` SQL syntax errors and `0` unescaped script executions** (`SEC-04`) | Knex bindings, sort allowlist, `zod`, JSX/HTML escaping → `5.2`, `8.4` | Supertest SQLi/XSS cases + template escape unit tests (`SEC-04`) |
+| `QAS-11` | Security (S2S Auth & Replay) | (H, H) | Untrusted caller sends invalid API key, wrong-`aud`/expired (`> 60 s`) Ed25519 service token, or invalid/stale (`> 5 min`) HMAC webhook | `Core`, `Payment`, and `Notification` internal S2S endpoints | Constant-time API key, Ed25519 claim check, or HMAC timestamp/event check rejects request before deduplication; **returns HTTP `401`** (`SEC-07`) | Constant-time API key, Ed25519 (`60 s`), HMAC (`≤ 5 min`) → `5.3`, `8.2` | Vitest unit tests + Supertest S2S/webhook tests (`SEC-07`) |
+| `QAS-12` | Security (DoS & Hold Abuse) | (H, M) | Client floods `login`/`lookup`/`hold`/`check-in`, sends oversized body, requests `pageSize > 100`, or attempts excessive seat holds per session/IP | Express rate-limit/body middleware + `Core` hold quota + PostgreSQL on any environment | Rate-limited routes return **HTTP `429`**; oversized payload returns **HTTP `413`**; `pageSize > 100` returns **`400`/`422`**; DB `statement_timeout` & outbound timeouts bound resource usage; hold-abuse guard blocks excessive active holds (`SEC-06`, `BR-03`) | Global & per-route rate limit, body limit, hold cap, DB/HTTP timeouts → `8.4`, `9.4` | Supertest burst/payload tests (`SEC-06`) + hold-abuse tests |
+| `QAS-13` | Security (Data Exposure & Secrets) | (H, L) | Client inspects auth/lookup DTOs, triggers an unhandled `500` error, or scans SPA `dist/` and Git/logs | All Express services, `SPA` `dist/` bundle, and CI repository scan | DTO allowlists omit `password_hash`/`token_hash`; guest lookup masks PII; `500` omits stack trace/DB errors; personal routes return `Cache-Control: no-store`; Helmet headers active; **`0` secrets in `dist/`, logs, or Git history** (`SEC-08`, `SEC-09`) | DTO allowlist, PII masking, Helmet, centralized error handler, log redaction → `8.4`, `9.4` | Supertest response/500 inspection, `dist/` grep, `npm audit` in CI |
+| `QAS-14` | Concurrency (Seat Contention) | (H, H) | Two users concurrently request to hold the same available seat or Couple pair | `Core` reservation transaction + `Core DB` on Docker Compose / test DB | Serialized lock ordering (`Showtime → Booking/Reservation → ShowtimeSeat`) + unique seat-ownership constraint ensures **exactly `1` winner and `0` double-holds** (`BR-61`, `AD-02`) | Deterministic lock ordering + DB unique constraint → `4.3` | Concurrent Supertest / DB race tests (`BR-61`) |
+| `QAS-15` | Concurrency & Consistency (Expiry Race) | (H, H) | Payment success callback arrives concurrently with reservation expiry or showtime start | `Core` confirmation transaction using **Core DB `NOW()` at commit** (never client or Payment clock) | If `serverTime >= reservationExpiresAt`, `serverTime >= scheduledStart`, or status `≠ on_sale` at commit: **booking becomes `expired`, `0` tickets are issued, and unused payment triggers `reversal` exactly `1` time** (`BR-78`, `BR-80`) | Authoritative DB `NOW()` check inside serialized Core commit → `4.3`, `6.2` | Concurrent confirmation vs expiry/start integration tests (`BR-80`) |
+| `QAS-16` | Reliability (Crash Recovery) | (H, H) | Service crashes right after local DB commit or REST/SMTP delivery times out | `Core`, `Payment`, `Notification` outbox/inbox tables across service restart on Docker Compose | Outbox worker retries with bounded backoff (**proposed baseline: exponential backoff up to bounded retry budget before operational alert**); **`0` duplicate tickets and `0` lost payment/refund/email obligations across restarts** (`AD-04`) | Durable local Outbox/Inbox + sender-scoped idempotency → `5.4` | Fault-injection integration tests across restart (`AD-04`) |
+| `QAS-17` | Maintainability (API Contract) | (M, L) | Developer modifies a shared `zod` 4 request/response schema without updating generated API docs | Monorepo `packages/shared` + 3 Express services in GitHub Actions PR CI | Automated OpenAPI 3.1 generation detects schema drift before merge; **`0` undocumented endpoint/schema mismatches** (`ARC-05`, `OPS-03`) | `zod` 4 → `zod-to-openapi` + CI drift check (`Redocly CLI`) → `5.2`, `7.1` | GitHub Actions OpenAPI drift check on PR |
+| `QAS-18` | Operability (Startup & Health) | (M, L) | Service starts with missing/invalid required env vars, or orchestrator probes readiness | `Core`, `Payment`, `Notification` startup bootstrap and `/health` endpoint | Missing/invalid env causes **fail-fast exit (`code ≠ 0`) before listening**; healthy services respond `200` on `/health` verifying DB reachability (`OPS-01`) | Startup `zod` env validation + `/health` readiness check → `9.4` | Startup failure unit/container test + Compose `healthcheck` |
+| `QAS-19` | Observability (Tracing) | (M, M) | Multi-service checkout flow executes across `SPA → Core → Payment → Notification` | `pino` / `pino-http` JSON logs across all 3 Express services | Single propagated `requestId` correlates log entries across all 3 services and outbox work; **`0` logged passwords, tokens, or API keys** (`OPS-02`, `SEC-09`) | `requestId` propagation middleware + `pino` redaction → `9.4` | Integration log inspection across services |
+| `QAS-20` | Deployability (Local & CI) | (M, L) | Clean machine runs `docker compose up`, or developer opens a Pull Request | Full Docker Compose stack (`web`, 3 services, 3 DBs, `mailpit`) & GitHub Actions | `docker compose up` initializes 3 isolated DBs, runs migrations/seeds (5 roles), and passes `/health` with **`0` manual DB edits**; PR CI runs full test suite (`OPS-04`, `QA-07`) | Automated init/migration/seed containers + PR CI workflow → `9.1`, `9.3` | Clean `docker compose up` + Playwright E2E + PR CI logs |
+| `QAS-21` | Testability (Modularity) | (M, M) | Developer runs unit, integration, component, and E2E suites without cross-DB coupling | `packages/shared`, MVC service layers, `apps/web`, and isolated test DBs | Pure rules run without DB; repositories/services test against isolated test PostgreSQL DBs with peer-service/provider stubs; **`≥ 8` unit cases/module, `≥ 2` RTL components, `5` E2E flows, `≥ 60%` backend coverage** (`QA-01`–`QA-06`) | Shared pure domain module + MVC repository separation → `7.1`, `7.2`, `10.3` | Vitest, Supertest, RTL, Playwright, CI coverage report |
+| `QAS-22` | Security (OAuth / CSRF `EXT-04`) | (H, M) | Attacker submits tampered/replayed OAuth `state`/`nonce` or unverified external email to Google OAuth callback | `Core` OAuth callback endpoint (`EXT-04`) on any environment | Callback rejects invalid `state`/`nonce` or unverified email claim before issuing JWT or refresh cookie; **returns `401`/`403` with `0` session issued** (`EXT-04`, `SEC-01`, `SEC-05`) | Server-side OAuth `state`/`nonce` validation + verified email check → `6.1`, `8.3` | Supertest OAuth callback security tests (`EXT-04`) |
+| `QAS-23` | Security & Availability (LLM Assistant `EXT-03`) | (M, M) | Caller floods LLM assistant, submits prompt-injection input, or external LLM provider times out | `Core` assistant module (`EXT-03`) + external LLM provider | Rate limit returns **`429`**; prompt-injection yields **`0` leaked PII, private bookings, or `LLM_API_KEY`**; provider timeout degrades gracefully without blocking movie discovery/booking (`EXT-03`, `SEC-06`, `SEC-08`) | Dedicated rate limit, public-DTO grounding, server-only API key, bounded timeout → `8.4`, `9.4` | Supertest rate-limit/prompt-injection/mock-timeout tests (`EXT-03`) |
+
+*Scope note on UI/accessibility requirements (`UI-01`–`UI-06`):* Responsive layouts (`360/768/1280 px`), WCAG AA contrast, keyboard navigation, and Vietnamese `Intl` formatting are non-architectural presentation concerns handled at the UI/component layer rather than as structural quality-attribute drivers; they are tracked via Section `7.3` and Section `12.1`.
 
 ### 1.5 Architectural verification scenarios (+1 view)
 
-> *Template outline — to be completed:*
-> - Summarize and reference key high-risk scenarios from [Use Case Analysis](use-cases.md) (`UC-01`–`UC-23`) without duplicating full use-case diagrams or user stories:
->   1. Account registration and email verification (`UC-02`).
->   2. Full booking, seat hold, simulated payment, and QR e-ticket delivery (`UC-03`, `UC-10`–`UC-13`).
->   3. Guest checkout, PII masking, and booking-code lookup/cancellation (`UC-04`, `UC-14`, `UC-15`).
->   4. Session lifecycle and refresh-token rotation/reuse detection (`SEC-01`, `SEC-02`).
->   5. Showtime operation and cancellation vs. QR check-in contention (`UC-05`, `UC-19`, `UC-22`).
+Rather than duplicating full use-case diagrams or user stories from [Use Case Analysis](use-cases.md), the seven cross-cutting scenarios below serve as the **"+1" Scenarios view** to verify that the architecture handles all five mandatory workflows (`UC-01`–`UC-05`), session security, reporting, and key failure branches end-to-end.
+
+| Scenario ID | Workflow & Source UC | Actors & Collaborators | Related QAS | Architectural Stress & Failure Branches Verified | Pass Criteria & Test Evidence | Covering Sections |
+| --- | --- | --- | --- | --- | --- | --- |
+| `AVS-01` | Customer registration & email verification (`UC-02`) | `Guest` → `SPA` → `Core` → `Notification` → `Mailpit` | `QAS-10`, `QAS-11`, `QAS-13`, `QAS-16`, `QAS-18`, `QAS-19` | Core-mediated orchestration (`AD-01`), durable outbox dispatch to `Notification` when Mailpit/SMTP stalls or restarts, HTML escaping in emails, and no leaked verification proofs/secrets | Unverified user cannot sign in; email arrives in Mailpit after restart/retry without duplicates; `0` secrets/proofs in DTOs or logs (`E2E-UC-02` Playwright + `SEC-04`/`SEC-08` Supertest) | [Interface catalog](#51-interface-catalog), [Outbox/Inbox](#54-delivery-guarantees--ad-04-proposal), [Account lifecycle](#61-account-registration-email-verification-and-session-lifecycle), [Security controls](#82-security-control-allocation-sec-01sec-09) |
+| `AVS-02` | Customer booking, live seat sync, payment & QR delivery (`UC-03`, `UC-10`–`UC-13`, `EXT-01`, `EXT-02`) | `Customer` → `SPA` → `Core` ↔ `Payment` ↔ `Real Payment Gateway (EXT-02)` → `Notification` → `Mailpit` | `QAS-01`–`QAS-05`, `QAS-10`–`QAS-12`, `QAS-14`–`QAS-17`, `QAS-19`, `QAS-21` | **Happy path & edge branches:** SPA renders `SCR-BKG-04` and calls Core only (`AD-01`, no browser→Payment CORS); WebSocket seat sync (`EXT-01`) + polling fallback (`AD-05`); FE Flux draft vs. server lock (`BR-84`); couple/isolated-seat rules; Core serialized commit (`BR-80`); simulated or `EXT-02` real gateway checkout + verified IPN. **Failure branches:** (1) payment declined/timed out or browser redirect without verified IPN leaves booking `pending` for valid retry without extending hold; (2) late HMAC webhook after hold expiry/start (`QAS-15`) expires booking and triggers `reversal` once; (3) `Notification` outage at confirmation (`AD-08`) keeps booking `confirmed` & `1 Ticket/1 QR` per Couple pair valid while outbox retries email | Exactly `1` winner on competing hold; `0` tickets issued on failed/late payment or unverified gateway return URL; `reversal` recorded once for unusable success; confirmed tickets preserved and delivered once on `Notification` recovery (`E2E-UC-03` Playwright + concurrency/fault-injection Supertest) | [Core transactions](#43-cinema-transactions-in-core), [S2S security](#53-server-to-server-security-contract-sec-07), [Booking flow](#62-reservation-payment-and-ticket-delivery), [Seat sync & rules](#64-seat-synchronization-and-isolated-seat--couple-seat-concurrency), [Frontend](#73-frontend-architecture--routes-components-flux-and-state-placement) |
+| `AVS-03` | Guest checkout, masked lookup & policy cancellation (`UC-04`, `UC-14`, `UC-15`) | `Guest` → `SPA` → `Core` ↔ `Payment` | `QAS-09`–`QAS-13`, `QAS-16`, `QAS-19` | No-account checkout, unpredictable `booking_code` lookup with PII masking (`SEC-08`) & rate limiting (`SEC-06`), whole-booking cancellation before start, and simulated/gateway `refund` decoupled from `Booking` state (`AD-08`) | Wrong code reveals no booking data; lookup masks PII; eligible cancellation invalidates tickets, releases seats (including Couple pairs), and records `1` `refund` obligation (`required → completed`) even if `Payment` retries later (`E2E-UC-04` Playwright + `SEC-06`/`SEC-08` Supertest) | [State alignment](#32-canonical-state-machine-alignment), [Outbox/Inbox](#54-delivery-guarantees--ad-04-proposal), [Lookup & cancel](#63-lookup-cancellation-compensation-and-check-in), [Security controls](#82-security-control-allocation-sec-01sec-09) |
+| `AVS-04` | Session lifecycle, Google OAuth, token rotation & reuse detection (`UC-08`, `EXT-04`) | `Customer`/`Staff`/`Manager`/`Admin` → `SPA` ↔ `Core` ↔ `Google Identity Provider (EXT-04)` | `QAS-04`, `QAS-06`–`QAS-08`, `QAS-12`, `QAS-13`, `QAS-22` | Password login & Google OAuth (`EXT-04`) `state`/`nonce` validation; memory-only 15-minute access token (`localStorage` unused); hashed `SameSite=Strict` refresh cookie (`AD-06` domain compatibility); `Origin` check on `/auth/refresh` & `/auth/logout`; rotation & token-family revocation on replay | Tampered/expired/`alg: none` JWT → `401`; replayed refresh token → `401` and entire token family revoked; untrusted `Origin` or invalid OAuth `state` → `403`/`401` (`SEC-01`/`SEC-02`/`SEC-05`/`EXT-04` Vitest + Supertest) | [Session lifecycle](#61-account-registration-email-verification-and-session-lifecycle), [Frontend state](#73-frontend-architecture--routes-components-flux-and-state-placement), [Token lifecycle](#83-token-lifecycle-and-csrfcors-controls-sec-01-sec-02-sec-05), [Cloud topology](#92-cloud-topology-and-samesitestrict-compatibility) |
+| `AVS-05` | Showtime operation & cancellation vs. QR check-in contention (`UC-05`, `UC-19`, `UC-22`) | `Manager` / `Staff` → `SPA` → `Core` | `QAS-09`, `QAS-12`, `QAS-14`, `QAS-15` | `scopeToCinema` & HTTP `404` out-of-cluster enforcement (`BR-92`), showtime lifecycle (`draft → on_sale → started → completed`), Core DB `NOW()` cutoff even while `on_sale`, and serialized cancellation vs. QR check-in (including 1 QR Couple pair admission) | Out-of-cluster access returns `404`; `Admin` check-in denied (`403`); check-in at/after start denied; concurrent cancel + check-in yields at most `1` winner, never both (`E2E-UC-05` Playwright + concurrency Supertest) | [Authz boundaries](#23-service-responsibilities-exclusions-and-core-authorization-boundaries), [Core transactions](#43-cinema-transactions-in-core), [Check-in flow](#63-lookup-cancellation-compensation-and-check-in), [Authz matrix](#84-authorization-matrix-scopetocinema-and-stride-threat-model-sec-03-sec-04-sec-06sec-09) |
+| `AVS-06` | System setup, seat-map modeling, room overlap & price-lock immutability (`UC-01`, `UC-16`–`UC-19`) | `Admin` → `SPA` → `Core` | `QAS-09`, `QAS-10`, `QAS-17`, `QAS-18`, `QAS-20`, `QAS-21` | Clean `docker compose up` bootstrap, seat-map editor modeling Regular/VIP/Couple units & aisle segments, room-time overlap rejection (`BR-57`), and editing price tables/combos after bookings exist without mutating locked booking snapshots (`BR-24`, `BR-84`) | Clean Compose starts & seeds without manual edits; non-Admin setup denied (`403`); overlapping room showtimes rejected; existing bookings keep locked unit prices after price-table edits (`E2E-UC-01` Playwright + integration tests) | [Core transactions](#43-cinema-transactions-in-core), [Seat & couple rules](#64-seat-synchronization-and-isolated-seat--couple-seat-concurrency), [Local Compose](#91-local-environment-docker-compose), [Testing](#103-architecture-level-testing-strategy-qa-01qa-07) |
+| `AVS-07` | Revenue, ticket sales & occupancy reporting (`FR-18`, `UC-23`) | `Manager` / `Admin` → `SPA` → `Core` | `QAS-01`, `QAS-09` | **Data source of truth under `ARC-04`:** `Core` aggregates sales, ticket counts, and occupancy strictly from `Core DB` (`Booking` locked totals, `Ticket`, `ShowtimeSeat`) without cross-DB SQL to `Payment` (exact revenue/refund formulas remain open in §12.2); server-derived `scopeToCinema` for `Manager` vs. global scope for `Admin`; indexed aggregation latency | `Manager` sees only assigned-cluster metrics across all filter combinations (`404` on foreign cluster filter if scoped individually); `Admin` sees global aggregates; list/report query stays `p95 < 200 ms` without N+1 (`FR-18` Supertest + `EXPLAIN ANALYZE`) | [Authz boundaries](#23-service-responsibilities-exclusions-and-core-authorization-boundaries), [DB ownership](#41-service-database-ownership-and-permitted-references), [Indexing](#42-cross-service-reference-rules-and-indexing-direction), [Performance](#101-performance-targets-and-strategies) |
+| `AVS-08` | LLM virtual assistant discovery guidance (`UC-24`, `EXT-03`) | `All roles` → `SPA` → `Core` ↔ `External LLM Service (EXT-03)` | `QAS-10`, `QAS-12`, `QAS-13`, `QAS-19`, `QAS-23` | `Core`-hosted assistant module grounds prompts strictly on public movie/showtime DTOs, applies dedicated rate limiting and prompt sanitization, keeps `LLM_API_KEY` server-only, and isolates LLM failures from core discovery/booking | Rate-limit burst → `429`; prompt injection exposes `0` PII/private records/secrets; provider timeout returns safe fallback message without degrading `SCR-PUB-*` or booking (`EXT-03` Supertest) | [Authz boundaries](#23-service-responsibilities-exclusions-and-core-authorization-boundaries), [Security controls](#82-security-control-allocation-sec-01sec-09), [Observability](#94-observability-ci-and-cross-cutting-concerns) |
+
+*Bidirectional QAS coverage check:* Every scenario in §1.4 (`QAS-01`–`QAS-23`) is exercised by at least one verification scenario above (`AVS-01`–`AVS-08`).
 
 ## 2. System context and service boundaries
 
 ### 2.1 C4 Level 1 — System Context Diagram
 
-> *Template outline — to be completed:*
-> - Add a C4 Level 1 System Context diagram treating the Cinema Ticket Booking System as a single system block surrounded by the five user roles (`Guest`, `Customer`, `Staff`, `Manager`, `Admin`), demonstration email infrastructure (`SMTP/Mailpit`), and public sharing clients/crawlers.
-> - Explicitly place optional extensions (`EXT-01`–`EXT-05`: WebSocket, real payment gateway, LLM assistant, Google OAuth) outside the mandatory baseline boundary.
+- **Scope:** Whole-system business context covering online discovery, public link sharing, seat selection, booking/payment, QR ticketing, venue operations, and reporting. Cloud hosting platforms (Vercel, Render, DigitalOcean) belong to Deployment (§9), and `EXT-05` (`autocannon`) is an offline/QA load-testing tool covered in §10.
+- **Version / Date:** `v1.2 — 2026-12-11`
+- **Legend:** Diagram colors follow C4 conventions (`#08427b` Person, `#1168bd` Software System, `#8a8a8a` External System). Solid arrows (`──▶`) denote **mandatory baseline** interactions; dashed arrows (`-.▶` / `Extension: EXT-*`) denote **in-scope extension integrations (`EXT-02`–`EXT-04`)** which can be omitted cleanly if disabled in configuration.
+
+```mermaid
+---
+config:
+  layout: dagre
+title: System Context diagram — Cinema Ticket Booking System
+---
+flowchart TB
+    %% Personas
+    GUEST(["Guest<br/>[Person]<br/>Unauthenticated visitor or<br/>shared-link recipient"])
+    CUSTOMER(["Customer<br/>[Person]<br/>Registered, email-verified account"])
+    STAFF(["Staff<br/>[Person]<br/>Employee of an assigned cinema cluster"])
+    MANAGER(["Manager<br/>[Person]<br/>Manager of an assigned cinema cluster"])
+    ADMIN(["Admin<br/>[Person]<br/>System-wide administrator"])
+
+    %% Software System
+    SYS["Cinema Ticket Booking System<br/>[Software System]<br/>Showtime discovery, seat selection, booking &amp; payment,<br/>QR e-tickets, cinema operations, reporting, and public share pages"]
+
+    %% External Systems
+    EMAIL["Email Delivery System<br/>[External System]<br/>Transactional email service"]
+    CRAWLER["Social Platform Crawler<br/>[External System]<br/>Facebook &amp; Zalo link-preview bots"]
+    GOOGLE["Google Identity Provider<br/>[External System · Extension: EXT-04]<br/>OAuth / OIDC authentication"]
+    PGW["Payment Gateway<br/>[External System · Extension: EXT-02]<br/>Online payment &amp; refund processing"]
+    LLM["External LLM Service<br/>[External System · Extension: EXT-03]<br/>AI virtual assistant provider"]
+
+    %% User -> System Relationships
+    GUEST -->|"Browse showtimes, view shared links,<br/>book/cancel as guest, register, ask AI assistant"| SYS
+    CUSTOMER -->|"Book &amp; cancel tickets, manage profile,<br/>view history, ask AI assistant"| SYS
+    STAFF -->|"View audience list, check in QR tickets"| SYS
+    MANAGER -->|"Manage cluster showtimes, view bookings<br/>&amp; reports, check in tickets"| SYS
+    ADMIN -->|"Configure cinemas, movies, pricing,<br/>users, and view global reports"| SYS
+
+    %% External System Relationships
+    CRAWLER -->|"Fetch public share pages &amp; Open Graph metadata"| SYS
+    SYS -->|"Send verification, e-ticket, and password-reset emails"| EMAIL
+    EMAIL -->|"Deliver e-tickets, verification &amp; reset emails"| GUEST & CUSTOMER
+    EMAIL -->|"Deliver password-reset emails"| STAFF & MANAGER & ADMIN
+
+    CUSTOMER -.->|"Authenticate via Google account"| GOOGLE
+    SYS -.->|"Exchange code &amp; verify ID token [OIDC]"| GOOGLE
+    SYS -.->|"Create payment &amp; refund transactions"| PGW
+    PGW -.->|"Send signed IPN / webhook result"| SYS
+    SYS -.->|"Send public movie/showtime prompts (no PII)"| LLM
+
+    %% Standard C4 Legend
+    subgraph LEGEND["Legend"]
+        direction LR
+        LP(["Person"])
+        LS["Software System"]
+        LE["External System"]
+    end
+
+    classDef person fill:#08427b,stroke:#052e56,color:#ffffff
+    classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
+    classDef external fill:#8a8a8a,stroke:#5f5f5f,color:#ffffff
+
+    class GUEST,CUSTOMER,STAFF,MANAGER,ADMIN,LP person
+    class SYS,LS system
+    class EMAIL,CRAWLER,GOOGLE,PGW,LLM,LE external
+```
+
+| Element | Kind | Classification | Context Responsibility & Notes |
+| --- | --- | --- | --- |
+| **Cinema Ticket Booking System** | Software System | Mandatory | Central platform for discovery, public sharing SSR pages (`ARC-01`), seat booking, payment, QR e-tickets, cinema operations, and reporting |
+| **Guest** | Person | Mandatory | Unauthenticated visitor or shared-link recipient browsing showtimes, opening public share links, asking the AI assistant, booking/cancelling via booking code, or registering for a Customer account |
+| **Customer** | Person | Mandatory | Verified account holder managing profile/history, booking with prefill, asking the AI assistant, and signing in via credentials or Google (`EXT-04`) |
+| **Staff** | Person | Mandatory | Cinema employee viewing audience lists and checking in QR tickets within one assigned cinema cluster |
+| **Manager** | Person | Mandatory | Cluster manager managing showtimes, viewing cluster bookings/reports, and checking in QR tickets within one assigned cluster |
+| **Admin** | Person | Mandatory | System-wide administrator configuring venues, rooms, seat maps, catalog, pricing, showtimes, users, and global reports |
+| **Email Delivery System** | External System | Mandatory | Transactional SMTP service delivering registration verification and QR e-tickets (`Guest`, `Customer`) plus any password-reset emails (`Guest`–`Admin` where enabled); `Mailpit` simulates SMTP in dev/demo |
+| **Social Platform Crawler** | External System | Mandatory | Social preview bots (e.g., Facebook, Zalo) fetching escaped Open Graph SSR HTML from public sharing pages (`ARC-01`) |
+| **Google Identity Provider** | External System | Extension (`EXT-04`) | External OAuth2/OIDC provider authenticating Customers via browser redirect and authorization-code / ID-token verification |
+| **Payment Gateway** | External System | Extension (`EXT-02`) | External sandbox/real payment gateway processing transactions/refunds and sending signed IPN/webhooks; internal simulated payment remains default and gateway mode is switched via configuration |
+| **External LLM Service** | External System | Extension (`EXT-03`) | External LLM API receiving only public movie/showtime context (`0` PII or secrets) to answer discovery questions |
 
 ### 2.2 C4 Level 2 — Container Diagram
 
 ```mermaid
 flowchart LR
     U["Guest, Customer, Staff, Manager, Admin"] --> SPA["React SPA: CSR"]
-    SPA -->|HTTPS REST JSON| CORE["Core Service: cinema business operations"]
-    CORE -->|Authenticated REST JSON| PAY["Payment Service: simulated payments"]
+    SPA -->|HTTPS REST JSON + WSS EXT-01| CORE["Core Service: cinema business operations, WS, OAuth, LLM"]
+    CORE -->|Authenticated REST JSON| PAY["Payment Service: simulated & gateway adapter"]
     PAY -->|Authenticated signed result events| CORE
     CORE -->|Authenticated REST JSON| NOTIFY["Notification Service: email delivery"]
     CORE --> CDB[("Core database")]
     PAY --> PDB[("Payment database")]
     NOTIFY --> NDB[("Notification database")]
-    NOTIFY -->|SMTP| MAIL["Mailpit: demonstration mailbox"]
-    SHARE["Sharing client or crawler"] -.->|Optional public HTML route| CORE
+    NOTIFY -->|SMTP| MAIL["Email Delivery System: Mailpit / SMTP"]
+    CORE -.->|OAuth2/OIDC EXT-04| GOOGLE["Google Identity Provider"]
+    CORE -.->|HTTPS API EXT-03| LLM["External LLM Service"]
+    PAY -.->|HTTPS API & IPN EXT-02| PGW["Real Payment Gateway"]
+    SHARE["Share Link Recipient / Social Crawler"] -->|Public sharing SSR HTML HTTPS GET| CORE
 ```
 
 Arrows represent logical interfaces, not permission to inspect another service's
 database. Reply traffic is implicit. SMTP is an infrastructure interface; it
-does not replace REST/JSON communication between application services.
+does not replace REST/JSON communication between application services. To preserve
+the mandatory three-service Express boundary (`ARC-02`), WebSocket seat sync
+(`EXT-01`), LLM assistant orchestration (`EXT-03`), Google OAuth (`EXT-04`), and
+the public sharing SSR route (`AD-09`) run inside **Core**, while the real
+payment gateway adapter (`EXT-02`) runs inside **Payment** (switchable via
+environment configuration alongside the default simulated mode).
 
 ### 2.3 Service responsibilities, exclusions, and core authorization boundaries
 
 | Component | Responsibilities | Exclusions |
 | --- | --- | --- |
-| SPA | Discovery, account and booking forms, synchronized seat display, role-appropriate operational UI, charts | No direct database access, service secrets, or authoritative seat/payment decisions |
-| Core | Accounts/sessions; cinema, movies, pricing, showtimes; holds/bookings; ticket identity; cancellation/check-in; scoped operational views/reports | Cannot directly modify Payment or Notification storage |
-| Payment | Simulated payment execution, stable attempt identifiers, authoritative outcomes, refund/reversal operations, result-event delivery | Cannot confirm bookings, issue admission rights, or reserve seats |
+| SPA | Discovery, account and booking forms, live synchronized seat display (`EXT-01`), assistant drawer (`EXT-03`), role-appropriate operational UI, charts | No direct database access, service secrets, LLM keys, or authoritative seat/payment decisions |
+| Core | Accounts/sessions & Google OAuth (`EXT-04`); cinema, movies, pricing, showtimes; holds/bookings & WebSocket sync (`EXT-01`); ticket identity; cancellation/check-in; scoped views/reports; public-grounded LLM assistant (`EXT-03`) | Cannot directly modify Payment or Notification storage |
+| Payment | Simulated payment & external gateway adapter (`EXT-02`), stable attempt identifiers, authoritative outcomes, IPN verification, refund/reversal operations, result-event delivery | Cannot confirm bookings, issue admission rights, or reserve seats |
 | Notification | Validated email jobs, template rendering, QR image rendering from Core-issued ticket data, SMTP submission, delivery-attempt tracking | Cannot mint ticket identities, decide booking confirmation, or change ticket validity |
-| Mailpit | Simulated SMTP/mailbox for testing and demo | SMTP acceptance is not proof that a real customer has read an email |
+| Email Delivery System (SMTP / Mailpit) | Simulated SMTP/mailbox in dev/demo (`Mailpit`) or configured SMTP in production | SMTP acceptance is not proof that a real customer has read an email |
 
 Guest/Customer booking does not inherit operational roles. Manager is limited
 to one assigned cinema cluster and can view bookings, not generally mutate them.
@@ -325,11 +455,12 @@ cannot establish success. A valid repeat of confirming payment A preserves its
 result even after start; a different successful payment B is reversed separately.
 A wrong-booking payment cannot alter either booking's legitimate association.
 
-Seat polling updates displayed availability, while reservation acceptance remains
-transactional. Expired holds require a new valid booking attempt. Customer
-bookings use authenticated ownership/prefill; Guest bookings have no account
-association and retain code-based protected lookup. Email failure preserves
-confirmed bookings and ticket identities.
+WebSocket seat updates (`EXT-01`) with bounded REST polling fallback update
+displayed availability, while reservation acceptance remains transactional. Expired
+holds require a new valid booking attempt. Customer bookings use authenticated
+ownership/prefill; Guest bookings have no account association and retain
+code-based protected lookup. Email failure preserves confirmed bookings and
+ticket identities.
 
 ### 6.3 Lookup, cancellation, compensation, and check-in
 
@@ -527,10 +658,13 @@ Lighthouse Performance at least 80. Index filter/sort/join paths, paginate lists
 avoid N+1 queries, use Knex pooling, HTTP compression, lazy routes and posters,
 and query caching (PERF-01–PERF-08).
 
-AD-05 polling must use bounded intervals, avoid overlapping requests, and recover
-from stale results; final cadence follows measurement. Synchronization cannot
-replace transactional reservation checks. WebSocket remains EXT-01, not a new
-mandatory service/dependency. Load testing with autocannon remains optional.
+AD-05 WebSocket seat updates (`EXT-01`) and bounded REST polling fallback must
+avoid overlapping requests, resync state on reconnect, and recover from stale
+results; final fallback cadence follows measurement. Synchronization cannot
+replace transactional reservation checks. `Core` hosts WebSocket support
+inside the existing service boundary (`AD-11`), avoiding a fourth Express service.
+Load testing showtime list and seat-status APIs with `autocannon` (`EXT-05`) is
+included in performance verification.
 
 ### 10.2 CSR and SSR evaluation plan
 
@@ -560,7 +694,7 @@ measurement plan, not performance claims.
 
 > *Template outline — to be completed:*
 > - Expand each architectural decision into a concise ADR (*Context → Decision → Alternatives Considered → Consequences / Trade-offs*):
->   - `AD-01`: Browser calls Core only; Payment and Notification accept authenticated S2S calls only.
+>   - `AD-01`: Browser calls Core only (`SCR-BKG-04` simulated payment UI lives in the React SPA; SPA never calls Payment/Notification directly, and Payment/Notification expose S2S-only endpoints without browser CORS).
 >   - `AD-02`: Core owns booking, seat allocation, ticket identity, and check-in in one local transactional boundary.
 >   - `AD-03`: Separate PostgreSQL databases and least-privilege credentials for all three services.
 >   - `AD-04`: Synchronous REST + durable internal outbox/inbox (no message broker, no 2PC).
@@ -578,7 +712,7 @@ measurement plan, not performance claims.
 | Required area | Design coverage | Planned verification |
 | --- | --- | --- |
 | FR-01–FR-02 | Core discovery, autocomplete and filtering; SPA URL/query state | Filter/search integration and public discovery UI checks |
-| FR-03–FR-04 | Per-showtime seat ownership, guarded transactions, synchronization | Competing holds, Couple/isolated-seat rules, expiry equality, polling updates |
+| FR-03–FR-04 | Per-showtime seat ownership, guarded transactions, WebSocket + fallback synchronization | Competing holds, Couple/isolated-seat rules, expiry equality, WS/polling updates |
 | FR-05–FR-06 | Core checkout/locked pricing; Customer ownership/prefill versus Guest contact/code path | Both mandatory booking journeys; no-account checkout and protected lookup |
 | FR-07–FR-08 | Payment authority, serialized Core confirmation, durable ticket delivery | Failed/unknown/duplicate/late payments; crash/retry after commits; delivery failure without reissuance |
 | FR-09 | Scoped lookup, serialized cancellation/check-in, separate compensation | Unauthorized lookup, whole cancellation, races, refund timeout and recovery |
@@ -594,6 +728,7 @@ measurement plan, not performance claims.
 | PERF-01–PERF-08 | Section 10.1 | EXPLAIN ANALYZE, API timings, bundle report, Lighthouse |
 | UI-01–UI-06 | Section 7.3 | Responsive, accessible Vietnamese UI and feedback checks |
 | OPS-01–OPS-07 | Section 9 | Env/health/log checks, Compose startup/seed, cloud URLs and READMEs |
+| EXT-01–EXT-05 | Sections 1.3–2.3, 6.2, 10.1 (`UC-08`, `UC-10`, `UC-12`, `UC-24`) | WebSocket seat sync, external gateway IPN/refund, LLM guardrails, Google OAuth, `autocannon` load tests |
 
 Follow the required QA minima: at least eight cases per module, success/error
 coverage for principal APIs, at least two tested components, and all five E2E
@@ -602,7 +737,7 @@ for three services; retain the minimum 60% obligation and do not bypass it throu
 directory naming. CI audit must meet the required `npm audit` obligation or an
 explicitly approved equivalent.
 
-Cross-review preserves UC-01–UC-05 and BP-01–BP-08. Cinema state changes remain
+Cross-review preserves UC-01–UC-05, UC-24, and BP-01–BP-09. Cinema state changes remain
 the SA-02 transitions: confirmation consumes the hold/books seats/issues tickets;
 expiry affects pending bookings; cancellation invalidates tickets/releases seats;
 check-in does not change booking/seat ownership. Proposed internal outbox/inbox
@@ -619,7 +754,8 @@ delivery statuses are infrastructure records, not new Booking states.
 
 | Topic | Finding / required follow-up |
 | --- | --- |
-| Architecture proposals | AD-01–AD-10 need team review; schema/endpoint details and retry/retention parameters require implementation specifications |
+| Architecture proposals | AD-01–AD-11 need team review; schema/endpoint details and retry/retention parameters require implementation specifications |
+| Extension providers & linking | Exact `EXT-02` payment gateway (e.g., VNPay/MoMo/Stripe sandbox), `EXT-03` LLM provider/model, and `EXT-04` Google OAuth same-email account-linking policy require selection |
 | Account and lookup policy | Initial operational accounts, verification link expiry/resend limits, editable profile fields and any additional booking-code proof need specification |
 | Admin booking actions / reports | Required capabilities exist but exact Admin mutation commands (`FR-15`) and revenue/refund/occupancy formulas (`FR-18`) remain unfinalized; architecture grants no bypass |
 | Recovery scope | AD-04 supplies a proposed technical recovery approach; definitive operation contracts, compensation ordering, user feedback and operator permissions still need review |
