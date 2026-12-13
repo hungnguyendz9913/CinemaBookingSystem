@@ -49,11 +49,11 @@ All 19 conceptual entities and derived `Report` defined in [Domain Model §1](do
 
 | Conceptual Entity (`domain-model.md`) | Physical Table(s) | Owning DB | Additional Architectural / Infrastructure Tables |
 | --- | --- | --- | --- |
-| `Cinema Cluster`, `Screening Room`, `Seat Map`, `Seat` | `cinema_clusters`, `screening_rooms`, `seat_maps`, `seats` | `core_db` | `core_outbox_events`, `core_inbox_events` (`AD-04`) |
+| `Cinema Cluster`, `Screening Room`, `Seat Map`, `Seat` | `cinema_clusters`, `screening_rooms`, `seat_maps`, `seats` | `core_db` | `seat_map_versions` (`DB-REV-02`), `core_outbox_events`, `core_inbox_events` (`AD-04`) |
 | `Movie`, `Genre` | `movies`, `genres`, `movie_genres` | `core_db` | — |
-| `Price Table`, `Concession Combo`, `Showtime`, `Showtime Seat` | `price_tables`, `concession_combos`, `showtimes`, `showtime_seats` | `core_db` | — |
+| `Price Table`, `Concession Combo`, `Showtime`, `Showtime Seat` | `price_tables`, `concession_combos`, `showtimes`, `showtime_seats` | `core_db` | `holiday_dates` (`BR-81`/`DB-REV-01`) |
 | `Role`, `User Account` | `roles`, `users` | `core_db` | `oauth_identities` (`EXT-04`), `account_tokens`, `refresh_tokens` (`SEC-02`) |
-| `Booking`, `Seat Reservation`, `Seat Selection`, `Concession Selection` | `bookings`, `seat_reservations`, `seat_reservation_items`, `seat_selections`, `seat_selection_items`, `concession_selections` | `core_db` | — |
+| `Booking`, `Seat Reservation`, `Seat Selection`, `Concession Selection` | `bookings`, `seat_reservations`, `seat_reservation_items`, `seat_selections`, `seat_selection_items`, `concession_selections` | `core_db` | `booking_payments` *(read-only `Payment` attempt & reversal projection per `PAYMENT-08`)* |
 | `Ticket`, `Check-in`, `Report` *(derived)* | `tickets`, `check_ins` *(+ indexed SQL aggregations on `bookings`, `tickets`, `showtime_seats`)* | `core_db` | — |
 | `Payment` | `payments` | `payment_db` | `payment_gateway_ipn_logs` (`EXT-02`), `payment_outbox_events`, `payment_inbox_events` |
 | *(Email delivery domain)* | *(Derived from `BP-02`/`BP-06` & `§3.1`)* | `notification_db` | `notification_jobs`, `delivery_attempts`, `notification_inbox_events` |
@@ -64,17 +64,21 @@ All 19 conceptual entities and derived `Report` defined in [Domain Model §1](do
 | --- | --- | --- | --- |
 | `cinema_clusters` → `screening_rooms` | `screening_rooms.cinema_cluster_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
 | `screening_rooms` → `seat_maps` | `seat_maps.screening_room_id` UNIQUE FK | `1 : 1` | `ON DELETE RESTRICT` |
-| `seat_maps` → `seats` | `seats.seat_map_id` FK | `1 : 1..*` | `ON DELETE RESTRICT` |
+| `seat_maps` → `seat_map_versions` | `seat_map_versions.seat_map_id` FK (partial UNIQUE current) | `1 : 1..*` | `ON DELETE RESTRICT` |
+| `seat_map_versions` → `seats` | `seats.seat_map_version_id` FK | `1 : 1..*` | `ON DELETE RESTRICT` |
 | `movies` ↔ `genres` | `movie_genres (movie_id, genre_id)` PK/FK | `0..* : 0..*` | `movie_id CASCADE`, `genre_id RESTRICT` |
 | `movies` → `showtimes` | `showtimes.movie_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
 | `screening_rooms` → `showtimes` | `showtimes.screening_room_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
+| `seat_map_versions` → `showtimes` | `showtimes.seat_map_version_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
 | `showtimes` → `showtime_seats` | `showtime_seats.showtime_id` FK | `1 : 1..*` | `ON DELETE RESTRICT` |
 | `seats` → `showtime_seats` | `showtime_seats.seat_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
 | `roles` → `users` | `users.role_code` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
 | `cinema_clusters` → `users` | `users.cinema_cluster_id` nullable FK (`CHECK` scoped) | `0..1 : 0..*` | `ON DELETE RESTRICT` |
+| `users` → `holiday_dates` | `holiday_dates.created_by` nullable FK | `0..1 : 0..*` | `ON DELETE RESTRICT` |
 | `users` → `oauth_identities`, `account_tokens`, `refresh_tokens` | `*.user_id` FK | `1 : 0..*` | `ON DELETE CASCADE` |
 | `users` → `bookings` | `bookings.user_id` nullable FK (`NULL` for Guest) | `0..1 : 0..*` | `ON DELETE RESTRICT` |
 | `showtimes` → `bookings` | `bookings.showtime_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
+| `bookings` → `booking_payments` | `booking_payments.booking_id` FK (partial UNIQUE pending) | `1 : 0..*` | `ON DELETE RESTRICT` (projection of `payment_db.payments`) |
 | `bookings` → `seat_reservations` | `seat_reservations.booking_id` FK (partial unique active) | `1 : 0..*` | `ON DELETE RESTRICT` |
 | `seat_reservations` ↔ `showtime_seats` | `seat_reservation_items` junction PK/FK | `0..* : 1..*` | `seat_reservation_id CASCADE`, `showtime_seat_id RESTRICT` |
 | `bookings` → `seat_selections` | `seat_selections.booking_id` FK | `1 : 1..*` | `ON DELETE RESTRICT` |
@@ -84,7 +88,7 @@ All 19 conceptual entities and derived `Report` defined in [Domain Model §1](do
 | `bookings` → `tickets` | `tickets.booking_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
 | `seat_selections` → `tickets` | `tickets.seat_selection_id` UNIQUE FK (`DEC-07`) | `1 : 0..1` | `ON DELETE RESTRICT` |
 | `tickets` → `check_ins` ← `users` | `check_ins.ticket_id` UNIQUE FK & `checked_in_by` FK | `1 : 0..1` / `1 : 0..*` | `ON DELETE RESTRICT` |
-| `bookings` (`core_db`) → `payments` (`payment_db`) | `payments.booking_id` opaque UUID (indexed) + `bookings.confirming_payment_id` | `1 : 0..*` | Cross-DB (`ARC-04`): **No SQL FK** |
+| `bookings` (`core_db`) → `payments` (`payment_db`) | `payments.booking_id` opaque UUID (indexed) + `bookings.confirming_payment_id` / `booking_payments.payment_id` | `1 : 0..*` | Cross-DB (`ARC-04`): **No SQL FK** |
 | `payments` → `payment_gateway_ipn_logs`, `payment_outbox_events` | `*.payment_id` FK inside `payment_db` | `1 : 0..*` | `ON DELETE RESTRICT` |
 | `notification_jobs` → `delivery_attempts` | `delivery_attempts.notification_job_id` FK inside `notification_db` | `1 : 0..*` | `ON DELETE CASCADE` |
 | `bookings`/`users` (`core_db`) → `notification_jobs` (`notification_db`) | `booking_id`, `user_id` opaque UUIDs + `payload_snapshot` | `0..1 : 0..*` | Cross-DB (`ARC-04`): **No SQL FK** |
@@ -100,7 +104,7 @@ flowchart TB
     subgraph CORE_BOUNDARY["Boundary 1: Core Service (services/core)"]
         direction TB
         CORE_APP["Core Service<br/>(Express 5 + Knex 3)"]
-        CORE_DB[("core_db (PostgreSQL 17)<br/>Role: core_role | 26 tables<br/>Identity · Venues · Catalog · Pricing<br/>Showtimes · Holds · Bookings · Tickets<br/>Check-ins · core_outbox/inbox")]
+        CORE_DB[("core_db (PostgreSQL 17)<br/>Role: core_role | 29 tables<br/>Identity · Venues & Layout Versions · Catalog<br/>Pricing & Holidays · Showtimes · Holds · Bookings<br/>Payment Projection · Tickets · Check-ins · Outbox/Inbox")]
         CORE_APP -->|"SQL/TCP (core_role only)"| CORE_DB
     end
 
@@ -132,11 +136,11 @@ flowchart TB
 ## 2. Database 1: `core_db` (`services/core`)
 
 **Owner:** `Core Service` (`core_role`, `[Proposed — AD-02 / AD-03]`).
-Contains 4 domain areas plus 2 `AD-04` integration tables (**26 tables** total).
+Contains 4 domain areas plus `booking_payments` and 2 `AD-04` integration tables (**29 tables** total).
 
-### 2.1 Entity-Relationship Diagrams (`core_db` — 26 tables)
+### 2.1 Entity-Relationship Diagrams (`core_db` — 29 tables)
 
-#### Overview ERD — All 26 tables in `core_db`
+#### Overview ERD — All 29 tables in `core_db`
 
 ```mermaid
 erDiagram
@@ -148,17 +152,21 @@ erDiagram
 
     cinema_clusters ||--o{ screening_rooms : "contains"
     screening_rooms ||--|| seat_maps : "has layout"
-    seat_maps ||--|{ seats : "defines physical seats"
+    seat_maps ||--|{ seat_map_versions : "versions"
+    seat_map_versions ||--|{ seats : "defines physical seats"
 
     movies ||--o{ movie_genres : "classified by"
     genres ||--o{ movie_genres : "classifies"
     movies ||--o{ showtimes : "screened in"
     screening_rooms ||--o{ showtimes : "hosts"
+    seat_map_versions ||--o{ showtimes : "pins layout"
     showtimes ||--|{ showtime_seats : "tracks availability"
     seats ||--o{ showtime_seats : "instantiated per show"
 
+    users ||--o{ holiday_dates : "manages holidays (opt)"
     users ||--o{ bookings : "owns (nullable for Guest)"
     showtimes ||--o{ bookings : "booked for"
+    bookings ||--o{ booking_payments : "tracks payment attempts & reversals"
     bookings ||--o{ seat_reservations : "holds via (<=1 active)"
     seat_reservations ||--|{ seat_reservation_items : "reserves"
     showtime_seats ||--o{ seat_reservation_items : "held in"
@@ -191,7 +199,7 @@ erDiagram
     }
 ```
 
-#### Sub-ERD A — `core_db` Identity, Venue, Catalog, Pricing & Showtimes (16 tables)
+#### Sub-ERD A — `core_db` Identity, Venue, Catalog, Pricing & Showtimes (18 tables)
 
 ```mermaid
 erDiagram
@@ -249,11 +257,17 @@ erDiagram
     seat_maps {
         uuid id PK
         uuid screening_room_id UK "FK"
-        integer version
+    }
+    seat_map_versions {
+        uuid id PK
+        uuid seat_map_id FK
+        integer version_number
+        boolean is_current
+        uuid created_by FK
     }
     seats {
         uuid id PK
-        uuid seat_map_id FK
+        uuid seat_map_version_id FK
         varchar row_label
         integer seat_number
         varchar seat_label
@@ -261,6 +275,7 @@ erDiagram
         integer segment_order
         varchar seat_type
         varchar couple_group_key
+        boolean is_active
     }
     genres {
         uuid id PK
@@ -291,6 +306,12 @@ erDiagram
         integer priority
         boolean is_active
     }
+    holiday_dates {
+        date holiday_date PK
+        varchar name
+        boolean is_active
+        uuid created_by FK
+    }
     concession_combos {
         uuid id PK
         varchar name
@@ -301,6 +322,7 @@ erDiagram
         uuid id PK
         uuid movie_id FK
         uuid screening_room_id FK
+        uuid seat_map_version_id FK
         varchar format
         timestamptz scheduled_start
         timestamptz scheduled_end
@@ -321,20 +343,24 @@ erDiagram
     users ||--o{ oauth_identities : "links"
     users ||--o{ account_tokens : "owns"
     users ||--o{ refresh_tokens : "owns"
+    users ||--o{ holiday_dates : "manages (opt)"
     cinema_clusters ||--o{ screening_rooms : "contains"
     screening_rooms ||--|| seat_maps : "has 1:1"
-    seat_maps ||--|{ seats : "contains"
+    seat_maps ||--|{ seat_map_versions : "versions"
+    users ||--o{ seat_map_versions : "authors (opt)"
+    seat_map_versions ||--|{ seats : "contains"
     cinema_clusters ||--o{ price_tables : "scopes (opt)"
     movies ||--o{ movie_genres : "has"
     genres ||--o{ movie_genres : "in"
     movies ||--o{ showtimes : "screened"
     screening_rooms ||--o{ showtimes : "hosts"
+    seat_map_versions ||--o{ showtimes : "pins layout"
     users ||--o{ showtimes : "created_by"
     showtimes ||--|{ showtime_seats : "has"
     seats ||--o{ showtime_seats : "per show"
 ```
 
-#### Sub-ERD B — `core_db` Bookings, Holds, Selections, Tickets, Check-ins & Outbox/Inbox (10 tables + anchors)
+#### Sub-ERD B — `core_db` Bookings, Holds, Selections, Tickets, Check-ins & Outbox/Inbox (11 tables + anchors)
 
 ```mermaid
 erDiagram
@@ -343,6 +369,8 @@ erDiagram
         varchar booking_code UK
         uuid showtime_id FK
         uuid user_id FK
+        varchar checkout_token_hash
+        varchar client_key_hash
         varchar contact_name
         varchar contact_email
         varchar status
@@ -352,6 +380,17 @@ erDiagram
         bigint total_amount_vnd
         uuid confirming_payment_id UK
         varchar refund_status
+    }
+    booking_payments {
+        uuid id PK
+        uuid booking_id FK
+        uuid operation_id UK
+        uuid payment_id UK
+        varchar execution_mode
+        bigint amount_vnd
+        varchar attempt_status
+        varchar compensation_status
+        varchar compensation_reason
     }
     seat_reservations {
         uuid id PK
@@ -425,6 +464,7 @@ erDiagram
 
     users ||--o{ bookings : "owns (nullable)"
     showtimes ||--o{ bookings : "for"
+    bookings ||--o{ booking_payments : "tracks projection"
     bookings ||--o{ seat_reservations : "holds (<=1 active)"
     showtimes ||--o{ seat_reservations : "scopes"
     seat_reservations ||--|{ seat_reservation_items : "contains"
@@ -535,28 +575,42 @@ erDiagram
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
-| `screening_room_id` | `UUID` | `NOT NULL UNIQUE REFERENCES screening_rooms(id) ON DELETE RESTRICT` | Enforces 1:1 room-to-map relationship |
-| `version` | `INTEGER` | `NOT NULL DEFAULT 1` | Incremented on layout saves |
+| `screening_room_id` | `UUID` | `NOT NULL UNIQUE REFERENCES screening_rooms(id) ON DELETE RESTRICT` | Enforces 1:1 room-to-map relationship (`domain-model.md`) |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+
+#### `seat_map_versions` (`[Proposed — Pending Team Review (DB-REV-02)]`)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Immutable layout snapshot pinned by `showtimes` |
+| `seat_map_id` | `UUID` | `NOT NULL REFERENCES seat_maps(id) ON DELETE RESTRICT` | Parent room seat map |
+| `version_number` | `INTEGER` | `NOT NULL CHECK (version_number >= 1)` | Monotonic per room (`UNIQUE (seat_map_id, version_number)`) |
+| `is_current` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Partial unique index `(seat_map_id) WHERE is_current = TRUE` marks the room's active layout for new showtimes without circular FKs |
+| `created_by` | `UUID` | `NULL REFERENCES users(id) ON DELETE RESTRICT` | Admin who published the revision |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+
+- **Layout immutability (`[Proposed — DB-REV-02]`):** Once any `showtimes` row references `seat_map_version_id`, that `seat_map_versions` row and its `seats` are treated as immutable. Admin edits allocate `version_number + 1`, insert the revised `seats` set, and flip `is_current = TRUE` inside one transaction so existing `showtime_seats` and Couple pairings (`BR-87`) are never corrupted.
 
 #### `seats` (`[Required]` `FR-03`/`FR-11`, `[Approved]` `BR-15`/`BR-87`/`BR-88`)
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Physical seat identity |
-| `seat_map_id` | `UUID` | `NOT NULL REFERENCES seat_maps(id) ON DELETE RESTRICT` | Owning room layout |
+| `seat_map_version_id` | `UUID` | `NOT NULL REFERENCES seat_map_versions(id) ON DELETE RESTRICT` | Owning immutable layout version |
 | `row_label` | `VARCHAR(10)` | `NOT NULL` | e.g., `'A'`, `'B'`, `'C'` |
 | `seat_number` | `INTEGER` | `NOT NULL` | Numeric position in row |
-| `seat_label` | `VARCHAR(20)` | `NOT NULL` | Display label (`UNIQUE (seat_map_id, seat_label)`) |
+| `seat_label` | `VARCHAR(20)` | `NOT NULL` | Display label (`UNIQUE (seat_map_version_id, seat_label) WHERE is_active = TRUE`) |
 | `segment_index` | `INTEGER` | `NOT NULL CHECK (segment_index >= 0)` | Splits row into continuous seating segments across aisles/gaps (`BR-15`) |
 | `segment_order` | `INTEGER` | `NOT NULL CHECK (segment_order >= 0)` | Contiguous sort order within `(row_label, segment_index)` (`BR-88`) |
-| `grid_x` | `INTEGER` | `NOT NULL CHECK (grid_x >= 0)` | Visual column index (`UNIQUE (seat_map_id, row_label, grid_x)`) |
+| `grid_x` | `INTEGER` | `NOT NULL CHECK (grid_x >= 0)` | Visual column index (`UNIQUE (seat_map_version_id, row_label, grid_x) WHERE is_active = TRUE`) |
 | `grid_y` | `INTEGER` | `NOT NULL CHECK (grid_y >= 0)` | Visual row index |
 | `seat_type` | `VARCHAR(20)` | `NOT NULL CHECK (seat_type IN ('regular','vip','couple'))` | `BR-01` |
 | `couple_group_key` | `VARCHAR(30)` | `NULL` | Shared key for both physical seats in one Couple unit (`BR-07`/`BR-87`) |
-| `is_active` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | `[Proposed — DEC-06]` |
+| `is_active` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | `[Proposed — DEC-06]` soft-disabled seat slot within a draft version |
 
-- **Table `CHECK` constraint:** `chk_seats_couple_key`: `(seat_type = 'couple' AND couple_group_key IS NOT NULL) OR (seat_type IN ('regular', 'vip') AND couple_group_key IS NULL)`.
-- **Application / deferred DB invariant:** Each `(seat_map_id, couple_group_key)` must contain **exactly 2** adjacent physical seats in the same `row_label` and `segment_index`.
+- **Table `CHECK` & partial `UNIQUE` constraints:**
+  - `chk_seats_couple_key`: `(seat_type = 'couple' AND couple_group_key IS NOT NULL) OR (seat_type IN ('regular', 'vip') AND couple_group_key IS NULL)`.
+  - Partial unique indexes: `uq_seats_version_label (seat_map_version_id, seat_label) WHERE is_active = TRUE` and `uq_seats_version_grid (seat_map_version_id, row_label, grid_x) WHERE is_active = TRUE` (prevents soft-deactivated draft seats from blocking label/coordinate reuse).
+- **Application / deferred DB invariant:** Each `(seat_map_version_id, couple_group_key)` among `is_active = TRUE` seats must contain **exactly 2** adjacent physical seats in the same `row_label` and `segment_index`.
 
 #### `genres`, `movies`, `movie_genres` (`[Required]` `FR-12`, `[Proposed — DEC-01/06]`)
 | Table | Columns & Types | Constraints / Notes |
@@ -588,7 +642,19 @@ erDiagram
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
-- **Open review note (`system-architecture.md §12.2`):** Exact pricing dimensions (`cinema_cluster_id`, `format`, `day_type`, `time_slot`, `valid_from/to`, `priority`) are `[Proposed — Pending Team Review]`. At checkout, `Core` rejects payment if 0 tables match (`BR-82`) or `>1` active tables tie at the highest priority (`BR-83`).
+- **Deterministic `day_type` & `time_slot` evaluation (`Asia/Ho_Chi_Minh`, `[Proposed — DB-REV-01]`):** Core converts `showtimes.scheduled_start` to `Asia/Ho_Chi_Minh` local time (`local_ts := showtimes.scheduled_start AT TIME ZONE 'Asia/Ho_Chi_Minh'`):
+  - **`day_type` precedence:** If `local_ts::date` matches an active row in `holiday_dates` → `'holiday'`; else if `EXTRACT(ISODOW FROM local_ts) IN (6, 7)` → `'weekend'`; else → `'weekday'`.
+  - **`time_slot` half-open local windows:** `'morning'` `[05:00, 12:00)`, `'afternoon'` `[12:00, 17:00)`, `'evening'` `[17:00, 22:00)`, `'late'` `[22:00, 24:00)` ∪ `[00:00, 05:00)`.
+- **Open review note (`system-architecture.md §12.2`):** Exact pricing dimensions (`cinema_cluster_id`, `format`, `day_type`, `time_slot`, `valid_from/to`, `priority`), `holiday_dates`, and `time_slot` cutoffs are `[Proposed — Pending Team Review]`. At checkout, `Core` rejects payment if 0 tables match (`BR-82`) or `>1` active tables tie at the highest priority (`BR-83`).
+
+#### `holiday_dates` (`[Proposed — Pending Team Review (DB-REV-01)]`)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `holiday_date` | `DATE` | `PRIMARY KEY` | Calendar date evaluated in `Asia/Ho_Chi_Minh` (supports fixed & Lunar/Tết holidays) |
+| `name` | `VARCHAR(150)` | `NOT NULL` | Holiday label (e.g., `'Tết Nguyên Đán'`, `'Quốc Khánh 2/9'`) |
+| `is_active` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | Soft toggle without removing audit history |
+| `created_by` | `UUID` | `NULL REFERENCES users(id) ON DELETE RESTRICT` | Admin or seed maintainer |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
 #### `concession_combos` (`[Required]` `FR-13`, `[Proposed — DEC-06]`)
 | Column | Type | Constraints | Notes |
@@ -607,6 +673,7 @@ erDiagram
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
 | `movie_id` | `UUID` | `NOT NULL REFERENCES movies(id) ON DELETE RESTRICT` | |
 | `screening_room_id` | `UUID` | `NOT NULL REFERENCES screening_rooms(id) ON DELETE RESTRICT` | |
+| `seat_map_version_id` | `UUID` | `NOT NULL REFERENCES seat_map_versions(id) ON DELETE RESTRICT` | `[Proposed — DB-REV-02]` pins immutable room layout version; Core verifies it belongs to `screening_room_id` |
 | `format` | `VARCHAR(10)` | `NOT NULL CHECK (format IN ('2d','3d','imax'))` | `FR-02` |
 | `scheduled_start` | `TIMESTAMPTZ` | `NOT NULL` | Authoritative cutoff timestamp (`BR-56`, `BR-72`) |
 | `scheduled_end` | `TIMESTAMPTZ` | `NOT NULL CHECK (scheduled_end > scheduled_start)` | `[Proposed]` `scheduled_start + movie.duration_minutes (+ buffer)` |
@@ -631,7 +698,7 @@ erDiagram
 | --- | --- | --- | --- |
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
 | `showtime_id` | `UUID` | `NOT NULL REFERENCES showtimes(id) ON DELETE RESTRICT` | |
-| `seat_id` | `UUID` | `NOT NULL REFERENCES seats(id) ON DELETE RESTRICT` | Must belong to `showtimes.screening_room_id` |
+| `seat_id` | `UUID` | `NOT NULL REFERENCES seats(id) ON DELETE RESTRICT` | Must belong to `showtimes.seat_map_version_id` (active seats) |
 | `status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'available' CHECK (status IN ('available','held','booked'))` | `BR-04` |
 | `active_reservation_id` | `UUID` | `NULL REFERENCES seat_reservations(id) ON DELETE RESTRICT` | Non-null iff `status = 'held'` |
 | `confirmed_booking_id` | `UUID` | `NULL REFERENCES bookings(id) ON DELETE RESTRICT` | Non-null iff `status = 'booked'` |
@@ -644,7 +711,7 @@ erDiagram
     - `(status = 'held' AND active_reservation_id IS NOT NULL AND confirmed_booking_id IS NULL)` OR
     - `(status = 'booked' AND active_reservation_id IS NULL AND confirmed_booking_id IS NOT NULL)`
   - Guarantees at the database layer that at most **one** active reservation or confirmed booking occupies any physical seat per showtime (`QAS-14`).
-  - **Cross-table room/showtime consistency (`domain-model.md §3`):** Every `showtime_seats` row is instantiated inside `Core`'s `SH-01` showtime-creation transaction from the assigned `screening_rooms` → `seat_maps` → `seats` set (optionally reinforced with a DB `BEFORE INSERT` trigger verifying `seats.seat_map_id` matches `showtimes.screening_room_id`). Likewise, `Core` transactions (or composite `(id, showtime_id)` unique FKs) guarantee that all `seat_reservation_items`, `seat_selection_items`, `tickets`, and `check_ins` match their parent `bookings.showtime_id`.
+  - **Cross-table room/showtime consistency (`domain-model.md §3`):** Every `showtime_seats` row is instantiated inside `Core`'s `SH-01` showtime-creation transaction from active `seats` under the pinned `showtimes.seat_map_version_id` (derived from `screening_rooms` → `seat_maps` → `seat_map_versions` where `is_current = TRUE`; optionally reinforced with a DB `BEFORE INSERT` trigger verifying `seats.seat_map_version_id = showtimes.seat_map_version_id` and `seat_map_versions` belongs to `showtimes.screening_room_id`). Likewise, `Core` transactions (or composite `(id, showtime_id)` unique FKs) guarantee that all `seat_reservation_items`, `seat_selection_items`, `tickets`, and `check_ins` match their parent `bookings.showtime_id`.
 
 ---
 
@@ -657,6 +724,8 @@ erDiagram
 | `booking_code` | `VARCHAR(32)` | `NOT NULL UNIQUE` | Unpredictable lookup code (`BR-34`, kept out of URLs) |
 | `showtime_id` | `UUID` | `NOT NULL REFERENCES showtimes(id) ON DELETE RESTRICT` | Single showtime per booking (`BR-06`) |
 | `user_id` | `UUID` | `NULL REFERENCES users(id) ON DELETE RESTRICT` | `NULL` = Guest checkout; non-`NULL` = Customer |
+| `checkout_token_hash` | `VARCHAR(128)` | `NULL` | `[Proposed — DB-REV-04]` SHA-256 hash of HttpOnly `guest_checkout_token` cookie (required when `user_id IS NULL` so guests cannot hijack pending bookings; raw token never stored in DB) |
+| `client_key_hash` | `VARCHAR(128)` | `NULL` | `[Proposed — QAS-12 / BR-03]` salted SHA-256 client/session/IP hash for Guest concurrent active hold limits (`DB-REV-04`) |
 | `contact_name` | `VARCHAR(150)` | `NULL` | `[Proposed — BR-73/74]` populated & required before lock |
 | `contact_email` | `VARCHAR(255)` | `NULL` | `[Proposed — BR-29/73]` recipient for QR e-tickets |
 | `contact_phone` | `VARCHAR(30)` | `NULL` | `[Proposed — Pending Team Review (DEC-03/05)]` |
@@ -667,7 +736,7 @@ erDiagram
 | `concession_total_vnd` | `BIGINT` | `NOT NULL DEFAULT 0 CHECK (concession_total_vnd >= 0)` | Server-calculated `BR-23` snapshot |
 | `total_amount_vnd` | `BIGINT` | `NOT NULL DEFAULT 0 CHECK (total_amount_vnd = ticket_total_vnd + concession_total_vnd)` | Immutable once `is_locked = TRUE` |
 | `confirming_payment_id` | `UUID` | `NULL UNIQUE` | Opaque `payment_id` from `payment_db` (`BR-32`/`AD-02`) |
-| `refund_status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'none' CHECK (refund_status IN ('none','required','completed'))` | Verified compensation projection (`AD-08`; not Payment's ledger) |
+| `refund_status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'none' CHECK (refund_status IN ('none','required','completed'))` | Verified cancellation refund projection (`AD-08`; `BR-38`–`42`) |
 | `cancelled_by_user_id` | `UUID` | `NULL REFERENCES users(id) ON DELETE RESTRICT` | `[Proposed — Pending Team Review (DEC-02)]` audit if Admin cancel added |
 | `cancellation_reason` | `VARCHAR(255)` | `NULL` | `[Proposed — Pending Team Review (DEC-02)]` |
 | `confirmed_at` | `TIMESTAMPTZ` | `NULL` | |
@@ -677,9 +746,10 @@ erDiagram
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
 - **Table `CHECK` constraints (`BR-31`, `BR-32`, `BR-84`, `AD-08`):**
+  - `chk_bookings_guest_token`: `user_id IS NOT NULL OR checkout_token_hash IS NOT NULL` — prevents anonymous unauthenticated checkout hijacking while allowing signed-in Customer ownership via `user_id`.
   - `chk_bookings_confirming_payment`: `(status IN ('confirmed', 'cancelled') AND confirming_payment_id IS NOT NULL) OR (status IN ('pending', 'expired') AND confirming_payment_id IS NULL)` — prevents an unconfirmed/expired booking from recording a confirming payment and guarantees confirmed/cancelled bookings retain their confirming payment reference.
   - `chk_bookings_lock`: `(NOT is_locked OR locked_at IS NOT NULL) AND (status != 'confirmed' OR is_locked = TRUE)` — enforces pre-payment locking (`BR-84`).
-  - `chk_bookings_refund_scope`: `refund_status = 'none' OR status = 'cancelled'` — limits booking-level refund tracking to cancelled bookings (`BR-38`–`40`).
+  - `chk_bookings_refund_scope`: `refund_status = 'none' OR status = 'cancelled'` — limits booking-level `refund_status` strictly to cancelled bookings (`BR-38`–`42`); gateway `reversal` compensations on `expired` or already-`confirmed` bookings (`PAYMENT-08`) are tracked per attempt in `booking_payments`.
   - `chk_bookings_status_timestamps`: `(status != 'confirmed' OR confirmed_at IS NOT NULL) AND (status != 'expired' OR expired_at IS NOT NULL) AND (status != 'cancelled' OR cancelled_at IS NOT NULL)`.
 
 #### `seat_reservations` & `seat_reservation_items` (`[Approved]` `BR-08`–`BR-12`, `[Proposed]` retention)
@@ -706,6 +776,30 @@ erDiagram
 | `subtotal_vnd` | `INTEGER` | `NOT NULL CHECK (subtotal_vnd = unit_price_vnd * quantity)` | `BR-23` |
 
 - **Unique:** `uq_concession_per_booking (booking_id, concession_combo_id)`.
+
+#### `booking_payments` (`[Required]` `ARC-04`/`PAYMENT-08`/`AD-08`, `[Proposed — Pending Team Review (DB-REV-07)]`)
+Read-only Core projection of payment attempts and gateway reversals synced from `Payment` (`payment_db.payments` remains the single authoritative financial ledger per `ARC-04`). Supports multiple retry attempts (`failed` → `succeeded`), active checkout resumption, and `reversal` visibility on `expired` or already-`confirmed` bookings (`PAYMENT-08`) without cross-DB SQL queries.
+
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
+| `booking_id` | `UUID` | `NOT NULL REFERENCES bookings(id) ON DELETE RESTRICT` | Parent Core booking |
+| `operation_id` | `UUID` | `NOT NULL UNIQUE` | Payment-initiation idempotency key passed to `Payment` |
+| `payment_id` | `UUID` | `NULL UNIQUE` | Opaque `payment_db.payments.id` projected upon ACK / event |
+| `execution_mode` | `VARCHAR(20)` | `NOT NULL CHECK (execution_mode IN ('simulated','gateway'))` | |
+| `gateway_provider` | `VARCHAR(30)` | `NULL` | e.g., `'vnpay'` |
+| `amount_vnd` | `BIGINT` | `NOT NULL CHECK (amount_vnd >= 0)` | Snapshot matching `bookings.total_amount_vnd` |
+| `attempt_status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'pending' CHECK (attempt_status IN ('pending','succeeded','failed'))` | Tracks per-attempt outcome |
+| `compensation_status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'none' CHECK (compensation_status IN ('none','required','completed'))` | Synchronized via `core_inbox_events` (`AD-08`) |
+| `compensation_reason` | `VARCHAR(30)` | `NULL CHECK (compensation_reason IN ('user_cancellation','late_payment','duplicate_payment') OR compensation_reason IS NULL)` | Non-null iff `compensation_status != 'none'` |
+| `checkout_url` | `VARCHAR(1000)` | `NULL` | `[Proposed — EXT-02]` cached redirect URL for resuming an active attempt |
+| `gateway_session_expires_at` | `TIMESTAMPTZ` | `NULL` | `[Proposed — EXT-02]` strictly `<= seat_reservations.expires_at` |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+
+- **Partial `UNIQUE` & `CHECK` constraints:**
+  - `uq_booking_payments_active_attempt (booking_id) WHERE attempt_status = 'pending'` — allows at most **1** in-flight pending payment attempt per booking at a time while preserving `'failed'` attempts and late `'succeeded'` projections.
+  - `chk_booking_payments_comp_reason`: `(compensation_status = 'none' AND compensation_reason IS NULL) OR (compensation_status IN ('required','completed') AND compensation_reason IS NOT NULL)`.
 
 #### `tickets` & `check_ins` (`[Required]` `FR-08`/`FR-17`, `[Approved]` `BR-46`–`BR-50`, `DEC-07`)
 | Table | Columns & Types | Constraints / Notes |
@@ -945,10 +1039,10 @@ All items below are intentionally tagged so they can be reviewed and approved **
 
 | Review ID | Linked Reference | Database Design Question to Confirm | Current Proposed Baseline in This Document |
 | --- | --- | --- | --- |
-| `DB-REV-01` | `BR-81`–`BR-83`, `§12.2` | Exact pricing criteria columns on `price_tables` | `cinema_cluster_id`, `format`, `day_type`, `time_slot`, `priority`, `valid_from/to` |
-| `DB-REV-02` | `BR-57`, `domain-model.md §6` | Additional catalog/showtime columns needed for overlap & UI (`movies.duration_minutes`, `movies.poster_url`, `showtimes.scheduled_end`) | Included as `[Proposed]` columns + `EXCLUDE USING gist` on `showtimes` |
-| `DB-REV-03` | `DEC-01`, `DEC-06`, `domain-model.md §6` | Delete vs. soft-archive policy (`is_active` vs `ON DELETE RESTRICT`) and retention of historical `expired`/`released` `seat_reservations` | `ON DELETE RESTRICT` + `is_active` flags on config tables; historical reservations retained |
-| `DB-REV-04` | `DEC-03`, `DEC-04`, `DEC-05` | `users.phone`, editable profile columns, `account_tokens` expiry/resend rules, operational account seeding vs Admin creation, and any extra booking-code lookup proof column | `users.phone` nullable; `account_tokens` table ready; `booking_code` only on `bookings` |
+| `DB-REV-01` | `BR-81`–`BR-83`, `§12.2` | Exact pricing criteria columns on `price_tables`, holiday calendar, and time-slot cutoffs | `cinema_cluster_id`, `format`, `day_type`, `time_slot`, `priority`, `valid_from/to` + `holiday_dates` table and `Asia/Ho_Chi_Minh` windows (`morning` `[05:00,12:00)`, `afternoon` `[12:00,17:00)`, `evening` `[17:00,22:00)`, `late` `[22:00,05:00)`) |
+| `DB-REV-02` | `BR-57`, `domain-model.md §6` | Room layout versioning, catalog/showtime columns for overlap & UI (`seat_map_versions`, `movies.duration_minutes`, `movies.poster_url`, `showtimes.scheduled_end`) | Immutable `seat_map_versions` (`is_current` partial unique) + `showtimes.seat_map_version_id` pinning + `EXCLUDE USING gist` |
+| `DB-REV-03` | `DEC-01`, `DEC-06`, `domain-model.md §6` | Delete vs. soft-archive policy (`is_active` vs `ON DELETE RESTRICT`) and retention of historical `expired`/`released` `seat_reservations` | `ON DELETE RESTRICT` + `is_active` flags (plus partial unique active constraints on `seats`) + historical reservations retained |
+| `DB-REV-04` | `DEC-03`, `DEC-04`, `DEC-05`, `QAS-12` | `users.phone`, editable profile columns, `account_tokens` expiry/resend rules, guest checkout token ownership & anonymous hold quota | `users.phone` nullable; `account_tokens`; `bookings.checkout_token_hash` (HttpOnly cookie SHA-256) & `bookings.client_key_hash` for Guest hold quotas |
 | `DB-REV-05` | `DEC-02`, `DEC-08` | Admin booking mutations (`FR-15`) & exact `FR-18` report revenue/refund/occupancy formulas | `bookings.cancelled_by_user_id`/`cancellation_reason` optional audit columns + split `ticket_total_vnd` / `concession_total_vnd` |
-| `DB-REV-06` | `EXT-02`, `EXT-04`, `§12.2` | Same-email linking policy for `EXT-04` Google OAuth and target `EXT-02` payment gateway provider | Separate `oauth_identities` table (`(provider, provider_subject)` unique) + `gateway_provider` string on `payments` |
-| `DB-REV-07` | `AD-01`–`AD-11`, `AD-04` | Approval of architectural proposals (especially `AD-04` outbox/inbox table schemas, retry limits, and retention windows) and `UUID` PK + `VARCHAR CHECK` convention | `*_outbox_events` / `*_inbox_events` included per DB with `UUID` PKs and `CHECK` constraints |
+| `DB-REV-06` | `EXT-02`, `EXT-04`, `§12.2` | Same-email linking policy for `EXT-04` Google OAuth and target `EXT-02` payment gateway provider | Separate `oauth_identities` table (`(provider, provider_subject)` unique) + `gateway_provider` / `checkout_url` / `gateway_session_expires_at` on `payments` |
+| `DB-REV-07` | `AD-01`–`AD-11`, `AD-04`, `PAYMENT-08` | Approval of architectural proposals (`AD-04` outbox/inbox schemas, `booking_payments` Core projection, lease/scrubbing, retry limits, retention windows) and `UUID` PK + `VARCHAR CHECK` convention | `*_outbox_events` / `*_inbox_events` + `booking_payments` read-only projection + lease/encryption rules included per DB |
