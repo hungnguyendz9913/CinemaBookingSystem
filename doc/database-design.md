@@ -6,15 +6,27 @@
 ## 1. Purpose, sources, and decision status
 
 **Sources:** [Software Requirements](requirement.md), [Actor Analysis](actor-analysis.md),
-[Business Rules](business-rules.md), [Domain Model](domain-model.md),
-[State Analysis](state-models.md), [System Architecture](system-architecture.md), and
+[Business Rules](business-rules.md) (`#2`), [Domain Model](domain-model.md) (`#3`),
+[State Analysis](state-models.md) (`#5`), [Business Process Analysis](business-processes.md) (`#6`),
+[System Architecture](system-architecture.md) (`#16`), and
 [Requirements Traceability Matrix](ui-traceability.md).
 
-This document translates the conceptual domain model and system architecture into physical
-PostgreSQL 17 database designs for `core_db`, `payment_db`, and `notification_db`.
-No upstream document is modified by this deliverable.
+This document translates the conceptual domain model, state/process specifications, and
+system architecture into physical PostgreSQL 17 database designs for `core_db`,
+`payment_db`, and `notification_db`. No upstream document is modified by this deliverable.
 
-### 1.1 Classification of design decisions
+### 1.1 Issue dependencies and their application
+
+| Upstream Dependency | Source Scope | Application in Database Design |
+| --- | --- | --- |
+| [Software Requirements](requirement.md) | `ARC-04`–`ARC-07`, `SEC-01`–`09`, `PERF-01`/`06`/`07`, `OPS-04`, PostgreSQL 17 + Knex 3 | Establishes 3 isolated DBs, `UUID`/VND/`TIMESTAMPTZ` conventions, security constraints, indexing targets, and Compose migrations/seeds |
+| `#2` — [Business Rules](business-rules.md) | `[Approved]` rules `BR-01`–`BR-92` | Enforces 10-min expiry (`BR-08`), segment/Couple metadata (`BR-15`/`87`), pre-payment price lock (`BR-84`), room overlap (`BR-57`), and once-only check-in (`BR-48`) |
+| `#3` — [Domain Model](domain-model.md) | 19 conceptual entities + `Report`, cardinalities, `1 QR/Couple`, `EXT-02`/`04` | Maps all conceptual entities and relationships into physical tables, junction tables, and `ON DELETE` rules (§1.4) |
+| `#5` — [State Analysis](state-models.md) | Canonical lifecycles (`Showtime`, `Booking`, `SeatReservation`, `ShowtimeSeat`, `Ticket`, `Payment`) | Translates exact state vocabularies and transition guards into `CHECK` constraints, unique ownership rules, and `NOW()` checks |
+| `#6` — [Business Process Analysis](business-processes.md) | `BP-01`–`BP-09`, handoffs, compensation & failure decoupling | Supports `Core` local tx serialization alongside `AD-04` Outbox/Inbox recovery across `Payment` and `Notification` |
+| `#16` — [System Architecture](system-architecture.md) | `AD-01`–`AD-11`, `§3`–`§4`, `§8`–`§10`, `§12.2` | Enforces service DB ownership, cross-service opaque IDs/snapshots, indexing directions, lock ordering, and flags open `AD-*`/`§12.2` items for joint review |
+
+### 1.2 Classification of design decisions
 
 | Label | Meaning | Review status |
 | --- | --- | --- |
@@ -22,7 +34,7 @@ No upstream document is modified by this deliverable.
 | **`[Approved]`** | Derived from Phase 0 approved policies in [Business Rules](business-rules.md) (`10-min hold`, isolated-seat rules, `BR-84` lock, `BR-38`–`42`, `BR-55`–`60`, `BR-92`), confirmed `1 Ticket (1 QR) / Couple Seat Selection` (`DEC-07`), and opted-in extensions (`EXT-01`–`EXT-05`). | Confirmed baseline |
 | **`[Proposed — Pending Team Review]`** | Physical schema choices or open upstream details (`AD-01`–`AD-11`, `DEC-01`–`DEC-06`, `DEC-08`, and `system-architecture.md §12.2`) proposed here so the team can review them together with `doc/system-architecture.md`. | **Requires team review before freezing Knex migrations** |
 
-### 1.2 Global database conventions
+### 1.3 Global database conventions
 
 - **Strict service isolation (`[Required]` `ARC-04`, `[Proposed — AD-03]`):** One PostgreSQL 17 server in local Docker Compose (or separate managed PostgreSQL instances in cloud) hosts three isolated databases with dedicated least-privilege roles (`core_role` → `core_db`, `payment_role` → `payment_db`, `notification_role` → `notification_db`) plus separate `*_test` databases (`QA-02`). Cross-database `FOREIGN KEY` constraints and cross-database SQL queries are prohibited.
 - **Naming & identifiers (`[Required]` `ARC-07`):** English lowercase `snake_case` table and column names.
@@ -30,6 +42,52 @@ No upstream document is modified by this deliverable.
 - **Timestamps (`[Required]` `ARC-07`, `BR-12`):** `TIMESTAMPTZ` stored in UTC; server comparisons (`expires_at`, `scheduled_start`) always evaluate `Core DB NOW()`, while UI formats timestamps in `Asia/Ho_Chi_Minh`.
 - **Currency (`[Required]` `BR-19`, `BR-23`):** Monetary fields store integer **Vietnamese Dong (VND)** using `INTEGER` (unit prices `>= 0`) or `BIGINT` (booking totals/aggregates `>= 0`) — never floating-point types.
 - **Canonical state enforcement (`[Approved]` `SA-02`):** `VARCHAR` columns paired with `CHECK (status IN (...))` constraints enforce canonical state vocabularies cleanly in Knex 3 migrations without `ALTER TYPE` enum locks.
+
+### 1.4 Conceptual entity coverage & physical relationships
+
+All 19 conceptual entities and derived `Report` defined in [Domain Model §1](domain-model.md#1-business-entities) map directly to physical tables across the three isolated databases:
+
+| Conceptual Entity (`domain-model.md`) | Physical Table(s) | Owning DB | Additional Architectural / Infrastructure Tables |
+| --- | --- | --- | --- |
+| `Cinema Cluster`, `Screening Room`, `Seat Map`, `Seat` | `cinema_clusters`, `screening_rooms`, `seat_maps`, `seats` | `core_db` | `core_outbox_events`, `core_inbox_events` (`AD-04`) |
+| `Movie`, `Genre` | `movies`, `genres`, `movie_genres` | `core_db` | — |
+| `Price Table`, `Concession Combo`, `Showtime`, `Showtime Seat` | `price_tables`, `concession_combos`, `showtimes`, `showtime_seats` | `core_db` | — |
+| `Role`, `User Account` | `roles`, `users` | `core_db` | `oauth_identities` (`EXT-04`), `account_tokens`, `refresh_tokens` (`SEC-02`) |
+| `Booking`, `Seat Reservation`, `Seat Selection`, `Concession Selection` | `bookings`, `seat_reservations`, `seat_reservation_items`, `seat_selections`, `seat_selection_items`, `concession_selections` | `core_db` | — |
+| `Ticket`, `Check-in`, `Report` *(derived)* | `tickets`, `check_ins` *(+ indexed SQL aggregations on `bookings`, `tickets`, `showtime_seats`)* | `core_db` | — |
+| `Payment` | `payments` | `payment_db` | `payment_gateway_ipn_logs` (`EXT-02`), `payment_outbox_events`, `payment_inbox_events` |
+| *(Email delivery domain)* | *(Derived from `BP-02`/`BP-06` & `§3.1`)* | `notification_db` | `notification_jobs`, `delivery_attempts`, `notification_inbox_events` |
+
+**Physical relationships, cardinalities, foreign keys, and delete actions:**
+
+| Parent → Child (or M:N) | Physical Mechanism | Cardinality | `ON DELETE` / Boundary Rule |
+| --- | --- | --- | --- |
+| `cinema_clusters` → `screening_rooms` | `screening_rooms.cinema_cluster_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
+| `screening_rooms` → `seat_maps` | `seat_maps.screening_room_id` UNIQUE FK | `1 : 1` | `ON DELETE RESTRICT` |
+| `seat_maps` → `seats` | `seats.seat_map_id` FK | `1 : 1..*` | `ON DELETE RESTRICT` |
+| `movies` ↔ `genres` | `movie_genres (movie_id, genre_id)` PK/FK | `0..* : 0..*` | `movie_id CASCADE`, `genre_id RESTRICT` |
+| `movies` → `showtimes` | `showtimes.movie_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
+| `screening_rooms` → `showtimes` | `showtimes.screening_room_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
+| `showtimes` → `showtime_seats` | `showtime_seats.showtime_id` FK | `1 : 1..*` | `ON DELETE RESTRICT` |
+| `seats` → `showtime_seats` | `showtime_seats.seat_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
+| `roles` → `users` | `users.role_code` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
+| `cinema_clusters` → `users` | `users.cinema_cluster_id` nullable FK (`CHECK` scoped) | `0..1 : 0..*` | `ON DELETE RESTRICT` |
+| `users` → `oauth_identities`, `account_tokens`, `refresh_tokens` | `*.user_id` FK | `1 : 0..*` | `ON DELETE CASCADE` |
+| `users` → `bookings` | `bookings.user_id` nullable FK (`NULL` for Guest) | `0..1 : 0..*` | `ON DELETE RESTRICT` |
+| `showtimes` → `bookings` | `bookings.showtime_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
+| `bookings` → `seat_reservations` | `seat_reservations.booking_id` FK (partial unique active) | `1 : 0..*` | `ON DELETE RESTRICT` |
+| `seat_reservations` ↔ `showtime_seats` | `seat_reservation_items` junction PK/FK | `0..* : 1..*` | `seat_reservation_id CASCADE`, `showtime_seat_id RESTRICT` |
+| `bookings` → `seat_selections` | `seat_selections.booking_id` FK | `1 : 1..*` | `ON DELETE RESTRICT` |
+| `price_tables` → `seat_selections` | `seat_selections.price_table_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
+| `seat_selections` ↔ `showtime_seats` | `seat_selection_items` junction PK/FK | `0..* : 1..2` | `seat_selection_id CASCADE`, `showtime_seat_id RESTRICT` |
+| `bookings` → `concession_selections` ← `concession_combos` | `concession_selections.booking_id` & `concession_combo_id` FKs | `1 : 0..*` | `ON DELETE RESTRICT` |
+| `bookings` → `tickets` | `tickets.booking_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
+| `seat_selections` → `tickets` | `tickets.seat_selection_id` UNIQUE FK (`DEC-07`) | `1 : 0..1` | `ON DELETE RESTRICT` |
+| `tickets` → `check_ins` ← `users` | `check_ins.ticket_id` UNIQUE FK & `checked_in_by` FK | `1 : 0..1` / `1 : 0..*` | `ON DELETE RESTRICT` |
+| `bookings` (`core_db`) → `payments` (`payment_db`) | `payments.booking_id` opaque UUID (indexed) + `bookings.confirming_payment_id` | `1 : 0..*` | Cross-DB (`ARC-04`): **No SQL FK** |
+| `payments` → `payment_gateway_ipn_logs`, `payment_outbox_events` | `*.payment_id` FK inside `payment_db` | `1 : 0..*` | `ON DELETE RESTRICT` |
+| `notification_jobs` → `delivery_attempts` | `delivery_attempts.notification_job_id` FK inside `notification_db` | `1 : 0..*` | `ON DELETE CASCADE` |
+| `bookings`/`users` (`core_db`) → `notification_jobs` (`notification_db`) | `booking_id`, `user_id` opaque UUIDs + `payload_snapshot` | `0..1 : 0..*` | Cross-DB (`ARC-04`): **No SQL FK** |
 
 ---
 
