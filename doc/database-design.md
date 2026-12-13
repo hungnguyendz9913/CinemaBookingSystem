@@ -516,16 +516,36 @@ erDiagram
 | `payment_db` | `payments`, `payment_outbox_events`, `payment_inbox_events` | `idx_payments_booking (booking_id)`, `uq_payments_gateway_ref (gateway_provider, gateway_tx_ref) WHERE gateway_tx_ref IS NOT NULL`, `idx_pay_outbox_due (status, next_retry_at)`, `uq_pay_inbox (sender_service, operation_id)` | `AD-04`, `EXT-02`, `QAS-16` |
 | `notification_db` | `notification_jobs`, `notification_inbox_events` | `idx_notif_jobs_due (status, next_retry_at)`, `idx_notif_jobs_booking (booking_id)`, `uq_notif_inbox (sender_service, delivery_id)` | `AD-04`, `BR-66`, `QAS-16` |
 
-### 5.2 Deterministic locking & timeout protocol in `core_db` (`[Proposed — AD-02, §4.3]`)
+### 5.2 Transaction & concurrency control protocol in `core_db` (`[Proposed — AD-02, §4.3]`)
 
-1. **Lock ordering:** Every competing transaction in `core_db` acquires row locks (`SELECT ... FOR UPDATE`) in deterministic order:
-   1. `showtimes` row (`id`)
-   2. `bookings` row(s) (ordered by `id ASC`)
-   3. `seat_reservations` row(s) (ordered by `id ASC`)
-   4. `showtime_seats` rows (ordered by `id ASC`)
-   5. `tickets` rows (ordered by `id ASC`, for confirmation/cancellation/check-in)
-2. **Authoritative server clock (`BR-12`, `BR-56`, `BR-80`, `QAS-15`):** Guards always compare against PostgreSQL `NOW()` **after** locks are acquired — never a cached application timestamp or pre-lock read.
-3. **Timeout guard (`[Required]` `SEC-06`):** Each Knex pool configures PostgreSQL `statement_timeout` per connection so hung queries fail fast without exhausting pool slots.
+- **Isolation level & locking model:** Transactions execute under PostgreSQL default **`READ COMMITTED`** paired with explicit **`SELECT ... FOR UPDATE`** on contested rows. After acquiring a row lock, `READ COMMITTED` re-fetches the latest committed version, ensuring guards never evaluate stale pre-wait snapshots while avoiding `SERIALIZABLE` retry storms.
+- **Deterministic lock ordering (deadlock prevention):** Every competing transaction in `core_db` locks rows in ascending canonical order:
+  1. `showtimes` row (`id`)
+  2. `bookings` row(s) (`ORDER BY id ASC`)
+  3. `seat_reservations` row(s) (`ORDER BY id ASC`)
+  4. `showtime_seats` row(s) (`ORDER BY id ASC`)
+  5. `tickets` row(s) (`ORDER BY id ASC`)
+- **Authoritative server clock (`BR-12`, `BR-56`, `BR-80`, `QAS-15`):** Eligibility checks compare against PostgreSQL `NOW()` **inside** the locked transaction — never application memory clocks or pre-lock reads.
+- **Timeout guard (`[Required]` `SEC-06`):** Each Knex pool sets PostgreSQL `statement_timeout` per connection so slow/hung queries abort cleanly without exhausting connections.
+
+**Concurrency race-condition resolution matrix:**
+
+| Competing Race Scenario | Locked Rows (`ORDER BY id ASC`) | Commit-Time Guards & DB Enforcement | Deterministic Outcome |
+| --- | --- | --- | --- |
+| **Competing seat holds (`BR-61`, `QAS-14`)** | `showtimes` → `showtime_seats` (plus existing user `bookings`/`seat_reservations` if revising) | `showtimes.status = 'on_sale'`, `NOW() < scheduled_start`, all target `showtime_seats.status = 'available'`, Couple pairs complete, `packages/shared` segment check passes | **Exactly 1 winner** commits `status = 'held'` (`chk_showtime_seats_ownership`); loser sees `held` and returns `409 Conflict` with fresh availability |
+| **Pre-payment hold revision (`SR-04`)** | `showtimes` → `bookings` → `seat_reservations` → union of old & new `showtime_seats` | `bookings.status = 'pending'`, `is_locked = FALSE`, active hold `NOW() < expires_at` | Atomic `released` on prior hold + `held` on requested selection; if new selection fails validation, tx rolls back without partial release |
+| **Payment confirmation vs. expiry / cutoff (`BR-80`, `QAS-15`)** | `showtimes` → `bookings` → `seat_reservations` → `showtime_seats` | `bookings.status = 'pending'`, `confirming_payment_id IS NULL`, `active` hold owns all seats, `NOW() < expires_at`, `showtimes.status = 'on_sale'`, `NOW() < scheduled_start` | If confirmation commits first: `confirmed` + `consumed` + `booked` + `tickets`; stale expiry skips non-`pending`. If expiry/start wins first: `expired` + `available`, and late payment queues `reversal` outbox (`PC-03`) |
+| **Cancellation (`UC-15`) vs. QR check-in (`UC-22`)** | `showtimes` → `bookings` → `tickets` → (`showtime_seats` on cancel) | Both re-check `showtimes.status = 'on_sale'` & `NOW() < scheduled_start`; cancel requires `0` `checked_in` tickets; check-in requires `tickets.status = 'valid'` | **At most 1 winner:** if check-in wins, cancel gets `409/422`; if cancel wins, check-in rejects invalidated ticket |
+| **Duplicate QR scans (`BR-48`)** | `showtimes` → `bookings` → `tickets` | `tickets.status = 'valid'` + `UNIQUE (ticket_id)` on `check_ins` | **1** `Check-in` row created; second concurrent scan sees `'checked_in'` and returns `409 Conflict` |
+
+### 5.3 Performance considerations (`[Required]` `PERF-01`, `PERF-06`, `PERF-07`, `EXT-05`)
+
+- **Connection pooling (`PERF-01`):** Each Express service maintains its own bounded Knex `pg` pool (`min`/`max` tuned per service role) with `statement_timeout` configured at pool connect.
+- **N+1 prevention (`PERF-01`):** Public movie discovery (`FR-01`), audience lists (`FR-17`), and `SCR-BKG-07` ticket views fetch related `genres`, `seat_selections`, and `showtime_seats` via SQL `JOIN`s or single `WHERE ... IN (...)` batch queries rather than per-row loops.
+- **Partial & search indexing (`FR-01`, `PERF-06`, `PERF-07`):**
+  - Partial indexes (`uq_active_hold_per_booking WHERE status = 'active'`, `uq_payments_gateway_ref WHERE gateway_tx_ref IS NOT NULL`) keep active index working sets small.
+  - `[Proposed]` Add PostgreSQL `pg_trgm` GIN index on `movies (title gin_trgm_ops)` if autocomplete (`FR-01`) `ILIKE '%q%'` latency approaches the `200 ms` threshold under `EXPLAIN ANALYZE` / `autocannon` (`EXT-05`).
+- **Benchmark targets:** `EXPLAIN ANALYZE` + `autocannon` (`EXT-05`) validate `p95 < 200 ms` on list/report endpoints (`QAS-01`) and `p95 < 100 ms` on `showtime_seats` seat-map reads (`QAS-02`).
 
 ---
 
@@ -535,7 +555,23 @@ erDiagram
   - `services/core/src/db/migrations/` & `services/core/src/db/seeds/` (roles, sample clusters/rooms/seat maps with Regular/VIP/Couple segments, genres, movies, price tables, combos, showtimes, and fictional 5-role demo accounts; `DEMO_SEED_ENABLED` disabled in `prod`).
   - `services/payment/src/db/migrations/` (`payments`, `payment_gateway_ipn_logs`, `payment_outbox_events`, `payment_inbox_events`).
   - `services/notification/src/db/migrations/` (`notification_jobs`, `delivery_attempts`, `notification_inbox_events`).
-- **Docker Compose init (`OPS-04`, `§9.1`):** A PostgreSQL init SQL script provisions `core_db`, `payment_db`, `notification_db`, their least-privilege roles, `btree_gist` extension on `core_db`, and optional `*_test` databases. Each service runs its own `knex migrate:latest` (plus `core` idempotent seed) on container startup before `/health` reports `200 OK`.
+- **Docker Compose init (`OPS-04`, `§9.1`):** A PostgreSQL init SQL script provisions `core_db`, `payment_db`, `notification_db`, their least-privilege roles, `btree_gist` (and optional `pg_trgm`) extension on `core_db`, and optional `*_test` databases. Each service runs its own `knex migrate:latest` (plus `core` idempotent seed) on container startup before `/health` reports `200 OK`.
+
+### 6.1 Acyclic Knex migration dependency order
+
+Tables are ordered so every `FOREIGN KEY` references an already-created table without circular migration dependencies:
+
+1. **`core_db` migration order:**
+   1. Extensions (`pgcrypto` if needed for `gen_random_uuid()`, `btree_gist`)
+   2. `roles`, `cinema_clusters`, `genres`, `movies`, `concession_combos`
+   3. `screening_rooms`, `users`, `price_tables`, `movie_genres`
+   4. `seat_maps`, `oauth_identities`, `account_tokens`, `refresh_tokens`
+   5. `seats`, `showtimes` (with `EXCLUDE USING gist`)
+   6. `bookings`, `seat_reservations`, `seat_selections`, `concession_selections`
+   7. `showtime_seats`, `seat_reservation_items`, `seat_selection_items`, `tickets`, `check_ins`
+   8. `core_outbox_events`, `core_inbox_events`
+2. **`payment_db` migration order:** `payments` → `payment_gateway_ipn_logs` → `payment_outbox_events`, `payment_inbox_events`.
+3. **`notification_db` migration order:** `notification_jobs` → `delivery_attempts` → `notification_inbox_events`.
 
 ---
 
