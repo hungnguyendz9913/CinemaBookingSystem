@@ -89,6 +89,44 @@ All 19 conceptual entities and derived `Report` defined in [Domain Model §1](do
 | `notification_jobs` → `delivery_attempts` | `delivery_attempts.notification_job_id` FK inside `notification_db` | `1 : 0..*` | `ON DELETE CASCADE` |
 | `bookings`/`users` (`core_db`) → `notification_jobs` (`notification_db`) | `booking_id`, `user_id` opaque UUIDs + `payload_snapshot` | `0..1 : 0..*` | Cross-DB (`ARC-04`): **No SQL FK** |
 
+### 1.5 Three-database isolation & boundary diagram
+
+Each Express service exclusively owns one isolated PostgreSQL 17 database (`ARC-04`, `AD-03`).
+All cross-database data needs travel strictly over authenticated REST/JSON endpoints (`SEC-07`, `AD-04`)
+using opaque UUIDs (`booking_id`, `payment_id`, `operation_id`, `delivery_id`) and minimal immutable snapshots.
+
+```mermaid
+flowchart TB
+    subgraph CORE_BOUNDARY["Boundary 1: Core Service (services/core)"]
+        direction TB
+        CORE_APP["Core Service<br/>(Express 5 + Knex 3)"]
+        CORE_DB[("core_db (PostgreSQL 17)<br/>Role: core_role | 26 tables<br/>Identity · Venues · Catalog · Pricing<br/>Showtimes · Holds · Bookings · Tickets<br/>Check-ins · core_outbox/inbox")]
+        CORE_APP -->|"SQL/TCP (core_role only)"| CORE_DB
+    end
+
+    subgraph PAY_BOUNDARY["Boundary 2: Payment Service (services/payment)"]
+        direction TB
+        PAY_APP["Payment Service<br/>(Express 5 + Knex 3)"]
+        PAY_DB[("payment_db (PostgreSQL 17)<br/>Role: payment_role | 4 tables<br/>payments · ipn_logs<br/>payment_outbox/inbox")]
+        PAY_APP -->|"SQL/TCP (payment_role only)"| PAY_DB
+    end
+
+    subgraph NOTIF_BOUNDARY["Boundary 3: Notification Service (services/notification)"]
+        direction TB
+        NOTIF_APP["Notification Service<br/>(Express 5 + Knex 3)"]
+        NOTIF_DB[("notification_db (PostgreSQL 17)<br/>Role: notification_role | 3 tables<br/>notification_jobs · delivery_attempts<br/>notification_inbox")]
+        NOTIF_APP -->|"SQL/TCP (notification_role only)"| NOTIF_DB
+    end
+
+    CORE_APP -.->|"REST/S2S: Ed25519 + API Key<br/>(opaque booking_id, operation_id, amount)"| PAY_APP
+    PAY_APP -.->|"REST Webhook: HMAC + event_id<br/>(opaque payment_id, status)"| CORE_APP
+    CORE_APP -.->|"REST/S2S: Ed25519 + API Key<br/>(delivery_id, minimal QR/contact snapshot)"| NOTIF_APP
+
+    style CORE_BOUNDARY fill:#eff6ff,stroke:#2563eb,color:#0f172a
+    style PAY_BOUNDARY fill:#f0fdf4,stroke:#16a34a,color:#0f172a
+    style NOTIF_BOUNDARY fill:#fefce8,stroke:#ca8a04,color:#0f172a
+```
+
 ---
 
 ## 2. Database 1: `core_db` (`services/core`)
@@ -96,7 +134,9 @@ All 19 conceptual entities and derived `Report` defined in [Domain Model §1](do
 **Owner:** `Core Service` (`core_role`, `[Proposed — AD-02 / AD-03]`).
 Contains 4 domain areas plus 2 `AD-04` integration tables (**26 tables** total).
 
-### 2.1 Entity-Relationship Diagram (`core_db`)
+### 2.1 Entity-Relationship Diagrams (`core_db` — 26 tables)
+
+#### Overview ERD — All 26 tables in `core_db`
 
 ```mermaid
 erDiagram
@@ -136,9 +176,272 @@ erDiagram
     seat_selections ||--o| tickets : "issues 1 QR (incl. Couple)"
     tickets ||--o| check_ins : "admitted once"
     users ||--o{ check_ins : "checked in by Staff/Manager"
+
+    core_outbox_events {
+        uuid id PK
+        uuid operation_id UK
+        varchar target_service
+        varchar status
+    }
+    core_inbox_events {
+        uuid id PK
+        varchar sender_service
+        varchar event_id UK
+        varchar payload_digest
+    }
 ```
 
-*(Note: `core_outbox_events` and `core_inbox_events` are standalone infrastructure tables in `core_db` not tied by FK to domain tables so failed/retried integration jobs remain independent of domain locks.)*
+#### Sub-ERD A — `core_db` Identity, Venue, Catalog, Pricing & Showtimes (16 tables)
+
+```mermaid
+erDiagram
+    roles {
+        varchar code PK
+        varchar name
+    }
+    cinema_clusters {
+        uuid id PK
+        varchar name
+        varchar location
+        boolean is_active
+    }
+    users {
+        uuid id PK
+        varchar email UK
+        varchar full_name
+        varchar phone
+        varchar password_hash
+        varchar role_code FK
+        uuid cinema_cluster_id FK
+        timestamptz email_verified_at
+        boolean is_locked
+    }
+    oauth_identities {
+        uuid id PK
+        uuid user_id FK
+        varchar provider
+        varchar provider_subject
+        varchar verified_email
+    }
+    account_tokens {
+        uuid id PK
+        uuid user_id FK
+        varchar token_type
+        varchar token_hash UK
+        timestamptz expires_at
+        timestamptz consumed_at
+    }
+    refresh_tokens {
+        uuid id PK
+        uuid user_id FK
+        uuid family_id
+        varchar token_hash UK
+        timestamptz expires_at
+        timestamptz used_at
+        timestamptz revoked_at
+    }
+    screening_rooms {
+        uuid id PK
+        uuid cinema_cluster_id FK
+        varchar name
+        boolean is_active
+    }
+    seat_maps {
+        uuid id PK
+        uuid screening_room_id UK "FK"
+        integer version
+    }
+    seats {
+        uuid id PK
+        uuid seat_map_id FK
+        varchar row_label
+        integer seat_number
+        varchar seat_label
+        integer segment_index
+        integer segment_order
+        varchar seat_type
+        varchar couple_group_key
+    }
+    genres {
+        uuid id PK
+        varchar name UK
+    }
+    movies {
+        uuid id PK
+        varchar title
+        text description
+        integer duration_minutes
+        varchar poster_url
+        boolean is_active
+    }
+    movie_genres {
+        uuid movie_id PK "FK"
+        uuid genre_id PK "FK"
+    }
+    price_tables {
+        uuid id PK
+        varchar name
+        uuid cinema_cluster_id FK
+        varchar format
+        varchar day_type
+        varchar time_slot
+        integer regular_price_vnd
+        integer vip_price_vnd
+        integer couple_price_vnd
+        integer priority
+        boolean is_active
+    }
+    concession_combos {
+        uuid id PK
+        varchar name
+        integer unit_price_vnd
+        boolean is_active
+    }
+    showtimes {
+        uuid id PK
+        uuid movie_id FK
+        uuid screening_room_id FK
+        varchar format
+        timestamptz scheduled_start
+        timestamptz scheduled_end
+        varchar status
+        uuid created_by FK
+    }
+    showtime_seats {
+        uuid id PK
+        uuid showtime_id FK
+        uuid seat_id FK
+        varchar status
+        uuid active_reservation_id FK
+        uuid confirmed_booking_id FK
+    }
+
+    roles ||--o{ users : "assigns"
+    cinema_clusters ||--o{ users : "scopes (0..1)"
+    users ||--o{ oauth_identities : "links"
+    users ||--o{ account_tokens : "owns"
+    users ||--o{ refresh_tokens : "owns"
+    cinema_clusters ||--o{ screening_rooms : "contains"
+    screening_rooms ||--|| seat_maps : "has 1:1"
+    seat_maps ||--|{ seats : "contains"
+    cinema_clusters ||--o{ price_tables : "scopes (opt)"
+    movies ||--o{ movie_genres : "has"
+    genres ||--o{ movie_genres : "in"
+    movies ||--o{ showtimes : "screened"
+    screening_rooms ||--o{ showtimes : "hosts"
+    users ||--o{ showtimes : "created_by"
+    showtimes ||--|{ showtime_seats : "has"
+    seats ||--o{ showtime_seats : "per show"
+```
+
+#### Sub-ERD B — `core_db` Bookings, Holds, Selections, Tickets, Check-ins & Outbox/Inbox (10 tables + anchors)
+
+```mermaid
+erDiagram
+    bookings {
+        uuid id PK
+        varchar booking_code UK
+        uuid showtime_id FK
+        uuid user_id FK
+        varchar contact_name
+        varchar contact_email
+        varchar status
+        boolean is_locked
+        bigint ticket_total_vnd
+        bigint concession_total_vnd
+        bigint total_amount_vnd
+        uuid confirming_payment_id UK
+        varchar refund_status
+    }
+    seat_reservations {
+        uuid id PK
+        uuid booking_id FK
+        uuid showtime_id FK
+        varchar status
+        timestamptz expires_at
+        timestamptz closed_at
+    }
+    seat_reservation_items {
+        uuid seat_reservation_id PK "FK"
+        uuid showtime_seat_id PK "FK"
+    }
+    seat_selections {
+        uuid id PK
+        uuid booking_id FK
+        uuid price_table_id FK
+        varchar seat_type
+        varchar unit_label
+        integer unit_price_vnd
+        boolean is_active
+    }
+    seat_selection_items {
+        uuid seat_selection_id PK "FK"
+        uuid showtime_seat_id PK "FK"
+    }
+    concession_selections {
+        uuid id PK
+        uuid booking_id FK
+        uuid concession_combo_id FK
+        varchar combo_name_snapshot
+        integer unit_price_vnd
+        integer quantity
+        integer subtotal_vnd
+    }
+    tickets {
+        uuid id PK
+        uuid booking_id FK
+        uuid showtime_id FK
+        uuid seat_selection_id UK "FK (1 QR/unit)"
+        varchar qr_token UK
+        varchar status
+        timestamptz issued_at
+    }
+    check_ins {
+        uuid id PK
+        uuid ticket_id UK "FK"
+        uuid showtime_id FK
+        uuid checked_in_by FK
+        timestamptz checked_in_at
+    }
+    core_outbox_events {
+        uuid id PK
+        uuid operation_id UK
+        varchar target_service
+        varchar event_type
+        uuid aggregate_id
+        jsonb payload
+        varchar status
+        integer attempts
+        timestamptz next_retry_at
+    }
+    core_inbox_events {
+        uuid id PK
+        varchar sender_service
+        varchar event_id
+        varchar payload_digest
+        integer response_status
+        timestamptz processed_at
+    }
+
+    users ||--o{ bookings : "owns (nullable)"
+    showtimes ||--o{ bookings : "for"
+    bookings ||--o{ seat_reservations : "holds (<=1 active)"
+    showtimes ||--o{ seat_reservations : "scopes"
+    seat_reservations ||--|{ seat_reservation_items : "contains"
+    showtime_seats ||--o{ seat_reservation_items : "held in"
+    bookings ||--|{ seat_selections : "has"
+    price_tables ||--o{ seat_selections : "prices"
+    seat_selections ||--|{ seat_selection_items : "1..2 seats"
+    showtime_seats ||--o{ seat_selection_items : "selected in"
+    bookings ||--o{ concession_selections : "has"
+    concession_combos ||--o{ concession_selections : "snapshot of"
+    bookings ||--o{ tickets : "issues"
+    showtimes ||--o{ tickets : "for"
+    seat_selections ||--o| tickets : "1:0..1"
+    tickets ||--o| check_ins : "1:0..1"
+    showtimes ||--o{ check_ins : "for"
+    users ||--o{ check_ins : "checked_in_by"
+```
 
 ### 2.2 Table specifications — Identity & Access (`core_db`)
 
@@ -423,18 +726,54 @@ erDiagram
 **Owner:** `Payment Service` (`payment_role`, `[Required]` `ARC-04`, `[Proposed — AD-03 / AD-08 / EXT-02]`).
 Stores **4 tables** with zero FKs or SQL access to `core_db`.
 
-### 3.1 Entity-Relationship Diagram (`payment_db`)
+### 3.1 Entity-Relationship Diagram (`payment_db` — 4 tables)
 
 ```mermaid
 erDiagram
-    payments ||--o{ payment_gateway_ipn_logs : "records gateway IPNs (EXT-02)"
-    payments ||--o{ payment_outbox_events : "emits HMAC callbacks"
+    payments {
+        uuid id PK
+        uuid operation_id UK
+        uuid booking_id "Opaque Core ID (no FK)"
+        bigint amount_vnd
+        varchar execution_mode
+        varchar gateway_provider
+        varchar gateway_tx_ref
+        varchar attempt_status
+        varchar compensation_status
+        varchar compensation_reason
+        uuid compensation_operation_id UK
+    }
+    payment_gateway_ipn_logs {
+        uuid id PK
+        uuid payment_id FK
+        varchar gateway_provider
+        varchar provider_event_id
+        boolean signature_valid
+        varchar raw_status
+        varchar payload_digest
+        timestamptz received_at
+    }
+    payment_outbox_events {
+        uuid id PK
+        uuid event_id UK
+        uuid payment_id FK
+        varchar event_type
+        jsonb payload
+        varchar status
+        integer attempts
+        timestamptz next_retry_at
+    }
     payment_inbox_events {
         uuid id PK
         varchar sender_service
         varchar operation_id
         varchar payload_digest
+        integer response_status
+        timestamptz processed_at
     }
+
+    payments ||--o{ payment_gateway_ipn_logs : "records gateway IPNs (EXT-02)"
+    payments ||--o{ payment_outbox_events : "emits HMAC callbacks"
 ```
 
 ### 3.2 Table specifications (`payment_db`)
@@ -477,17 +816,42 @@ erDiagram
 **Owner:** `Notification Service` (`notification_role`, `[Required]` `ARC-04`, `[Proposed — AD-03 / AD-04]`).
 Stores **3 tables** containing only minimal snapshots required for template/QR rendering (`SEC-08`).
 
-### 4.1 Entity-Relationship Diagram (`notification_db`)
+### 4.1 Entity-Relationship Diagram (`notification_db` — 3 tables)
 
 ```mermaid
 erDiagram
-    notification_jobs ||--o{ delivery_attempts : "tracks SMTP tries"
+    notification_jobs {
+        uuid id PK
+        uuid delivery_id UK
+        varchar template_type
+        uuid booking_id "Opaque Core ID (no FK)"
+        uuid user_id "Opaque Core ID (no FK)"
+        varchar recipient_email
+        jsonb payload_snapshot
+        varchar status
+        integer attempts
+        timestamptz next_retry_at
+        timestamptz sent_at
+    }
+    delivery_attempts {
+        uuid id PK
+        uuid notification_job_id FK
+        integer attempt_number
+        varchar smtp_message_id
+        varchar outcome
+        varchar error_summary
+        timestamptz attempted_at
+    }
     notification_inbox_events {
         uuid id PK
         varchar sender_service
-        varchar delivery_id
+        uuid delivery_id
         varchar payload_digest
+        integer response_status
+        timestamptz processed_at
     }
+
+    notification_jobs ||--o{ delivery_attempts : "tracks SMTP tries"
 ```
 
 ### 4.2 Table specifications (`notification_db`)
