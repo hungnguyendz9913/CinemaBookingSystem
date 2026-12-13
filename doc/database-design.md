@@ -452,6 +452,7 @@ erDiagram
         varchar status
         integer attempts
         timestamptz next_retry_at
+        timestamptz locked_until
     }
     core_inbox_events {
         uuid id PK
@@ -810,8 +811,10 @@ Read-only Core projection of payment attempts and gateway reversals synced from 
 #### `core_outbox_events` & `core_inbox_events` (`[Proposed — AD-04]`)
 | Table | Columns & Types | Constraints / Notes |
 | --- | --- | --- |
-| **`core_outbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `operation_id` `UUID NOT NULL UNIQUE`, `target_service` `VARCHAR(30) NOT NULL CHECK (target_service IN ('payment','notification'))`, `event_type` `VARCHAR(80) NOT NULL`, `aggregate_id` `UUID NOT NULL`, `payload` `JSONB NOT NULL`, `request_id` `VARCHAR(100) NOT NULL`, `status` `VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','delivered','failed_terminal'))`, `attempts` `INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)`, `next_retry_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `last_error` `TEXT NULL`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | Index `(status, next_retry_at)` for bounded relay worker. |
+| **`core_outbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `operation_id` `UUID NOT NULL UNIQUE`, `target_service` `VARCHAR(30) NOT NULL CHECK (target_service IN ('payment','notification'))`, `event_type` `VARCHAR(80) NOT NULL`, `aggregate_id` `UUID NOT NULL`, `payload` `JSONB NOT NULL`, `request_id` `VARCHAR(100) NOT NULL`, `status` `VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','delivered','failed_terminal'))`, `attempts` `INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)`, `next_retry_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `locked_until` `TIMESTAMPTZ NULL`, `last_error` `TEXT NULL`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | Index `(status, next_retry_at, locked_until)` supports `FOR UPDATE SKIP LOCKED` relay workers and expired-lease reclaim. |
 | **`core_inbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `sender_service` `VARCHAR(50) NOT NULL`, `event_id` `VARCHAR(100) NOT NULL`, `payload_digest` `VARCHAR(128) NOT NULL`, `response_status` `INTEGER NULL`, `response_body` `JSONB NULL`, `processed_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `UNIQUE (sender_service, event_id)` deduplicates Payment HMAC callbacks after `SEC-07` signature/timestamp checks pass. |
+
+- **At-rest secret protection & post-delivery scrubbing (`[Required]` `SEC-08`, `[Proposed]`):** Any sensitive token inside `core_outbox_events.payload` (e.g., email verification, password reset, or ticket `qr_token` relayed to `Notification`) is envelope-encrypted at the application layer (e.g., **AES-256-GCM** using Core's local secret key before insert; decrypted only during TLS S2S delivery) and immediately scrubbed (`{"_redacted": true}`) once `status IN ('delivered', 'failed_terminal')`, retaining only non-sensitive metadata (`operation_id`, `event_type`, `aggregate_id`, `request_id`).
 
 ---
 
@@ -832,10 +835,14 @@ erDiagram
         varchar execution_mode
         varchar gateway_provider
         varchar gateway_tx_ref
+        varchar checkout_url
+        timestamptz gateway_session_expires_at
         varchar attempt_status
         varchar compensation_status
         varchar compensation_reason
         uuid compensation_operation_id UK
+        integer compensation_attempts
+        timestamptz next_compensation_retry_at
     }
     payment_gateway_ipn_logs {
         uuid id PK
@@ -856,6 +863,7 @@ erDiagram
         varchar status
         integer attempts
         timestamptz next_retry_at
+        timestamptz locked_until
     }
     payment_inbox_events {
         uuid id PK
@@ -882,11 +890,16 @@ erDiagram
 | `execution_mode` | `VARCHAR(20)` | `NOT NULL CHECK (execution_mode IN ('simulated','gateway'))` | Default `'simulated'`; `'gateway'` for `EXT-02` |
 | `gateway_provider` | `VARCHAR(50)` | `NULL` | `[Proposed — Pending §12.2]` e.g., `'vnpay'`, `'momo'`, `'stripe'` |
 | `gateway_tx_ref` | `VARCHAR(255)` | `NULL` | External gateway transaction ID (`EXT-02`) |
+| `checkout_url` | `VARCHAR(1000)` | `NULL` | `[Proposed — EXT-02]` hosted gateway payment redirect URL |
+| `gateway_session_expires_at` | `TIMESTAMPTZ` | `NULL` | `[Proposed — EXT-02]` gateway checkout cutoff bounded by `seat_reservations.expires_at` |
 | `attempt_status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'pending' CHECK (attempt_status IN ('pending','succeeded','failed'))` | Dimension 1 (`PA-01`–`PA-03`) |
 | `failure_reason` | `VARCHAR(255)` | `NULL` | Gateway/simulation failure detail |
 | `compensation_status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'none' CHECK (compensation_status IN ('none','required','completed'))` | Dimension 2 (`PC-01`–`PC-04`) |
 | `compensation_reason` | `VARCHAR(20)` | `NULL CHECK (compensation_reason IN ('refund','reversal') OR compensation_reason IS NULL)` | `'refund'` (`BR-40`) vs `'reversal'` (`BR-78`) |
 | `compensation_operation_id` | `UUID` | `NULL UNIQUE` | Idempotency key for compensation command |
+| `compensation_attempts` | `INTEGER` | `NOT NULL DEFAULT 0 CHECK (compensation_attempts >= 0)` | `[Proposed — PC-04]` retry count for external gateway refund/reversal execution |
+| `next_compensation_retry_at` | `TIMESTAMPTZ` | `NULL` | `[Proposed — PC-04]` backoff schedule for pending gateway compensation workers |
+| `last_compensation_error` | `TEXT` | `NULL` | `[Proposed — SEC-09]` sanitized compensation error detail |
 | `gateway_refund_ref` | `VARCHAR(255)` | `NULL` | External gateway refund reference (`EXT-02`) |
 | `compensated_at` | `TIMESTAMPTZ` | `NULL` | |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
@@ -894,13 +907,15 @@ erDiagram
 
 - **Unique & invariant constraints:**
   - Partial unique index: `uq_payments_gateway_ref (gateway_provider, gateway_tx_ref) WHERE gateway_tx_ref IS NOT NULL` (`§4.2`).
+  - Partial worker index: `idx_payments_comp_retry (compensation_status, next_compensation_retry_at) WHERE compensation_status = 'required'` supports retrying failed gateway refunds/reversals without stalling confirmation callbacks.
   - `chk_payments_comp_only_on_success`: `compensation_status = 'none' OR attempt_status = 'succeeded'` (only a succeeded payment can be refunded or reversed).
+  - `chk_payments_gateway_session`: `gateway_session_expires_at IS NULL OR execution_mode = 'gateway'`.
 
 #### `payment_gateway_ipn_logs`, `payment_outbox_events`, `payment_inbox_events` (`[Proposed — AD-04, EXT-02]`)
 | Table | Key Columns | Constraints & Purpose |
 | --- | --- | --- |
-| **`payment_gateway_ipn_logs`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `payment_id` `UUID NULL REFERENCES payments(id) ON DELETE RESTRICT`, `gateway_provider` `VARCHAR(50) NOT NULL`, `provider_event_id` `VARCHAR(150) NOT NULL`, `signature_valid` `BOOLEAN NOT NULL`, `raw_status` `VARCHAR(80) NULL`, `payload_digest` `VARCHAR(128) NOT NULL`, `received_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `UNIQUE (gateway_provider, provider_event_id)` (`[Proposed — EXT-02]` deduplicates signed IPN webhooks). |
-| **`payment_outbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `event_id` `UUID NOT NULL UNIQUE`, `payment_id` `UUID NOT NULL REFERENCES payments(id) ON DELETE RESTRICT`, `event_type` `VARCHAR(80) NOT NULL`, `payload` `JSONB NOT NULL`, `request_id` `VARCHAR(100) NOT NULL`, `status` `VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','delivered','failed_terminal'))`, `attempts` `INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)`, `next_retry_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `last_error` `TEXT NULL`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | Relays signed HMAC result events (`Payment → Core`) across restarts (`QAS-16`). |
+| **`payment_gateway_ipn_logs`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `payment_id` `UUID NULL REFERENCES payments(id) ON DELETE RESTRICT`, `gateway_provider` `VARCHAR(50) NOT NULL`, `provider_event_id` `VARCHAR(150) NOT NULL`, `signature_valid` `BOOLEAN NOT NULL`, `raw_status` `VARCHAR(80) NULL`, `payload_digest` `VARCHAR(128) NOT NULL`, `received_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | **Partial unique index:** `uq_ipn_valid_event (gateway_provider, provider_event_id) WHERE signature_valid = TRUE` (`[Proposed — EXT-02 / SEC-07]`). Deduplicates verified IPNs while ensuring forged invalid-signature requests (`signature_valid = FALSE`) cannot poison the constraint and block genuine gateway callbacks. |
+| **`payment_outbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `event_id` `UUID NOT NULL UNIQUE`, `payment_id` `UUID NOT NULL REFERENCES payments(id) ON DELETE RESTRICT`, `event_type` `VARCHAR(80) NOT NULL`, `payload` `JSONB NOT NULL`, `request_id` `VARCHAR(100) NOT NULL`, `status` `VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','delivered','failed_terminal'))`, `attempts` `INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)`, `next_retry_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `locked_until` `TIMESTAMPTZ NULL`, `last_error` `TEXT NULL`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | Relays signed HMAC result events (`Payment → Core`) across restarts (`QAS-16`) via `(status, next_retry_at, locked_until)` lease index. |
 | **`payment_inbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `sender_service` `VARCHAR(50) NOT NULL`, `operation_id` `VARCHAR(100) NOT NULL`, `payload_digest` `VARCHAR(128) NOT NULL`, `response_status` `INTEGER NULL`, `response_body` `JSONB NULL`, `processed_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `UNIQUE (sender_service, operation_id)` guarantees idempotent payment/refund commands (`§4.2`, `§5.4`). |
 
 ---
@@ -917,6 +932,7 @@ erDiagram
     notification_jobs {
         uuid id PK
         uuid delivery_id UK
+        varchar request_id
         varchar template_type
         uuid booking_id "Opaque Core ID (no FK)"
         uuid user_id "Opaque Core ID (no FK)"
@@ -925,6 +941,7 @@ erDiagram
         varchar status
         integer attempts
         timestamptz next_retry_at
+        timestamptz locked_until
         timestamptz sent_at
     }
     delivery_attempts {
@@ -952,9 +969,11 @@ erDiagram
 
 | Table | Columns & Types | Constraints & Notes |
 | --- | --- | --- |
-| **`notification_jobs`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `delivery_id` `UUID NOT NULL UNIQUE`, `template_type` `VARCHAR(40) NOT NULL CHECK (template_type IN ('email_verification','ticket_e_tickets','password_reset'))`, `booking_id` `UUID NULL`, `user_id` `UUID NULL`, `recipient_email` `VARCHAR(255) NOT NULL`, `payload_snapshot` `JSONB NOT NULL`, `status` `VARCHAR(20) NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','retrying','sent','failed_terminal'))` **`[Proposed]`**, `attempts` `INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)`, `next_retry_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `sent_at` `TIMESTAMPTZ NULL`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `CHECK (status != 'sent' OR sent_at IS NOT NULL)` | Minimal snapshot of Core-issued QR tokens and display strings (`SEC-08`); index `(status, next_retry_at)` and `(booking_id)`. |
+| **`notification_jobs`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `delivery_id` `UUID NOT NULL UNIQUE`, `request_id` `VARCHAR(100) NOT NULL` (`QAS-19`), `template_type` `VARCHAR(40) NOT NULL CHECK (template_type IN ('email_verification','ticket_e_tickets','password_reset'))`, `booking_id` `UUID NULL`, `user_id` `UUID NULL`, `recipient_email` `VARCHAR(255) NOT NULL`, `payload_snapshot` `JSONB NOT NULL`, `status` `VARCHAR(20) NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','processing','retrying','sent','failed_terminal'))` **`[Proposed]`**, `attempts` `INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)`, `next_retry_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `locked_until` `TIMESTAMPTZ NULL`, `sent_at` `TIMESTAMPTZ NULL`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `CHECK (status != 'sent' OR sent_at IS NOT NULL)` | Minimal snapshot of Core-issued QR tokens and display strings (`SEC-08`); index `(status, next_retry_at, locked_until)` for `FOR UPDATE SKIP LOCKED` + lease reclaim, and `(booking_id)`. |
 | **`delivery_attempts`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `notification_job_id` `UUID NOT NULL REFERENCES notification_jobs(id) ON DELETE CASCADE`, `attempt_number` `INTEGER NOT NULL CHECK (attempt_number > 0)`, `smtp_message_id` `VARCHAR(255) NULL`, `outcome` `VARCHAR(20) NOT NULL CHECK (outcome IN ('accepted','transient_error','permanent_error'))` **`[Proposed]`**, `error_summary` `VARCHAR(500) NULL`, `attempted_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `UNIQUE (notification_job_id, attempt_number)`; sanitized errors only (`SEC-09`). |
 | **`notification_inbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `sender_service` `VARCHAR(50) NOT NULL`, `delivery_id` `UUID NOT NULL`, `payload_digest` `VARCHAR(128) NOT NULL`, `response_status` `INTEGER NULL`, `response_body` `JSONB NULL`, `processed_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `UNIQUE (sender_service, delivery_id)` (`§4.2`). |
+
+- **At-rest secret protection & post-send scrubbing (`[Required]` `SEC-08`, `[Proposed]`):** Verification links, password-reset tokens, and QR admission tokens inside `notification_jobs.payload_snapshot` are envelope-encrypted at the application layer before DB insert (e.g., **AES-256-GCM** using Notification's local key after receiving over TLS S2S) and immediately scrubbed (`{"_redacted": true}`) once `status IN ('sent', 'failed_terminal')`, retaining only audit metadata (`delivery_id`, `request_id`, `template_type`, `booking_id`, `sent_at`).
 
 ---
 
@@ -964,15 +983,16 @@ erDiagram
 
 | DB | Table | Index / Constraint Definition | Target Driver |
 | --- | --- | --- | --- |
-| `core_db` | `movies`, `showtimes` | `idx_showtimes_movie_start (movie_id, scheduled_start)`, `idx_showtimes_room_start (screening_room_id, scheduled_start)`, `idx_showtimes_status_start (status, scheduled_start)` | `PERF-01`, `PERF-06`, `BR-72`, `QAS-01` |
-| `core_db` | `showtime_seats` | `uq_showtime_seats_pair (showtime_id, seat_id)`, `idx_showtime_seats_showtime (showtime_id, status)` | `PERF-07`, `QAS-02`, `QAS-14` |
-| `core_db` | `seat_reservations` | `uq_active_hold_per_booking (booking_id) WHERE status = 'active'`, `idx_reservations_status_exp (status, expires_at)` | `BR-08`, `QAS-15` |
-| `core_db` | `bookings` | `uq_bookings_code (booking_code)`, `idx_bookings_user_created (user_id, created_at DESC)`, `idx_bookings_showtime_status (showtime_id, status, created_at)` | `BR-34`, `FR-15`, `FR-18`, `AVS-07` |
-| `core_db` | `tickets`, `check_ins` | `uq_tickets_qr (qr_token)`, `uq_tickets_selection (seat_selection_id)`, `uq_checkins_ticket (ticket_id)` | `BR-46`, `BR-48`, `DEC-07` |
+| `core_db` | `seat_map_versions`, `seats` | `uq_seat_map_current_version (seat_map_id) WHERE is_current = TRUE`, `uq_seats_version_label (seat_map_version_id, seat_label) WHERE is_active = TRUE`, `uq_seats_version_grid (seat_map_version_id, row_label, grid_x) WHERE is_active = TRUE` | `DB-REV-02`, `FR-11`, `BR-15` |
+| `core_db` | `movies`, `showtimes` | `idx_showtimes_movie_start (movie_id, scheduled_start)`, `idx_showtimes_room_start (screening_room_id, scheduled_start)`, `idx_showtimes_status_start (status, scheduled_start)`, `idx_showtimes_layout_version (seat_map_version_id)` | `PERF-01`, `PERF-06`, `BR-72`, `QAS-01` |
+| `core_db` | `showtime_seats` | `uq_showtime_seats_pair (showtime_id, seat_id)`, `idx_showtime_seats_showtime (showtime_id, status)`, `idx_showtime_seats_active_res (active_reservation_id) WHERE active_reservation_id IS NOT NULL`, `idx_showtime_seats_confirmed_bkg (confirmed_booking_id) WHERE confirmed_booking_id IS NOT NULL` | `PERF-07`, `QAS-02`, `QAS-14`, expiry/cancel FK lookups |
+| `core_db` | `seat_reservations`, `seat_selections` | `uq_active_hold_per_booking (booking_id) WHERE status = 'active'`, `idx_reservations_status_exp (status, expires_at)`, `idx_seat_selections_booking (booking_id)` | `BR-08`, `QAS-15`, booking summary/lock FK lookup |
+| `core_db` | `bookings`, `booking_payments` | `uq_bookings_code (booking_code)`, `idx_bookings_user_created (user_id, created_at DESC)`, `idx_bookings_showtime_status (showtime_id, status, created_at)`, `idx_bookings_client_key_pending (client_key_hash) WHERE status = 'pending' AND user_id IS NULL`, `uq_booking_payments_active_attempt (booking_id) WHERE attempt_status = 'pending'`, `idx_booking_payments_booking (booking_id, created_at DESC)` | `BR-34`, `BR-03`, `QAS-12`, `PAYMENT-08`, `FR-15`, `FR-18`, `AVS-07` |
+| `core_db` | `tickets`, `check_ins` | `uq_tickets_qr (qr_token)`, `uq_tickets_selection (seat_selection_id)`, `idx_tickets_booking (booking_id)`, `idx_tickets_showtime (showtime_id)`, `uq_checkins_ticket (ticket_id)` | `BR-46`, `BR-48`, `DEC-07`, e-ticket & door-list joins |
 | `core_db` | `users`, `refresh_tokens`, `oauth_identities` | `uq_users_email (email)`, `uq_refresh_hash (token_hash)`, `idx_refresh_family (family_id)`, `uq_oauth_provider_sub (provider, provider_subject)` | `SEC-02`, `QAS-07`, `EXT-04` |
-| `core_db` | `core_outbox_events`, `core_inbox_events` | `idx_core_outbox_due (status, next_retry_at)`, `uq_core_inbox (sender_service, event_id)` | `AD-04`, `QAS-16` |
-| `payment_db` | `payments`, `payment_outbox_events`, `payment_inbox_events` | `idx_payments_booking (booking_id)`, `uq_payments_gateway_ref (gateway_provider, gateway_tx_ref) WHERE gateway_tx_ref IS NOT NULL`, `idx_pay_outbox_due (status, next_retry_at)`, `uq_pay_inbox (sender_service, operation_id)` | `AD-04`, `EXT-02`, `QAS-16` |
-| `notification_db` | `notification_jobs`, `notification_inbox_events` | `idx_notif_jobs_due (status, next_retry_at)`, `idx_notif_jobs_booking (booking_id)`, `uq_notif_inbox (sender_service, delivery_id)` | `AD-04`, `BR-66`, `QAS-16` |
+| `core_db` | `core_outbox_events`, `core_inbox_events` | `idx_core_outbox_due (status, next_retry_at, locked_until)`, `uq_core_inbox (sender_service, event_id)` | `AD-04`, `QAS-16`, `SKIP LOCKED` + lease reclaim |
+| `payment_db` | `payments`, `payment_gateway_ipn_logs`, `payment_outbox_events`, `payment_inbox_events` | `idx_payments_booking (booking_id)`, `uq_payments_gateway_ref (gateway_provider, gateway_tx_ref) WHERE gateway_tx_ref IS NOT NULL`, `idx_payments_comp_retry (compensation_status, next_compensation_retry_at) WHERE compensation_status = 'required'`, `uq_ipn_valid_event (gateway_provider, provider_event_id) WHERE signature_valid = TRUE`, `idx_ipn_payment (payment_id) WHERE payment_id IS NOT NULL`, `idx_pay_outbox_due (status, next_retry_at, locked_until)`, `uq_pay_inbox (sender_service, operation_id)` | `AD-04`, `EXT-02`, `SEC-07`, `PC-04`, `QAS-16` |
+| `notification_db` | `notification_jobs`, `notification_inbox_events` | `idx_notif_jobs_due (status, next_retry_at, locked_until)`, `idx_notif_jobs_booking (booking_id)`, `uq_notif_inbox (sender_service, delivery_id)` | `AD-04`, `BR-66`, `QAS-16`, `SKIP LOCKED` + lease reclaim |
 
 ### 5.2 Transaction & concurrency control protocol in `core_db` (`[Proposed — AD-02, §4.3]`)
 
