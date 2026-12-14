@@ -487,7 +487,7 @@ stateDiagram-v2
         state "failed" as pa_failed
 
         [*] --> pa_pending : PA-01 initiate attempt
-        pa_pending --> pa_succeeded : PA-02 sim / verified IPN
+        pa_pending --> pa_succeeded : PA-02 simulation or verified gateway charge
         pa_pending --> pa_failed : PA-03 definitive failure
         pa_succeeded --> [*]
         pa_failed --> [*]
@@ -516,7 +516,7 @@ stateDiagram-v2
 
 | Business Event | Core State Effects (Atomic Local Tx) | Cross-Service State Effects |
 | --- | --- | --- |
-| **Confirm Booking (`BK-02`)** | `Booking`: `pending → confirmed`; `SeatReservation`: `active → consumed`; `ShowtimeSeat`: `held → booked`; `Ticket`: `→ valid` (once); Core outbox job queued | Triggered after `Payment` attempt is `succeeded` (`PA-02`); `Notification` creates `NotificationJob` asynchronously (`BR-66` keeps tickets `valid` if SMTP fails) |
+| **Confirm Booking (`BK-02`)** | `Booking`: `pending → confirmed`; `SeatReservation`: `active → consumed`; `ShowtimeSeat`: `held → booked`; `Ticket`: `→ valid` (once); Core outbox job queued | Triggered by a simulated success or verified VNPAY IPN with Core guards satisfied. `Notification` creates `NotificationJob` asynchronously (`BR-66` keeps tickets `valid` if SMTP fails) |
 | **Hold Expiry / Start Cutoff (`BK-03`)** | `Booking`: `pending → expired`; `SeatReservation`: `active → expired`; `ShowtimeSeat`: `held → available` (only seats still owned by this hold) | An unused successful payment associated with this expired booking requires a `reversal` (`PC-03 → PC-04`). A repeated event for the same payment reuses the stored outcome |
 | **Eligible Cancellation (`BK-04`)** | `Booking`: `confirmed → cancelled`; all `Ticket`: `valid → cancelled`; `ShowtimeSeat`: `booked → available`; Core outbox refund queued | `Payment` compensation `none → required → completed` (`refund`, `PC-02 → PC-04`) asynchronously; `Booking` remains `cancelled` even if refund retries |
 | **QR Check-in (`TK-02`)** | `Ticket`: `valid → checked_in` (records `Check-in` once); serialized against `BK-04`; `Booking` & `ShowtimeSeat` unchanged | None (purely inside Core; for Couple units, 1 QR check-in admits the complete pair) |
@@ -680,7 +680,7 @@ Generate per-service OpenAPI 3.1 from shared validation schemas as required.
 | Booking result/lookup/cancellation | SPA → Core | Owned booking or authorized checkout, or code summary plus email OTP for QR and cancellation. Code-path authorization is short-lived and scoped to one booking (`BR-102`–`BR-103`). |
 | Operations | SPA → Core | Role and cinema scope on each request. Admin-only `POST /api/v1/operations/bookings/{bookingId}/cancel` accepts a cancellation `reason` (§6.3). Manager and Admin read reports through Core (§6.5). |
 | Payment commands | Core → Payment | Stable operation ID, booking association, locked amount, operation type; authenticated service request |
-| Payment result events | Payment → Core | Stable event and payment IDs, booking association, verified amount collected for successful payments, outcome, timestamp and HMAC |
+| Payment result events | Payment → Core | Stable event/payment IDs, booking association, evidence source, collected VND on verified success, outcome, and `SEC-07` signature and timestamp |
 | Payment verification | Core → Payment | Read authoritative outcome by stable attempt/operation ID for unresolved delivery; authenticated and bounded |
 | Notification requests | Core → Notification | Stable delivery ID, template type, required recipient/content snapshot, existing ticket identities; authenticated and validated |
 | Notification result | Core → Notification | Read stored job/submission result; no database inspection or booking mutation |
@@ -741,7 +741,7 @@ fixed destination pinning (`SEC-07`, `QAS-11`):
 | **`Core → Payment`** (commands & verification) | Constant-time API key comparison (`crypto.timingSafeEqual`) **+** `Ed25519`-signed service JWT | `X-API-Key`; `Authorization: Bearer <token>` with `iss`, `aud: payment-service`, `scope` (least-privilege), `iat`, `exp ≤ 60 s`; `X-Request-Id` | Reject invalid/expired key, signature, `aud`, or `scope` with `401` (`403` on valid token lacking scope) |
 | **`Core → Notification`** (job intake & status read) | Constant-time API key comparison (`crypto.timingSafeEqual`) **+** `Ed25519`-signed service JWT | `X-API-Key`; `Authorization: Bearer <token>` with `iss`, `aud: notification-service`, `scope`, `iat`, `exp ≤ 60 s`; `X-Request-Id` | Reject invalid/expired key, signature, `aud`, or `scope` with `401`; reject client-supplied callback targets |
 | **`Payment → Core`** (result webhook events) | Service authentication **+** `HMAC` signature over canonical payload (`timestamp` + `event_id` + body) | `X-Timestamp` (Unix time), `X-Event-Id` (unique event ID), `X-Signature` (HMAC), plus S2S credentials and `X-Request-Id` | Reject invalid signature or timestamp skew `> 5 min` (`300 s`) with **`401` prior to inbox deduplication**; callback URL fixed via server env only |
-| **`Payment Gateway (EXT-02) → Payment`** (external IPN) | Gateway-native signature/checksum verification (plus provider IP allowlist where supported) | Provider transaction reference, amount, signature/checksum, and event timestamp | Unverified IPNs or browser return-URL parameters are never trusted; `Payment` verifies authenticity before emitting internal HMAC events |
+| **VNPAY Sandbox → Payment (`EXT-02`)** | VNPAY-native signature verification | Merchant terminal, transaction reference, amount, provider transaction result and signature | Verify IPN with the adapter before emitting authenticated internal evidence. `SEC-07` timestamp and event ID apply on Payment → Core, separate from VNPAY IPN. |
 
 - **Secret isolation & key hygiene (`SEC-07`, `SEC-09`):** API keys, `Ed25519`
   signing keys, `HMAC` secrets, and `EXT-02` gateway secrets are server-only
@@ -828,7 +828,7 @@ sequenceDiagram
         Google-->>SPA: Redirect to /auth/google/callback with code and state
         SPA->>Core: Forward authorization code and state
         Core->>Google: Exchange code and verify ID token + verified email [OIDC]
-        Core->>CDB: Validate state/nonce, authenticate or create/link Customer
+        Core->>CDB: Resolve verified Google subject and sign in or start an eligible new Customer; never link by email
         Core-->>SPA: 200 OK (15m RAM JWT + Strict refresh cookie)
     end
 ```
@@ -1192,6 +1192,110 @@ includes the applied period, gross and net VND revenue, completed and pending
 refund VND amounts, net ticket count, booked and sellable seat counts, and
 occupancy (`null` for zero capacity). The same definitions apply to totals and
 movie/cinema/date breakdowns. See [Database Design](database-design.md#53-performance-considerations-required-perf-01-perf-06-perf-07-ext-05).
+
+### 6.6 Extension providers and account linking
+
+#### EXT-02 — VNPAY Sandbox
+
+- Payment owns the VNPAY 2.1.0 Sandbox adapter. Enable it only in configured
+  demo environments with a Sandbox merchant terminal and public HTTPS IPN.
+  Simulation remains the default for local/E2E/CI. The SPA offers VNPAY only
+  when server configuration and the order meet the Sandbox limits. It shows
+  an unavailable state before starting an attempt if the mode is unusable.
+- Use a stable, merchant-generated `vnp_TxnRef` per Payment attempt and persist
+  it with the original request date so Payment can query and refund the same
+  charge. Core and Payment store integer VND. The VNPAY option requires at least 5,000 VND. Convert to VNPAY's `vnp_Amount`
+  units (VND × 100) at the adapter boundary. Bound `vnp_ExpireDate` to the
+  original hold or earlier showtime cutoff and format it in GMT+7.
+- The return URL only sends the browser to the Core-backed result screen.
+  Payment verifies the VNPAY IPN signature, terminal, merchant reference,
+  transaction result and collected amount. Payment success requires both
+  `vnp_ResponseCode` and `vnp_TransactionStatus` equal to `00`. An authentic successful charge
+  can confirm a booking only through the signed IPN and Core's `BR-32`/`BR-80`
+  guards. A signed amount mismatch never confirms a booking. Record it for
+  inquiry and reverse the verified unused charge under `BR-78`. Apply the
+  provider's IPN acknowledgement codes after durable classification.
+- Deduplicate valid callbacks by a digest of verified provider fields. Each
+  accepted result uses the same local attempt and an immutable internal event.
+  Replays reuse that result. A later distinct outcome gets a new event identity.
+  Reconcile unknown outcomes with authenticated QueryDr or the merchant
+  reconciliation process. An inquiry does not confirm a booking. A verified
+  charge found after the booking cutoff goes through Core's unused-payment
+  reversal path with evidence source `verified_reconciliation`, which Core
+  accepts only for compensation. Allow a new attempt or mode switch only after the previous
+  attempt is known to allow a retry under the original hold.
+- Both an eligible cancellation refund and reversal of an unused charge use
+  VNPAY full refund (`vnp_TransactionType=02`). Payment preserves their distinct
+  internal reasons and uses one compensation operation ID. An API acceptance
+  or processing status (`05` or `06`) is not terminal completion. Verify the refund outcome
+  for the specific operation before recording completion or attempting reissue.
+
+[VNPAY payment and IPN](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html),
+[QueryDr and refund](https://sandbox.vnpayment.vn/apis/docs/truy-van-hoan-tien/querydr%26refund.html),
+[transaction status codes](https://sandbox.vnpayment.vn/apis/docs/bang-ma-loi/).
+
+#### EXT-03 — Gemini 3.1 Flash-Lite
+
+Core calls the Gemini API using `gemini-3.1-flash-lite`. Core maps Vietnamese
+questions to an allowlisted discovery intent and validated catalog filters
+(movie, cinema or public time range). It sends the intent, permitted filter
+values and published DTOs only. Raw user questions, conversation history,
+private records and session data stay out of model requests. The model has
+no tools or access to database queries, booking mutations or live seat holds.
+
+Request structured suggestions containing approved response types and
+movie/showtime IDs. Core validates the schema and membership in the supplied
+public records. Render guidance from local templates and facts and links from
+Core's DTOs. For unsupported questions, unknown facts, timeout,
+quota limits or invalid output, offer the normal movie/showtime filters.
+Local/CI use stubs. Demo enables the model with a server-only key and a
+bounded request timeout. Keep booking usable while the assistant is offline.
+
+[Gemini model and structured output support](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite).
+
+#### EXT-04 — Google identity and explicit linking
+
+Core uses Google OpenID Connect authorization code flow with PKCE `S256`.
+Bind one-time `state` and `nonce` to a short-lived browser flow. Verify the ID
+token signature, issuer, audience, expiry, nonce and verified email. Store
+Google `sub` as the provider subject, and keep provider tokens out of SPA
+storage. The SPA callback removes the authorization code and state from the
+address before forwarding them to Core.
+
+For sign-in, Core resolves `(google, sub)` first. A linked identity signs in
+only to an active, verified Customer. A changed Google email never changes the
+local email or account ownership. With no identity or local email match,
+Core can create a verified Customer only if Google is authoritative for the
+address (`@gmail.com` or managed Workspace indicated by `hd`). Other addresses
+use local verification under `BR-98`. An existing email match provides no
+authentication or link. Offer generic guidance to use existing sign-in.
+
+Linking starts in the authenticated Customer profile after password
+reauthentication. Store the purpose, target user, current session version
+and refresh family with the browser-bound OAuth flow. After the browser returns,
+the SPA posts the code and state to Core's auth path. Core reads the existing
+restricted refresh cookie on this same-site request to check the bound active
+family and role. It requires matching verified
+emails, and atomically inserts the link with unique constraints on the
+Google subject and the Customer's provider slot. A collision leaves the
+accounts and current session intact. Successful linking preserves the local
+account, booking history and current session.
+
+[Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect),
+[Google guidance on email authority](https://developers.google.com/identity/gsi/web/reference/html-reference),
+[Google OIDC discovery](https://accounts.google.com/.well-known/openid-configuration),
+[OAuth security best current practice](https://www.rfc-editor.org/rfc/rfc9700.html).
+
+#### Extension acceptance checks
+
+| Integration | Required verification |
+| --- | --- |
+| VNPAY | Check amount encoding and hold cutoff. Browser return alone issues zero tickets. A verified IPN confirms once. Wrong-amount, duplicate and late outcomes preserve Core rules. Refund processing and timeout stay outstanding until specifically verified. |
+| Gemini | Capture outbound calls to prove that only approved intent/filters and public DTOs leave Core. Reject out-of-catalog IDs and exercise Vietnamese queries, timeout/quota fallback and continued checkout. |
+| Google | Test sign-in by `sub`, same-email collision without automatic linking, explicit link after password confirmation, replayed callback, and cancellation or role/session change during consent. |
+
+Provider contract tests use stubs in CI. Run a separate demo smoke test with
+the configured Sandbox merchant, Gemini project and Google OAuth client.
 
 ## 7. Development view — Internal backend and frontend architecture
 
@@ -1817,9 +1921,8 @@ callbacks still require cryptographic verification and never trust browser-suppl
 amounts or status. Payment and Notification never accept arbitrary client-provided
 callback URLs; destinations come from validated configuration.
 
-Credential distribution/rotation, the user JWT signing algorithm and Google
-OAuth same-email linking remain in §12.2. Email verification, provisioning and
-booking OTP contracts follow BR-98–BR-103.
+Credential distribution/rotation and the user JWT signing algorithm remain in
+§12.2. BR-98–BR-104 govern account proofs, booking OTPs and Google linking.
 
 ### 8.3 Token lifecycle and CSRF/CORS controls (`SEC-01`, `SEC-02`, `SEC-05`)
 
@@ -1897,7 +2000,7 @@ flowchart TB
 
 - **Why business APIs avoid CSRF:** Non-auth API endpoints authenticate exclusively via `Authorization: Bearer` headers rather than cookies, and the refresh cookie's restricted `Path` stops browsers from attaching it outside auth endpoints.
 - **`Origin` & CORS perimeter:** Core rejects credentialed wildcard `*` CORS configurations, maintains an explicit allowlist of trusted frontend origins, and validates `Origin` (or `Referer` only if absent per policy check) on `/api/v1/auth/refresh` and `/api/v1/auth/logout`, returning `403 Forbidden` to untrusted cross-site callers (`QAS-08`).
-- **Google OAuth (`EXT-04`) session parity:** Before minting a JWT or refresh cookie, Core's OAuth callback verifies server-generated `state` and `nonce` (`401`/`403` on mismatch/replay) and confirms a verified Google email claim (`QAS-22`), then issues the standard 15-minute RAM JWT + `SameSite=Strict` refresh family.
+- **Google OAuth (`EXT-04`) session parity.** Core validates a one-time browser-bound OIDC flow and the Google ID token. A sign-in may issue the standard Core session only for an eligible active Customer or a new Customer under BR-104. Explicit linking uses the existing password-reauthenticated Customer session and preserves it on success. See §6.6.
 - **Same-site deployment constraint (`AD-06`):** `SameSite=Strict` cookie behavior requires same-origin routing (e.g., edge proxy forwarding `/api/*` to Core) or explicitly verified same-site HTTPS subdomains (`§9.2`); deployments must never weaken `Strict` to `None` to paper over unrelated hosting domains.
 
 ### 8.4 Authorization matrix, `scopeToCinema`, and STRIDE threat model (`SEC-03`, `SEC-04`, `SEC-06`–`SEC-09`)
@@ -2094,9 +2197,9 @@ final keys are frozen in `.env.example` during implementation.
 
 | Component | `local` / `test` / `prod` Differences | Public Variables (`VITE_*` Allowed) | Server-Only Secrets & Config (Strict `0` Exposure in Browser / `dist/`) |
 | --- | --- | --- | --- |
-| **`apps/web` (`Web`)** | `local`: Compose proxy/origin; `test`: E2E base URL; `prod`: Vercel HTTPS origin (`AD-06`) | `VITE_API_BASE_URL`, `VITE_WS_URL` (`EXT-01`), public `VITE_GOOGLE_CLIENT_ID` (`EXT-04`), `VITE_PAYMENT_GATEWAY_ENABLED` (`EXT-02`) | **None permitted** (`ARC-06`: all `VITE_*` variables are compiled into static client JS chunks) |
-| **`services/core` (`Core`)** | Separate DB (`core_db` / `core_db_test` / managed PostgreSQL), separate signing keys per env; `DEMO_SEED_ENABLED` off in `prod` | N/A | `PORT`, `NODE_ENV`, `CORE_DATABASE_URL`, `CORS_ALLOWED_ORIGINS`, `APP_ORIGIN`, `JWT_ACCESS_SECRET` (`≥ 32 B`), `JWT_ISSUER`, `JWT_AUDIENCE`, `REFRESH_TOKEN_PEPPER`, `COOKIE_SECURE`, `PAYMENT_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `S2S_ED25519_PRIVATE_KEY`, `PAYMENT_S2S_API_KEY`, `NOTIFICATION_S2S_API_KEY`, `PAYMENT_WEBHOOK_HMAC_SECRET`, `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_CALLBACK_URL` (`EXT-04`), `LLM_PROVIDER_URL` / `LLM_API_KEY` / `LLM_MODEL` (`EXT-03`) |
-| **`services/payment` (`Payment`)** | Separate DB (`payment_db` / `payment_db_test` / managed PostgreSQL); `PAYMENT_MODE=simulated` default (`local`/`test`) or `gateway` (`EXT-02`) | N/A | `PORT`, `NODE_ENV`, `PAYMENT_DATABASE_URL`, `CORE_WEBHOOK_URL` (fixed config destination), `CORE_S2S_ED25519_PUBLIC_KEY`, `CORE_S2S_API_KEY_HASH`, `CORE_WEBHOOK_HMAC_SECRET`, `PAYMENT_MODE`, `PAYMENT_GATEWAY_URL`, `PAYMENT_GATEWAY_API_KEY`, `PAYMENT_GATEWAY_IPN_SECRET` (`EXT-02`) |
+| **`apps/web` (`Web`)** | `local`: Compose proxy/origin; `test`: E2E base URL; `prod`: Vercel HTTPS origin (`AD-06`) | `VITE_API_BASE_URL`, `VITE_WS_URL` (`EXT-01`), non-secret availability loaded from Core | **None permitted** (`ARC-06`: all `VITE_*` variables are compiled into static client JS chunks) |
+| **`services/core` (`Core`)** | Separate DB (`core_db` / `core_db_test` / managed PostgreSQL), separate signing keys per env; `DEMO_SEED_ENABLED` off in `prod` | N/A | `PORT`, `NODE_ENV`, `CORE_DATABASE_URL`, `CORS_ALLOWED_ORIGINS`, `APP_ORIGIN`, `JWT_ACCESS_SECRET` (`≥ 32 B`), `JWT_ISSUER`, `JWT_AUDIENCE`, `REFRESH_TOKEN_PEPPER`, `COOKIE_SECURE`, `PAYMENT_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `S2S_ED25519_PRIVATE_KEY`, `PAYMENT_S2S_API_KEY`, `NOTIFICATION_S2S_API_KEY`, `PAYMENT_WEBHOOK_HMAC_SECRET`, `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_CALLBACK_URL` (`EXT-04`), `LLM_API_KEY`, `LLM_MODEL=gemini-3.1-flash-lite` (`EXT-03`) |
+| **`services/payment` (`Payment`)** | Separate DB (`payment_db` / `payment_db_test` / managed PostgreSQL); simulation default in local/test, optionally enable VNPAY Sandbox in the demo | N/A | `PORT`, `NODE_ENV`, `PAYMENT_DATABASE_URL`, `CORE_WEBHOOK_URL` (fixed config destination), `CORE_S2S_ED25519_PUBLIC_KEY`, `CORE_S2S_API_KEY_HASH`, `CORE_WEBHOOK_HMAC_SECRET`, `VNPAY_SANDBOX_ENABLED`, `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_RETURN_URL` (`EXT-02`; fixed Sandbox provider endpoints) |
 | **`services/notification` (`Notification`)** | Separate DB (`notification_db` / `notification_db_test` / managed PostgreSQL); `mailpit:1025` in `local`/`test` vs. demo SMTP in `prod` | N/A | `PORT`, `NODE_ENV`, `NOTIFICATION_DATABASE_URL`, `CORE_S2S_ED25519_PUBLIC_KEY`, `CORE_S2S_API_KEY_HASH`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` |
 
 #### GitHub Actions CI/CD pipeline (`QA-07`, `OPS-06`)
@@ -2294,7 +2397,7 @@ remaining specifications, deployment checks, and policy decisions.
 | PERF-01–PERF-08 | Section 10.1 | EXPLAIN ANALYZE, API timings, bundle report, Lighthouse |
 | UI-01–UI-06 | Section 7.3 | Responsive, accessible Vietnamese UI and feedback checks |
 | OPS-01–OPS-07 | Section 9 | Env/health/log checks, Compose startup/seed, cloud URLs and READMEs |
-| EXT-01–EXT-05 | Sections 1.3–2.3, 6.2, 10.1 (`UC-08`, `UC-10`, `UC-12`, `UC-24`) | WebSocket seat sync, external gateway IPN/refund, LLM guardrails, Google OAuth, `autocannon` load tests |
+| EXT-01–EXT-05 | Sections 1.3–2.3, 6.2, 6.6, 10.1 (`UC-08`, `UC-10`, `UC-12`, `UC-24`) | WebSocket seat sync, VNPAY IPN/refund and inquiry, Gemini grounding/fallback, explicit Google linking, and `autocannon` load tests |
 
 Follow the required QA minima: at least eight cases per module, success/error
 coverage for principal APIs, at least two tested components, and all five E2E
@@ -2316,6 +2419,8 @@ delivery statuses are infrastructure records, not new Booking states.
 - **Approved business rules (`business-rules.md`):** Hold duration (10 minutes), equality expiry cutoff, segment-based isolated-seat validation, pre-payment booking/price locking, full-booking cancellation and full simulated refund policy, showtime lifecycle (`draft → on_sale → started → completed`), check-in concurrency guards, and HTTP `404` out-of-scope response (`BR-92`) are confirmed team baseline.
 - **Couple ticket cardinality (`domain-model.md`, `ui-traceability.md DEC-07`):** Confirmed as **1 Ticket (1 QR identifier) per Couple Seat Selection** (`Seat Selection — Ticket = 1 : 0..1`).
 
+**EXT-02 through EXT-04.** VNPAY Sandbox, Gemini 3.1 Flash-Lite and explicit Customer Google linking follow §6.6.
+
 **DEC-03 through DEC-05.** Provisioning, email verification, profile scope,
 session invalidation and code-based booking authorization follow BR-98–BR-103.
 
@@ -2327,7 +2432,7 @@ approved `BR-93`–`BR-97` policies in [Business Rules](business-rules.md).
 | Topic | Finding / required follow-up |
 | --- | --- |
 | Implementation specifications | Finalize OpenAPI endpoint shapes and migrations within the accepted AD-01–AD-11 baseline |
-| Extension providers & linking | Exact `EXT-02` payment gateway (e.g., VNPay/MoMo/Stripe sandbox), `EXT-03` LLM provider/model, and `EXT-04` Google OAuth same-email account-linking policy require selection |
+| Extension configuration and verification | Set up the VNPAY Sandbox terminal/IPN, Gemini API credentials and Google OAuth client/redirect URI. Verify the selected integrations end-to-end against §6.6. |
 | Account recovery and credential changes | Password change, recovery and email-change workflows remain pending. `DEC-03`–`DEC-05` cover the agreed provisioning, verification, profile and lookup behavior (`BR-98`–`BR-103`). |
 | Recovery settings | Set per-operation timeouts and retry budgets, retention windows and permissions for manual reconciliation under the accepted §5.4 recovery contract |
 | Frontend/API domains | Verify the deployed SPA-to-Core refresh flow with the Strict cookie and the WSS upgrade on the selected topology (`AD-06`). |
@@ -2350,7 +2455,7 @@ remain subsequent work.
 | **`RISK-02`** | **Cross-domain `SameSite=Strict` refresh cookies (`AD-06`):** Separate default cloud domains (e.g., `vercel.app` vs. `onrender.com`) can treat requests as cross-site, blocking `SameSite=Strict` refresh cookies | High | Prefer edge same-origin proxy routing for `/api/*` + `/ws`, or verify custom same-site HTTPS subdomains in real deployment before submission; never weaken to `None` | `§8.3`, `§9.2`, `§12.2` |
 | **`RISK-03`** | **`WSS` fallback polling load & proxy drops:** Cloud proxies closing idle `WSS` connections trigger REST polling fallback, increasing `Core` read load during peak showtime sales | Medium | Use `TanStack Query` `AbortSignal` deduplication, pause background tabs (`refetchIntervalInBackground: false`), index `ShowtimeSeat(showtime_id)`, and benchmark with `autocannon` (`EXT-05`) | `§6.4`, `§9.2`, `§10.1` |
 | **`RISK-04`** | **Backend coverage & audit wording drift:** Split monorepo folders (`services/core`, `payment`, `notification`) vs. `services/api ≥ 60%` and `pnpm` vs. `npm audit` | Low | Enforce `≥ 60%` coverage across **all three** backend packages in CI and confirm `npm audit` / package-manager command compliance with lecturer | `§7.1`, `§10.3`, `§12.2` |
-| **`RISK-05`** | **Extension dependency flakiness (`EXT-02`–`EXT-04`):** External LLM latency/prompt injection, sandbox gateway IPN delays, or ambiguous `EXT-04` same-email Google OAuth account linking | Medium | Keep strict server-only timeouts, rate limits, public-DTO LLM grounding (`0` PII), optional fallback to simulated payment, and resolve `EXT-04` linking policy before implementation | `§8.2`, `§11 AD-11`, `§12.2` |
+| **`RISK-05`** | **External integration failures:** VNPAY IPN delays or unknown refund results, Gemini timeout/quota, and Google consent/callback errors | Medium | Test reconciliation without duplicate refunds, discovery fallback and one-time OAuth binding against §6.6. | `§6.6`, `§11 AD-11`, `§12.2` |
 | **`RISK-06`** | **Account and code-proof abuse:** Stale operational sessions, mail delays and repeated OTP attempts | Medium | Test session version revocation, one-time proof consumption, resend/attempt limits and booking-scoped authorization | `§6.1`, `§6.3`, `BR-98`–`BR-103` |
 
 #### Canonical domain and architecture glossary (English ↔ Vietnamese)

@@ -389,10 +389,7 @@ and gives generic feedback. Reused or expired links do not verify the account.
 
 **Main success scenario:**
 
-1. User submits credentials OR completes Google OAuth (`EXT-04`) callback with
-   validated CSRF `state`/`nonce` and verified email claim; the server
-   authenticates (or creates/links a Customer account per `EXT-04` policy) and
-   establishes its assigned role and cinema scope where applicable.
+1. User signs in with a password or completes Google OIDC. Core validates the browser flow and token, then resolves Google `sub`. It signs in a linked active Customer or creates an eligible new Customer under BR-104. An existing email alone does not establish a session or link.
 2. The system issues a 15-minute access token kept only in memory and a refresh
    token stored as a hash server-side and delivered via the restricted secure cookie.
 3. Protected requests validate the token against current session version, role and scope. When refresh is needed, Core validates and rotates the token. Role or cluster changes invalidate old access tokens and all refresh families under BR-101.
@@ -406,6 +403,13 @@ reuse returns 401 and revokes the token family. Invalid Origin on refresh/logout
 is rejected with 403; excessive attempts return 429. Password change or account
 locking revokes refresh sessions under SEC-02; a password-reset workflow is not
 defined by this use case.
+
+**Explicit Google linking (BR-104).** A Customer signs in with their existing
+password, selects `Liên kết Google` in SCR-ACC-01 and reconfirms the password.
+Core binds the consent flow to that session, checks the Google subject and
+matching verified email, and saves the link without changing booking ownership.
+If the subject is already linked, the session expired, or Core rejects role
+or email, the stored account is unchanged.
 
 ### UC-09 — Manage own profile and view booking history
 
@@ -495,11 +499,10 @@ contents/prices, an active reservation, and an eligible showtime.
 
 **Main success scenario:**
 
-1. User initiates payment (via simulated flow or `EXT-02` gateway checkout) for
-   the locked booking total.
+1. User initiates simulated payment or selects VNPAY Sandbox when enabled and eligible for the locked total.
 2. The system creates/reuses the identified payment attempt associated with this
    booking; Payment Service processes the simulated attempt or adapts the
-   `EXT-02` gateway request and verifies its signed IPN/callback.
+   VNPAY request and verifies its signed IPN before relaying confirmable gateway success.
 3. Core receives an authenticated success notification and verifies the payment
    identifier, booking association, and amount against the locked snapshot.
 4. Core serializes confirmation against expiry and showtime changes; at commit
@@ -513,6 +516,8 @@ the selected seats are booked and ticket issuance is triggered.
 
 - Payment fails: no confirmation or tickets; retry is allowed only while the
   original reservation and showtime remain eligible, with unchanged contents/prices.
+  A VNPAY return without IPN leaves the attempt pending. Reconcile unknown
+  outcomes before starting another attempt or switching mode.
 - Hold expires or scheduled start/status cutoff is reached: expire the pending
   booking and release its held seats; a late successful payment is reversed once.
 - Payment amount is wrong: do not confirm; reverse the unused successful payment
@@ -767,17 +772,13 @@ time window unless a later policy explicitly adds that restriction.
 
 1. User submits a natural-language question about movies, showtimes, cinema locations,
    or booking guidance.
-2. `Core` validates and rate-limits the input, grounds the prompt using public
-   catalog/showtime DTOs from `Core DB` (never exposing private bookings, PII, or
-   service secrets), and calls the external LLM provider.
-3. `Core` sanitizes/formats the response and returns movie/showtime guidance to the SPA.
+2. Core maps the request to approved discovery intent and validates filters against published data. It calls Gemini `gemini-3.1-flash-lite` with that intent and public DTOs only.
+3. Core validates the response type and relevant movie/showtime IDs and builds guidance from local templates and published records.
 
 **Success postconditions:** User receives grounded cinema/showtime guidance without
 exposing unauthorized data or client-side LLM credentials.
 **Alternatives and exceptions:** Rate-limited bursts return 429; LLM provider
-timeouts or errors fail gracefully without blocking core discovery/booking flows.
-Prompt-injection attempts cannot access private tables, other users' bookings, or
-server configuration.
+timeouts, unsupported queries or invalid model output offer normal discovery filters. Core forwards neither raw questions nor private records and exposes no model tools.
 
 ## 7. Requirement and acceptance traceability
 
@@ -824,11 +825,11 @@ reported so downstream specifications do not silently invent policies.
 | --- | --- | --- |
 | Approved business policies | Business Rules classification and final decision table | Business policies (10-min hold, isolated-seat rules, pre-payment lock, cancellation/refund, showtime lifecycle, concurrency, `404` scope) are confirmed baseline. |
 | Refund/reversal failure recovery | BR-40, BR-78–BR-80 define successful refund/reversal effects, but not service-failure recovery | No invented interim booking/payment states, retry schedule, or manual recovery action. Define those during payment/process design; never claim a refund succeeded on timeout. |
-| Account recovery, credential changes and Google linking | BR-98–BR-101, FR-10, SEC-02, `EXT-04` | Password change, password recovery, email change and Google same-email linking remain separate policy decisions. |
+| Account recovery and credential changes | BR-98–BR-101, FR-10 and SEC-02 | Password/email change and password recovery remain separate. Google linking follows BR-104. |
 | Configuration changes/deletion | FR-11–FR-13 and Actor Analysis specify management without detailed destructive-operation policies | Define effects on existing showtimes, bookings, and historical data before adding delete/layout-change actions. No cascading deletion or unrestricted movie/genre removal is inferred. |
 | Genre scope wording | FR-12 says manage genres and movies; Actor Analysis explicitly says setup requires genre entry and does not explicitly require a separate full genre CRUD module | UC-17 follows the existing actor analysis. Confirm the expected extent of genre editing/deletion before expanding it. |
 | Couple ticket cardinality | Domain Model relationship table (`Seat Selection — Ticket = 1 : 0..1`) and Business Rules (`BR-29`) | Confirmed as **1 Ticket (1 QR code) per Couple Seat Selection pair**; UC-10 treats the Couple pair as a complete unit and UC-13 issues 1 Ticket per selected unit. |
-| Roles and extension providers | Domain Model assumes one role; `EXT-01`–`EXT-05` opted in | UC-21 follows the single-role assumption. The exact `EXT-02` payment gateway and `EXT-03` LLM provider remain open. |
+| Extension integration readiness | System Architecture §6.6 | VNPAY Sandbox, Gemini 3.1 Flash-Lite and Google linking are chosen. Establish demo credentials and run provider acceptance checks. |
 
 These open details do not remove any FR from scope. They distinguish documented
 required capabilities from policies the upstream documents have not finalized.

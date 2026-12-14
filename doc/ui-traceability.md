@@ -21,7 +21,7 @@ and subsequent high-fidelity Figma designs can be systematically reviewed.
 | Dependency specified in issue #11 | Source sections | Application in this document |
 | --- | --- | --- |
 | #4 - SA-01: Use Case Analysis | [Use case catalog](use-cases.md#2-use-case-catalog-and-actors), [Traceability](use-cases.md#7-requirement-and-acceptance-traceability), [Upstream gaps](use-cases.md#8-upstream-gaps-and-decisions-requiring-confirmation) | Sections 2, 3, and 6 map `UC-01`–`UC-23` and carry forward upstream specification gaps |
-| #8 - UX-02: Screen Inventory and Specification | [Screens](screen-specification.md#4-public-screens), [Coverage](screen-specification.md#9-requirement-and-use-case-coverage), [Limitations](screen-specification.md#10-upstream-limitations-affecting-screens) | Maps all 37 `SCR-*` identifiers to `FR-01`–`FR-18` and `BR-01`–`BR-103` |
+| #8 - UX-02: Screen Inventory and Specification | [Screens](screen-specification.md#4-public-screens), [Coverage](screen-specification.md#9-requirement-and-use-case-coverage), [Limitations](screen-specification.md#10-upstream-limitations-affecting-screens) | Maps all 37 `SCR-*` identifiers to `FR-01`–`FR-18` and `BR-01`–`BR-104` |
 | #9 - UX-03: UI State Analysis | [State families](ui-states.md#4-common-shared-states), [Per-screen matrix](ui-states.md#14-per-screen-state-applicability) | Connects each requirement and rule to observable UI feedback and recovery states |
 | #10 - UX-04: User Flow Design | [Composite workflows](user-flows.md#2-five-mandatory-composite-business-workflows), [User flows](user-flows.md#3-user-flow-catalog) | Maps `UF-01`–`UF-11` and `UC-01`–`UC-05` to screens and functional requirements |
 
@@ -93,7 +93,7 @@ classified into three explicit statuses:
 - `UC-22` → `UF-10` → `SCR-OPS-01`, `SCR-OPS-03`, `SCR-OPS-04`
 - `UC-23` → `UF-08`, `UF-09` → `SCR-OPS-07`
 
-## 4. Business rules (`BR-01` – `BR-103`) traceability
+## 4. Business rules (`BR-01` – `BR-104`) traceability
 
 | Rule range | Topic & classification | UI-observable screens & states | Server / backend enforcement |
 | --- | --- | --- | --- |
@@ -109,7 +109,8 @@ classified into three explicit statuses:
 | `BR-89`–`BR-90`, `BR-94`–`BR-97` | Scoped reporting, local showtime dates, refund handling, net ticket count and weighted physical-seat occupancy | `SCR-OPS-07`; `REPORT-01`–`04` | Authorize source rows before aggregation and show the approved metric definitions |
 | `BR-93` | Admin-only eligible full cancellation with audit | `SCR-OPS-06`; `BOOKING-06`–`09` | Require a reason, preserve the check-in guard, and show booking/refund outcomes separately |
 | `BR-98`–`BR-101` | Email verification, editable profile, operational invitations and session invalidation | `SCR-AUTH-02/03`, `SCR-ACC-01`, `SCR-ADM-13/14`; `AUTH-02`–`05`, `AUTH-08`, `OPERATIONS-07` | Enforce proof lifetime, verify role/cluster state and invalidate old sessions |
-| `BR-102`–`BR-103` | Booking-code summary and booking-scoped email OTP | `SCR-BKG-06/07/08`; `BOOKING-01/02/12/13` | Enforce OTP limits, disclosure boundaries, ownership and verified cancellation eligibility |
+| `BR-102`–`BR-103` | Booking-code summary and booking-scoped email OTP | `SCR-BKG-06/07/08`; `BOOKING-01/02/12/13` | Enforce OTP limits, disclosure, ownership and verified cancellation eligibility |
+| `BR-104` | Explicit Google linking | `SCR-AUTH-01/02`, `SCR-ACC-01`, `/auth/google/callback`; `EXT-AUTH-01`–`03` | Identify by `sub`, preserve accounts on collisions, and reauthenticate before linking |
 
 ## 5. Three-way classification of non-screen requirements
 
@@ -146,7 +147,7 @@ classified into three explicit statuses:
 | `PERF-01`, `PERF-02`, `PERF-06`, `PERF-07` | DB indexes, N+1 prevention, Knex pooling, HTTP compression, `< 200 ms` list APIs, `< 100 ms` seat-status API, `EXPLAIN ANALYZE` |
 | `QA-01`, `QA-02`, `QA-05`–`07` | Vitest unit tests (≥ 8 cases/module), Supertest API integration tests, security verification, ≥ 60% coverage (clarify `services/api` wording across 3 services), GitHub Actions PR CI |
 | `OPS-01`–`07` | Env validation, `/health`, `pino` structured logs with request ID, `docker compose up` with Mailpit & seed data, cloud deployment, READMEs; verify `React Router 8` package availability |
-| `EXT-01`–`05` | In-scope team extensions: WebSocket seat sync (`EXT-01`), real payment gateway (`EXT-02`), LLM virtual assistant (`EXT-03`), Google OAuth (`EXT-04`), and `autocannon` load tests (`EXT-05`) | Queued for UI/wireframe delta updates on `SCR-BKG-01`, `SCR-BKG-04/05`, `SCR-AUTH-01/02`, and Storefront Assistant Drawer (`EXT-03`); `EXT-05` is backend-only |
+| `EXT-01`–`05` | Seat WebSocket, VNPAY Sandbox, Gemini 3.1 Flash-Lite, Google sign-in/explicit linking, and backend `autocannon` load tests | Visual deltas cover `SCR-BKG-01/04/05`, `SCR-AUTH-01/02`, `SCR-ACC-01`, and the Storefront Assistant Drawer. |
 
 ## 6. Missing coverage, inconsistencies, and resolution register
 
@@ -161,7 +162,7 @@ classified into three explicit statuses:
 | Failed refund user-facing interim UX (`state-models.md §6.2`) | Upstream gap | `Accommodated` | `PAYMENT-09/11` show separate unverified refund status; backend retry/recovery remains escalated |
 | Admin cancellation (`FR-15`, `UC-20`) | Approved policy; asset delta | `Resolved` in policy | `SCR-OPS-06` specifies Admin-only whole cancellation with a required reason. Apply the control/dialog to the older mockups. |
 | Genre management scope: `FR-12` ("manage") vs `actor-analysis.md` ("enter") | Upstream inconsistency (affects `FR-12`) | `Escalated` | `SCR-ADM-06` provides list + entry form only; edit/delete awaits decision |
-| Account verification and provisioning | Approved policy; visual delta | `Resolved` in policy | Update SCR-AUTH-02/03, SCR-ACC-01 and SCR-ADM-13/14 mockups to match BR-98–BR-101. Credential changes, recovery and Google linking remain separate. |
+| Account verification and provisioning | Approved policy; visual delta | `Resolved` in policy | Update SCR-AUTH-02/03, SCR-ACC-01 and SCR-ADM-13/14 mockups to match BR-98–BR-101. Credential changes and recovery remain open. Google linking follows BR-104. |
 | Booking-code proof (`UC-14`) | Approved policy; visual delta | `Resolved` in policy | Apply code summary, OTP request/verification, and proof-expiry feedback to SCR-BKG-06/07 mockups. |
 | Destructive edits/deletions for referenced clusters, rooms, layouts, movies, combos | Missing policy | `Escalated` | Admin screens omit Delete buttons and cascading warnings |
 | Approved business rules and architecture decisions | Decision status | `Resolved` | `business-rules.md` records the approved business baseline. [System Architecture §11](system-architecture.md#11-architecture-decision-records-adrs) records accepted `AD-01`–`AD-11`. |
@@ -191,4 +192,4 @@ directly in this table (or during PR review) **without creating additional GitHu
 - [ ] Exceptional UI states (`COMMON-04/05/06/11/12/13`, `SEAT-07/08/09`, `CHECKOUT-04/06/07`, `PAYMENT-03/04/08/09/11`, `BOOKING-05/09`, `ADMISSION-05`–`11`, `REPORT-03/04`) are visibly represented.
 - [ ] Vietnamese copy, `2:3` poster ratio, non-color seat markers, and labelled form errors follow `design-system.md` & `UI-01`–`UI-06`.
 - [ ] Escalated items in Section 6 are resolved before moving from low-fidelity wireframes to high-fidelity Figma screens.
-- [ ] In-scope extension deltas (`EXT-01`–`EXT-04` controls/states on `SCR-AUTH-01/02`, `SCR-BKG-01`, `SCR-BKG-04/05`, and Storefront Assistant Drawer) are added to wireframes/Figma before Frontend implementation.
+- [ ] In-scope extension deltas (`EXT-01`–`EXT-04` controls/states on `SCR-AUTH-01/02`, `SCR-ACC-01`, `SCR-BKG-01`, `SCR-BKG-04/05`, and Storefront Assistant Drawer) are added to wireframes/Figma before Frontend implementation.

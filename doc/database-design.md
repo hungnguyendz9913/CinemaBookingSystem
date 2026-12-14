@@ -52,7 +52,7 @@ All 19 conceptual entities and derived `Report` defined in [Domain Model §1](do
 | `Cinema Cluster`, `Screening Room`, `Seat Map`, `Seat` | `cinema_clusters`, `screening_rooms`, `seat_maps`, `seats` | `core_db` | `seat_map_versions` (`DB-REV-02`), `core_outbox_events`, `core_inbox_events` (`AD-04`) |
 | `Movie`, `Genre` | `movies`, `genres`, `movie_genres` | `core_db` | — |
 | `Price Table`, `Concession Combo`, `Showtime`, `Showtime Seat` | `price_tables`, `concession_combos`, `showtimes`, `showtime_seats` | `core_db` | `holiday_dates` (`BR-81`/`DB-REV-01`) |
-| `Role`, `User Account` | `roles`, `users` | `core_db` | `oauth_identities` (`EXT-04`), `account_tokens`, `refresh_tokens` (`SEC-02`) |
+| `Role`, `User Account` | `roles`, `users` | `core_db` | `oauth_identities`, `oauth_flows` (`EXT-04`), `account_tokens`, `refresh_tokens` (`SEC-02`) |
 | `Booking`, `Seat Reservation`, `Seat Selection`, `Concession Selection` | `bookings`, `seat_reservations`, `seat_reservation_items`, `seat_selections`, `seat_selection_items`, `concession_selections` | `core_db` | `booking_payments` *(read-only `Payment` attempt & reversal projection per `PAYMENT-08`)* |
 | `Ticket`, `Check-in`, `Report` *(derived)* | `tickets`, `check_ins` *(+ indexed SQL aggregations on `bookings`, `tickets`, `showtime_seats`)* | `core_db` | — |
 | `Payment` | `payments` | `payment_db` | `payment_gateway_ipn_logs` (`EXT-02`), `payment_outbox_events`, `payment_inbox_events` |
@@ -105,7 +105,7 @@ flowchart TB
     subgraph CORE_BOUNDARY["Boundary 1: Core Service (services/core)"]
         direction TB
         CORE_APP["Core Service<br/>(Express 5 + Knex 3)"]
-        CORE_DB[("core_db (PostgreSQL 17)<br/>Role: core_role | 30 tables<br/>Identity · Venues & Layout Versions · Catalog<br/>Pricing & Holidays · Showtimes · Holds · Bookings<br/>Payment Projection · Tickets · Check-ins · Outbox/Inbox")]
+        CORE_DB[("core_db (PostgreSQL 17)<br/>Role: core_role | 31 tables<br/>Identity · Venues & Layout Versions · Catalog<br/>Pricing & Holidays · Showtimes · Holds · Bookings<br/>Payment Projection · Tickets · Check-ins · Outbox/Inbox")]
         CORE_APP -->|"SQL/TCP (core_role only)"| CORE_DB
     end
 
@@ -137,17 +137,18 @@ flowchart TB
 ## 2. Database 1: `core_db` (`services/core`)
 
 **Owner:** `Core Service` (`core_role`, `[Proposed — AD-02 / AD-03]`).
-Contains 4 domain areas, including booking OTP/access and payment projection, plus 2 `AD-04` integration tables (**30 tables** total).
+Contains 4 domain areas, including booking OTP/access and payment projection, plus 2 `AD-04` integration tables (**31 tables** total).
 
-### 2.1 Entity-Relationship Diagrams (`core_db` — 30 tables)
+### 2.1 Entity-Relationship Diagrams (`core_db` — 31 tables)
 
-#### Overview ERD — All 30 tables in `core_db`
+#### Overview ERD — All 31 tables in `core_db`
 
 ```mermaid
 erDiagram
     roles ||--o{ users : "assigns role"
     cinema_clusters ||--o{ users : "scopes staff/manager (0..1)"
     users ||--o{ oauth_identities : "links Google OAuth (EXT-04)"
+    users o|--o{ oauth_flows : "targets Customer during linking"
     users ||--o{ account_tokens : "owns verification and invitation proofs"
     users ||--o{ refresh_tokens : "owns rotation families"
 
@@ -201,7 +202,7 @@ erDiagram
     }
 ```
 
-#### Sub-ERD A — `core_db` Identity, Venue, Catalog, Pricing & Showtimes (18 tables)
+#### Sub-ERD A — `core_db` Identity, Venue, Catalog, Pricing & Showtimes (19 tables)
 
 ```mermaid
 erDiagram
@@ -346,6 +347,7 @@ erDiagram
     roles ||--o{ users : "assigns"
     cinema_clusters ||--o{ users : "scopes (0..1)"
     users ||--o{ oauth_identities : "links"
+    users o|--o{ oauth_flows : "targets Customer during linking"
     users ||--o{ account_tokens : "owns"
     users ||--o{ refresh_tokens : "owns"
     users ||--o{ holiday_dates : "manages (opt)"
@@ -533,7 +535,7 @@ erDiagram
   - `chk_users_cluster_scope`: `(role_code IN ('staff', 'manager') AND cinema_cluster_id IS NOT NULL) OR (role_code IN ('customer', 'admin') AND cinema_cluster_id IS NULL)` — enforces `Staff`/`Manager` single-cluster binding at DB level.
   - `chk_users_ops_password`: `role_code = 'customer' OR email_verified_at IS NULL OR password_hash IS NOT NULL` — verified operational accounts require a local password. Reject assigning an operational role to a verified OAuth-only Customer without a local credential.
 
-#### `oauth_identities` (`[Proposed — Pending Team Review (EXT-04, system-architecture.md §12.2)]`)
+#### `oauth_identities` (`EXT-04`, `BR-104`)
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
@@ -544,7 +546,23 @@ erDiagram
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
 - **Unique:** `uq_oauth_provider_sub (provider, provider_subject)` (`§4.2`).
-- **Open review note (`EXT-04`):** Team must confirm same-email auto-linking vs. manual confirmation policy (`§12.2`).
+- **Unique:** `(user_id, provider)` allows one Google identity per Customer.
+  Core writes the link after explicit reauthentication and verified-email
+  matching. The `verified_email` field is an observed claim, not a login key.
+
+#### `oauth_flows` (`EXT-04`)
+
+| Column | Type | Use |
+| --- | --- | --- |
+| `id`, `state_hash` | `UUID`, `VARCHAR(128)` | Primary key and unique digest of one-time OAuth state. |
+| `browser_binding_hash`, `nonce_hash` | `VARCHAR(128)` | Bind the initiating browser and validate the ID token. |
+| `pkce_verifier_ciphertext` | `BYTEA` | Short-lived encrypted verifier for the Google token exchange. |
+| `purpose` | `VARCHAR(16)` | `sign_in` or `link`. |
+| `target_user_id`, `refresh_family_id`, `session_version` | `UUID`, `UUID`, `INTEGER` | Required for `link`, null for `sign_in`. User FK points to Core users. Family ID is an opaque local family reference. |
+| `expires_at`, `consumed_at` | `TIMESTAMPTZ` | Expire after 10 minutes. Atomically claim a matching live state once before token exchange. Scrub the verifier after exchange or expiry. |
+
+Core checks that the target session and role still allow linking before insertion.
+No Google access or refresh tokens are persisted.
 
 #### `account_tokens` (`BR-98`, `BR-100`, `BR-101`)
 | Column | Type | Constraints | Notes |
@@ -883,6 +901,8 @@ erDiagram
         bigint collected_amount_vnd
         varchar execution_mode
         varchar gateway_provider
+        varchar gateway_merchant_ref UK
+        timestamptz gateway_requested_at
         varchar gateway_tx_ref
         varchar checkout_url
         timestamptz gateway_session_expires_at
@@ -941,8 +961,11 @@ erDiagram
 | `amount_vnd` | `BIGINT` | `NOT NULL CHECK (amount_vnd >= 0)` | Requested charge amount |
 | `collected_amount_vnd` | `BIGINT` | `NULL CHECK (collected_amount_vnd >= 0)` | Actual charge verified by Payment on success. Authoritative amount for reversing an unused successful payment, including an incorrect charge (`BR-78`). |
 | `execution_mode` | `VARCHAR(20)` | `NOT NULL CHECK (execution_mode IN ('simulated','gateway'))` | Default `'simulated'`; `'gateway'` for `EXT-02` |
-| `gateway_provider` | `VARCHAR(50)` | `NULL` | `[Proposed — Pending §12.2]` e.g., `'vnpay'`, `'momo'`, `'stripe'` |
-| `gateway_tx_ref` | `VARCHAR(255)` | `NULL` | External gateway transaction ID (`EXT-02`) |
+| `gateway_provider` | `VARCHAR(50)` | `NULL` | `vnpay` for VNPAY Sandbox gateway attempts. |
+| `gateway_merchant_ref` | `VARCHAR(32)` | `NULL UNIQUE` | `vnp_TxnRef` generated by Payment once per attempt. Required for gateway mode. |
+| `gateway_requested_at` | `TIMESTAMPTZ` | `NULL` | Original VNPAY `vnp_CreateDate`, persisted at second precision and reused for the provider transaction date in QueryDr/refund. |
+| `gateway_tx_ref` | `VARCHAR(255)` | `NULL` | VNPAY `vnp_TransactionNo`, separate from the merchant reference. |
+| `success_source` | `VARCHAR(30)` | `NULL CHECK (success_source IN ('simulated','verified_ipn','verified_reconciliation'))` | Required on a verified successful attempt, included in the result event. |
 | `checkout_url` | `VARCHAR(1000)` | `NULL` | `[Proposed — EXT-02]` hosted gateway payment redirect URL |
 | `gateway_session_expires_at` | `TIMESTAMPTZ` | `NULL` | `[Proposed — EXT-02]` gateway checkout cutoff bounded by `seat_reservations.expires_at` |
 | `attempt_status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'pending' CHECK (attempt_status IN ('pending','succeeded','failed'))` | Dimension 1 (`PA-01`–`PA-03`) |
@@ -956,7 +979,7 @@ erDiagram
 | `compensation_locked_until` | `TIMESTAMPTZ` | `NULL` | Compensation lease expiry. A new claim after expiry replaces the token. |
 | `next_compensation_retry_at` | `TIMESTAMPTZ` | `NULL` | Next automatic attempt. A `required` operation without a scheduled attempt stays visible for reconciliation. |
 | `last_compensation_error` | `TEXT` | `NULL` | `[Proposed — SEC-09]` sanitized compensation error detail |
-| `gateway_refund_ref` | `VARCHAR(255)` | `NULL` | External gateway refund reference (`EXT-02`) |
+| `gateway_refund_ref` | `VARCHAR(255)` | `NULL` | VNPAY refund transaction reference. A returned reference or accepted request alone does not complete compensation. |
 | `compensated_at` | `TIMESTAMPTZ` | `NULL` | |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
@@ -967,12 +990,13 @@ erDiagram
   - `chk_payments_collected_amount`: `(attempt_status = 'succeeded') = (collected_amount_vnd IS NOT NULL)`.
   - `chk_payments_compensation_lease`: the claim token and lease expiry are both set or both null.
   - `chk_payments_comp_only_on_success`: `compensation_status = 'none' OR attempt_status = 'succeeded'` (only a succeeded payment can be refunded or reversed).
-  - `chk_payments_gateway_session`: `gateway_session_expires_at IS NULL OR execution_mode = 'gateway'`.
+  - `chk_payments_gateway_session`: Require VNPAY provider, merchant reference, original request timestamp and gateway expiry for a VNPAY attempt. Leave provider fields null for simulated attempts.
+  - A verified success result stores its evidence source (`simulated`, `verified_ipn` or `verified_reconciliation`) before outbox emission. Reconciliation evidence allows compensation only. An IPN replay preserves the existing outcome.
 
 #### `payment_gateway_ipn_logs`, `payment_outbox_events`, `payment_inbox_events` (`[Proposed — AD-04, EXT-02]`)
 | Table | Key Columns | Constraints & Purpose |
 | --- | --- | --- |
-| **`payment_gateway_ipn_logs`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `payment_id` `UUID NULL REFERENCES payments(id) ON DELETE RESTRICT`, `gateway_provider` `VARCHAR(50) NOT NULL`, `provider_event_id` `VARCHAR(150) NOT NULL`, `signature_valid` `BOOLEAN NOT NULL`, `raw_status` `VARCHAR(80) NULL`, `payload_digest` `VARCHAR(128) NOT NULL`, `received_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | **Partial unique index:** `uq_ipn_valid_event (gateway_provider, provider_event_id) WHERE signature_valid = TRUE` (`[Proposed — EXT-02 / SEC-07]`). Deduplicates verified IPNs while ensuring forged invalid-signature requests (`signature_valid = FALSE`) cannot poison the constraint and block genuine gateway callbacks. |
+| **`payment_gateway_ipn_logs`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `payment_id` `UUID NULL REFERENCES payments(id) ON DELETE RESTRICT`, `gateway_provider` `VARCHAR(50) NOT NULL`, `provider_event_id` `VARCHAR(150) NOT NULL`, `signature_valid` `BOOLEAN NOT NULL`, `raw_status` `VARCHAR(80) NULL`, `payload_digest` `VARCHAR(128) NOT NULL`, `received_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | **Partial unique index:** `uq_ipn_valid_event (gateway_provider, provider_event_id) WHERE signature_valid = TRUE` (`[Proposed — EXT-02 / SEC-07]`). For VNPAY, derive `provider_event_id` from a digest of the canonical verified provider fields. Audit invalid signatures separately. Serialize result application on the attempt and reuse its stable internal event identity. |
 | **`payment_outbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `event_id` `UUID NOT NULL UNIQUE`, `payment_id` `UUID NOT NULL REFERENCES payments(id) ON DELETE RESTRICT`, `event_type` `VARCHAR(80) NOT NULL`, `payload` `JSONB NOT NULL`, `request_id` `VARCHAR(100) NOT NULL`, `status` `VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','delivered','failed_terminal'))`, `attempts` `INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)`, `next_retry_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `locked_until` `TIMESTAMPTZ NULL`, `last_error` `TEXT NULL`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | Relays signed HMAC result events (`Payment → Core`) across restarts (`QAS-16`) via `(status, next_retry_at, locked_until)` lease index. |
 | **`payment_inbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `sender_service` `VARCHAR(50) NOT NULL`, `operation_id` `VARCHAR(100) NOT NULL`, `payload_digest` `VARCHAR(128) NOT NULL`, `response_status` `INTEGER NULL`, `response_body` `JSONB NULL`, `processed_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `UNIQUE (sender_service, operation_id)` guarantees idempotent payment/refund commands (`§4.2`, `§5.4`). |
 
@@ -1123,11 +1147,11 @@ are zero. Both readings show one net Ticket and `2 / 30 ≈ 6.67%` occupancy.
 
 Tables are ordered so every `FOREIGN KEY` references an already-created table without circular migration dependencies:
 
-1. **`core_db` migration order (30 tables):**
+1. **`core_db` migration order (31 tables):**
    1. Extensions (`pgcrypto` if needed for `gen_random_uuid()`, `btree_gist`)
    2. `roles`, `cinema_clusters`, `genres`, `movies`, `concession_combos`
    3. `screening_rooms`, `users`, `price_tables`, `movie_genres`
-   4. `seat_maps`, `holiday_dates`, `oauth_identities`, `account_tokens`, `refresh_tokens`
+   4. `seat_maps`, `holiday_dates`, `oauth_identities`, `oauth_flows`, `account_tokens`, `refresh_tokens`
    5. `seat_map_versions`
    6. `seats`, `showtimes` (with `EXCLUDE USING gist`)
    7. `bookings`, `booking_payments`, `seat_reservations`, `seat_selections`, `concession_selections`
@@ -1149,5 +1173,5 @@ These database questions remain for migration review within the accepted `AD-01`
 | `DB-REV-03` | `DEC-01`, `DEC-06`, `domain-model.md §6` | Delete vs. soft-archive policy (`is_active` vs `ON DELETE RESTRICT`) and retention of historical `expired`/`released` `seat_reservations` | `ON DELETE RESTRICT` + `is_active` flags (plus partial unique active constraints on `seats`) + historical reservations retained |
 | `DB-REV-04` | `BR-98`–`BR-103`, `DEC-03`–`DEC-05` | Verify proof expiry, session invalidation, OTP budgets under concurrency and cleanup of expired records | `account_tokens`, `users.session_version`, booking-grant hashes and durable issuance/attempt history |
 | `DB-REV-05` | `BR-93`–`BR-97`, `DEC-02`, `DEC-08` | Verify the migration constraints and report query plan for the approved policies | Admin audit columns and reporting from scoped showtimes, booking/payment snapshots, Tickets and physical seat rows |
-| `DB-REV-06` | `EXT-02`, `EXT-04`, `§12.2` | Same-email linking policy for `EXT-04` Google OAuth and target `EXT-02` payment gateway provider | Separate `oauth_identities` table (`(provider, provider_subject)` unique) + `gateway_provider` / `checkout_url` / `gateway_session_expires_at` on `payments` |
+| `DB-REV-06` | `EXT-02`, `EXT-04`, System Architecture §6.6 | Verify VNPAY reference/evidence constraints, refund reconciliation, and one-use Google flows in migrations and integration tests | VNPAY merchant reference/date, gateway transaction/refund references, and unique Google identity and Customer/provider constraints |
 | `DB-REV-07` | `AD-04`, `AD-08`, `PAYMENT-08` | Final migration details, retry and retention settings, and access for manual reconciliation | Durable outbox/inbox, leased compensation and a synchronized `booking_payments` projection |

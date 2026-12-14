@@ -334,6 +334,17 @@ The HTTP 404 policy in BR-92 is a team-approved decision consistent with the Act
 - **BR-102 [Approved] (FR-06/09, DEC-05).** A valid booking code submitted to Core permits a limited summary of movie, cinema, showtime and booking status. To view QR tickets or cancel through the code path, the caller must verify a one-time code sent only to the booking's recorded email. Customer access through an authenticated owned booking uses the ownership check. The authorized checkout flow and delivery of confirmed tickets by email continue under BR-29.
 - **BR-103 [Approved] (FR-06/09, DEC-05).** A booking OTP has six cryptographically random digits and expires **10 minutes** after issuance. Allow **5 failed attempts per booking in a rolling 10-minute window**, including across replacements, with additional IP limits. Allow replacement after **60 seconds** and up to **5 sends per booking per rolling hour**. Replacement invalidates the previous unused code. Verification consumes the code and issues a separate **10-minute authorization scoped to that booking**. Core still checks the booking and ticket state at disclosure and rechecks BR-38–BR-42 when cancelling. Invalid codes or proofs expose no private data. Booking codes, OTPs and authorization credentials stay out of URLs, logs and analytics.
 
+- **BR-104 [Approved] (EXT-04).** Google sign-in applies to Customer accounts.
+  Core identifies a Google identity by provider and `sub`. A matching email
+  never adds a link. A verified Customer signs in with the existing password,
+  confirms that password again in their profile, then explicitly links one Google
+  identity with the same verified email. Core rechecks the active session and
+  current role before saving. Reject an identity already linked to another account.
+  Keep unverified or operational accounts on their existing activation/sign-in paths.
+  If no account exists, Google sign-in may create a Customer when Google is
+  authoritative for the verified address (Gmail or a managed Google Workspace
+  account). Other addresses go through `BR-98` first and can be linked afterwards.
+
 ## Requirement traceability
 
 | Requirement                                            | Related business rules                                                          |
@@ -352,6 +363,7 @@ The HTTP 404 policy in BR-92 is a team-approved decision consistent with the Act
 | FR-17: Ticket check-in and audience lists              | BR-43–BR-50, BR-68                                                              |
 | FR-16: Operational account management | BR-100–BR-101 |
 | FR-18: Statistics and reporting | BR-89–BR-90, BR-94–BR-97 |
+| EXT-04: Google account sign-in and linking | BR-98, BR-101, BR-104 |
 | ARC-04: Service data ownership                         | BR-78–BR-80, Section 9.1                                                        |
 | ARC-07: Currency display                               | BR-19                                                                           |
 | SEC-03: Authorization and IDOR                         | BR-37, BR-45, BR-52, BR-58, BR-67, BR-69–BR-70, BR-75–BR-76, BR-89–BR-90, BR-92–BR-93 |

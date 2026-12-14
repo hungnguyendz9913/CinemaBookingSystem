@@ -266,6 +266,6 @@ Following the team decision to implement all optional extensions (`EXT-01`–`EX
 | Extension | Route / Navigation Addition | Actors & Protection | Behavioral Notes |
 | --- | --- | --- | --- |
 | `EXT-01` | No new route; live WebSocket subscription on `SCR-BKG-01` (`/showtimes/:showtimeId/seats`) | `G`/`C` | Real-time seat-state updates with automatic fallback to bounded REST polling |
-| `EXT-02` | Gateway handoff from `SCR-BKG-04` (`/checkout/:bookingId/payment`) and return redirect into `SCR-BKG-05` (`/checkout/:bookingId/result`) | `G`/`C`, booking context | Browser redirect never confirms a booking; `SCR-BKG-05` polls/reads Core until Payment Service verifies gateway IPN |
-| `EXT-03` | Contextual Storefront **LLM Virtual Assistant Drawer** (overlay inside the Public/Customer shell; no standalone operational route) | Public / all roles | Grounded strictly in public movie/showtime catalog data; never exposes private bookings, PII, or admin data |
-| `EXT-04` | `/auth/google/callback` callback route + `"Tiếp tục với Google"` entry on `SCR-AUTH-01` (`/sign-in`) and `SCR-AUTH-02` (`/register`) | `G` (becoming `C`) | Validates OAuth `state`/`nonce` and verified email claim; redirects authenticated Customer to permitted destination |
+| `EXT-02` | VNPAY Sandbox handoff from `SCR-BKG-04` and return to `SCR-BKG-05` | Guest/Customer, booking context | Return shows Core state. Verified VNPAY IPN and Core guards control booking confirmation. |
+| `EXT-03` | Storefront assistant drawer in the Public/Customer shell | Public/all roles | Gemini 3.1 Flash-Lite suggests public movies/showtimes through Core. Regular filters provide fallback. |
+| `EXT-04` | `/auth/google/callback`, `Tiếp tục với Google` on auth screens and `Liên kết Google` in `SCR-ACC-01` | Guest sign-in or authenticated Customer linking | Core separates sign-in by `sub` from explicit profile linking under `BR-104`. |

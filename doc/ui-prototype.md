@@ -240,6 +240,6 @@ Aligned with [ui-traceability.md §8](ui-traceability.md#8-design-coverage-check
 The live Stitch/Figma export documented in §2 (2026-12-10) covers the **37 baseline screens** only. Before Frontend implementation of the opted-in extensions (`EXT-01`–`EXT-04`), the following delta frames/components must be added to Figma (refer to [Screen Specification §12](screen-specification.md#12-in-scope-extension-screen-deltas-ext-01ext-04) and [UI States §16](ui-states.md#16-extension-ui-states-ext-01ext-04)):
 
 - **`EXT-01` (`SCR-BKG-01`):** WebSocket live-sync / polling-fallback status indicator (`EXT-SEAT-01/02`).
-- **`EXT-02` (`SCR-BKG-04/05`):** Payment method switcher (Simulated vs. Real Gateway), external redirect confirmation, and pending-IPN result state (`EXT-PAY-01/02`).
-- **`EXT-03` (Storefront Shell):** Responsive **LLM Virtual Assistant Drawer** trigger & panel (`360/768/1280 px`, `EXT-AI-01/02`).
-- **`EXT-04` (`SCR-AUTH-01/02`, `/auth/google/callback`):** `"Tiếp tục với Google"` button and OAuth callback loading/error states (`EXT-AUTH-01/02`).
+- **`EXT-02` (`SCR-BKG-04/05`).** Add configured VNPAY Sandbox alongside simulation, a redirect notice and the pending-IPN result state.
+- **`EXT-03` (Storefront Shell).** Add the discovery assistant drawer for Gemini 3.1 Flash-Lite with Vietnamese suggestions and a regular-filter fallback.
+- **`EXT-04` (`SCR-AUTH-01/02`, `SCR-ACC-01`, `/auth/google/callback`).** Add Google sign-in, safe collision feedback and authenticated profile linking with password confirmation.

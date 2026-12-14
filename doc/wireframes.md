@@ -127,6 +127,6 @@ The 19 SVG files listed in section 2 represent the **37 baseline screens** creat
 | Extension | Target SVG / Screen | Planned Wireframe Addition |
 | --- | --- | --- |
 | `EXT-01` | `bkg-01-seat-map.svg` (`SCR-BKG-01`) | Add WebSocket live-sync / fallback status indicator (`EXT-SEAT-01/02`) |
-| `EXT-02` | `bkg-04-05-payment-result.svg` (`SCR-BKG-04/05`) | Add payment-mode selector (Simulated vs. Real Gateway), external redirect cue, and pending-IPN result panel (`EXT-PAY-01/02`) |
-| `EXT-03` | `pub-01-discovery.svg` / `sys-01-and-responsive-shells.svg` | Add Storefront LLM Virtual Assistant floating trigger and responsive drawer (`360/768/1280 px`, `EXT-AI-01/02`) |
-| `EXT-04` | `auth-01-02-03-flows.svg` (`SCR-AUTH-01/02`) | Add `"Tiếp tục với Google"` button, OAuth callback loading/error state (`EXT-AUTH-01/02`) |
+| `EXT-02` | `bkg-04-05-payment-result.svg` (`SCR-BKG-04/05`) | Add simulation/VNPAY Sandbox selection where enabled, redirect cue and pending-IPN result. |
+| `EXT-03` | Storefront discovery and shell | Add the Gemini-backed assistant drawer and a fallback to regular discovery filters. |
+| `EXT-04` | Auth and Customer profile (`SCR-AUTH-01/02`, `SCR-ACC-01`) | Add `Tiếp tục với Google` and explicit `Liên kết Google`, with password confirmation and safe conflict handling. |

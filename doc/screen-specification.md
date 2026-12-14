@@ -1061,6 +1061,6 @@ states at the responsive widths specified in section 3.
 | Extension | Affected Screen(s) / Surface | UI & Interaction Delta |
 | --- | --- | --- |
 | `EXT-01` | `SCR-BKG-01` | Live connection status indicator (`WebSocket` active vs. reconnecting / REST polling fallback); selection & hold authority remain in Core |
-| `EXT-02` | `SCR-BKG-04`, `SCR-BKG-05` | Payment method selector (Simulated Payment vs. configured Real Payment Gateway), external gateway redirect notice, and pending-IPN verification state on `SCR-BKG-05` |
-| `EXT-03` | Storefront shell (`SCR-PUB-01`, `SCR-PUB-02`) | Floating trigger & accessible slide-over **LLM Virtual Assistant Drawer** with Vietnamese prompts, loading/streaming feedback, rate-limit alert (`429`), and safe fallback |
-| `EXT-04` | `SCR-AUTH-01`, `SCR-AUTH-02`, `/auth/google/callback` | `"Tiếp tục với Google"` button with accessible label, OAuth callback loading/error recovery, and safe same-email linking error handling |
+| `EXT-02` | `SCR-BKG-04`, `SCR-BKG-05` | Offer simulated payment and `VNPAY Sandbox` only as configured. Explain the redirect and show pending verification on return. Disable mode changes while the current attempt outcome is unknown. |
+| `EXT-03` | Storefront shell (`SCR-PUB-01`, `SCR-PUB-02`) | Vietnamese discovery assistant with published movie/showtime suggestions from Core, loading feedback and a discovery-filter fallback on unsupported questions, invalid output, timeout or quota. |
+| `EXT-04` | `SCR-AUTH-01/02`, `/auth/google/callback`, `SCR-ACC-01` | Use `Tiếp tục với Google` for sign-in. Same-email collisions give safe guidance to use existing sign-in. In the authenticated profile, `Liên kết Google` requires password confirmation and explicit consent (`BR-104`). |

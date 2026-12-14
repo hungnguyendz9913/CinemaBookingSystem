@@ -234,7 +234,7 @@ below are Proposed here**; the behaviors derive from BR-32/35/40/64/78/79.
 | ID | From → To | Trigger and guards | Effects |
 | --- | --- | --- | --- |
 | PA-01 | New → `pending` | G-01–G-03/G-05; initiate payment against the locked booking | Assign stable attempt identifier and booking/amount association |
-| PA-02 | `pending` → `succeeded` | Payment Service records success for this attempt | Core evaluates G-06; success alone does not prove booking confirmation |
+| PA-02 | `pending` → `succeeded` | Payment records a simulated success, verified VNPAY IPN, or verified late-charge reconciliation evidence | Core evaluates G-06. Reconciliation evidence routes only to compensation and never confirms a booking. |
 | PA-03 | `pending` → `failed` | Payment Service records definitive failure | No confirmation/tickets; another attempt may be made while eligible |
 
 ```mermaid

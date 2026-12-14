@@ -441,9 +441,10 @@ issue #13 represents them in normal and exceptional-state wireframes.
 | --- | --- | --- | --- |
 | `EXT-SEAT-01` | `SCR-BKG-01` | WebSocket seat-sync channel connected | Subtle live-sync cue; incoming seat state updates patch display without resetting user's valid local selection or timer |
 | `EXT-SEAT-02` | `SCR-BKG-01` | WebSocket disconnected or unstable | Non-blocking reconnect cue; automatically falls back to bounded REST polling (`AD-05`) until WS recovers |
-| `EXT-PAY-01` | `SCR-BKG-04` | User selects external payment gateway (`EXT-02`) | Shows gateway redirect summary with locked total and original hold deadline (no fake local card inputs for external gateway) |
-| `EXT-PAY-02` | `SCR-BKG-05` | Browser returns from external gateway before IPN verification | Renders explicit pending-verification state (`PAYMENT-03` semantics); never displays confirmed tickets until Core verifies gateway IPN via Payment Service |
+| `EXT-PAY-01` | `SCR-BKG-04` | Configured VNPAY Sandbox selected | Show the locked total, hold deadline and sandbox redirect. Card inputs remain on the provider page. |
+| `EXT-PAY-02` | `SCR-BKG-05` | Browser returned with the attempt outcome still unknown | Show `Đang xác minh thanh toán`. Refresh Core status. Enable another attempt only once Core confirms retry eligibility. |
 | `EXT-AUTH-01` | `/auth/google/callback`, `SCR-AUTH-01`/`02` | Google OAuth processing or user cancels consent (`EXT-04`) | Shows loading state during callback validation; cancelled/failed consent returns safely to `SCR-AUTH-01` with clear Vietnamese error feedback |
-| `EXT-AUTH-02` | `/auth/google/callback`, `SCR-AUTH-01` | Account-linking conflict or disabled account | Displays safe error without exposing account existence details (`SEC-08`) |
-| `EXT-AI-01` | Storefront Assistant Drawer (`EXT-03`) | Drawer opened (`idle` / `loading`) | Shows Vietnamese prompt suggestions and streaming/loading indicator while preserving keyboard focus trap and Esc close |
-| `EXT-AI-02` | Storefront Assistant Drawer (`EXT-03`) | Rate limited (`429`) or LLM provider error | Displays clear Vietnamese retry/limit notice without blocking movie discovery or checkout flows |
+| `EXT-AUTH-02` | `/auth/google/callback`, `SCR-AUTH-01`, `SCR-ACC-01` | Ineligible sign-in or link conflict | Offer generic local sign-in or retry guidance. A failed link leaves the signed-in profile intact. |
+| `EXT-AUTH-03` | `SCR-ACC-01` | Verified Customer chooses to link Google | Prompt for password reauthentication, show consent progress and then confirmed linked status or a safe error. Booking history stays attached to the existing account. |
+| `EXT-AI-01` | Storefront Assistant Drawer (`EXT-03`) | Drawer opened or request pending | Show Vietnamese suggestion prompts and loading feedback. Preserve keyboard navigation and Esc close. |
+| `EXT-AI-02` | Storefront Assistant Drawer (`EXT-03`) | Rate limit, timeout, invalid output or unsupported intent | Offer normal movie/showtime filters and a safe retry-later message where appropriate. Core checkout remains usable. |

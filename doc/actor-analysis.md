@@ -73,7 +73,8 @@ not specified for the Admin role.
 | Register for a customer account           |   ✓    |    —     |   —    |    —    |   —    |
 | Verify email during customer registration |   ✓    |    —     |   —    |    —    |   —    |
 | Access the sign-in entry point            | Public |  Public  | Public | Public  | Public |
-| Sign in via Google Identity Provider (`EXT-04`) |   ✓    |    —     |  N/S   |   N/S   |  N/S   |
+| Sign in via Google Identity Provider (`EXT-04`) | ✓ | — | N/S | N/S | N/S |
+| Explicitly link Google in authenticated profile (`BR-104`) | — | Own | — | — | — |
 | Sign out of an authenticated session      |   —    |    ✓     |   ✓    |    ✓    |   ✓    |
 | Manage personal profile                   |   —    |   Own    |  N/S   |   N/S   |  N/S   |
 | View personal booking history             |   —    |   Own    |   —    |    —    |   —    |
@@ -83,7 +84,7 @@ Notes:
 
 - Guest represents an unauthenticated user state.
 - Successful authentication establishes the user's authenticated role.
-- Customer registration requires email verification (or a verified email claim when using Google OAuth under `EXT-04`).
+- Customer registration requires email verification. Google can create a new Customer only with a verified address for which Google is authoritative. A matching email uses explicit linking from the existing verified Customer account (`BR-104`).
 - Staff, Manager, and Admin must be authenticated before accessing
   protected operations. Google OAuth is scoped to Customer sign-in/onboarding. Operational accounts use local credentials under BR-100.
 - Under `BR-100`, the deployment operator bootstraps the first Admin. Admin invites Staff and Manager by email and assigns a single Cinema Cluster. The invitee verifies email and sets their password before sign-in.
@@ -336,9 +337,9 @@ emails is an architectural decision.
 
 | External actor           | Responsibility                                                            | Status                             |
 | ------------------------ | ------------------------------------------------------------------------- | ---------------------------------- |
-| Real payment gateway     | Processes real/sandbox payments via Payment Service (`EXT-02`).           | In-scope (Team Extension)          |
+| VNPAY Sandbox | Payment uses VNPAY for configured demo gateway checkout, IPN and refunds (`EXT-02`). | In-scope extension |
 | Google Identity Provider | Provides Google OAuth authentication for Customer sign-in (`EXT-04`).     | In-scope (Team Extension)          |
-| LLM-based service        | Powers the AI virtual assistant through Core (`EXT-03`).                  | In-scope (Team Extension)          |
+| Gemini API | Core uses `gemini-3.1-flash-lite` for public discovery suggestions (`EXT-03`). | In-scope extension |
 
 These integrations correspond to `EXT-02`–`EXT-04` in the project requirements
 and have been opted into project scope by team decision.

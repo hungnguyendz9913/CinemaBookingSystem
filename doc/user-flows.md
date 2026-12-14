@@ -366,6 +366,6 @@ These deltas extend `UF-02`, `UF-03`, `UF-04`/`UF-05`, and `UF-06` without alter
 | Extension | Affected Baseline Flow | Flow Delta |
 | --- | --- | --- |
 | `EXT-01` | `UF-04`, `UF-05` (`SCR-BKG-01`) | Replaces pure polling with WebSocket seat-state subscription (`EXT-SEAT-01`) + automatic REST polling fallback (`EXT-SEAT-02`); transactional holds remain enforced by Core |
-| `EXT-02` | `UF-06` (`SCR-BKG-04` → `SCR-BKG-05`) | Adds gateway-selection branch: `SPA → Core → Payment` generates external checkout URL (`EXT-PAY-01`), browser redirects out and returns to `SCR-BKG-05` (`EXT-PAY-02`), awaiting authoritative IPN verification |
-| `EXT-03` | `UF-03` (`SCR-PUB-01`/`02`) | Adds optional Storefront LLM Assistant Drawer (`EXT-AI-01`/`02`) querying `Core` using public movie/showtime data and linking directly to discovery/showtime screens |
-| `EXT-04` | `UF-02` (`SCR-AUTH-01`/`02`) | Adds `"Tiếp tục với Google"` → external Google consent → `/auth/google/callback` → `Core` validates `state`/`nonce` & verified email → establishes `Customer` session tokens (`UC-08`) |
+| `EXT-02` | `UF-06` (`SCR-BKG-04` → `SCR-BKG-05`) | Configured VNPAY Sandbox checkout goes through Core and Payment. The return opens the Core result screen and waits for verified IPN. Reconcile an unknown attempt before switching modes or retrying. |
+| `EXT-03` | `UF-03` (`SCR-PUB-01/02`) | Core sends approved discovery intent and public matches to Gemini 3.1 Flash-Lite. Show catalog links from Core or return to the regular filters. |
+| `EXT-04` | `UF-02` (`SCR-AUTH-01/02`, `SCR-ACC-01`) | Google sign-in resolves `sub`. A same-email collision uses local sign-in. In the authenticated profile, Customer re-enters their password, consents to Google and returns to the same profile after linking (`BR-104`). |

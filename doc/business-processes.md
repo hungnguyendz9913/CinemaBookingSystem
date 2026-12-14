@@ -156,10 +156,9 @@ single-use behavior. Success requires separate sign-in. Empty history is a
 successful result.
 
 **Outcome and state handoff:** A verified Customer and authenticated session
-exist. Under `EXT-04`, Guest may alternatively authenticate via Google OAuth
-(`Core` validates `state`/`nonce` and Google's verified email claim, creating
-or linking a Customer account per approved linking policy) before receiving the
-same `UC-08` session tokens. UC-08 governs 15-minute in-memory access tokens,
+exist. Google may sign in an already-linked Customer or create an eligible new
+Customer under BR-104. If a local email matches, the user signs in with the
+existing password and links from the profile. Session tokens follow UC-08. UC-08 governs 15-minute in-memory access tokens,
 refresh rotation/reuse detection, logout, and revocation; SA-02 does not define
 an account state machine, so no invented account transition IDs are used here.
 
@@ -341,9 +340,9 @@ BR-63–BR-66, BR-72, BR-77–BR-80, BR-84; ARC-04, SEC-07.
 
 | Step | Responsibility | Activity and handoff |
 | --- | --- | --- |
-| 1 | Guest/Customer → Core | Request payment (simulated or `EXT-02` real gateway). Core rechecks hold/showtime eligibility and uses the locked booking amount. |
+| 1 | Guest/Customer → Core | Request simulation or VNPAY Sandbox where enabled. Core rechecks hold/showtime eligibility and uses the locked amount. |
 | 2 | Core → Payment | Initiate/reuse the uniquely identified attempt associated with this booking and amount; repeated requests for that attempt must not charge twice. |
-| 3 | Payment → Core | Process the simulated attempt or adapt the `EXT-02` gateway request, verify any external IPN/callback signature, and deliver an authoritative authenticated result; an HTTP timeout or browser redirect alone is not a confirmed/failed payment. |
+| 3 | Payment → Core | Process simulation or verify VNPAY IPN and relay authenticated evidence. A browser return or timeout leaves the attempt awaiting an authoritative outcome. |
 | 4 | Core | Authenticate/validate the event and association, distinguish a previously processed payment from a new result, and preserve previously established effects on repeats. |
 | 5 | Core | For a new successful result, serialize confirmation against expiry/showtime changes; check exact booking/amount, valid owned hold, eligible showtime, pending booking, and absence of another confirming payment at commit. |
 | 6 | Core | If all checks pass, confirm once, consume the hold, mark its seats booked, and issue the booking's QR tickets once. |
@@ -492,7 +491,7 @@ admission by the guard, without inventing a persisted `expired` ticket state.
 ### Extension process summary (`BP-09` and `EXT-01`–`EXT-04`)
 
 - **WebSocket seat sync (`EXT-01`):** `Core` pushes per-showtime seat availability updates over WebSocket (with REST polling fallback) during `BP-03`/`BP-04`, while transactional holds remain serialized in `Core DB`.
-- **`BP-09` — Virtual assistant (`EXT-03`):** User submits a discovery question → `Core` validates & rate-limits input → grounds context using public catalog/showtime DTOs only → calls external LLM API with server-only credentials → returns sanitized text response without exposing PII, private bookings, or prompt/system secrets.
+- **`BP-09` — Virtual assistant (`EXT-03`).** Core maps discovery questions to approved intent and public filters, then calls Gemini `gemini-3.1-flash-lite` with published DTOs. Core validates identifiers and builds guidance from catalog facts. On timeout or unsupported input it offers normal filters.
 
 ## 11. Cross-review against use cases and state models
 
@@ -557,12 +556,12 @@ The following items track open process details and the approved policies they bu
 | Approved business policies | Business Rules classification and final decision table | Timing (10-min hold), isolated-seat, cancellation/refund, showtime lifecycle, concurrency, and `404` scope policies are approved team baseline. |
 | Payment/refund/reversal recovery | UC-12/15 and Use Case Analysis section 8; State Analysis sections 6/11 | Define durable service recovery, reconciliation, retries, compensation persistence, and truthful interim user feedback; diagrams do not imply distributed atomicity. |
 | Hold revision before payment | State Analysis SR-04 and section 11 | Update-versus-replacement and preservation of old selection on failure remain open; refreshing/retrying never extends expiry. |
-| Account recovery and Google OAuth linking | BR-98–BR-101, Use Cases §8 | Provisioning and validation are agreed. Email/password changes, recovery and Google same-email linking remain separate. |
+| Account recovery and credential changes | BR-98–BR-101, Use Cases §8 | Email/password changes and recovery remain separate. Google linking follows BR-104. |
 | Booking-code protection | BR-102–BR-103 | Code summary is limited. Verify a booking-scoped email OTP for QR or cancellation. |
 | Couple ticket count | Domain Model (`1 : 0..1`) and Business Rules (`BR-29`) | Confirmed as **1 Ticket (1 QR code) per Couple Seat Selection pair** across booking, delivery, cancellation, and check-in. |
 | Configuration changes/removal and genre scope | UC-16–UC-18 and Use Case Analysis section 8 | Confirm destructive-operation rules for referenced data and the intended extent of genre management; do not infer unrestricted CRUD from setup steps. |
 | Lifecycle command timing | State Analysis section 8/11 | Confirm stricter open/start/end command guards if needed; scheduled-time cutoff is independent of manual lifecycle progression. |
-| Extension providers | UC-24 and System Architecture §12.2 | Confirm exact `EXT-02` gateway and `EXT-03` LLM provider configuration. |
+| Extension configuration | System Architecture §6.6 and §12.2 | Configure VNPAY Sandbox, the Gemini API and Google OAuth in the demo and exercise provider acceptance tests. |
 
 The five mandatory success processes, their responsible participants, and their
 decision/exception paths are documented and cross-reviewed. Open policy details
