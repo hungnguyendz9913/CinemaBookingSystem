@@ -145,8 +145,8 @@ classified into three explicit statuses:
 | `ARC-02`–`ARC-05`, `AD-01`–`AD-04`, `AD-09` | Three Express 5 MVC services (Core, Payment, Notification), isolated PostgreSQL 17 databases, OpenAPI 3.1 from Zod 4, durable outbox/inbox, optional sharing-page SSR renderer in Core (`AD-09`, no dedicated `SCR-*`) |
 | `SEC-06`, `SEC-07`, `SEC-09` | Rate limits, body limits, `pageSize ≤ 100`, DB `statement_timeout`, constant-time API keys, Ed25519 service tokens (60 s), HMAC webhooks (5 min window), secret redaction, `npm audit` |
 | `PERF-01`, `PERF-02`, `PERF-06`, `PERF-07` | DB indexes, N+1 prevention, Knex pooling, HTTP compression, `< 200 ms` list APIs, `< 100 ms` seat-status API, `EXPLAIN ANALYZE` |
-| `QA-01`, `QA-02`, `QA-05`–`07` | Vitest unit tests (≥ 8 cases/module), Supertest API integration tests, security verification, ≥ 60% coverage (clarify `services/api` wording across 3 services), GitHub Actions PR CI |
-| `OPS-01`–`07` | Env validation, `/health`, `pino` structured logs with request ID, `docker compose up` with Mailpit & seed data, cloud deployment, READMEs; verify `React Router 8` package availability |
+| `QA-01`, `QA-02`, `QA-05`–`07` | Vitest unit and Supertest integration tests, security verification, and a PR gate of ≥ 60% on lines, statements, branches and functions independently for Core, Payment and Notification. See [System Architecture §10.3](system-architecture.md#103-architecture-level-testing-strategy-qa-01qa-07). |
+| `OPS-01`–`07` | Compose health/seed checks, Vercel Hobby API rewrite, three Render Free services, public Core Swagger, Cloudinary Free posters, and Brevo Free SMTP verification. See [System Architecture §9.2](system-architecture.md#92-cloud-topology-and-samesitestrict-compatibility). |
 | `EXT-01`–`05` | Seat WebSocket, VNPAY Sandbox, Gemini 3.1 Flash-Lite, Google sign-in/explicit linking, and backend `autocannon` load tests | Visual deltas cover `SCR-BKG-01/04/05`, `SCR-AUTH-01/02`, `SCR-ACC-01`, and the Storefront Assistant Drawer. |
 
 ## 6. Missing coverage, inconsistencies, and resolution register

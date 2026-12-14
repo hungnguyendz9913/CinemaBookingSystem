@@ -827,15 +827,18 @@ distinguished from load failure, and list context is preserved on return.
 
 **Purpose and displayed information:** Configure movie title, description, and genre
 associations, following the Movie and Genre concepts in the Domain Model and UC-17.
-Discovery-facing information follows FR-01 and the movie-detail screen. Additional
-editable metadata is not enumerated upstream.
+Discovery-facing information follows FR-01 and the movie-detail screen. The
+poster reference follows the storage and delivery decision in
+[System Architecture §9.2](system-architecture.md#92-cloud-topology-and-samesitestrict-compatibility).
 
-**Inputs and available actions:** Edit the supported movie information, select existing
-genres, save, or cancel unsaved edits. Media-upload behavior is outside the
-source-defined movie-management scenario.
+**Inputs and available actions.** Edit movie information, select existing genres,
+and optionally paste a Cloudinary poster URL from the team account. Upload the
+poster through the Media Library. The form saves a poster URL and can preview
+it in a fixed `2:3` slot with a placeholder when the URL is missing or fails.
 
-**Validation and navigation:** Invalid movie information or genre references prevent
-saving; feedback preserves the input for correction. The effects of changing or deleting
+**Validation and navigation.** Invalid movie fields, genre references, or a poster
+URL outside the configured HTTPS Cloudinary account prevent saving. Preserve
+input for correction. The effects of changing or deleting
 movies associated with existing showtimes/history remain unspecified upstream. Return ->
 SCR-ADM-07.
 

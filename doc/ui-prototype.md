@@ -223,7 +223,7 @@ Aligned with [ui-traceability.md §8](ui-traceability.md#8-design-coverage-check
 | `DEC-08` | Report formulas (`FR-18`, `SCR-OPS-07`) | `Approved` (`BR-94`–`BR-97`) | Existing metric banner and chart/table regions provide space for definitions. | Apply local showtime-date labels, gross/net VND, completed/pending refunds, net tickets, and physical-seat occupancy. |
 
 **Additional open design/implementation notes carried forward ([Design System §12](design-system.md#12-requirement-traceability-and-acceptance-checklist), [ui-traceability.md §6](ui-traceability.md#6-missing-coverage-inconsistencies-and-resolution-register)):**
-- **Brand identity:** Prototype uses descriptive placeholder titles (`"Cinema Booking"` / `"Cinema Operations"`) and reserves `2:3` poster slots until final public brand/logo/media assets are chosen.
+- **Brand identity.** The prototype uses descriptive titles (`Cinema Booking` and `Cinema Operations`) until branding assets are chosen. Its `2:3` poster slots use the Cloudinary delivery and fallback policy in [System Architecture §9.2](system-architecture.md#92-cloud-topology-and-samesitestrict-compatibility).
 - **Price-table dimensions ([Business Rules §4](business-rules.md#4-ticket-and-concession-pricing)):** `SCR-ADM-09/10` use generic criteria slots plus `OPERATIONS-03` conflict warnings without hardcoding unapproved pricing dimensions.
 - **Pre-payment hold revision ([State Analysis §11](state-models.md#11-upstream-gaps-and-proposed-decisions), `CHECKOUT-08`) & unverified refunds (`PAYMENT-09/11`):** UI re-reads authoritative server hold ownership and keeps refund status separate from booking cancellation status.
 

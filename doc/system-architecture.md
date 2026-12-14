@@ -56,7 +56,7 @@ for business policies and actor permissions remains with the upstream sources.
 | AD-03 | Separate PostgreSQL databases and least-privilege credentials for all three services | Enforces ARC-04; one PostgreSQL server may host the databases in Compose |
 | AD-04 | Persist outbox/inbox work with local state changes. Lease retry work and reconcile unknown gateway compensation outcomes | Preserves work across crashes and prevents retries from duplicating business effects |
 | AD-05 | Core publishes versioned post-commit seat deltas over WebSocket. The SPA resynchronizes through REST | Detects missed changes and preserves Core DB authority over availability |
-| AD-06 | Host SPA and public Core routes under one HTTPS origin where practical; otherwise explicitly configure same-site HTTPS subdomains | Supports the required Strict refresh cookie; adds routing/domain configuration |
+| AD-06 | Use same-origin HTTP API rewrites from Vercel to Core. Connect directly to Render WSS for public, Origin-checked seat updates. | Supports Strict refresh cookies on the assigned demo domain. |
 | AD-07 | Use a modular organization inside Core and MVC layers in each Express service | Preserves the required three-service boundary while keeping domain logic testable |
 | AD-08 | Track payment attempts, compensation and notification separately from Booking. Record verified amounts actually collected | Preserves SA-02 states and supports reversal of unused successful payments |
 | AD-09 | Serve the required sharing-page SSR renderer as a lightweight public HTML route inside Core and compare it with equivalent CSR content | Satisfies CSR/SSR comparison (`ARC-01`) without adding a fourth Express service; requires escaped public DTO filtering |
@@ -884,7 +884,7 @@ password. Serialize issue, resend and redemption on the user row. Resend uses
 the same rate-limit buckets for known and unknown normalized emails (BR-98).
 Customer profile writes are limited to full name and optional phone (BR-99).
 
-The deployment operator invites the first Admin via a Core bootstrap command.
+The deployment operator invites the first Admin via the Core bootstrap command. The Free cloud demo enables it during a controlled startup as described in §9.2.
 The command creates at most one initial Admin and may reissue that pending
 account's link. Core serializes bootstrap attempts. Admin invites Staff/Manager
 by email with one Cinema Cluster. The invitee sets their own password under
@@ -1378,7 +1378,7 @@ flowchart TB
 | **Strict DAG into `packages/shared`** | Only `apps/web` and `services/*` import from `packages/shared`. Lateral imports (`core ↔ payment`, `core ↔ notification`, `web → services/*`) are forbidden at lint/package level | Enforces service independence (`ARC-02`, `ARC-04`) and prevents browser builds from pulling server code (`QAS-04`, `ARC-06`) |
 | **Zero side effects in `packages/shared`** | `packages/shared` imports no `express`, `knex`, `pg`, `fs`, `window`/`document`, or `process.env` secrets; functions take explicit inputs/clocks | Allows Vitest unit tests (`≥ 8` cases/module) to run without DBs and guarantees FE/BE parity on `BR-17`, `BR-23`, and `BR-87` (`QAS-17`, `QAS-21`) |
 | **Client bundle hygiene** | Only public `VITE_*` configuration and client-safe shared modules enter `apps/web/dist/`; backend env schemas and S2S secrets stay inside `services/*` | Prevents credential leakage in SPA bundles (`SEC-09`, `ARC-06`, `QAS-13`) and protects the `≤ 250 KB` gzip initial payload budget (`QAS-04`) |
-| **Backend coverage mapping (`services/api`)** | The specification's `services/api ≥ 60%` coverage requirement (`QA-06`) applies across **all three** backend packages (`services/core`, `services/payment`, `services/notification`), measured and gated in CI | Ensures directory split (`AD-10`) satisfies the assignment's `services/api` intent without exempting any Express service (`§12.2`) |
+| **Backend coverage mapping (`services/api`)** | QA-06 maps to three Vitest coverage jobs, one for each of `services/core`, `services/payment`, and `services/notification`. Each job must meet 60% independently on all four metrics. | §10.3 defines source inclusion, thresholds and evidence. |
 
 #### External library boundaries and tech stack allocation
 
@@ -1398,7 +1398,7 @@ All workspaces target `Node.js >= 22 LTS` with native ESM (`"type": "module"`) a
 - **Build & OpenAPI contract pipeline:** Because all packages use pure `ES2023` JavaScript, `packages/shared` is consumed directly via workspace ESM `exports` without an extra TypeScript build step. During build/CI, each Express service generates its `OpenAPI 3.1` document from shared `zod` 4 schemas via `zod-to-openapi` (served via `swagger-ui-express` and verified with `Redocly CLI`), while `apps/web` runs `vite build` to emit static assets under `apps/web/dist/` with route-level `lazy()` chunks (`≤ 250 KB` gzip entry budget).
 - **Test placement in the repository:**
   - *Unit & component suites:* `Vitest` unit specs (`*.test.js`, `≥ 8` cases/module) and React Testing Library (`RTL`, `≥ 2` components) live inside `packages/shared`, `apps/web`, and `services/*` domain layers (`QA-01`, `QA-03`).
-  - *API integration suites:* `Vitest + Supertest` suites live under `services/*/tests/integration/`, executing against isolated test PostgreSQL databases with controlled peer-service stubs (`QA-02`, enforcing `≥ 60%` coverage across all three services).
+  - *API integration suites:* `Vitest + Supertest` suites live under `services/*/tests/integration/`, executing against isolated test PostgreSQL databases with controlled peer-service stubs (`QA-02`). Include them with each service's unit tests in the §10.3 coverage run.
   - *End-to-end & load suites:* `Playwright` specs (`UC-01`–`UC-05`) and `autocannon` benchmarks (`EXT-05`) live at root `e2e/` and run against the integrated Docker Compose stack (`QA-04`).
 - **Deployable packaging artifacts:** Builds produce **four** clean runtime artifacts:
   1. **Static SPA bundle (`apps/web/dist/`):** Deployable to static edge hosting (Vercel in cloud) or the local Nginx/static `web` Compose container.
@@ -2001,7 +2001,7 @@ flowchart TB
 - **Why business APIs avoid CSRF:** Non-auth API endpoints authenticate exclusively via `Authorization: Bearer` headers rather than cookies, and the refresh cookie's restricted `Path` stops browsers from attaching it outside auth endpoints.
 - **`Origin` & CORS perimeter:** Core rejects credentialed wildcard `*` CORS configurations, maintains an explicit allowlist of trusted frontend origins, and validates `Origin` (or `Referer` only if absent per policy check) on `/api/v1/auth/refresh` and `/api/v1/auth/logout`, returning `403 Forbidden` to untrusted cross-site callers (`QAS-08`).
 - **Google OAuth (`EXT-04`) session parity.** Core validates a one-time browser-bound OIDC flow and the Google ID token. A sign-in may issue the standard Core session only for an eligible active Customer or a new Customer under BR-104. Explicit linking uses the existing password-reauthenticated Customer session and preserves it on success. See §6.6.
-- **Same-site deployment constraint (`AD-06`):** `SameSite=Strict` cookie behavior requires same-origin routing (e.g., edge proxy forwarding `/api/*` to Core) or explicitly verified same-site HTTPS subdomains (`§9.2`); deployments must never weaken `Strict` to `None` to paper over unrelated hosting domains.
+- **Free demo origin (`AD-06`).** Use Vercel's same-origin `/api/*` rewrite for the browser APIs. Keep `SameSite=Strict` on the host-only refresh cookie. Public seat WebSocket uses the Render host with its own Origin check. Verify both paths under §9.2.
 
 ### 8.4 Authorization matrix, `scopeToCinema`, and STRIDE threat model (`SEC-03`, `SEC-04`, `SEC-06`–`SEC-09`)
 
@@ -2126,66 +2126,129 @@ Seed fictional data and demo accounts for all five roles, never production secre
 
 ### 9.2 Cloud topology and `SameSite=Strict` compatibility
 
+The submission cloud profile uses free tiers only for the non-commercial
+course demo. It uses the assigned provider domains and synthetic demo data.
+Keep usage within provider quotas with paid upgrades and billing disabled.
+
+| Component | Free demo deployment |
+| --- | --- |
+| SPA | Vercel Hobby at `https://<project>.vercel.app`. Serve the Vite bundle and configure an SPA history fallback for deep links and the Google callback. |
+| Core | Render Free Web Service in the same region as the other services and database. Its HTTPS hostname serves Core REST, WSS, `/share/*`, `/docs` and health. Vercel forwards browser HTTP API calls to Core. |
+| Payment | Render Free Web Service. VNPAY Sandbox sends signed IPN to its HTTPS hostname. Internal commands use the same HTTPS transport on dedicated routes with SEC-07 service credentials. |
+| Notification | Render Free Web Service. Job intake and status use HTTPS with SEC-07 service credentials. The SMTP worker uses Brevo Free during the demo. |
+| PostgreSQL | One Render Free PostgreSQL 17 instance with separate `core_db`, `payment_db` and `notification_db` databases, login roles and migration histories. Use internal database addresses with required TLS. |
+
 ```mermaid
----
-config:
-  layout: dagre
-title: Cloud Deployment Topology, Edge Routing & External Extensions
----
-flowchart TD
-    B["End-User Browser<br/>[HTTPS &amp; WSS]"]
-    CRW["Social Crawlers<br/>[HTTPS GET SSR]"]
-    EDGE["Configured Edge Hosting &amp; API Routing<br/>(Vercel SPA + Same-Origin Proxy or Same-Site HTTPS Subdomains, AD-06)<br/>Not a fourth Express business service"]
-
-    SPA["Built CSR SPA<br/>(apps/web/dist/ on Vercel)"]
-    CORE["Public Core Service Deployment<br/>(Render / DigitalOcean)<br/>REST API, SSR /share, Swagger UI, WSS EXT-01, EXT-03, EXT-04"]
-    PAY["Service-Authenticated Payment Deployment<br/>(Render / DigitalOcean)<br/>Simulated + EXT-02 adapter &amp; signed IPN callback"]
-    NOTIFY["Service-Authenticated Notification Deployment<br/>(Render / DigitalOcean)"]
-
-    CDB[("Core PostgreSQL DB")]
-    PDB[("Payment PostgreSQL DB")]
-    NDB[("Notification PostgreSQL DB")]
-    MAIL["Configured Demonstration SMTP Mailbox"]
-    DOCS["Public Swagger UI<br/>(OpenAPI 3.1 Spec)"]
-
-    GGL["Google IdP<br/>[External · EXT-04]"]
-    LLM["External LLM Service<br/>[External · EXT-03]"]
-    PGW["Payment Gateway Sandbox<br/>[External · EXT-02]"]
-
-    B & CRW -->|"HTTPS"| EDGE
-    B -.->|"WSS live seat updates [EXT-01]"| EDGE
-    EDGE -->|"Static SPA assets"| SPA
-    EDGE -->|"Public Core routes, SSR, WSS &amp; verified callback"| CORE
-    CORE -->|"Ed25519 + API Key"| PAY & NOTIFY
-    PAY -->|"Signed HMAC result"| CORE
-    CORE --> DOCS
-
-    CORE -->|"SQL / TLS"| CDB
-    PAY -->|"SQL / TLS"| PDB
-    NOTIFY -->|"SQL / TLS"| NDB
-    NOTIFY -->|"SMTP / TLS"| MAIL
-
-    CORE -.->|"OIDC exchange"| GGL
-    CORE -.->|"Public DTO prompt (0 PII)"| LLM
-    PAY -.->|"Charge &amp; refund [HTTPS]"| PGW
-    PGW -.->|"Signed IPN webhook [HTTPS]"| PAY
+flowchart LR
+    B[Browser] -->|HTTPS| SPA["Vercel Hobby · project.vercel.app"]
+    SPA -->|HTTPS API rewrites| CORE[Render Free Core]
+    B -->|Direct WSS| CORE
+    CORE -->|HTTPS plus service auth| PAY[Render Free Payment]
+    PAY -->|HTTPS plus signed result| CORE
+    CORE -->|HTTPS plus service auth| N[Render Free Notification]
+    V[VNPAY Sandbox] -->|HTTPS signed IPN| PAY
+    subgraph PG["One Render Free PostgreSQL 17 instance"]
+        D1[(core_db)]
+        D2[(payment_db)]
+        D3[(notification_db)]
+    end
+    CORE --> D1
+    PAY --> D2
+    N --> D3
+    N -->|SMTP STARTTLS 2525| M[Brevo Free]
+    B -->|HTTPS poster delivery| CDN[Cloudinary Free]
 ```
 
-Requirements name Vercel for SPA and Render or DigitalOcean for services/data.
-Final provider/account/domain configuration is not selected by this document.
-The edge is a hosting/routing capability, not a fourth Express business service.
-Verify same-origin routing or same-site domains against AD-06 and actual cookies;
-do not claim deployment compatibility from the diagram alone.
+#### Assigned domains and session routing
 
-Cloud acceptance requires public HTTPS SPA and Swagger URLs, working three-service
-communication, database initialization, and demo email evidence. Configure
-service URLs, DB credentials, SMTP, permitted origins, token settings and secrets
-through validated env variables. Only public configuration belongs in `VITE_*`.
+- Vercel forwards `/api/*` over HTTPS to the fixed Core origin before SPA
+  routing fallback. Browser auth and business HTTP requests use relative
+  `/api/v1/...` URLs. Core sends a host-only `HttpOnly`, `Secure`,
+  `SameSite=Strict` refresh cookie with `Path=/api/v1/auth`. Verify the rewrite
+  preserves `Set-Cookie`, request cookies, and `Cache-Control: no-store` on
+  auth/private responses. Core checks the actual SPA `Origin` for refresh
+  and logout. Core's own HTTPS URL serves public Swagger and sharing pages.
+- Seat updates open `wss://<core-service>.onrender.com/ws` directly from the
+  SPA. Core checks `Origin` against the exact Vercel URL. The public seat
+  channel uses no refresh cookie. Reconnect, version resync and REST
+  fallback follow AD-05.
+- Register the Vercel callback URL for Google OAuth. VNPAY's return URL
+  goes to the Vercel result page and its IPN goes directly to Payment.
+  Server-to-server URLs use the Render HTTPS hostnames because Free services
+  cannot receive private network traffic. Keep S2S handlers behind SEC-07,
+  separate from browser routes and outside the Vercel browser rewrite.
 
-- **WebSocket & cookie routing (`AD-06`, `EXT-01`):** Edge/proxy routing in front of `Core` must support HTTPS WebSocket upgrades (`WSS`) and preserve `Origin` headers without rewriting cookie `Domain`/`Path`/`SameSite=Strict` semantics.
-- **Extension callback surfaces (`EXT-02`–`EXT-04`):** `EXT-04` Google OAuth redirect URIs must align with the deployed same-site HTTPS origin; `Payment` isolates any external `EXT-02` IPN webhook URL with cryptographic gateway signature checks while keeping browser CORS disabled; `LLM_API_KEY` (`EXT-03`) and all signing keys remain server-only env config (`§9.3`).
+[Vercel Hobby](https://vercel.com/docs/plans/hobby),
+[Vercel external rewrites](https://vercel.com/docs/routing/rewrites#rewrites-to-external-origins),
+[Render Free limits](https://render.com/docs/free),
+[Render WebSockets](https://render.com/docs/websocket).
 
-### 9.3 Environment variable matrix and CI/CD pipeline
+#### Database isolation and free-tier limits
+
+Use the operator connection to provision the three logical databases and
+their respective roles on the Free instance. Revoke default public `CONNECT`
+where appropriate and grant each service access only to its own database.
+Check that each credential succeeds on its own database and is denied on the
+other two. Temporarily allow only the operator's IP for bootstrap and backup
+via the external connection, then remove external access. Runtime services
+use only the internal address and their own credentials.
+
+The three web services share 750 instance-hours per workspace each month.
+A service can sleep after 15 minutes without inbound traffic. Check
+readiness of all three through real HTTPS before the demo; pending work
+remains in PostgreSQL during sleep/restarts. The Free PostgreSQL instance
+has 1 GB shared storage and expires after 30 days. Schedule setup within the
+submission/demo window and export authorized demo data before expiration.
+With no shell or one-off job on Free compute, the operator enables the
+atomic first-Admin bootstrap during a controlled Core startup and clears
+that bootstrap configuration after successful provisioning.
+
+[Render Free limits](https://render.com/docs/free),
+[Render Postgres connectivity and logical databases](https://render.com/docs/postgresql-creating-connecting#adding-multiple-databases-to-a-single-instance).
+
+#### Poster storage and delivery
+
+Use Cloudinary Free for the team's public poster images. Upload through the
+Media Library and paste a versioned HTTPS delivery URL into SCR-ADM-08.
+Core validates the configured account and image path before storing only
+`movies.poster_url`. Browsers and crawlers fetch directly from Cloudinary.
+Keep `2:3` dimensions, lazy loading and a packaged SPA placeholder for
+missing or failed images. Share metadata uses an absolute approved URL.
+
+[Cloudinary Free plan](https://cloudinary.com/pricing).
+
+#### Email transport and provider limits
+
+Use Brevo Free for the cloud demo. Notification connects to
+`smtp-relay.brevo.com:2525` with mandatory STARTTLS (`secure: false`,
+`requireTLS: true`) and verifies the server certificate. Use an approved
+test sender and check the sender address seen by recipients. Brevo may
+replace the domain with `brevosend.com` when the sender uses a free mailbox.
+Use test recipients and verify account activation, relay connectivity and
+receipt before the demo. Brevo documents 300 daily sends on its Free plan. Keep link tracking disabled for proof-bearing
+email. Local and CI use Mailpit at `mailpit:1025`. Treat quota exhaustion or
+outages as pending delivery and exercise the full Compose flow in Mailpit
+when the external relay is unavailable.
+
+Use Gemini Free quota only with public DTOs. If that quota is unavailable,
+the assistant uses the established discovery fallback. VNPAY stays in
+Sandbox and Google uses the configured demo OAuth client.
+
+[Render outbound SMTP limits](https://render.com/articles/can-i-send-email-over-smtp-from-render),
+[Brevo relay ports](https://help.brevo.com/hc/en-us/articles/10905415650322-Which-SMTP-port-should-I-use-Port-587-465-or-2525),
+[Brevo sender-domain behavior](https://help.brevo.com/hc/en-us/articles/16045394674066-Troubleshooting-Domain-authentication),
+[Brevo plans](https://help.brevo.com/hc/en-us/articles/208589409-About-Brevo-s-pricing-plans),
+[Gemini pricing and Free quota](https://aistudio.google.com/docs/pricing#gemini-31-flash-lite).
+
+#### Cloud acceptance
+
+Record public HTTPS SPA and Swagger URLs, SPA direct-route reload, login,
+refresh and logout through the rewrite, direct WSS handshake and fallback,
+authenticated S2S calls, database access isolation, poster delivery/fallback,
+and receipt of verification and QR mail. Check the active free plans and
+quotas before provisioning. This is a time-bounded demo deployment.
+
+### 9.3 Environment variable### 9.3 Environment variable### 9.3 Environment variable matrix and CI/CD pipeline
 
 All configuration uses validated environment variables with **separate secret sets**
 across services and environments (`local`, `test`, `prod`). Only non-secret template
@@ -2197,10 +2260,10 @@ final keys are frozen in `.env.example` during implementation.
 
 | Component | `local` / `test` / `prod` Differences | Public Variables (`VITE_*` Allowed) | Server-Only Secrets & Config (Strict `0` Exposure in Browser / `dist/`) |
 | --- | --- | --- | --- |
-| **`apps/web` (`Web`)** | `local`: Compose proxy/origin; `test`: E2E base URL; `prod`: Vercel HTTPS origin (`AD-06`) | `VITE_API_BASE_URL`, `VITE_WS_URL` (`EXT-01`), non-secret availability loaded from Core | **None permitted** (`ARC-06`: all `VITE_*` variables are compiled into static client JS chunks) |
-| **`services/core` (`Core`)** | Separate DB (`core_db` / `core_db_test` / managed PostgreSQL), separate signing keys per env; `DEMO_SEED_ENABLED` off in `prod` | N/A | `PORT`, `NODE_ENV`, `CORE_DATABASE_URL`, `CORS_ALLOWED_ORIGINS`, `APP_ORIGIN`, `JWT_ACCESS_SECRET` (`≥ 32 B`), `JWT_ISSUER`, `JWT_AUDIENCE`, `REFRESH_TOKEN_PEPPER`, `COOKIE_SECURE`, `PAYMENT_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `S2S_ED25519_PRIVATE_KEY`, `PAYMENT_S2S_API_KEY`, `NOTIFICATION_S2S_API_KEY`, `PAYMENT_WEBHOOK_HMAC_SECRET`, `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_CALLBACK_URL` (`EXT-04`), `LLM_API_KEY`, `LLM_MODEL=gemini-3.1-flash-lite` (`EXT-03`) |
+| **`apps/web` (`Web`)** | `local`/`test`: Compose origin; cloud demo: Vercel Hobby with a relative `/api/v1` base and direct Render `wss` URL (`AD-06`) | `VITE_API_BASE_URL`, `VITE_WS_URL` (`EXT-01`), non-secret availability loaded from Core | **None permitted** (`ARC-06`: all `VITE_*` variables are compiled into static client JS chunks) |
+| **`services/core` (`Core`)** | Separate DB (`core_db` / `core_db_test` / managed PostgreSQL), separate signing keys per env; `DEMO_SEED_ENABLED` off in `prod` | N/A | `PORT`, `NODE_ENV`, `CORE_DATABASE_URL`, `CORS_ALLOWED_ORIGINS`, `APP_ORIGIN`, `CORE_PUBLIC_ORIGIN`, `JWT_ACCESS_SECRET` (`≥ 32 B`), `JWT_ISSUER`, `JWT_AUDIENCE`, `REFRESH_TOKEN_PEPPER`, `COOKIE_SECURE`, `CLOUDINARY_CLOUD_NAME`, `PAYMENT_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `S2S_ED25519_PRIVATE_KEY`, `PAYMENT_S2S_API_KEY`, `NOTIFICATION_S2S_API_KEY`, `PAYMENT_WEBHOOK_HMAC_SECRET`, `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_CALLBACK_URL` (`EXT-04`), `LLM_API_KEY`, `LLM_MODEL=gemini-3.1-flash-lite` (`EXT-03`) |
 | **`services/payment` (`Payment`)** | Separate DB (`payment_db` / `payment_db_test` / managed PostgreSQL); simulation default in local/test, optionally enable VNPAY Sandbox in the demo | N/A | `PORT`, `NODE_ENV`, `PAYMENT_DATABASE_URL`, `CORE_WEBHOOK_URL` (fixed config destination), `CORE_S2S_ED25519_PUBLIC_KEY`, `CORE_S2S_API_KEY_HASH`, `CORE_WEBHOOK_HMAC_SECRET`, `VNPAY_SANDBOX_ENABLED`, `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_RETURN_URL` (`EXT-02`; fixed Sandbox provider endpoints) |
-| **`services/notification` (`Notification`)** | Separate DB (`notification_db` / `notification_db_test` / managed PostgreSQL); `mailpit:1025` in `local`/`test` vs. demo SMTP in `prod` | N/A | `PORT`, `NODE_ENV`, `NOTIFICATION_DATABASE_URL`, `CORE_S2S_ED25519_PUBLIC_KEY`, `CORE_S2S_API_KEY_HASH`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` |
+| **`services/notification` (`Notification`)** | Separate DB (`notification_db` / `notification_db_test` / managed PostgreSQL); `mailpit:1025` in `local`/`test`; Brevo STARTTLS on port `2525` in the cloud demo | N/A | `PORT`, `NODE_ENV`, `NOTIFICATION_DATABASE_URL`, `CORE_S2S_ED25519_PUBLIC_KEY`, `CORE_S2S_API_KEY_HASH`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_REQUIRE_TLS`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` |
 
 #### GitHub Actions CI/CD pipeline (`QA-07`, `OPS-06`)
 
@@ -2215,13 +2278,13 @@ flowchart LR
 
     PREP --> UNIT["2a. Unit &amp; Component Tests<br/>(Vitest shared/BE/FE >= 8/module,<br/>RTL >= 2 components)"]
     PREP --> SPEC["2b. Contract &amp; Security Scan<br/>(zod-to-openapi gen, Redocly CLI drift check,<br/>npm audit / equivalent)"]
-    PREP --> INTEG["2c. API Integration Tests<br/>(Vitest + Supertest on isolated test DBs,<br/>enforce >= 60% coverage across all 3 services)"]
+    PREP --> INTEG["2c. API Integration Tests<br/>(Vitest + Supertest on isolated test DBs,<br/>enforce each service and each metric >= 60%)"]
 
     UNIT & SPEC & INTEG --> BUILD["3. Build Artifacts &amp; Bundle Audit<br/>(Vite build <= 250 KB init gzip,<br/>grep 0 secrets in apps/web/dist/)"]
     BUILD --> E2E["4. Integrated E2E &amp; Load Check<br/>(Clean docker compose up -> /health -> migrate/seed<br/>-> Playwright UC-01..UC-05 + autocannon EXT-05)"]
     E2E --> GATE{"All PR Checks<br/>Green &amp; main branch?"}
     GATE -->|"No (PR feedback)"| STOP(["Block merge &amp; report failures"])
-    GATE -->|"Yes (Deploy Gate)"| DEPLOY["5. Deploy Cloud Targets<br/>(Vercel SPA + Render/DO services,<br/>post-deploy /health verification)"]
+    GATE -->|"Yes (Deploy Gate)"| DEPLOY["5. Deploy Cloud Targets<br/>(Vercel SPA + Render services,<br/>post-deploy /health verification)"]
 
     style PREP fill:#f8fafc,stroke:#64748b,color:#0f172a
     style BUILD fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
@@ -2229,7 +2292,7 @@ flowchart LR
     style DEPLOY fill:#f0fdf4,stroke:#16a34a,color:#14532d
 ```
 
-- Every Pull Request runs linting, Vitest unit tests, React Testing Library component checks, isolated-DB Supertest integration suites (enforcing `≥ 60%` coverage across `services/core`, `services/payment`, and `services/notification`), OpenAPI 3.1 drift detection (`Redocly CLI`), dependency auditing (`npm audit`, or lecturer-confirmed equivalent if `pnpm` is used per `§12.2`), `apps/web/dist/` size/secret checks, and Playwright E2E (`UC-01`–`UC-05`) on Docker Compose (`QA-07`).
+- Every Pull Request runs linting, Vitest unit tests, React Testing Library component checks, isolated-DB Supertest integration suites and the independent service coverage gates in §10.3, OpenAPI 3.1 drift detection (`Redocly CLI`), dependency auditing (`npm audit`, or lecturer-confirmed equivalent if `pnpm` is used per `§12.2`), `apps/web/dist/` size/secret checks, and Playwright E2E (`UC-01`–`UC-05`) on Docker Compose (`QA-07`).
 
 ### 9.4 Observability, CI, and cross-cutting concerns
 
@@ -2295,11 +2358,37 @@ and executed automatically on every Pull Request (`§9.3`):
 | --- | --- | --- | --- |
 | **Unit Tests** | `Vitest` in `packages/shared`, `apps/web`, and `services/*` domain helpers (zero DB or network) | Pure rules (`bookingReducer`, segment-based isolated-seat check, Couple normalization, `BR-23` VND pricing), canonical state guards, `zod` 4 schemas, `Intl` formatters, `Ed25519`/`HMAC` helpers, HTML escaping (`SEC-04`) | `≥ 8` test cases per module (`QA-01`, `QAS-21`) |
 | **Component Tests** | `Vitest` + `React Testing Library` (`RTL`) in `apps/web` with mocked API fixtures | Reusable UI primitives: `Form` (`react-hook-form` + `zod` validation & server-error mapping), `SeatMap` (Regular/VIP/Couple selection & live status visuals), and `DataTable` (pagination, filter, allowlisted sort) | `≥ 2` components required; all three primary primitives targeted (`QA-03`, `QAS-21`) |
-| **API Integration, Security & Concurrency** | `Vitest` + `Supertest` per Express service against dedicated `*_test` PostgreSQL DBs and controlled peer/provider stubs | Positive + error cases (`400/401/403/404/409/422`) on every principal endpoint (`QA-02`); full `SEC-01`–`SEC-09` & `QAS-06`–`QAS-13`/`QAS-22`–`QAS-23` negative suite; competing holds (`BR-61`), late-callback `BR-80`, cancel vs. check-in races, and `AD-04` outbox crash/retry | **Minimum `60%` coverage** enforced across `services/core`, `services/payment`, and `services/notification` (`QA-06`, `§12.2`) |
+| **API Integration, Security & Concurrency** | `Vitest` and `Supertest` against each service's own test DB with peer-service stubs | Success/error cases for principal APIs, required security cases, contention and crash recovery | Core, Payment and Notification each meet 60% statements, branches, functions and lines under QA-06. |
 | **End-to-End (E2E)** | `Playwright` in `e2e/` against clean Docker Compose stack (`web`, 3 services, `postgres`, `mailpit`) | All 5 mandatory workflows (`UC-01`–`UC-05` / `AVS-01`–`AVS-06`), including 5-role demo seed, Mailpit email verification/QR delivery, `WSS` + fallback seat sync (`QAS-03`), `1 QR/Couple unit` check-in, and masked Guest lookup | All 5 E2E workflows passing on Compose (`QA-04`, `OPS-04`) |
 | **Performance, Contract & Supply-Chain** | `autocannon` (`EXT-05`), `EXPLAIN ANALYZE`, `Lighthouse`, `Vite` bundle check, `Redocly CLI`, `npm audit` | API `p95 < 200 ms` (list) & `< 100 ms` (seat status); initial JS `≤ 250 KB` gzip & `0` secrets in `dist/`; homepage Lighthouse `≥ 80`; OpenAPI 3.1 parity; dependency audit (`npm audit` or agreed equivalent) | CI PR gates + final evidence report (`QA-05`, `QA-07`, `PERF-01`–`PERF-08`) |
 
 - **Cross-service stubbing boundary:** Integration suites for `Core` stub HTTP responses from `Payment`, `Notification`, `Google IdP`, and `External LLM` using contract shapes validated against `packages/shared`; `Payment` and `Notification` integration suites stub `Core` callbacks and SMTP (`Mailpit` or mock transport). No integration test reads or writes across another service's test database (`ARC-04`).
+
+#### QA-06 coverage gates for three services
+
+Run a GitHub Actions PR job for each service workspace with Vitest and the V8
+provider. Combine that service's unit and isolated API integration tests in
+the same coverage run. Explicitly include all runtime JavaScript files in
+`src` (including files the tests never import). Include bootstrap, routes,
+middleware, services, repositories, workers and adapters. Exclude tests,
+fixtures, seeds, migrations and generated artifacts. Evaluate the shared
+package and SPA independently of the backend threshold.
+
+Set `coverage.thresholds` to `lines: 60`, `statements: 60`, `functions: 60`,
+and `branches: 60` in each service. A shortfall on any metric in any service
+fails the PR gate. For example, line coverage of 80% in Core, 46% in Payment
+and 90% in Notification still fails because Payment is below 60%.
+
+Archive each job's text summary, HTML report, LCOV and JSON summary, including
+when a threshold fails. In the final report, label the three jobs as coverage
+for QA-06 `services/api` and include the three reports and a backend total
+calculated from the sum of covered and total items for each metric. The
+backend total is reporting evidence and each service still has its own gate.
+Record the assignment's directory wording as a submission mapping. The
+project's per-service gate is the baseline while the lecturer's interpretation
+of the directory label remains unconfirmed.
+
+[Vitest coverage configuration](https://vitest.dev/config/coverage).
 
 ## 11. Architecture Decision Records (ADRs)
 
@@ -2310,7 +2399,7 @@ remaining specifications, deployment checks, and policy decisions.
 
 ### `AD-01`: Core-Mediated Browser Communication (No Direct SPA Calls to Payment or Notification)
 - **Context:** The system splits backend responsibilities across `Core`, `Payment`, and `Notification`, while the SPA renders checkout and payment simulation UI (`SCR-BKG-04`) and needs confirmation/lookup feedback.
-- **Decision:** The React SPA communicates exclusively with `Core` (plus public browser redirects when `EXT-02` external gateway mode is used). `Payment` and `Notification` expose private service-authenticated endpoints. Payment also exposes a dedicated external gateway IPN endpoint verified with the provider's signature. The SPA receives the authoritative payment result through Core.
+- **Decision:** The React SPA communicates with Core and follows hosted payment redirects. Payment and Notification accept application traffic only through authenticated S2S routes. In the free demo these routes are HTTPS on the Render hostnames. Payment also exposes the gateway-signed VNPAY IPN route. Core returns authoritative booking results to the SPA.
 - **Alternatives Considered:** Letting the browser call `Payment` directly with a user JWT for checkout and polling. Rejected because it expands CORS/CSRF/XSS trust surfaces (`SEC-05`, `AD-01`), forces user-auth awareness into `Payment`, and tempts client-authoritative payment confirmation before `Core` transaction guards run (`BR-32`, `BR-80`).
 - **Consequences / Trade-offs:** Centralizes end-user auth, rate limits, and booking state authority in `Core`; increases `Core`'s orchestration responsibility (`AD-04`) without delaying `Payment` settlement isolation (`ARC-04`).
 
@@ -2322,7 +2411,7 @@ remaining specifications, deployment checks, and policy decisions.
 
 ### `AD-03`: Separate PostgreSQL Databases and Least-Privilege Roles per Service
 - **Context:** `ARC-04` prohibits any service from reading or writing data owned by another service, while local Compose (`OPS-04`) favors a compact footprint.
-- **Decision:** Provision three logically isolated PostgreSQL databases (`core_db`, `payment_db`, `notification_db`) with dedicated least-privilege database roles and separate Knex migration/seed histories, hosted on one PostgreSQL 17 instance in local Compose or separate managed instances in cloud.
+- **Decision:** Provision three logically isolated PostgreSQL databases (`core_db`, `payment_db`, `notification_db`) with dedicated least-privilege database roles and separate Knex migration/seed histories, hosted on one PostgreSQL 17 instance per environment: local Compose plus one Render Free instance for the cloud demo (§9.2).
 - **Alternatives Considered:** Shared database schemas queried across services with table prefixes. Rejected because cross-schema joins violate `ARC-04` and erode service isolation over time.
 - **Consequences / Trade-offs:** Enforces strict database ownership at the DB credential layer (`Z5`); cross-service data needs (`Core ↔ Payment`, `Core → Notification`) use explicit REST contracts and immutable snapshots (`§4.2`, `§5.1`).
 
@@ -2339,8 +2428,8 @@ remaining specifications, deployment checks, and policy decisions.
 - **Consequences / Trade-offs:** Achieves low-latency UX under `EXT-01` while remaining resilient on degraded networks (`QAS-03`); adds WebSocket room broadcast hooks after `Core DB` commits (`§6.4`).
 
 ### `AD-06`: Same-Origin or Explicitly Verified Same-Site HTTPS Routing for `SameSite=Strict` Cookies
-- **Context:** `SEC-02` mandates `HttpOnly`, `Secure`, `SameSite=Strict`, and restricted-`Path` refresh cookies, whereas cloud deployments split SPA hosting (Vercel) and APIs (Render/DigitalOcean).
-- **Decision:** Route SPA and public `Core` endpoints behind one HTTPS origin where feasible (e.g., edge `/api/*` & `/ws` proxy), or explicitly configure and verify same-site HTTPS subdomains (`CORS` allowlist + `Origin` check + `WSS` forwarding) in deployment; never weaken `SameSite=Strict` to `None`.
+- **Context:** `SEC-02` mandates `HttpOnly`, `Secure`, `SameSite=Strict`, and restricted-`Path` refresh cookies, and the selected cloud deployment splits the SPA (Vercel) and Core (Render).
+- **Decision:** Use same-origin HTTP API rewriting on the assigned Vercel hostname in the free cloud demo. Connect directly to Render WSS for public seat updates with explicit Origin checks. Use the same-origin Compose proxy locally. Preserve the host-only Strict refresh cookie.
 - **Alternatives Considered:** Storing refresh tokens in `localStorage` or loosening cookies to `SameSite=None`. Rejected as direct violations of `SEC-02` and `SEC-05`.
 - **Consequences / Trade-offs:** Preserves strong cookie CSRF protection; creates a deployment verification dependency (`§9.2`, `§12.2`) across selected cloud providers.
 
@@ -2366,7 +2455,7 @@ remaining specifications, deployment checks, and policy decisions.
 - **Context:** Frontend (`SeatMap`, checkout price preview, `react-hook-form`) and Backend (`Core` transaction guards, `zod-to-openapi`, `Payment`/`Notification` S2S validators) must share validation schemas, VND/timezone `Intl` formatters, Couple unit rules, and segment-based isolated-seat logic without duplicating code (`QA-01`, `ARC-05`).
 - **Decision:** Organize the repository as a single JavaScript (`"type": "module"`) monorepo (`apps/web`, `services/core`, `services/payment`, `services/notification`, `packages/shared`), using subpath `exports` for browser-safe Zod schemas and pure modules (`§7.1`). Each Express workspace owns its `zod-to-openapi` generator.
 - **Alternatives Considered:** Separate repositories or copy-pasted validation/isolated-seat code between FE and BE. Rejected due to high risk of schema/rule drift (`QAS-17`) and duplicated test effort.
-- **Consequences / Trade-offs:** Guarantees FE/BE parity on `BR-17`, `BR-23`, `BR-87` and simplifies PR CI (`QA-07`); requires keeping `services/core`, `services/payment`, and `services/notification` strictly isolated from each other and ensuring all three meet `services/api ≥ 60%` CI coverage (`§12.2`).
+- **Consequences / Trade-offs:** Guarantees FE/BE parity on `BR-17`, `BR-23`, `BR-87` and simplifies PR CI (`QA-07`); requires keeping `services/core`, `services/payment`, and `services/notification` strictly isolated from each other and applying the QA-06 per-service coverage gates in §10.3.
 
 ### `AD-11`: Embed Extensions (`EXT-01`–`EXT-04`) Within the Existing Three Express Services
 - **Context:** The team opted into WebSocket seat sync (`EXT-01`), real/sandbox payment gateway integration (`EXT-02`), an LLM virtual assistant (`EXT-03`), and Google OAuth (`EXT-04`), while `ARC-02` strictly bounds the architecture to three Express services.
@@ -2396,15 +2485,14 @@ remaining specifications, deployment checks, and policy decisions.
 | QA-01–QA-07 | Section 9.4 and Section 10.3 | Required per-module/endpoint/component tests, five E2E flows, coverage and CI evidence |
 | PERF-01–PERF-08 | Section 10.1 | EXPLAIN ANALYZE, API timings, bundle report, Lighthouse |
 | UI-01–UI-06 | Section 7.3 | Responsive, accessible Vietnamese UI and feedback checks |
-| OPS-01–OPS-07 | Section 9 | Env/health/log checks, Compose startup/seed, cloud URLs and READMEs |
+| OPS-01–OPS-07 | Section 9 | Env/health/log checks and Compose startup/seed. Free-demo evidence includes HTTPS SPA/Swagger, same-origin refresh, direct WSS, scoped databases, poster delivery and receipt of Brevo mail. |
 | EXT-01–EXT-05 | Sections 1.3–2.3, 6.2, 6.6, 10.1 (`UC-08`, `UC-10`, `UC-12`, `UC-24`) | WebSocket seat sync, VNPAY IPN/refund and inquiry, Gemini grounding/fallback, explicit Google linking, and `autocannon` load tests |
 
 Follow the required QA minima: at least eight cases per module, success/error
 coverage for principal APIs, at least two tested components, and all five E2E
-workflows on Compose. The `services/api` coverage wording requires clarification
-for three services; retain the minimum 60% obligation and do not bypass it through
-directory naming. CI audit must meet the required `npm audit` obligation or an
-explicitly approved equivalent.
+workflows on Compose. The QA-06 `services/api` requirement maps to the three
+per-service coverage gates and submission report in §10.3. CI audit uses the
+required `npm audit` command or an explicitly approved equivalent.
 
 Cross-review preserves UC-01–UC-05, UC-24, and BP-01–BP-09. Cinema state changes remain
 the SA-02 transitions: confirmation consumes the hold/books seats/issues tickets;
@@ -2427,6 +2515,8 @@ session invalidation and code-based booking authorization follow BR-98–BR-103.
 **DEC-02 and DEC-08:** Admin cancellation and report formulas follow the
 approved `BR-93`–`BR-97` policies in [Business Rules](business-rules.md).
 
+**Deployment and coverage decisions.** §9.2 records the cloud topology, domains, poster delivery and SMTP transport. §10.3 records how QA-06 maps to the three service workspaces.
+
 **Remaining unresolved items:**
 
 | Topic | Finding / required follow-up |
@@ -2435,9 +2525,8 @@ approved `BR-93`–`BR-97` policies in [Business Rules](business-rules.md).
 | Extension configuration and verification | Set up the VNPAY Sandbox terminal/IPN, Gemini API credentials and Google OAuth client/redirect URI. Verify the selected integrations end-to-end against §6.6. |
 | Account recovery and credential changes | Password change, recovery and email-change workflows remain pending. `DEC-03`–`DEC-05` cover the agreed provisioning, verification, profile and lookup behavior (`BR-98`–`BR-103`). |
 | Recovery settings | Set per-operation timeouts and retry budgets, retention windows and permissions for manual reconciliation under the accepted §5.4 recovery contract |
-| Frontend/API domains | Verify the deployed SPA-to-Core refresh flow with the Strict cookie and the WSS upgrade on the selected topology (`AD-06`). |
-| Required package/version wording | Requirements flags React Router 8 verification and `services/api` coverage naming across three Express services; still unconfirmed by team/lecturer |
-| Hosting and assets | Provider choice, same-site domains, poster/media storage and demonstration SMTP access are not finalized; no paid infrastructure is provisioned here |
+| Cloud rollout and verification | Provision the selected free-tier resources and verify the assigned-domain HTTPS rewrite, Strict cookie, direct WSS, isolated database access, poster delivery and SMTP in §9.2. Schedule the demo before the Render Free database expires. |
+| Assignment wording and build verification | Track lecturer confirmation of the `services/api` report label if needed and verify the React Router 8 build. Apply the per-service QA-06 CI gates in §10.3. Confirm the audit command with the lecturer if an equivalent to `npm audit` is proposed. |
 
 The architecture is consistent with the stated three-service boundary, database
 ownership, actor permissions, confirmed business policies, and existing
@@ -2452,9 +2541,9 @@ remain subsequent work.
 | Risk ID | Risk Description & Architectural Impact | Severity | Mitigation & Contingency | Linked Section / Item |
 | --- | --- | :---: | --- | --- |
 | **`RISK-01`** | **React Router 8 package availability:** Assignment mandates React Router 8 (`requirement.md §5.1`), which must be verified against actual npm registry versions during project initialization | Medium | Verify package version early before scaffolding routes; escalate to lecturer if version adjustment is required rather than silently altering the spec | `§1.2`, `§7.3`, `§12.2` |
-| **`RISK-02`** | **Cross-domain `SameSite=Strict` refresh cookies (`AD-06`):** Separate default cloud domains (e.g., `vercel.app` vs. `onrender.com`) can treat requests as cross-site, blocking `SameSite=Strict` refresh cookies | High | Prefer edge same-origin proxy routing for `/api/*` + `/ws`, or verify custom same-site HTTPS subdomains in real deployment before submission; never weaken to `None` | `§8.3`, `§9.2`, `§12.2` |
+| **`RISK-02`** | **Strict cookie and WSS on assigned domains (`AD-06`)** | High | Verify that the Vercel HTTP rewrite preserves the Strict cookie and that direct Render WSS accepts only the SPA Origin. | `§8.3`, `§9.2`, `§12.2` |
 | **`RISK-03`** | **`WSS` fallback polling load & proxy drops:** Cloud proxies closing idle `WSS` connections trigger REST polling fallback, increasing `Core` read load during peak showtime sales | Medium | Use `TanStack Query` `AbortSignal` deduplication, pause background tabs (`refetchIntervalInBackground: false`), index `ShowtimeSeat(showtime_id)`, and benchmark with `autocannon` (`EXT-05`) | `§6.4`, `§9.2`, `§10.1` |
-| **`RISK-04`** | **Backend coverage & audit wording drift:** Split monorepo folders (`services/core`, `payment`, `notification`) vs. `services/api ≥ 60%` and `pnpm` vs. `npm audit` | Low | Enforce `≥ 60%` coverage across **all three** backend packages in CI and confirm `npm audit` / package-manager command compliance with lecturer | `§7.1`, `§10.3`, `§12.2` |
+| **`RISK-04`** | **QA terminology and evidence:** `services/api` is the assignment label for a backend split into three workspaces | Low | Keep each service's four independent CI thresholds and show the directory mapping in the submission. Record approval for any audit equivalent. | `§7.1`, `§10.3`, `§12.2` |
 | **`RISK-05`** | **External integration failures:** VNPAY IPN delays or unknown refund results, Gemini timeout/quota, and Google consent/callback errors | Medium | Test reconciliation without duplicate refunds, discovery fallback and one-time OAuth binding against §6.6. | `§6.6`, `§11 AD-11`, `§12.2` |
 | **`RISK-06`** | **Account and code-proof abuse:** Stale operational sessions, mail delays and repeated OTP attempts | Medium | Test session version revocation, one-time proof consumption, resend/attempt limits and booking-scoped authorization | `§6.1`, `§6.3`, `BR-98`–`BR-103` |
 
