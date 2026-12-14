@@ -22,9 +22,9 @@ No upstream document is modified by this deliverable.
 - UI feedback and recovery states reference the composable families in
   [UI State Analysis](ui-states.md) (`COMMON`, `AUTH`, `SEAT`, `CHECKOUT`, `PAYMENT`,
   `BOOKING`, `ADMISSION`, `OPERATIONS`, `REPORT`).
-- **Open policies:** Account recovery and credential changes are tracked separately.
-  Email verification, invitations and booking lookup follow BR-98–BR-103. Admin
-  configuration and archive behavior follow BR-105–BR-108.
+- Email verification, invitations and booking lookup follow BR-98–BR-103.
+  Admin configuration follows BR-105–BR-108. Account recovery and credential
+  changes follow BR-109–BR-111.
 
 ### 1.1 Issue dependencies and their application
 
@@ -105,6 +105,13 @@ flowchart TD
 ## 5. `UF-02` — Sign-in, session lifecycle, sign-out, and Customer account
 
 **Primary actors:** Guest signing in; Customer, Staff, Manager, Admin. **Related:** `UC-08`, `UC-09`, `FR-10`, `SEC-01`, `SEC-02`.
+
+From `SCR-AUTH-01`, the user can request a reset and gets generic check-email
+guidance (`AUTH-11`). With a valid proof they set a new password and sign in
+again. The deployment operator initiates Admin recovery. A signed-in local
+account holder can change their password from the shell. A Customer with a
+local password can start an email change in `SCR-ACC-01` and confirm both
+mailboxes (`AUTH-12`). Successful credential changes end existing sessions.
 
 1. Unauthenticated user opens `SCR-AUTH-01` (`/sign-in`) directly or after being redirected from a protected route (`AUTH-07`).
 2. User submits credentials (`COMMON-07`). Core validates credentials, email verification status, and account eligibility.
@@ -361,7 +368,7 @@ This section addresses the pending cross-check items recorded in [Screen Specifi
 | Direct payment deep links without prerequisites | `UF-04`, `UF-05`, `UF-11` | Direct `/checkout/:bookingId/payment` without `G-01`–`G-05` → `CHECKOUT-09` → `SCR-BKG-06` / `SCR-AUTH-01` / `SCR-PUB-02` | Consistent; creates no hold or payment side effect |
 | Expired hold with unresolved payment | `UF-06` (`SCR-BKG-05`) | `CHECKOUT-06` + `PAYMENT-03` → recheck outcome first; if payment later succeeded, `PAYMENT-08` reverses unused payment without confirming booking | Consistent with `BP-06` and `state-models.md §9` |
 | Valid new attempt after unusable successful payment | `UF-06` (`SCR-BKG-05` → `SCR-BKG-04`) | `PAYMENT-08` → `PAYMENT-01` only when Core verifies `pending`, valid hold, and eligible showtime; locked contents and original deadline preserved | Consistent with `screen-specification.md` `SCR-BKG-05` and `ui-states.md §8` |
-| Outstanding compensation (refund / reversal) | `UF-06`, `UF-07` | `PAYMENT-08/09/10/11` displayed independently of `BOOKING-08/10`; timeout never claims refund completion | Consistent; durable retry/operator recovery remains escalated upstream |
+| Outstanding compensation (refund / reversal) | `UF-06`, `UF-07` | `PAYMENT-08/09/10/11` displayed independently of `BOOKING-08/10`; timeout preserves the pending outcome | System Architecture §5.4 defines retry and operator reconciliation. |
 | Check-in recovery after lost response | `UF-10` (`SCR-OPS-04`) | `ADMISSION-10` → re-read ticket/audience status before rescanning; avoids duplicate scan error or missed admission | Consistent with `BR-48` and `ui-states.md §10` |
 
 **Cross-check conclusion:** All 37 `SCR-*` screen transitions and `ui-states.md §15` recovery scenarios align cleanly with `UF-01`–`UF-11`. Cross-check status in `screen-specification.md` and `ui-states.md` has been marked completed upon owner review (2026-12-04).

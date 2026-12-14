@@ -249,7 +249,7 @@ exist; the user sees only their own history, which may be empty.
 **Alternatives and exceptions:** Invalid registration or verification prevents
 completion at steps 1–2. Verification delivery failure leaves registration
 incomplete. Failed sign-in does not establish a session. Empty history at step 4
-is a successful result. Detailed recovery policy remains an open point in section 8.
+is a successful result. For a registered account's password recovery, see UC-08.
 
 ### UC-03 — Book tickets as a Customer
 
@@ -400,9 +400,17 @@ after logout, the refresh session cannot be reused.
 **Alternatives and exceptions:** Invalid credentials/unverified Customer do not
 establish a session. Tampered/expired access tokens fail with 401. Refresh-token
 reuse returns 401 and revokes the token family. Invalid Origin on refresh/logout
-is rejected with 403; excessive attempts return 429. Password change or account
-locking revokes refresh sessions under SEC-02; a password-reset workflow is not
-defined by this use case.
+is rejected with 403; excessive attempts return 429. Account locking revokes
+refresh sessions under SEC-02. Changing or resetting credentials ends all
+sessions under BR-109–BR-111.
+
+**Password change and recovery (BR-109–BR-110).** An authenticated local
+account holder supplies their current and new passwords. From sign-in, a user
+can request a reset and sees generic check-email guidance. Eligible Customer,
+Staff and Manager accounts receive a 30-minute one-time link at their current
+verified address. The deployment operator starts an Admin reset through Core.
+The holder submits the valid proof and their new password, then signs in
+again. Google-only Customers use Google account recovery.
 
 **Explicit Google linking (BR-104).** A Customer signs in with their existing
 password, selects `Liên kết Google` in SCR-ACC-01 and reconfirms the password.
@@ -414,7 +422,7 @@ or email, the stored account is unchanged.
 ### UC-09 — Manage own profile and view booking history
 
 **Primary actor:** Customer. **Secondary actors:** None. **Collaborator:** Core.
-**References:** FR-10; BR-27, BR-74; SEC-03, SEC-08.
+**References:** FR-10; BR-27, BR-74, BR-109–BR-111; SEC-03, SEC-08.
 **Preconditions:** Customer is authenticated.
 
 **Main success scenario:**
@@ -428,7 +436,15 @@ or email, the stored account is unchanged.
 and details are returned.
 **Alternatives and exceptions:** Customer may only view the profile without editing.
 Invalid edits leave stored data unchanged. Empty history is valid. Attempts to
-access another account's private records return 404. Email remains read-only in the Customer profile under BR-99.
+access another account's private records return 404.
+
+**Email change (BR-111).** A Customer with a local password requests a new
+address after password confirmation. They sign in as the same Customer to
+confirm both mailbox links in either order. Core updates the verified address
+only after both valid confirmations and rechecks uniqueness. If a proof expires
+or the address is taken, the current email remains available for sign-in. A
+successful change sends notices and ends all sessions. Bookings retain their
+recorded contact and any Google association retains its provider subject.
 
 ### UC-10 — Select and reserve seats
 
@@ -533,8 +549,8 @@ the selected seats are booked and ticket issuance is triggered.
   reverse the additional payment once and preserve the confirmed booking/tickets.
 - Unverified event or unknown service outcome: do not infer confirmation from a
   browser redirect. Report the unresolved attempt; process verified results using
-  the same identifiers and rules without duplicate effects. Operational recovery
-  details remain open in section 8.
+  the same identifiers and rules without duplicate effects. Retry and operator
+  reconciliation follow System Architecture §5.4.
 
 Reversals occur through Payment Service (including via `EXT-02` gateway
 refund/reversal adapter when applicable), never by writing its database from
@@ -838,8 +854,8 @@ reported so downstream specifications do not silently invent policies.
 | Topic | Upstream evidence | Treatment in this analysis |
 | --- | --- | --- |
 | Approved business policies | Business Rules classification and final decision table | Business policies (10-min hold, isolated-seat rules, pre-payment lock, cancellation/refund, showtime lifecycle, concurrency, `404` scope) are confirmed baseline. |
-| Refund/reversal failure recovery | BR-40, BR-78–BR-80 define successful refund/reversal effects, but not service-failure recovery | No invented interim booking/payment states, retry schedule, or manual recovery action. Define those during payment/process design; never claim a refund succeeded on timeout. |
-| Account recovery and credential changes | BR-98–BR-101, FR-10 and SEC-02 | Password/email change and password recovery remain separate. Google linking follows BR-104. |
+| Refund/reversal failure recovery | BR-40, BR-78–BR-80 and System Architecture §5.4 | DEC-10 defines retry and operator reconciliation. Timeout leaves an outstanding obligation until verified completion. |
+| Account recovery and credential changes | FR-10, SEC-02, BR-109–BR-111 | Resolved by DEC-09. UC-08 covers password change/reset and UC-09 covers email change. |
 | Configuration changes and removal | FR-11–FR-13 and Actor Analysis leave removal behavior open | Resolved by DEC-06 and BR-106–BR-108. Archive/restore preserves historical references; publishing layouts affects new showtimes. |
 | Genre scope wording | FR-12 says manage genres and movies; Actor Analysis explicitly calls for genre entry | The upstream wording difference is recorded here. DEC-01 and BR-105 define the project scope as entry and listing plus movie-side genre assignment. |
 | Couple ticket cardinality | Domain Model relationship table (`Seat Selection — Ticket = 1 : 0..1`) and Business Rules (`BR-29`) | Confirmed as **1 Ticket (1 QR code) per Couple Seat Selection pair**; UC-10 treats the Couple pair as a complete unit and UC-13 issues 1 Ticket per selected unit. |

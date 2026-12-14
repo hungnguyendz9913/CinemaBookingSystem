@@ -22,7 +22,7 @@
   <text x="44" y="222" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Thông tin hồ sơ được phép sửa</text>
   <rect x="44" y="228" width="290" height="28" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
   <text x="52" y="246" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">Nguyễn Văn A</text>
-  <text x="354" y="222" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Email (chỉ đọc theo chính sách hiện tại)</text>
+  <text x="354" y="222" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#0F172A" text-anchor="start">Email hiện tại</text>
   <rect x="354" y="228" width="310" height="28" rx="4" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
   <text x="362" y="246" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">user@example.com</text>
   <rect x="44" y="278" width="140" height="32" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>

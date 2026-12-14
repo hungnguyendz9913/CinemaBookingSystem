@@ -92,7 +92,7 @@ All 19 conceptual entities and derived `Report` defined in [Domain Model §1](do
 | `bookings` (`core_db`) → `payments` (`payment_db`) | `payments.booking_id` opaque UUID (indexed) + `bookings.confirming_payment_id` / `booking_payments.payment_id` | `1 : 0..*` | Cross-DB (`ARC-04`): **No SQL FK** |
 | `payments` → `payment_gateway_ipn_logs`, `payment_outbox_events` | `*.payment_id` FK inside `payment_db` | `1 : 0..*` | `ON DELETE RESTRICT` |
 | `notification_jobs` → `delivery_attempts` | `delivery_attempts.notification_job_id` FK inside `notification_db` | `1 : 0..*` | `ON DELETE CASCADE` |
-| `bookings`/`users` (`core_db`) → `notification_jobs` (`notification_db`) | `booking_id`, `user_id` opaque UUIDs + `payload_snapshot` | `0..1 : 0..*` | Cross-DB (`ARC-04`): **No SQL FK** |
+| `bookings`/`users` (`core_db`) → `notification_jobs` (`notification_db`) | `booking_id`, `user_id` opaque UUIDs + encrypted delivery payload | `0..1 : 0..*` | Cross-DB (`ARC-04`): **No SQL FK** |
 
 ### 1.5 Three-database isolation & boundary diagram
 
@@ -564,19 +564,38 @@ erDiagram
 Core checks that the target session and role still allow linking before insertion.
 No Google access or refresh tokens are persisted.
 
-#### `account_tokens` (`BR-98`, `BR-100`, `BR-101`)
+#### `account_tokens` (`BR-98`, `BR-100`, `BR-101`, `BR-110`)
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
 | `user_id` | `UUID` | `NOT NULL REFERENCES users(id) ON DELETE CASCADE` | Target user |
-| `token_type` | `VARCHAR(30)` | `NOT NULL CHECK (token_type IN ('email_verification','operational_invitation'))` | Distinguishes Customer verification and operational invitations. |
+| `token_type` | `VARCHAR(30)` | `NOT NULL CHECK (token_type IN ('email_verification','operational_invitation','password_reset'))` | Scope each proof to its credential action. |
 | `token_hash` | `VARCHAR(128)` | `NOT NULL UNIQUE` | SHA-256 hash of single-use token |
-| `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | 24 hours from issuance in Core DB |
-| `consumed_at` | `TIMESTAMPTZ` | `NULL` | Set atomically with the password hash and verified timestamp. |
+| `issued_session_version`, `issued_email_digest` | `INTEGER`, `VARCHAR(128)` | Required for `password_reset` | Compare current version and normalized verified address on redemption. |
+| `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | 24 hours for activation; 30 minutes for password reset. |
+| `consumed_at` | `TIMESTAMPTZ` | `NULL` | Consume with password update and related account changes. |
 | `revoked_at` | `TIMESTAMPTZ` | `NULL` | Replaced proofs and unused invitations with a changed assignment are revoked. |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
-Index `(user_id, token_type, created_at)` for resend windows. Serialize issuance and redemption on the user row. Retain issuance history through the rolling limit window, including replacements.
+Index `(user_id, token_type, created_at)` for resend windows. Serialize issuance
+and redemption on the user row. Count public reset requests by keyed digests of
+normalized address and IP independently of whether an account exists. Retain
+issuance history through the rolling limit window. Remove expired, used or
+revoked proof records after 24 hours under Architecture §5.4.
+
+#### `email_change_requests` (`BR-111`; proposed physical design)
+
+Store the target user, normalized proposed email, issuing session version, one
+digest and confirmation timestamp per mailbox, creation/expiry timestamps and
+terminal state. Serialize replacement and both confirmations on the user row.
+Enforce one open request per user through a partial unique index, expiring or
+revoking the prior row before inserting a replacement. The second confirmation
+updates the current email and verification timestamp under the same unique
+email constraint as registration. A unique-email race closes the request with
+no account change. Revoke other credential proofs, invalidate sessions, and
+enqueue notices in the same transaction as a successful update. Scrub the
+proposed address and proof digests once closed. Retain sanitized request metadata
+for the §5.4 account-proof window.
 
 #### `refresh_tokens` (`[Required]` `SEC-02`, `system-architecture.md §8.3`)
 | Column | Type | Constraints | Notes |
@@ -880,7 +899,7 @@ Read-only Core projection of payment attempts and gateway reversals synced from 
 | **`core_outbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `operation_id` `UUID NOT NULL UNIQUE`, `target_service` `VARCHAR(30) NOT NULL CHECK (target_service IN ('payment','notification'))`, `event_type` `VARCHAR(80) NOT NULL`, `aggregate_id` `UUID NOT NULL`, `payload` `JSONB NOT NULL`, `request_id` `VARCHAR(100) NOT NULL`, `status` `VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','delivered','failed_terminal'))`, `attempts` `INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)`, `next_retry_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `locked_until` `TIMESTAMPTZ NULL`, `last_error` `TEXT NULL`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | Index `(status, next_retry_at, locked_until)` supports `FOR UPDATE SKIP LOCKED` relay workers and expired-lease reclaim. |
 | **`core_inbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `sender_service` `VARCHAR(50) NOT NULL`, `event_id` `VARCHAR(100) NOT NULL`, `payload_digest` `VARCHAR(128) NOT NULL`, `response_status` `INTEGER NULL`, `response_body` `JSONB NULL`, `processed_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `UNIQUE (sender_service, event_id)` deduplicates Payment HMAC callbacks after `SEC-07` signature/timestamp checks pass. |
 
-- **At-rest secret protection & post-delivery scrubbing (`[Required]` `SEC-08`, `[Proposed]`):** Any sensitive token inside `core_outbox_events.payload` (verification or invitation proof, booking OTP, or QR admission token relayed to `Notification`) is envelope-encrypted at the application layer (e.g., **AES-256-GCM** using Core's local secret key before insert; decrypted only during TLS S2S delivery) and immediately scrubbed (`{"_redacted": true}`) once `status IN ('delivered', 'failed_terminal')`, retaining only non-sensitive metadata (`operation_id`, `event_type`, `aggregate_id`, `request_id`).
+- **At-rest secret protection & cleanup (`SEC-08`, Architecture §5.4):** Encrypt email addresses and credential or ticket secrets in `core_outbox_events.payload` before persistence. Scrub them at success, terminal failure or expiry, retaining non-sensitive metadata. Apply the bounded encrypted replay exception for a failed ticket delivery under DEC-10. Keep the original digest for idempotency after scrubbing.
 
 ---
 
@@ -1018,8 +1037,8 @@ erDiagram
         varchar template_type
         uuid booking_id "Opaque Core ID (no FK)"
         uuid user_id "Opaque Core ID (no FK)"
-        varchar recipient_email
-        jsonb payload_snapshot
+        bytea payload_ciphertext
+        timestamptz send_before
         varchar status
         integer attempts
         timestamptz next_retry_at
@@ -1051,11 +1070,16 @@ erDiagram
 
 | Table | Columns & Types | Constraints & Notes |
 | --- | --- | --- |
-| **`notification_jobs`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `delivery_id` `UUID NOT NULL UNIQUE`, `request_id` `VARCHAR(100) NOT NULL` (`QAS-19`), `template_type` `VARCHAR(40) NOT NULL CHECK (template_type IN ('email_verification','operational_invitation','booking_lookup_otp','ticket_e_tickets'))`, `booking_id` `UUID NULL`, `user_id` `UUID NULL`, `recipient_email` `VARCHAR(255) NOT NULL`, `payload_snapshot` `JSONB NOT NULL`, `status` `VARCHAR(20) NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','processing','retrying','sent','failed_terminal'))` **`[Proposed]`**, `attempts` `INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)`, `next_retry_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `locked_until` `TIMESTAMPTZ NULL`, `sent_at` `TIMESTAMPTZ NULL`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `CHECK (status != 'sent' OR sent_at IS NOT NULL)` | Minimal snapshot of Core-issued QR tokens and display strings (`SEC-08`); index `(status, next_retry_at, locked_until)` for `FOR UPDATE SKIP LOCKED` + lease reclaim, and `(booking_id)`. |
-| **`delivery_attempts`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `notification_job_id` `UUID NOT NULL REFERENCES notification_jobs(id) ON DELETE CASCADE`, `attempt_number` `INTEGER NOT NULL CHECK (attempt_number > 0)`, `smtp_message_id` `VARCHAR(255) NULL`, `outcome` `VARCHAR(20) NOT NULL CHECK (outcome IN ('accepted','transient_error','permanent_error'))` **`[Proposed]`**, `error_summary` `VARCHAR(500) NULL`, `attempted_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `UNIQUE (notification_job_id, attempt_number)`; sanitized errors only (`SEC-09`). |
+| **`notification_jobs`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `delivery_id` `UUID NOT NULL UNIQUE`, `request_id` `VARCHAR(100) NOT NULL` (`QAS-19`), `template_type` `VARCHAR(40) NOT NULL CHECK (template_type IN ('email_verification','operational_invitation','booking_lookup_otp','ticket_e_tickets','password_reset','email_change_confirmation','credential_change_notice'))`, `booking_id` `UUID NULL`, `user_id` `UUID NULL`, `payload_ciphertext` `BYTEA NULL`, `send_before` `TIMESTAMPTZ NOT NULL`, `status` `VARCHAR(20) NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','processing','retrying','sent','failed_terminal'))` **`[Proposed]`**, `attempts` `INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)`, `next_retry_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `locked_until` `TIMESTAMPTZ NULL`, `sent_at` `TIMESTAMPTZ NULL`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `CHECK (status != 'sent' OR sent_at IS NOT NULL)` | Encrypt recipient and minimal message data in the payload. Index `(status, next_retry_at, locked_until)` and `(booking_id)`. Add lease claim token and protected replay deadline/used marker for the one permitted manual ticket retry. |
+| **`delivery_attempts`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `notification_job_id` `UUID NOT NULL REFERENCES notification_jobs(id) ON DELETE CASCADE`, `attempt_number` `INTEGER NOT NULL CHECK (attempt_number > 0)`, `smtp_message_id` `VARCHAR(255) NULL`, `outcome` `VARCHAR(20) NOT NULL CHECK (outcome IN ('accepted','transient_error','permanent_error','unknown'))` **`[Proposed]`**, `error_summary` `VARCHAR(500) NULL`, `attempted_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `UNIQUE (notification_job_id, attempt_number)`; preserve the Message-ID for a job and sanitize errors (`SEC-09`). |
 | **`notification_inbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `sender_service` `VARCHAR(50) NOT NULL`, `delivery_id` `UUID NOT NULL`, `payload_digest` `VARCHAR(128) NOT NULL`, `response_status` `INTEGER NULL`, `response_body` `JSONB NULL`, `processed_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `UNIQUE (sender_service, delivery_id)` (`§4.2`). |
 
-- **At-rest secret protection & post-send scrubbing (`[Required]` `SEC-08`, `[Proposed]`):** Verification and invitation links, booking OTPs, and QR admission tokens inside `notification_jobs.payload_snapshot` are envelope-encrypted at the application layer before DB insert (e.g., **AES-256-GCM** using Notification's local key after receiving over TLS S2S) and immediately scrubbed (`{"_redacted": true}`) once `status IN ('sent', 'failed_terminal')`, retaining only audit metadata (`delivery_id`, `request_id`, `template_type`, `booking_id`, `sent_at`).
+- **At-rest protection and cleanup (`SEC-08`, `DEC-10`):** Clear
+  `payload_ciphertext` on success, terminal failure or expiry. Keep encrypted
+  failed ticket delivery data only during the permitted manual retry window
+  in Architecture §5.4. The durable job ID and inbox digest survive scrubbing
+  so retries do not create a new logical job. The service-local operator audit
+  stores the work ID, action, operator identity, reason, time and result.
 
 ---
 
@@ -1173,7 +1197,7 @@ These database questions remain for migration review within the accepted `AD-01`
 | `DB-REV-01` | `BR-81`–`BR-83`, `§12.2` | Exact pricing criteria columns on `price_tables`, holiday calendar, and time-slot cutoffs | `cinema_cluster_id`, `format`, `day_type`, `time_slot`, `priority`, `valid_from/to` + `holiday_dates` table and `Asia/Ho_Chi_Minh` windows (`morning` `[05:00,12:00)`, `afternoon` `[12:00,17:00)`, `evening` `[17:00,22:00)`, `late` `[22:00,05:00)`) |
 | `DB-REV-02` | `BR-57`, `BR-107`, `domain-model.md §6` | Verify the physical layout-pinning design, publication transaction, and overlap constraints in migrations | Immutable published `seat_map_versions`, current version marker, `showtimes.seat_map_version_id` and `EXCLUDE USING gist` |
 | `DB-REV-03` | `BR-105`–`BR-108`, `domain-model.md §6` | Verify archive/reference constraints and concurrent guards. Decide retention for historical `expired`/`released` `seat_reservations`. | `ON DELETE RESTRICT` and `is_active` flags for archived records. Historical reservation retention remains a proposal. |
-| `DB-REV-04` | `BR-98`–`BR-103`, `DEC-03`–`DEC-05` | Verify proof expiry, session invalidation, OTP budgets under concurrency and cleanup of expired records | `account_tokens`, `users.session_version`, booking-grant hashes and durable issuance/attempt history |
+| `DB-REV-04` | `BR-98`–`BR-103`, `BR-109`–`BR-111` | Verify proof expiry, atomic email confirmation, session invalidation, rate budgets under concurrency and cleanup | `account_tokens`, `email_change_requests`, `users.session_version`, booking-grant hashes and durable issuance/attempt history |
 | `DB-REV-05` | `BR-93`–`BR-97`, `DEC-02`, `DEC-08` | Verify the migration constraints and report query plan for the approved policies | Admin audit columns and reporting from scoped showtimes, booking/payment snapshots, Tickets and physical seat rows |
 | `DB-REV-06` | `EXT-02`, `EXT-04`, System Architecture §6.6 | Verify VNPAY reference/evidence constraints, refund reconciliation, and one-use Google flows in migrations and integration tests | VNPAY merchant reference/date, gateway transaction/refund references, and unique Google identity and Customer/provider constraints |
-| `DB-REV-07` | `AD-04`, `AD-08`, `PAYMENT-08` | Final migration details, retry and retention settings, and access for manual reconciliation | Durable outbox/inbox, leased compensation and a synchronized `booking_payments` projection |
+| `DB-REV-07` | `AD-04`, `AD-08`, `PAYMENT-08`, `DEC-10` | Verify migrations and cleanup against the retry, retention and operator rules in Architecture §5.4 | Durable outbox/inbox, leased compensation, attempt counters, audit records and a synchronized `booking_payments` projection |

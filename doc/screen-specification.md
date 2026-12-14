@@ -164,7 +164,7 @@ CHECKOUT availability feedback.
 
 **Access:** Public entry.
 
-**Route:** `/sign-in`.
+**Routes:** `/sign-in`, `/forgot-password`, `/reset-password`.
 
 **References:** FR-10;
 [UC-08](use-cases.md#uc-08--sign-in-maintain-a-session-and-sign-out); SEC-01, SEC-02,
@@ -182,8 +182,12 @@ eligibility, rate limits, and role. Session establishment depends on the server 
 the sign-in form has no role-selection control.
 
 **Navigation:** Authorized internal return destination or role landing from the Sitemap;
-registration -> SCR-AUTH-02. A reset-password journey is not specified upstream and is
-not silently introduced here.
+registration -> SCR-AUTH-02. `Quên mật khẩu` opens the reset-request form.
+After a generic acceptance response, show check-email guidance without account
+details. The reset route accepts the one-time proof and a new password. Expired,
+replaced and used links offer a new request. Successful reset returns to sign-in
+under BR-110. The signed-in shell offers current/new password change for local
+accounts of any role (BR-109).
 
 **Presentation and UI states:** Form; COMMON + AUTH.
 
@@ -218,13 +222,18 @@ verified and the user signs in separately. Use COMMON + AUTH.
 
 ### SCR-ACC-01 - Customer profile
 
-**Access:** Authenticated Customer. **Route:** `/account/profile`.
+**Access:** Authenticated Customer. **Routes:** `/account/profile`, `/account/confirm-email`.
 
-**References:** FR-10, UC-09, BR-99, SEC-02/03/08.
+**References:** FR-10, UC-09, BR-99, BR-109, BR-111, SEC-02/03/08.
 
 **Displayed information and inputs.** Full name and optional phone are editable.
-Email and verification status are read-only. Validate and save only the approved
-fields for the authenticated Customer.
+Show current email and verification status. Eligible Customers can open a
+separate `Đổi email` form for the current password and proposed address. Show
+that both addresses need confirmation. After the first confirmation show what
+remains. After the second, clear the private session and offer sign-in with the
+new verified address. A signed-out visitor opening a confirmation link signs in
+as the account holder before submitting it. Keep the proof only in SPA memory
+during that sign-in. Use generic feedback for invalid or expired links.
 
 **Navigation and states.** Link to SCR-ACC-02 and offer shell sign-out. Use
 COMMON + AUTH.
@@ -1050,11 +1059,11 @@ retain their source classification throughout the three UX documents.
 
 | Source limitation | Source evidence | Affected screens and treatment |
 | --- | --- | --- |
-| Account credential changes and recovery | BR-99 and System Architecture §12.2 | Email/password changes and password recovery await policy. Registration verification, profile fields and invitation rules are defined in BR-98–BR-101. |
+| Account credential changes and recovery | BR-109–BR-111 and System Architecture §6.1 | DEC-09 defines password change/reset in the shared shell and SCR-AUTH-01, and Customer email change in SCR-ACC-01. |
 | Genre-management wording differs between the requirement and actor analysis. Configuration archive behavior is approved. | [Use Cases, section 8](use-cases.md#8-upstream-gaps-and-decisions-requiring-confirmation); BR-105–BR-108 | SCR-ADM-06 covers entry and listing. Configuration editors use archive/restore and publish seat-map revisions under DEC-06. |
 | Price-table criteria and precedence are not fully defined | [Business Rules, pricing](business-rules.md#4-ticket-and-concession-pricing); BR-81 through BR-84 | SCR-ADM-09/10 and SCR-BKG-03 describe configured pricing and unresolved-price feedback without choosing new pricing dimensions or a matching algorithm |
 | Couple ticket cardinality is confirmed (`DEC-07`) | [Domain Model, section 6](domain-model.md#6-modeling-assumptions); [Ticket lifecycle](state-models.md#7-ticket-lifecycle) | `SCR-BKG-07` and `SCR-OPS-04` treat each Couple Seat Selection as issuing **1 Ticket (1 QR code)** for the complete pair |
-| Hold replacement behavior, booking creation/retention, and compensation recovery have open details | [State Analysis, section 11](state-models.md#11-upstream-gaps-and-proposed-decisions); [Process consistency findings](business-processes.md#13-unresolved-policies-and-consistency-findings) | SCR-BKG-01 through SCR-BKG-08 distinguish current eligibility and verified outcomes without guaranteeing old-hold retention, choosing a history policy, or introducing manual recovery actions |
+| Hold replacement and booking/reservation retention remain open. Compensation recovery follows DEC-10. | [State Analysis, section 11](state-models.md#11-upstream-gaps-and-proposed-decisions); [System Architecture §5.4](system-architecture.md#54-delivery-guarantees) | SCR-BKG-01 through SCR-BKG-08 show current hold eligibility and verified financial outcomes. Manual reconciliation is available to the deployment operator through the owning service. |
 
 These limitations are preserved rather than resolved through changes to the
 upstream documents. Screen definitions remain traceable to the established

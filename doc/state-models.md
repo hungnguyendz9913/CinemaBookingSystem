@@ -210,9 +210,9 @@ or a request for partial cancellation blocks the transition.
 
 Cancellation's business effects and refund completion are related but are not an
 atomic cross-service transaction. A `cancelled` booking alone must not be treated
-as proof that money was refunded; recovery/interim-state policy remains open
-(section 11). The model specifies the successful final effects without inventing
-an upstream booking state for a failed refund.
+as proof that money was refunded. The compensation obligation stays `required`
+until verified completion. Retry and manual reconciliation follow DEC-10 in
+System Architecture §5.4.
 
 ## 6. Payment lifecycle
 
@@ -442,7 +442,7 @@ before these conceptual models can become implementation contracts.
 | Rule approval | Business Rules `[Approved]` policies (10-min hold, isolated-seat rules, cancellation/refund, showtime lifecycle, concurrency, and 404 scope) are confirmed | Treated as active baseline; no longer pending approval. |
 | Reservation status vocabulary and selection revision | Domain Model gives reservation status/expiry but no full state enumeration; BR-85 supports a requested final selection | Propose `active/consumed/expired/released`; confirm revision strategy, release semantics, behavior on failed replacement, and expiry handling without refresh-based extension. |
 | Payment status vocabulary | Business Rules specifies success/failure/reversal behavior but no complete Payment state machine | Propose attempt `pending/succeeded/failed` separately from compensation `none/required/completed`. Confirm terminal-result conflict handling and provider reconciliation before implementation. |
-| Distributed refund/reversal recovery | BR-40 and BR-78–BR-80 require successful effects but do not define partial failures, interim states, or retry protocols | Keep outstanding obligation distinct from verified completion; no automatic rollback across services is assumed. Define durable recovery, retry/idempotency contract, and user-visible pending-refund behavior. |
+| Distributed refund/reversal recovery | BR-40 and BR-78–BR-80; System Architecture §5.4 | DEC-10 defines retry, retention and operator reconciliation for outstanding obligations. Only verified completion updates compensation to `completed`. |
 | Ticket status and ticket count | BR-47–BR-50 give validation/check-in behavior; Domain Model and Business Rules confirm 1 Ticket (1 QR) per Seat Selection (including Couple units) | Propose `valid/checked_in/cancelled`; treat time eligibility as a guard. Couple ticket count is confirmed as 1 Ticket per Couple pair. |
 | Showtime command timing | BR-56/72 define eligibility cutoff, but not all lifecycle command timing guards | Scheduled time alone does not automatically set `started`; opening after scheduled start cannot enable booking. Confirm any stricter open/start/end command timing rules. |
 | Booking creation and reservation history | Domain Model allows multiple reservation attempts but does not prescribe creation/retention or an empty draft entity | Create pending booking with a valid selection in this model; do not add empty draft/abandoned booking states. Confirm retention and selection-revision behavior separately. |

@@ -134,6 +134,8 @@ without defining endpoint contracts or transport-level error handling.
 | AUTH-08 Session ended/revoked | Logout, token reuse, lock, changed credentials, role/cluster changes or failed renewal | Session ended. Clear private data. | Reauthenticate if eligible. BR-101, SEC-02 |
 | AUTH-09 Forbidden | Authenticated role lacks permission or scope | Access-denied view with permitted navigation | SCR-SYS-01; no automatic privilege escalation; private resource may instead require COMMON-12; SEC-03 |
 | AUTH-10 Session operation rejected | A session operation is rejected under the security controls in UC-08 | Safe session-operation failure; no unverified success message | Offer permitted sign-in or public navigation; protected actions remain unavailable until access is verified; SEC-05 |
+| AUTH-11 Password recovery | Reset request accepted or reset link submitted | Generic check-email guidance or safe invalid-link feedback | Submit a new password with an eligible proof, then sign in. Request a fresh link when expired; BR-110. |
+| AUTH-12 Credential change | Current-password check, email confirmation pending, or successful update | Form feedback, pending mailbox confirmation, or session ended | Confirm both mailboxes for email change. After success clear private state and sign in again; BR-109, BR-111. |
 
 Session recovery terminates after a definitive authentication or security rejection. Access-token expiry does not extend a
 seat hold, transfer a Guest booking, or grant missing resource permissions.
@@ -205,7 +207,7 @@ are server-owned, and internal service credentials or provider payloads are neve
 | PAYMENT-08 Unused success / reversal outstanding | Core verifies that a successful attempt cannot confirm the booking, or a different payment already confirmed it | Separate booking outcome and outstanding reversal; no unsupported ticket | If Core verifies that the booking remains pending and eligible for a new identified attempt, return to SCR-BKG-04 with locked contents and the original deadline; otherwise show the authoritative booking result. Reversal status remains independent; BR-32/78/79/80, PC-03; State Analysis section 9 |
 | PAYMENT-09 Cancellation refund outstanding | Valid cancellation creates obligation for confirming payment | Booking cancelled; full simulated refund required, not yet verified | Check status; no additional cancellation/refund action that duplicates obligation; BR-40/42, PC-02 |
 | PAYMENT-10 Compensation completed | Payment verifies unique refund/reversal completion | State verified return and its reason separately from booking/ticket state | View the authorized booking result; after reversal of an unusable success, return to payment only if Core verifies a pending, eligible booking. Compensation completion alone does not authorize another attempt; PC-04, State Analysis section 9 |
-| PAYMENT-11 Compensation request failed/unknown | Return request fails/times out without completion proof | Outstanding refund/reversal, completion unverified | Check current status; manual recovery and retry scheduling remain unspecified; State Analysis 6.2 |
+| PAYMENT-11 Compensation request failed/unknown | Return request fails/times out without completion proof | Outstanding refund/reversal, completion unverified | Check current status. Automatic retries and operator reconciliation follow System Architecture §5.4. |
 | PAYMENT-12 Conflicting or mismatched evidence | Wrong booking/amount or conflicting terminal notifications | Safe unresolved/verification feedback; no false confirmation | Server verifies legitimate association; preserve established booking and tickets; BR-32/77-80 |
 
 **Recovery after an unusable successful payment:** Under
@@ -366,10 +368,10 @@ primary specialization and meaningful recovery destination.
 | --- | --- | --- |
 | SCR-PUB-01 | COMMON empty, refreshing, search/filter validation | Clear filters or retry discovery |
 | SCR-PUB-02 | COMMON missing movie/no-showtimes; CHECKOUT-07 | SCR-PUB-01 or another eligible showing |
-| SCR-AUTH-01 | AUTH-06/07/09/10; COMMON validation/rate limit | Correct credentials, SCR-AUTH-02, authorized home |
+| SCR-AUTH-01 | AUTH-06/07/09/10/11; COMMON validation/rate limit | Correct credentials, request/redeem a reset proof, SCR-AUTH-02, authorized home |
 | SCR-AUTH-02 | AUTH-01/02; COMMON form/rate limit | Correct registration or follow verification instructions |
 | SCR-AUTH-03 | AUTH-03/04/05 | SCR-AUTH-01 after verified result or safe guidance |
-| SCR-ACC-01 | COMMON form/conflict; AUTH session end | Correct permitted fields or SCR-AUTH-01 |
+| SCR-ACC-01 | COMMON form/conflict; AUTH-08/12 | Correct permitted fields, confirm email change, or sign in again |
 | SCR-ACC-02 | COMMON empty/filter/read; BOOKING status labels | SCR-PUB-01 or SCR-BKG-07 |
 | SCR-BKG-01 | SEAT-01 through SEAT-10; CHECKOUT-01/06/07/08/09 | Revalidate/reselect or SCR-PUB-02 |
 | SCR-BKG-02 | CHECKOUT-01/03/04/05/06/07/08/09/10; COMMON form | SCR-BKG-01/03 or authoritative result |

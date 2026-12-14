@@ -328,7 +328,7 @@ The HTTP 404 policy in BR-92 is a team-approved decision consistent with the Act
 ## 10. Account provisioning, email verification, and booking-code access
 
 - **BR-98 [Approved] (FR-10, DEC-03).** Local self-registration creates an unverified Customer account. Send a single-use email link valid for **24 hours** from issuance. The email recipient redeems the link and sets the account password in the same step. Enable password sign-in only after successful verification. Verification does not sign the user in. Resend may issue a replacement after **60 seconds**, at most **5 per rolling hour** per normalized email and subject to IP limits. Successful replacement invalidates the previous unused link. Expired, replaced, or used proof cannot change account state. Use generic responses for registration and resend so a caller cannot distinguish an existing email from an unknown one.
-- **BR-99 [Approved] (FR-10, DEC-03).** Customer can edit their own full name and optional phone number. Email and verification status are read-only in the profile. Password change, password recovery, and email change remain separate policy decisions. Guest checkout never requires an account or prior email verification.
+- **BR-99 [Approved] (FR-10, DEC-03).** Customer can edit their own full name and optional phone number. The profile edit form displays email and verification status. Credential actions use the separate workflows in BR-109–BR-111. Guest checkout never requires an account or prior email verification.
 - **BR-100 [Approved] (FR-16, DEC-04).** Core's operator bootstraps the first Admin on the deployment host. An initial pending Admin may have their activation link reissued through the same operator workflow. Demo identities are created from fixtures in local/test only. An authenticated Admin invites new Staff/Manager accounts by email, assigns exactly one role and the required single Cinema Cluster, and may resend an unaccepted invitation. The recipient verifies email and sets their own password through a one-time 24-hour link. The invitation resend and expiry rules in BR-98 apply. Core rejects duplicate accounts. Public registration provisions Customer only.
 - **BR-101 [Approved] (FR-16, DEC-04).** A role or cluster change revokes every refresh family and immediately invalidates old access tokens. Core rechecks the current role and cluster on each protected request. The user's next sign-in uses the new access scope. Invalidate a pending invitation on role or cluster change and issue a new one with the current assignment. Core preserves SEC-02 session revocation for logout, account lock and password change.
 - **BR-102 [Approved] (FR-06/09, DEC-05).** A valid booking code submitted to Core permits a limited summary of movie, cinema, showtime and booking status. To view QR tickets or cancel through the code path, the caller must verify a one-time code sent only to the booking's recorded email. Customer access through an authenticated owned booking uses the ownership check. The authorized checkout flow and delivery of confirmed tickets by email continue under BR-29.
@@ -376,6 +376,49 @@ The HTTP 404 policy in BR-92 is a team-approved decision consistent with the Act
   under BR-84 with its original contents and prices. Configuration changes
   preserve confirmed bookings, tickets, refunds and reporting evidence.
 
+## 12. Password and email changes
+
+- **BR-109 [Approved] (FR-10, SEC-02, DEC-09).** A signed-in Customer, Staff,
+  Manager or Admin with a local password can change it by entering their
+  current password and a new password. Core uses the same validation and
+  password hashing as activation. Successful change revokes all refresh
+  families, increments the session version, invalidates outstanding reset and
+  email-change proofs, and queues an alert to the verified address. The user
+  signs in again. Apply the credential rate limits to reauthentication.
+- **BR-110 [Approved] (FR-10, SEC-02, SEC-06, DEC-09).** The public reset form
+  returns the same acceptance status and message for all syntactically valid,
+  allowed requests. Core sends a reset link only to the current verified address of
+  an active, unlocked Customer, Staff or Manager with a local password.
+  Administrator reset starts through the authorized deployment operator and
+  uses the same verified-mailbox redemption. Google-only Customers recover
+  access through Google. Issue a single-use proof from **32 cryptographically
+  random bytes**, valid for **30 minutes**.
+  Allow a replacement after **60 seconds**, with at most **5 requests per
+  normalized address per rolling hour** and **20 per IP per rolling hour**.
+  Address limits also apply to an Admin reset initiated by the operator.
+  Replacement invalidates the previous proof. Consume it and set the password
+  in one transaction, checking current email, role, lock status and session
+  version. Apply BR-109 revocation and alert rules. An invalid request or proof
+  leaves the account unchanged.
+- **BR-111 [Approved] (FR-10, SEC-02, DEC-09).** A signed-in Customer with a
+  local password re-enters it to request a change to an unused email. Core
+  sends independent single-use confirmations to the current and proposed
+  addresses, each using the proof format and **30-minute** lifetime in BR-110.
+  The same Customer must be signed in
+  to confirm each link. Allow one pending change per account, with the **60-second
+  cooldown and 5 requests per account per rolling hour**. Replacing it invalidates
+  both old links. Until both new links are confirmed, the current email remains
+  the sign-in and recovery address. On the second confirmation, Core rechecks
+  uniqueness, account eligibility and session version, saves the new verified
+  address and applies BR-109 revocation. Notify both addresses of completion.
+  Existing bookings keep their contact snapshots, and Google links keep their
+  provider `sub`. Google-only and operational accounts keep their current Core
+  email under this workflow.
+
+Design references for recovery and verified mailbox changes are the [OWASP
+Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+and the [OWASP Email Validation and Verification Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Email_Validation_and_Verification_Cheat_Sheet.html).
+
 ## Requirement traceability
 
 | Requirement                                            | Related business rules                                                          |
@@ -387,7 +430,7 @@ The HTTP 404 policy in BR-92 is a team-approved decision consistent with the Act
 | FR-07: Simulated payment                               | BR-28, BR-32, BR-35, BR-63–BR-65, BR-77–BR-80, BR-84                            |
 | FR-08: QR electronic tickets                           | BR-29, BR-46, BR-66                                                             |
 | FR-09: Booking lookup and cancellation | BR-30, BR-34, BR-36–BR-42, BR-67, BR-70, BR-91, BR-102–BR-103 |
-| FR-10: Customer account and profile | BR-27, BR-37, BR-74, BR-98–BR-99, BR-101 |
+| FR-10: Customer account and profile | BR-27, BR-37, BR-74, BR-98–BR-99, BR-101, BR-109–BR-111 |
 | FR-11: Cinema configuration | BR-01, BR-106–BR-107 |
 | FR-12: Genre entry and movie management | BR-105–BR-107 |
 | FR-13: Ticket prices and concession combos             | BR-18–BR-24, BR-81–BR-84, BR-106, BR-108 |
@@ -400,8 +443,8 @@ The HTTP 404 policy in BR-92 is a team-approved decision consistent with the Act
 | ARC-04: Service data ownership                         | BR-78–BR-80, Section 9.1                                                        |
 | ARC-07: Currency display                               | BR-19                                                                           |
 | SEC-03: Authorization and IDOR                         | BR-37, BR-45, BR-52, BR-58, BR-67, BR-69–BR-70, BR-75–BR-76, BR-89–BR-90, BR-92–BR-93 |
-| SEC-02: Account sessions | BR-101 |
-| SEC-06: DoS and rate limiting | BR-03, BR-71, BR-98, BR-103 |
+| SEC-02: Account sessions | BR-101, BR-109–BR-111 |
+| SEC-06: DoS and rate limiting | BR-03, BR-71, BR-98, BR-103, BR-110 |
 | SEC-08: Personal information protection | BR-30, BR-67, BR-70, BR-91, BR-98, BR-102–BR-103 |
 | QA-01: Unit testing of isolated-seat rules and pricing | BR-13–BR-17, BR-20–BR-24, BR-81–BR-88                                           |
 

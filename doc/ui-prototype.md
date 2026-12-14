@@ -125,7 +125,7 @@ Aligned with [Design System §7 (Reusable component inventory)](design-system.md
 
 ### 4.2 Master screen and state matrix (6 Batches)
 
-Every functional requirement (`FR-01`–`FR-18`) in [Requirements Traceability Matrix §2](ui-traceability.md#2-functional-requirements-fr-01--fr-18-traceability-matrix) maps to the high-fidelity screens below; partial or unresolved policy items (`DEC-01`–`DEC-08`) are documented in [§7](#7-unresolved-decisions-and-safe-prototype-treatment).
+Every functional requirement (`FR-01`–`FR-18`) in [Requirements Traceability Matrix §2](ui-traceability.md#2-functional-requirements-fr-01--fr-18-traceability-matrix) maps to the high-fidelity screens below. Policy decisions and visual updates are documented in [§7](#7-unresolved-decisions-and-safe-prototype-treatment).
 
 | Batch / Section | Screen ID | Route ([Sitemap §4](sitemap.md#4-route-and-access-matrix)) | Requirements ([`FR-*`](requirement.md#3-yêu-cầu-chức-năng-bắt-buộc)) | Role(s) | Viewports (`1280 / 768 / 360`) | Key UI States Represented ([UI States](ui-states.md#14-per-screen-state-applicability)) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -221,6 +221,8 @@ Aligned with [ui-traceability.md §8](ui-traceability.md#8-design-coverage-check
 | `DEC-06` | Configuration archive and layout publication ([`FR-11`–`FR-13`](requirement.md#3-yêu-cầu-chức-năng-bắt-buộc), `SCR-ADM-01`–`05`, `07/08`, `11/12`) | `Approved` (`BR-106`–`BR-108`) | Existing lists and editors predate archive/restore. | Add status/filter, archive confirmation, restore and showtime-conflict feedback. Show the new-showtimes-only layout notice and the archived combo review path in `SCR-BKG-02/03`. |
 | `DEC-07` | Couple ticket QR cardinality ([Domain Model §6](domain-model.md#6-modeling-assumptions), `SCR-BKG-07`, `SCR-OPS-04`) | **`Approved`** (`DEC-07` Option A) | Flexible QR ticket card list (`SCR-BKG-07`) and audience seat rows (`SCR-OPS-04`) already accommodate 1 QR per pair | Confirm **1 QR ticket per Couple pair** during Frontend/Core binding |
 | `DEC-08` | Report formulas (`FR-18`, `SCR-OPS-07`) | `Approved` (`BR-94`–`BR-97`) | Existing metric banner and chart/table regions provide space for definitions. | Apply local showtime-date labels, gross/net VND, completed/pending refunds, net tickets, and physical-seat occupancy. |
+| `DEC-09` | Account recovery and credential changes (`SCR-AUTH-01`, `SCR-ACC-01`, signed-in shell) | `Approved` (`BR-109`–`BR-111`) | Existing forms predate the credential workflows. | Add reset request and redemption, password change, and two mailbox confirmations for email change. Show sign-in again after a successful credential change. |
+| `DEC-10` | Retry and manual reconciliation (`PAYMENT-09/11`) | `Approved` (System Architecture §5.4) | Existing pending/unknown status feedback represents unverified outcomes. | Retain pending status until verified completion. Operator recovery uses the deployment workflow. |
 
 **Additional open design/implementation notes carried forward ([Design System §12](design-system.md#12-requirement-traceability-and-acceptance-checklist), [ui-traceability.md §6](ui-traceability.md#6-missing-coverage-inconsistencies-and-resolution-register)):**
 - **Brand identity.** The prototype uses descriptive titles (`Cinema Booking` and `Cinema Operations`) until branding assets are chosen. Its `2:3` poster slots use the Cloudinary delivery and fallback policy in [System Architecture §9.2](system-architecture.md#92-cloud-topology-and-samesitestrict-compatibility).

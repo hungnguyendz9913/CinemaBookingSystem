@@ -379,7 +379,7 @@ flowchart TD
 | Decision / event | Responsible component and required outcome |
 | --- | --- |
 | Payment definitively fails | Core keeps a still-eligible booking pending and issues no tickets. A new attempt uses the same locked contents/prices and original hold deadline; if eligibility ends, expire the booking/release the hold. |
-| Payment outcome unknown | Do not infer success/failure from timeout or browser navigation. Verify using the identified attempt; reconciliation protocol remains open. Expiry can occur independently while the outcome is unresolved. |
+| Payment outcome unknown | Verify using the existing attempt under System Architecture §5.4. Expiry can occur independently while the outcome is unresolved. |
 | Invalid signature, replay proof, or booking association | Reject the event; do not confirm the requested booking or alter another booking's legitimate payment. A same-amount payment for another booking is insufficient. |
 | Repeat of confirming payment A | Preserve A and its original confirmation/tickets, including after scheduled start. If later cancellation established a refund, preserve that compensation record as well; a repeat does not create a new reversal. |
 | Additional successful payment B | Evaluate B independently; reverse B once and preserve A, the booking, and tickets. |
@@ -444,8 +444,8 @@ cancellation. Repeats leave the existing cancellation and refund obligation inta
 **Outcome and state handoff:** BK-04, TK-03, and SS-05 record business cancellation;
 PC-02 establishes refund obligation and PC-04 records verified completion.
 The consumed reservation is not reactivated. `cancelled` alone does not prove
-refund completion. Payment recovery follows System Architecture §5.4. Retry
-budgets and manual recovery permissions remain implementation decisions.
+refund completion. Payment recovery follows System Architecture §5.4, including
+its automatic budgets, evidence requirements and operator-only reconciliation.
 
 ## 10. BP-08 — Audience lists and ticket check-in
 
@@ -526,7 +526,7 @@ table rows in State Analysis; they do not introduce another numbering scheme.
 | Wrong-booking payment has the correct amount | BP-06 rejects its use; does not alter its legitimate booking/payment | BR-32; UC-12 |
 | Repeated confirming callback arrives after showtime start or cancellation | Preserve original confirmation and any later legitimate cancellation/refund result; no new reversal from callback repetition | BR-79; UC-12, State Analysis section 6.2 |
 | Notification service fails | BP-06 retains booking/tickets and retries delivery using existing identities | BR-66; UC-13 |
-| Refund/reversal service outcome is unknown | BP-06/BP-07 preserve outstanding compensation and do not claim success; recovery policy remains open | State Analysis section 6.2 and section 11 |
+| Refund/reversal service outcome is unknown | BP-06/BP-07 preserve the outstanding obligation until a verified result. | State Analysis §6.2 and System Architecture §5.4 |
 
 These reviews establish document consistency, not executed application-test
 results. QA-04 still requires executable E2E coverage of the five mandatory
@@ -557,9 +557,9 @@ The following items track open process details and the approved policies they bu
 | Topic | Upstream reference | Consequence for process design |
 | --- | --- | --- |
 | Approved business policies | Business Rules classification and final decision table | Timing (10-min hold), isolated-seat, cancellation/refund, showtime lifecycle, concurrency, and `404` scope policies are approved team baseline. |
-| Payment/refund/reversal recovery | UC-12/15 and Use Case Analysis section 8; State Analysis sections 6/11 | Define durable service recovery, reconciliation, retries, compensation persistence, and truthful interim user feedback; diagrams do not imply distributed atomicity. |
+| Payment/refund/reversal recovery | UC-12/15 and System Architecture §5.4 | DEC-10 defines automatic retries, data retention and audited operator recovery. Verify durable reconciliation and outstanding-refund feedback. |
 | Hold revision before payment | State Analysis SR-04 and section 11 | Update-versus-replacement and preservation of old selection on failure remain open; refreshing/retrying never extends expiry. |
-| Account recovery and credential changes | BR-98–BR-101, Use Cases §8 | Email/password changes and recovery remain separate. Google linking follows BR-104. |
+| Account recovery and credential changes | BR-109–BR-111, UC-08/09 | DEC-09 defines verified password recovery, current-password checks, two-mailbox confirmation and session revocation. |
 | Booking-code protection | BR-102–BR-103 | Code summary is limited. Verify a booking-scoped email OTP for QR or cancellation. |
 | Couple ticket count | Domain Model (`1 : 0..1`) and Business Rules (`BR-29`) | Confirmed as **1 Ticket (1 QR code) per Couple Seat Selection pair** across booking, delivery, cancellation, and check-in. |
 | Configuration changes/removal and genre scope | UC-16–UC-19; BR-105–BR-108 | DEC-01 and DEC-06 define genre entry/listing, archive/restore, seat-map revisions and checkout behavior for archived combos. |

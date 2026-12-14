@@ -132,10 +132,10 @@ authorization is transported or stored.
 | --- | --- | --- | --- |
 | SCR-PUB-01 | `/` | Public, all roles | Published discovery data; header/home |
 | SCR-PUB-02 | `/movies/:movieId` | Public, all roles | Published movie and showtimes; search/card |
-| SCR-AUTH-01 | `/sign-in` | Public entry | Account sign-in; header/protected navigation |
+| SCR-AUTH-01 | `/sign-in`, `/forgot-password`, `/reset-password` | Public entry | Account sign-in and password recovery; header/protected navigation |
 | SCR-AUTH-02 | `/register` | G | Customer registration; header/sign-in |
 | SCR-AUTH-03 | `/verify-email` | Public entry with valid single-use proof | Customer verification or operational invitation. Set password, then sign in. |
-| SCR-ACC-01 | `/account/profile` | C, authenticated | Own profile; account navigation |
+| SCR-ACC-01 | `/account/profile`, `/account/confirm-email` | C, authenticated | Own profile and email-change confirmation; account navigation or email link |
 | SCR-ACC-02 | `/account/bookings` | C, authenticated | Own paginated history; account navigation |
 | SCR-BKG-01 | `/showtimes/:showtimeId/seats` | G/C; accepted holds require booking authorization | One eligible showtime; discovery/details |
 | SCR-BKG-02 | `/checkout/:bookingId/concessions` | G/C, booking context | Own eligible attempt; accepted seat selection |
@@ -255,7 +255,7 @@ User flows (#10), the requirements traceability matrix (#11), and wireframes
 ## 8. Upstream scope limitations
 
 The [screen limitations](screen-specification.md#10-upstream-limitations-affecting-screens)
-track pending account recovery and credential changes. Verification, invitations
+record the credential workflows in BR-109–BR-111. Verification, invitations
 and booking-code access follow BR-98–BR-103. The existing Admin editors carry
 the BR-106 archive/restore actions for clusters, rooms, movies and combos.
 

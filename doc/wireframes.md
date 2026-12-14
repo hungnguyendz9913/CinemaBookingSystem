@@ -76,7 +76,10 @@ items retain their status from [Requirements Traceability Matrix](ui-traceabilit
 
 ### 3.2 Authentication and Customer account (`SCR-AUTH-01`–`03`, `SCR-ACC-01`–`02`)
 - **`SCR-AUTH-01`–`03` ([auth-01-02-03-flows.svg](wireframes/auth-01-02-03-flows.svg)).** The existing frames show registration and verification. Visual updates for `BR-98`–`BR-100` move password setup to link redemption and add safe resend/expiry states.
-- **`SCR-ACC-01`–`02` ([acc-01-02-customer.svg](wireframes/acc-01-02-customer.svg)):** Profile editor with read-only email + verified badge and unsaved-edit guard (`COMMON-09`); paginated booking history rendered as a data table on `1280`/`768 px` and stacked cards on `360 px`, with `COMMON-04` empty state linking to `SCR-PUB-01`.
+- **`SCR-ACC-01`–`02` ([acc-01-02-customer.svg](wireframes/acc-01-02-customer.svg)):** Profile editor shows the current email, verified status and unsaved-edit guard (`COMMON-09`). Booking history uses a paginated table at `1280`/`768 px` and cards at `360 px`.
+
+The credential mockups still need reset request and redemption, a shell password
+change form, and the two email confirmations defined by `DEC-09`.
 
 ### 3.3 Booking, payment, and tickets (`SCR-BKG-01`–`08`)
 - **`SCR-BKG-01` ([bkg-01-seat-map.svg](wireframes/bkg-01-seat-map.svg)):** Screen orientation bar, segment/aisle-separated Regular/VIP/Couple units with non-color markers, legend, and adjacent summary + authoritative server countdown on `1280 px` (stacked scrollable viewport + sticky non-overlapping summary on `768`/`360 px`). Includes `SEAT-07` isolated-seat error, `SEAT-09` stale sync banner, `SEAT-10`, and `CHECKOUT-06` expiry.

@@ -794,9 +794,55 @@ fixed destination pinning (`SEC-07`, `QAS-11`):
   response loss, the same job can be submitted again with the same ticket/QR
   identities. Record the uncertain outcome. Acceptance tests check one logical
   job, one issuance per Ticket, and recovery of email submission.
-- Use bounded automatic retries and record unresolved work without secrets or
-  recipient PII. Exhausted compensation stays visible for reconciliation.
-  §12.2 tracks retry budgets, retention, and operator permissions.
+- Use the automatic budgets below (`DEC-10`). Timeouts are end to end per
+  call. Delays run from the prior failed attempt. Workers claim with a **60 s**
+  lease and require the current unexpired claim when writing results. Count attempts
+  before external I/O so restarts and expired leases cannot reset the budget.
+
+| Operation | Timeout | Automatic budget and retry rule |
+| --- | --- | --- |
+| Core requests a Payment attempt | 5 s | 6 total delivery attempts with delays of 15 s, 1 min, 5 min, 15 min and 1 h. Replay the same attempt only while checkout is eligible. After cutoff use status/result reconciliation for the existing attempt. |
+| Core or Payment reads peer status | 5 s | One call per scheduled reconciliation round or user status read. On timeout show an unknown/pending outcome. Mutations and automatic retries use their own durable budgets. |
+| Payment delivers a result to Core, or Core submits a job to Notification or a compensation command to Payment | 5 s | 6 total attempts with delays of 15 s, 1 min, 5 min, 15 min and 1 h. Reuse the original operation ID. Stop proof-bearing delivery at its expiry. |
+| Payment queries or submits a gateway refund or reversal | 10 s per call | 6 automatic rounds with delays of 1 min, 5 min, 15 min, 1 h and 6 h. At most 3 outbound submissions per operation, counting both automatic and manual work. After uncertain submission, query first and resubmit only when provider evidence establishes the earlier request was not applied and a retry is safe. |
+| Notification submits to SMTP | 15 s | 4 total attempts with delays of 30 s, 2 min and 5 min. Retry transient or unknown outcomes using the same job and Message-ID. Stop at the job's send deadline. |
+
+Retry transport failures, `408`, `429` and retryable `5xx` within those budgets.
+A provider retry delay can postpone the next attempt within the applicable
+deadline. Validation, authorization, payload conflicts and definitive SMTP
+rejections stop automatic retries. A verified terminal provider outcome is
+processed under the existing payment contract. A timeout alone never marks a
+payment, refund or email as completed. SMTP response loss may produce a second
+copy of the same message with the same ticket identities. Use proof expiry as
+the deadline for proof email, scheduled start for ticket email, and 24 hours
+after creation for credential-change notices.
+
+**Manual recovery.** The deployment operator uses an audited service-local
+command under the existing controlled deployment workflow. Only the service
+that owns the job may resume it. The operator may request a gateway status
+check or requeue one eligible round using the existing operation ID. Payment
+obtains the provider evidence and applies it through its normal handler.
+The command accepts an operation ID and audit reason, never a supplied outcome
+or amount. Public routes and Admin screens show the verified result. The same
+lease and submission cap apply to manual work. Record operator identity, reason,
+operation ID, timestamp and outcome.
+An unresolved compensation remains `required`, including after a failed
+operational review. Notification may make one manual SMTP attempt for a
+terminal ticket email while its protected data is available and before
+scheduled start. For an expired or failed proof email, issue a new proof
+through its authorized flow.
+
+**Retention.** Keep financial operation IDs, deduplication digests and
+reconciliation evidence with the linked payment, refund or booking record.
+Keep unresolved financial jobs until their disposition is verified. For non-financial
+terminal jobs, keep sanitized operational and audit metadata for **90 days**.
+Retain expired, used or revoked account-proof metadata for **24 hours** after
+termination to support rate limiting and investigation. Remove email addresses
+and encrypted secrets from delivery payloads on success, terminal failure or
+expiry. A failed ticket email may retain an encrypted replay payload until the
+earlier of **24 hours after exhausting retries** and the scheduled start, for
+its allowed manual retry. Delete it sooner when sent or no longer eligible.
+These are application retention rules within the lifetime of the environment.
 
 ## 6. Process view — Main runtime flows and concurrency
 
@@ -893,7 +939,22 @@ fragment for the verification or invitation proof, clear it from browser
 history, and send proof in the POST body when the recipient submits the
 password. Serialize issue, resend and redemption on the user row. Resend uses
 the same rate-limit buckets for known and unknown normalized emails (BR-98).
-Customer profile writes are limited to full name and optional phone (BR-99).
+Customer profile field edits are limited to full name and optional phone
+(BR-99). Password change/reset and email change use BR-109–BR-111. The SPA
+receives one-time proofs in the URL fragment from the configured public
+origin, clears the fragment into memory, then submits the proof in a same-origin
+POST body after user action. A link preview or GET never consumes a proof. Use
+no-store and no-referrer on proof screens. Store only proof digests in Core;
+encrypt delivery data separately and expire it under §5.4. Return the reset
+response independently of delivery. Apply the same public response and rate-limit
+path for known and unknown addresses and avoid observable account-dependent
+timing. Compare the captured
+session version and current role, account state and email when redeeming. Apply
+success, proof invalidation, session-version increment, refresh revocation and
+notification outbox writes in the same Core transaction. The deployment
+operator initiates an Admin reset through a Core command, using only the
+Admin's current verified address. A successful reset or change requires a new
+sign-in.
 
 The deployment operator invites the first Admin via the Core bootstrap command. The Free cloud demo enables it during a controlled startup as described in §9.2.
 The command creates at most one initial Admin and may reissue that pending
@@ -1933,7 +1994,8 @@ amounts or status. Payment and Notification never accept arbitrary client-provid
 callback URLs; destinations come from validated configuration.
 
 Credential distribution/rotation and the user JWT signing algorithm remain in
-§12.2. BR-98–BR-104 govern account proofs, booking OTPs and Google linking.
+§12.2. BR-98–BR-104 and BR-109–BR-111 govern account proofs, booking OTPs,
+Google linking and credential changes.
 
 ### 8.3 Token lifecycle and CSRF/CORS controls (`SEC-01`, `SEC-02`, `SEC-05`)
 
@@ -2212,7 +2274,10 @@ has 1 GB shared storage and expires after 30 days. Schedule setup within the
 submission/demo window and export authorized demo data before expiration.
 With no shell or one-off job on Free compute, the operator enables the
 atomic first-Admin bootstrap during a controlled Core startup and clears
-that bootstrap configuration after successful provisioning.
+that bootstrap configuration after successful provisioning. Use the same
+controlled startup mechanism for authorized recovery commands on the owning
+service. Record a durable, unique command ID before execution so a restart
+cannot replay the operation, then clear the temporary configuration.
 
 [Render Free limits](https://render.com/docs/free),
 [Render Postgres connectivity and logical databases](https://render.com/docs/postgresql-creating-connecting#adding-multiple-databases-to-a-single-instance).
@@ -2320,8 +2385,9 @@ flowchart LR
   durable work. Payment/event/job IDs support reconciliation without logging
   tokens, API keys, passwords, or unnecessary contact data.
 - Record health, request latency/errors, database failures, seat conflicts,
-  outstanding delivery/compensation work, and SMTP attempts. Monitoring thresholds
-  and recovery roles remain implementation decisions.
+  outstanding delivery/compensation work, and SMTP attempts. Apply the operator
+  rights and sanitized audit rules in §5.4. Alert thresholds can be tuned during
+  deployment verification.
 - GitHub Actions runs required unit, integration, component, E2E, security/audit,
   and coverage checks on every PR. Build/OpenAPI validation must detect drift.
 - Each service/module gets its required README; root README covers setup, env,
@@ -2532,16 +2598,18 @@ publication versus showtime creation, and combo archive versus first payment
 lock in database integration tests. The upstream wording difference in FR-12
 is recorded in [UI Traceability §6](ui-traceability.md#6-missing-coverage-inconsistencies-and-resolution-register).
 
+**DEC-09 and DEC-10.** BR-109–BR-111 and §6.1 define credential changes and
+account recovery. §5.4 defines delivery timeouts, automatic retry budgets,
+record retention and the deployment operator's manual reconciliation scope.
+
 **Deployment and coverage decisions.** §9.2 records the cloud topology, domains, poster delivery and SMTP transport. §10.3 records how QA-06 maps to the three service workspaces.
 
-**Remaining unresolved items:**
+**Pending implementation and verification:**
 
 | Topic | Finding / required follow-up |
 | --- | --- |
-| Implementation specifications | Finalize OpenAPI endpoint shapes and migrations within the accepted AD-01–AD-11 baseline |
+| Implementation specifications | Finalize OpenAPI shapes and migrations. Verify credential proof races, cross-session revocation, rate-limit parity, retry exhaustion, cleanup and operator audit against §5.4 and §6.1. |
 | Extension configuration and verification | Set up the VNPAY Sandbox terminal/IPN, Gemini API credentials and Google OAuth client/redirect URI. Verify the selected integrations end-to-end against §6.6. |
-| Account recovery and credential changes | Password change, recovery and email-change workflows remain pending. `DEC-03`–`DEC-05` cover the agreed provisioning, verification, profile and lookup behavior (`BR-98`–`BR-103`). |
-| Recovery settings | Set per-operation timeouts and retry budgets, retention windows and permissions for manual reconciliation under the accepted §5.4 recovery contract |
 | Cloud rollout and verification | Provision the selected free-tier resources and verify the assigned-domain HTTPS rewrite, Strict cookie, direct WSS, isolated database access, poster delivery and SMTP in §9.2. Schedule the demo before the Render Free database expires. |
 | Assignment wording and build verification | Track lecturer confirmation of the `services/api` report label if needed and verify the React Router 8 build. Apply the per-service QA-06 CI gates in §10.3. Confirm the audit command with the lecturer if an equivalent to `npm audit` is proposed. |
 
