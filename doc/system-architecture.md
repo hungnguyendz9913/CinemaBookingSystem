@@ -4,7 +4,7 @@
 
 ### 1.1 Sources and decision status
 
-This document defines the proposed implementation architecture for the required
+This document defines the implementation architecture for the required
 Cinema Ticket Booking System. It is an architecture deliverable, not evidence
 that services, deployments, security controls, or performance tests exist.
 
@@ -24,9 +24,9 @@ the approved team baseline. In addition, the team has opted to implement all
 extension requirements (**`EXT-01`–`EXT-05`**: WebSocket seat sync, real payment
 gateway integration, LLM virtual assistant, Google OAuth, and `autocannon` load
 testing) within the mandatory three-service boundary (`ARC-02`). Decisions
-labelled **AD** below remain architectural proposals for team review; they do
-not approve unresolved policies (such as Admin booking mutations, report
-formulas, or exact external gateway/LLM provider choices) or change permissions.
+labelled **AD** form the accepted implementation baseline in §11. Authority
+for business policies and actor permissions remains with the upstream sources.
+§12.2 tracks outstanding business and implementation decisions.
 
 ### 1.2 Required baseline
 
@@ -47,20 +47,20 @@ formulas, or exact external gateway/LLM provider choices) or change permissions.
   (`EXT-05`) is included in performance verification — preserving the
   three-service Express boundary (ARC-02).
 
-### 1.3 Proposed architectural decisions summary
+### 1.3 Architectural decisions summary
 
-| Decision | Proposal | Reason / tradeoff |
+| Decision | Accepted design | Reason / tradeoff |
 | --- | --- | --- |
-| AD-01 | Browser calls Core for business operations; Payment and Notification accept service-authenticated operations | Centralizes user authorization; adds an orchestration responsibility to Core |
-| AD-02 | Core owns booking, seat allocation, ticket identity, and check-in in one transactional boundary | Enables local serialization of conflicting cinema operations required by BR-80 |
+| AD-01 | The SPA calls Core for business operations. Payment accepts gateway IPN on a dedicated endpoint and uses service authentication for private operations | Keeps end-user authorization in Core and gateway verification in Payment |
+| AD-02 | Core uses one transactional boundary and checks PostgreSQL time after acquiring locks | Serializes conflicting cinema operations and enforces BR-80 even after lock waits |
 | AD-03 | Separate PostgreSQL databases and least-privilege credentials for all three services | Enforces ARC-04; one PostgreSQL server may host the databases in Compose |
-| AD-04 | Persist outbound work with the originating transaction and deliver it through REST using durable outbox/inbox records | Recovers from crashes and lost responses; adds worker and deduplication logic |
-| AD-05 | Use WebSocket real-time seat synchronization (`EXT-01`) inside Core with bounded periodic REST polling fallback | Delivers real-time seat updates while keeping Core DB transactions authoritative and surviving WebSocket disconnects |
+| AD-04 | Persist outbox/inbox work with local state changes. Lease retry work and reconcile unknown gateway compensation outcomes | Preserves work across crashes and prevents retries from duplicating business effects |
+| AD-05 | Core publishes versioned post-commit seat deltas over WebSocket. The SPA resynchronizes through REST | Detects missed changes and preserves Core DB authority over availability |
 | AD-06 | Host SPA and public Core routes under one HTTPS origin where practical; otherwise explicitly configure same-site HTTPS subdomains | Supports the required Strict refresh cookie; adds routing/domain configuration |
 | AD-07 | Use a modular organization inside Core and MVC layers in each Express service | Preserves the required three-service boundary while keeping domain logic testable |
-| AD-08 | Keep payment-attempt outcome, compensation outcome, and notification delivery separate from Booking state | Preserves SA-02 states and truthful failure reporting |
+| AD-08 | Track payment attempts, compensation and notification separately from Booking. Record verified amounts actually collected | Preserves SA-02 states and supports reversal of unused successful payments |
 | AD-09 | Serve the required sharing-page SSR renderer as a lightweight public HTML route inside Core and compare it with equivalent CSR content | Satisfies CSR/SSR comparison (`ARC-01`) without adding a fourth Express service; requires escaped public DTO filtering |
-| AD-10 | Organize codebase as a monorepo with `packages/shared` for shared `zod` 4 schemas and pure FE/BE domain rules | Prevents FE/BE validation/rule drift; enforces clear package dependency boundaries |
+| AD-10 | Share browser-safe Zod schemas and pure domain rules in the JavaScript monorepo. Generate OpenAPI in server workspaces | Shares validation while keeping OpenAPI tooling out of the SPA bundle |
 | AD-11 | Embed `EXT-01`/`EXT-03`/`EXT-04` inside Core and `EXT-02` gateway adapter inside Payment instead of adding new microservices | Preserves the mandatory three-service constraint (`ARC-02`) while delivering all `EXT-01`–`EXT-05` features |
 
 ### 1.4 Quality attribute scenarios
@@ -73,7 +73,7 @@ The scenarios below translate non-functional requirements from [Software Require
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `QAS-01` | Performance (Latency) | (H, M) | `Guest`/`Customer` requests paginated movie or showtime listing (`pageSize ≤ 100`) | `Core` list API + `Core DB` on seeded Docker Compose local dataset (`p95` under single-client & `EXT-05` `autocannon` concurrent load) | Returns filtered page without N+1 queries; **`p95 < 200 ms`** (`PERF-06`, `EXT-05`) | Indexing, pagination, N+1 avoidance, Knex pool, compression → `4.2`, `10.1` | Supertest timing, `EXPLAIN ANALYZE`, `autocannon` (`EXT-05`) |
 | `QAS-02` | Performance (Latency) | (H, M) | Client fetches seat availability map for an active showtime | `Core` seat-status API + `Core DB` on seeded Docker Compose local dataset (`p95` under `EXT-05` `autocannon` concurrent load) | Reads indexed per-showtime seat state cleanly; **`p95 < 100 ms`** (`PERF-07`, `EXT-05`) | `showtime_id` index, lean DTO query, Knex pool → `4.2`, `10.1` | Supertest timing, `EXPLAIN ANALYZE`, `autocannon` (`EXT-05`) |
-| `QAS-03` | Performance (Freshness) | (H, M) | User A holds, books, or releases seats while User B is viewing the same showtime seat map | `SPA` ↔ `Core` WebSocket (`EXT-01`) + fallback polling on Docker Compose local | User B's seat map reflects the authoritative state change in real time via WebSocket (**proposed baseline: `≤ 1 s` push; `≤ 5 s` under REST fallback**) without granting client-side holds (`BR-02`, `EXT-01`) | WebSocket broadcast + bounded TanStack Query fallback (`AD-05`) → `6.4`, `10.1` | Playwright multi-context E2E test + WS/fallback verification |
+| `QAS-03` | Performance (Freshness) | (H, M) | User A holds, books, or releases seats while User B is viewing the same showtime seat map | `SPA` ↔ `Core` WebSocket (`EXT-01`) + fallback polling on Docker Compose local | User B's seat map reflects the authoritative state change in real time via WebSocket (**proposed baseline: `≤ 1 s` push; `≤ 5 s` under REST fallback**) without granting client-side holds (`BR-02`, `EXT-01`) | WebSocket broadcast + bounded TanStack Query fallback (`AD-05`) → `6.4`, `10.1` | Playwright multi-context E2E test for a change during subscription and resync after a version gap or disconnect |
 | `QAS-04` | Performance (Payload) | (M, L) | Uncached visitor loads initial SPA entry route | `Web` production build (`dist/`) served over HTTPS/local Nginx | Route-level code splitting excludes admin/secondary routes from initial chunk; **initial JS bundle `≤ 250 KB` gzip** (`PERF-03`) | React Router `lazy()` route splitting → `7.3`, `10.1` | Vite build bundle report (`dist/` size check in CI) |
 | `QAS-05` | Performance (UI) | (M, M) | Uncached desktop client opens homepage | Built `SPA` + seeded `Core` on desktop profile | Cached queries, lazy-loaded `2:3` posters with fixed dimensions avoid layout shift; **Lighthouse Performance score `≥ 80`** (`PERF-08`) | TanStack Query cache, `loading="lazy"`, fixed poster dimensions → `7.3`, `10.1` | Lighthouse desktop audit report |
 | `QAS-06` | Security (Authentication) | (H, L) | External client sends tampered payload, expired JWT (`> 15 min`), or `alg: none` token to protected route | `Core` auth middleware on any environment | Signature, `iss`, `aud`, `exp`, and algorithm allowlist validation fails immediately; **returns HTTP `401` with `0` state change** (`SEC-01`) | `jose` verification + in-memory access token → `8.2`, `8.3` | Vitest + Supertest security tests (`SEC-01`) |
@@ -85,8 +85,8 @@ The scenarios below translate non-functional requirements from [Software Require
 | `QAS-12` | Security (DoS & Hold Abuse) | (H, M) | Client floods `login`/`lookup`/`hold`/`check-in`, sends oversized body, requests `pageSize > 100`, or attempts excessive seat holds per session/IP | Express rate-limit/body middleware + `Core` hold quota + PostgreSQL on any environment | Rate-limited routes return **HTTP `429`**; oversized payload returns **HTTP `413`**; `pageSize > 100` returns **`400`/`422`**; DB `statement_timeout` & outbound timeouts bound resource usage; hold-abuse guard blocks excessive active holds (`SEC-06`, `BR-03`) | Global & per-route rate limit, body limit, hold cap, DB/HTTP timeouts → `8.4`, `9.4` | Supertest burst/payload tests (`SEC-06`) + hold-abuse tests |
 | `QAS-13` | Security (Data Exposure & Secrets) | (H, L) | Client inspects auth/lookup DTOs, triggers an unhandled `500` error, or scans SPA `dist/` and Git/logs | All Express services, `SPA` `dist/` bundle, and CI repository scan | DTO allowlists omit `password_hash`/`token_hash`; guest lookup masks PII; `500` omits stack trace/DB errors; personal routes return `Cache-Control: no-store`; Helmet headers active; **`0` secrets in `dist/`, logs, or Git history** (`SEC-08`, `SEC-09`) | DTO allowlist, PII masking, Helmet, centralized error handler, log redaction → `8.4`, `9.4` | Supertest response/500 inspection, `dist/` grep, `npm audit` in CI |
 | `QAS-14` | Concurrency (Seat Contention) | (H, H) | Two users concurrently request to hold the same available seat or Couple pair | `Core` reservation transaction + `Core DB` on Docker Compose / test DB | Serialized lock ordering (`Showtime → Booking/Reservation → ShowtimeSeat`) + unique seat-ownership constraint ensures **exactly `1` winner and `0` double-holds** (`BR-61`, `AD-02`) | Deterministic lock ordering + DB unique constraint → `4.3` | Concurrent Supertest / DB race tests (`BR-61`) |
-| `QAS-15` | Concurrency & Consistency (Expiry Race) | (H, H) | Payment success callback arrives concurrently with reservation expiry or showtime start | `Core` confirmation transaction using **Core DB `NOW()` at commit** (never client or Payment clock) | If `serverTime >= reservationExpiresAt`, `serverTime >= scheduledStart`, or status `≠ on_sale` at commit: **booking becomes `expired`, `0` tickets are issued, and unused payment triggers `reversal` exactly `1` time** (`BR-78`, `BR-80`) | Authoritative DB `NOW()` check inside serialized Core commit → `4.3`, `6.2` | Concurrent confirmation vs expiry/start integration tests (`BR-80`) |
-| `QAS-16` | Reliability (Crash Recovery) | (H, H) | Service crashes right after local DB commit or REST/SMTP delivery times out | `Core`, `Payment`, `Notification` outbox/inbox tables across service restart on Docker Compose | Outbox worker retries with bounded backoff (**proposed baseline: exponential backoff up to bounded retry budget before operational alert**); **`0` duplicate tickets and `0` lost payment/refund/email obligations across restarts** (`AD-04`) | Durable local Outbox/Inbox + sender-scoped idempotency → `5.4` | Fault-injection integration tests across restart (`AD-04`) |
+| `QAS-15` | Concurrency & Consistency (Expiry Race) | (H, H) | A payment confirmation waits on a Core row lock across hold expiry or the scheduled start | Core evaluates PostgreSQL `clock_timestamp()` after obtaining the required row locks at the guarded state change | For a still-pending booking with an expired hold or a showtime past its cutoff or outside `on_sale`, expire the booking, issue zero tickets, and record one reversal obligation for the unused successful payment (`BR-78`, `BR-80`) | Post-lock Core DB time check (§4.3, §6.2) | Integration tests hold a conflicting lock across each cutoff and replay the result event |
+| `QAS-16` | Reliability (Crash Recovery) | (H, H) | Service crashes right after local DB commit or REST/SMTP delivery times out | `Core`, `Payment`, `Notification` outbox/inbox tables across service restart on Docker Compose | Outbox worker retries with bounded backoff (**proposed baseline: exponential backoff up to bounded retry budget before operational alert**); **`0` duplicate tickets and `0` lost payment/refund/email obligations across restarts** (`AD-04`) | Durable local Outbox/Inbox + sender-scoped idempotency → `5.4` | Fault-injection tests for an unknown gateway outcome, a reclaimed lease, and an SMTP acknowledgement loss (`AD-04`) |
 | `QAS-17` | Maintainability (API Contract) | (M, L) | Developer modifies a shared `zod` 4 request/response schema without updating generated API docs | Monorepo `packages/shared` + 3 Express services in GitHub Actions PR CI | Automated OpenAPI 3.1 generation detects schema drift before merge; **`0` undocumented endpoint/schema mismatches** (`ARC-05`, `OPS-03`) | `zod` 4 → `zod-to-openapi` + CI drift check (`Redocly CLI`) → `5.2`, `7.1` | GitHub Actions OpenAPI drift check on PR |
 | `QAS-18` | Operability (Startup & Health) | (M, L) | Service starts with missing/invalid required env vars, or orchestrator probes readiness | `Core`, `Payment`, `Notification` startup bootstrap and `/health` endpoint | Missing/invalid env causes **fail-fast exit (`code ≠ 0`) before listening**; healthy services respond `200` on `/health` verifying DB reachability (`OPS-01`) | Startup `zod` env validation + `/health` readiness check → `9.4` | Startup failure unit/container test + Compose `healthcheck` |
 | `QAS-19` | Observability (Tracing) | (M, M) | Multi-service checkout flow executes across `SPA → Core → Payment → Notification` | `pino` / `pino-http` JSON logs across all 3 Express services | Single propagated `requestId` correlates log entries across all 3 services and outbox work; **`0` logged passwords, tokens, or API keys** (`OPS-02`, `SEC-09`) | `requestId` propagation middleware + `pino` redaction → `9.4` | Integration log inspection across services |
@@ -103,11 +103,11 @@ Rather than duplicating full use-case diagrams or user stories from [Use Case An
 
 | Scenario ID | Workflow & Source UC | Actors & Collaborators | Related QAS | Architectural Stress & Failure Branches Verified | Pass Criteria & Test Evidence | Covering Sections |
 | --- | --- | --- | --- | --- | --- | --- |
-| `AVS-01` | Customer registration & email verification (`UC-02`) | `Guest` → `SPA` → `Core` → `Notification` → `Mailpit` | `QAS-10`, `QAS-11`, `QAS-13`, `QAS-16`, `QAS-18`, `QAS-19` | Core-mediated orchestration (`AD-01`), durable outbox dispatch to `Notification` when Mailpit/SMTP stalls or restarts, HTML escaping in emails, and no leaked verification proofs/secrets | Unverified user cannot sign in; email arrives in Mailpit after restart/retry without duplicates; `0` secrets/proofs in DTOs or logs (`E2E-UC-02` Playwright + `SEC-04`/`SEC-08` Supertest) | [Interface catalog](#51-interface-catalog), [Outbox/Inbox](#54-delivery-guarantees--ad-04-proposal), [Account lifecycle](#61-account-registration-email-verification-and-session-lifecycle), [Security controls](#82-security-control-allocation-sec-01sec-09) |
-| `AVS-02` | Customer booking, live seat sync, payment & QR delivery (`UC-03`, `UC-10`–`UC-13`, `EXT-01`, `EXT-02`) | `Customer` → `SPA` → `Core` ↔ `Payment` ↔ `Real Payment Gateway (EXT-02)` → `Notification` → `Mailpit` | `QAS-01`–`QAS-05`, `QAS-10`–`QAS-12`, `QAS-14`–`QAS-17`, `QAS-19`, `QAS-21` | **Happy path & edge branches:** SPA renders `SCR-BKG-04` and calls Core only (`AD-01`, no browser→Payment CORS); WebSocket seat sync (`EXT-01`) + polling fallback (`AD-05`); FE Flux draft vs. server lock (`BR-84`); couple/isolated-seat rules; Core serialized commit (`BR-80`); simulated or `EXT-02` real gateway checkout + verified IPN. **Failure branches:** (1) payment declined/timed out or browser redirect without verified IPN leaves booking `pending` for valid retry without extending hold; (2) late HMAC webhook after hold expiry/start (`QAS-15`) expires booking and triggers `reversal` once; (3) `Notification` outage at confirmation (`AD-08`) keeps booking `confirmed` & `1 Ticket/1 QR` per Couple pair valid while outbox retries email | Exactly `1` winner on competing hold; `0` tickets issued on failed/late payment or unverified gateway return URL; `reversal` recorded once for unusable success; confirmed tickets preserved and delivered once on `Notification` recovery (`E2E-UC-03` Playwright + concurrency/fault-injection Supertest) | [Core transactions](#43-cinema-transactions-in-core), [S2S security](#53-server-to-server-security-contract-sec-07), [Booking flow](#62-reservation-payment-and-ticket-delivery), [Seat sync & rules](#64-seat-synchronization-and-isolated-seat--couple-seat-concurrency), [Frontend](#73-frontend-architecture--routes-components-flux-and-state-placement) |
-| `AVS-03` | Guest checkout, masked lookup & policy cancellation (`UC-04`, `UC-14`, `UC-15`) | `Guest` → `SPA` → `Core` ↔ `Payment` | `QAS-09`–`QAS-13`, `QAS-16`, `QAS-19` | No-account checkout, unpredictable `booking_code` lookup with PII masking (`SEC-08`) & rate limiting (`SEC-06`), whole-booking cancellation before start, and simulated/gateway `refund` decoupled from `Booking` state (`AD-08`) | Wrong code reveals no booking data; lookup masks PII; eligible cancellation invalidates tickets, releases seats (including Couple pairs), and records `1` `refund` obligation (`required → completed`) even if `Payment` retries later (`E2E-UC-04` Playwright + `SEC-06`/`SEC-08` Supertest) | [State alignment](#32-canonical-state-machine-alignment), [Outbox/Inbox](#54-delivery-guarantees--ad-04-proposal), [Lookup & cancel](#63-lookup-cancellation-compensation-and-check-in), [Security controls](#82-security-control-allocation-sec-01sec-09) |
+| `AVS-01` | Customer registration & email verification (`UC-02`) | `Guest` → `SPA` → `Core` → `Notification` → `Mailpit` | `QAS-10`, `QAS-11`, `QAS-13`, `QAS-16`, `QAS-18`, `QAS-19` | Core-mediated orchestration (`AD-01`), durable outbox dispatch to `Notification` when Mailpit/SMTP stalls or restarts, HTML escaping in emails, and no leaked verification proofs/secrets | Unverified user cannot sign in; email arrives in Mailpit after restart/retry with one logical verification job; `0` secrets/proofs in DTOs or logs (`E2E-UC-02` Playwright + `SEC-04`/`SEC-08` Supertest) | [Interface catalog](#51-interface-catalog), [Outbox/Inbox](#54-delivery-guarantees), [Account lifecycle](#61-account-registration-email-verification-and-session-lifecycle), [Security controls](#82-security-control-allocation-sec-01sec-09) |
+| `AVS-02` | Customer booking, live seat sync, payment & QR delivery (`UC-03`, `UC-10`–`UC-13`, `EXT-01`, `EXT-02`) | `Customer` → `SPA` → `Core` ↔ `Payment` ↔ `Real Payment Gateway (EXT-02)` → `Notification` → `Mailpit` | `QAS-01`–`QAS-05`, `QAS-10`–`QAS-12`, `QAS-14`–`QAS-17`, `QAS-19`, `QAS-21` | **Happy path & edge branches:** SPA renders `SCR-BKG-04` and calls Core only (`AD-01`, no browser→Payment CORS); WebSocket seat sync (`EXT-01`) + polling fallback (`AD-05`); FE Flux draft vs. server lock (`BR-84`); couple/isolated-seat rules; Core serialized commit (`BR-80`); simulated or `EXT-02` real gateway checkout + verified IPN. **Failure branches:** (1) payment declined/timed out or browser redirect without verified IPN leaves booking `pending` for valid retry without extending hold; (2) late HMAC webhook after hold expiry/start (`QAS-15`) expires booking and triggers `reversal` once; (3) `Notification` outage at confirmation (`AD-08`) keeps booking `confirmed` & `1 Ticket/1 QR` per Couple pair valid while outbox retries email | Exactly `1` winner on competing hold; `0` tickets issued on failed/late payment or unverified gateway return URL; `reversal` recorded once for unusable success; one issuance per ticket, with the same QR identifiers if `Notification` resubmits the email after recovery (`E2E-UC-03` Playwright + concurrency/fault-injection Supertest) | [Core transactions](#43-cinema-transactions-in-core), [S2S security](#53-server-to-server-security-contract-sec-07), [Booking flow](#62-reservation-payment-and-ticket-delivery), [Seat sync & rules](#64-seat-synchronization-and-isolated-seat--couple-seat-concurrency), [Frontend](#73-frontend-architecture--routes-components-flux-and-state-placement) |
+| `AVS-03` | Guest checkout, masked lookup & policy cancellation (`UC-04`, `UC-14`, `UC-15`) | `Guest` → `SPA` → `Core` ↔ `Payment` | `QAS-09`–`QAS-13`, `QAS-16`, `QAS-19` | No-account checkout, unpredictable `booking_code` lookup with PII masking (`SEC-08`) & rate limiting (`SEC-06`), whole-booking cancellation before start, and simulated/gateway `refund` decoupled from `Booking` state (`AD-08`) | Wrong code reveals no booking data; lookup masks PII; eligible cancellation invalidates tickets, releases seats (including Couple pairs), and records `1` `refund` obligation (`required → completed`) even if `Payment` retries later (`E2E-UC-04` Playwright + `SEC-06`/`SEC-08` Supertest) | [State alignment](#32-canonical-state-machine-alignment), [Outbox/Inbox](#54-delivery-guarantees), [Lookup & cancel](#63-lookup-cancellation-compensation-and-check-in), [Security controls](#82-security-control-allocation-sec-01sec-09) |
 | `AVS-04` | Session lifecycle, Google OAuth, token rotation & reuse detection (`UC-08`, `EXT-04`) | `Customer`/`Staff`/`Manager`/`Admin` → `SPA` ↔ `Core` ↔ `Google Identity Provider (EXT-04)` | `QAS-04`, `QAS-06`–`QAS-08`, `QAS-12`, `QAS-13`, `QAS-22` | Password login & Google OAuth (`EXT-04`) `state`/`nonce` validation; memory-only 15-minute access token (`localStorage` unused); hashed `SameSite=Strict` refresh cookie (`AD-06` domain compatibility); `Origin` check on `/auth/refresh` & `/auth/logout`; rotation & token-family revocation on replay | Tampered/expired/`alg: none` JWT → `401`; replayed refresh token → `401` and entire token family revoked; untrusted `Origin` or invalid OAuth `state` → `403`/`401` (`SEC-01`/`SEC-02`/`SEC-05`/`EXT-04` Vitest + Supertest) | [Session lifecycle](#61-account-registration-email-verification-and-session-lifecycle), [Frontend state](#73-frontend-architecture--routes-components-flux-and-state-placement), [Token lifecycle](#83-token-lifecycle-and-csrfcors-controls-sec-01-sec-02-sec-05), [Cloud topology](#92-cloud-topology-and-samesitestrict-compatibility) |
-| `AVS-05` | Showtime operation & cancellation vs. QR check-in contention (`UC-05`, `UC-19`, `UC-22`) | `Manager` / `Staff` → `SPA` → `Core` | `QAS-09`, `QAS-12`, `QAS-14`, `QAS-15` | `scopeToCinema` & HTTP `404` out-of-cluster enforcement (`BR-92`), showtime lifecycle (`draft → on_sale → started → completed`), Core DB `NOW()` cutoff even while `on_sale`, and serialized cancellation vs. QR check-in (including 1 QR Couple pair admission) | Out-of-cluster access returns `404`; `Admin` check-in denied (`403`); check-in at/after start denied; concurrent cancel + check-in yields at most `1` winner, never both (`E2E-UC-05` Playwright + concurrency Supertest) | [Authz boundaries](#23-service-responsibilities-exclusions-and-core-authorization-boundaries), [Core transactions](#43-cinema-transactions-in-core), [Check-in flow](#63-lookup-cancellation-compensation-and-check-in), [Authz matrix](#84-authorization-matrix-scopetocinema-and-stride-threat-model-sec-03-sec-04-sec-06sec-09) |
+| `AVS-05` | Showtime operation & cancellation vs. QR check-in contention (`UC-05`, `UC-19`, `UC-22`) | `Manager` / `Staff` → `SPA` → `Core` | `QAS-09`, `QAS-12`, `QAS-14`, `QAS-15` | `scopeToCinema` & HTTP `404` out-of-cluster enforcement (`BR-92`), showtime lifecycle (`draft → on_sale → started → completed`), Core DB clock cutoff even while `on_sale`, and serialized cancellation vs. QR check-in (including 1 QR Couple pair admission) | Out-of-cluster access returns `404`; `Admin` check-in denied (`403`); check-in at/after start denied; concurrent cancel + check-in yields at most `1` winner, never both (`E2E-UC-05` Playwright + concurrency Supertest) | [Authz boundaries](#23-service-responsibilities-exclusions-and-core-authorization-boundaries), [Core transactions](#43-cinema-transactions-in-core), [Check-in flow](#63-lookup-cancellation-compensation-and-check-in), [Authz matrix](#84-authorization-matrix-scopetocinema-and-stride-threat-model-sec-03-sec-04-sec-06sec-09) |
 | `AVS-06` | System setup, seat-map modeling, room overlap & price-lock immutability (`UC-01`, `UC-16`–`UC-19`) | `Admin` → `SPA` → `Core` | `QAS-09`, `QAS-10`, `QAS-17`, `QAS-18`, `QAS-20`, `QAS-21` | Clean `docker compose up` bootstrap, seat-map editor modeling Regular/VIP/Couple units & aisle segments, room-time overlap rejection (`BR-57`), and editing price tables/combos after bookings exist without mutating locked booking snapshots (`BR-24`, `BR-84`) | Clean Compose starts & seeds without manual edits; non-Admin setup denied (`403`); overlapping room showtimes rejected; existing bookings keep locked unit prices after price-table edits (`E2E-UC-01` Playwright + integration tests) | [Core transactions](#43-cinema-transactions-in-core), [Seat & couple rules](#64-seat-synchronization-and-isolated-seat--couple-seat-concurrency), [Local Compose](#91-local-environment-docker-compose), [Testing](#103-architecture-level-testing-strategy-qa-01qa-07) |
 | `AVS-07` | Revenue, ticket sales & occupancy reporting (`FR-18`, `UC-23`) | `Manager` / `Admin` → `SPA` → `Core` | `QAS-01`, `QAS-09` | **Data source of truth under `ARC-04`:** `Core` aggregates sales, ticket counts, and occupancy strictly from `Core DB` (`Booking` locked totals, `Ticket`, `ShowtimeSeat`) without cross-DB SQL to `Payment` (exact revenue/refund formulas remain open in §12.2); server-derived `scopeToCinema` for `Manager` vs. global scope for `Admin`; indexed aggregation latency | `Manager` sees only assigned-cluster metrics across all filter combinations (`404` on foreign cluster filter if scoped individually); `Admin` sees global aggregates; list/report query stays `p95 < 200 ms` without N+1 (`FR-18` Supertest + `EXPLAIN ANALYZE`) | [Authz boundaries](#23-service-responsibilities-exclusions-and-core-authorization-boundaries), [DB ownership](#41-service-database-ownership-and-permitted-references), [Indexing](#42-cross-service-reference-rules-and-indexing-direction), [Performance](#101-performance-targets-and-strategies) |
 | `AVS-08` | LLM virtual assistant discovery guidance (`UC-24`, `EXT-03`) | `All roles` → `SPA` → `Core` ↔ `External LLM Service (EXT-03)` | `QAS-10`, `QAS-12`, `QAS-13`, `QAS-19`, `QAS-23` | `Core`-hosted assistant module grounds prompts strictly on public movie/showtime DTOs, applies dedicated rate limiting and prompt sanitization, keeps `LLM_API_KEY` server-only, and isolates LLM failures from core discovery/booking | Rate-limit burst → `429`; prompt injection exposes `0` PII/private records/secrets; provider timeout returns safe fallback message without degrading `SCR-PUB-*` or booking (`EXT-03` Supertest) | [Authz boundaries](#23-service-responsibilities-exclusions-and-core-authorization-boundaries), [Security controls](#82-security-control-allocation-sec-01sec-09), [Observability](#94-observability-ci-and-cross-cutting-concerns) |
@@ -505,7 +505,7 @@ stateDiagram-v2
 | Entity | Canonical States (`SA-02`) | Owning Service | Architectural Guards & Modeling Constraints |
 | --- | --- | --- | --- |
 | **Showtime** | `draft → on_sale → started → completed` | Core | No `scheduled` or `cancelled` state. Transitions require explicit authorized `Admin`/`Manager` commands (`SH-01`–`SH-04`); scheduled start time closes booking/cancellation/check-in eligibility (`BR-56`) without automatically flipping status to `started`. |
-| **Seat Reservation** | `active → consumed / expired / released` *(vocabulary `Proposed here`)* | Core | 10-minute hold (`BR-08`); invalid at `NOW() >= reservationExpiresAt` (`BR-12`). Refresh/payment retry never extends expiry (`BR-10`). Couple units hold and release together (`BR-07`). |
+| **Seat Reservation** | `active → consumed / expired / released` *(vocabulary `Proposed here`)* | Core | 10-minute hold (`BR-08`); invalid at `clock_timestamp() >= reservationExpiresAt` (`BR-12`). Refresh/payment retry never extends expiry (`BR-10`). Couple units hold and release together (`BR-07`). |
 | **Showtime Seat** | `available ↔ held → booked`; `booked → available` on valid cancel | Core | Enforced per `(showtime_id, seat_id)` inside Core transactions; WebSocket (`EXT-01`) / REST sync only reflects committed states and never grants holds. |
 | **Booking** | `pending → confirmed / expired`; `confirmed → cancelled` | Core | No `paid`, `failed`, `checked_in`, or `refunded` booking states (`AD-08`). Contents and prices lock before first payment initiation (`BR-84`). |
 | **Payment** | Attempt: `pending → succeeded / failed`; Compensation: `none → required → completed` *(vocabulary `Proposed here`)* | Payment | Two orthogonal dimensions (`AD-08`): `refund` (eligible cancellation) vs. `reversal` (unusable success). Browser redirects or unverified `EXT-02` IPNs leave attempt `pending`. |
@@ -516,7 +516,7 @@ stateDiagram-v2
 | Business Event | Core State Effects (Atomic Local Tx) | Cross-Service State Effects |
 | --- | --- | --- |
 | **Confirm Booking (`BK-02`)** | `Booking`: `pending → confirmed`; `SeatReservation`: `active → consumed`; `ShowtimeSeat`: `held → booked`; `Ticket`: `→ valid` (once); Core outbox job queued | Triggered after `Payment` attempt is `succeeded` (`PA-02`); `Notification` creates `NotificationJob` asynchronously (`BR-66` keeps tickets `valid` if SMTP fails) |
-| **Hold Expiry / Start Cutoff (`BK-03`)** | `Booking`: `pending → expired`; `SeatReservation`: `active → expired`; `ShowtimeSeat`: `held → available` (only seats still owned by this hold) | Any late/wrong-amount/duplicate `succeeded` payment triggers `Payment` compensation `none → required` (`reversal`, `PC-03 → PC-04`) |
+| **Hold Expiry / Start Cutoff (`BK-03`)** | `Booking`: `pending → expired`; `SeatReservation`: `active → expired`; `ShowtimeSeat`: `held → available` (only seats still owned by this hold) | An unused successful payment associated with this expired booking requires a `reversal` (`PC-03 → PC-04`). A repeated event for the same payment reuses the stored outcome |
 | **Eligible Cancellation (`BK-04`)** | `Booking`: `confirmed → cancelled`; all `Ticket`: `valid → cancelled`; `ShowtimeSeat`: `booked → available`; Core outbox refund queued | `Payment` compensation `none → required → completed` (`refund`, `PC-02 → PC-04`) asynchronously; `Booking` remains `cancelled` even if refund retries |
 | **QR Check-in (`TK-02`)** | `Ticket`: `valid → checked_in` (records `Check-in` once); serialized against `BK-04`; `Booking` & `ShowtimeSeat` unchanged | None (purely inside Core; for Couple units, 1 QR check-in admits the complete pair) |
 
@@ -587,7 +587,7 @@ flowchart LR
 | Owner | Authoritative data | Permitted references / snapshots |
 | --- | --- | --- |
 | Core database | User accounts, roles/cluster assignments, refresh-token hashes/families, cinema/room/seat configuration, genres/movies, price tables/combos, showtimes and per-showtime seats, reservations, bookings/selections/locked prices, confirming-payment reference, tickets, Check-in, Core delivery work and processed-event records | Payment IDs/outcomes received through verified APIs; copied business payment evidence is not Payment's ledger |
-| Payment database | Identified payment attempts, booking reference and requested amount, execution result, refund/reversal reason and outcome, request deduplication, pending result delivery | Core booking reference and request snapshot; no cross-database foreign key or SQL read of Core |
+| Payment database | Identified payment attempts, booking reference, requested and verified collected amounts, execution result, refund/reversal reason and outcome, request deduplication, pending result delivery | Core booking reference and request snapshot; no cross-database foreign key or SQL read of Core |
 | Notification database | Identified notification jobs, minimal recipient/template/ticket snapshots, attempts and SMTP outcome, request deduplication | Core booking/ticket references and necessary email content; no independent admission authority |
 
 The Domain Model remains conceptual. This ownership table proposes allocation,
@@ -638,9 +638,9 @@ the binding cross-database rules and indexing directions required by `ARC-04`,
 For a seat allocation or business transition, Core performs authorization and
 domain validation inside its own database transaction. Proposed implementation:
 
-1. Acquire a shared application-wide lock ordering for conflicting records:
-   showtime first, then relevant bookings/reservations and seats/tickets in a
-   deterministic order. All participating operations follow the same protocol.
+1. Acquire the relevant rows in canonical order (`Showtime` → `Booking`
+   → `SeatReservation` → `ShowtimeSeat` → `Ticket`), with rows of
+   each type locked by ascending ID. Operations skip types they do not need.
 2. Re-read current ownership, booking/ticket state, locked amount, and scheduled
    start/expiry after acquiring locks. Evaluate authoritative current server time
    at the guarded update; do not rely on a stale transaction-start timestamp.
@@ -679,7 +679,7 @@ Generate per-service OpenAPI 3.1 from shared validation schemas as required.
 | Booking result/lookup/cancellation | SPA → Core | Account ownership or separately validated code access; masked PII; state and compensation feedback are distinct |
 | Operations | SPA → Core | Role/cinema scope on every list, detail, mutation, and aggregate |
 | Payment commands | Core → Payment | Stable operation ID, booking association, locked amount, operation type; authenticated service request |
-| Payment result events | Payment → Core | Stable event and payment IDs, outcome/amount/booking association, timestamp and HMAC; authenticated delivery |
+| Payment result events | Payment → Core | Stable event and payment IDs, booking association, verified amount collected for successful payments, outcome, timestamp and HMAC |
 | Payment verification | Core → Payment | Read authoritative outcome by stable attempt/operation ID for unresolved delivery; authenticated and bounded |
 | Notification requests | Core → Notification | Stable delivery ID, template type, required recipient/content snapshot, existing ticket identities; authenticated and validated |
 | Notification result | Core → Notification | Read stored job/submission result; no database inspection or booking mutation |
@@ -750,7 +750,7 @@ fixed destination pinning (`SEC-07`, `QAS-11`):
   `X-Request-Id` so `pino` logs trace checkout, compensation, and notification
   work end-to-end without exposing secrets or PII.
 
-### 5.4 Delivery guarantees — AD-04 proposal
+### 5.4 Delivery guarantees
 
 - Each sender records pending outbound work durably in its own database.
   A worker in that existing service retries REST delivery with bounded timeout,
@@ -770,15 +770,21 @@ fixed destination pinning (`SEC-07`, `QAS-11`):
   business event IDs with valid fresh authentication return prior processing
   results without repeating effects. Invalid/stale signed envelopes are rejected;
   deduplication does not bypass signature/timestamp validation.
-- Outbox/inbox records and uncertain outcomes survive restart. Failed compensation
-  stays outstanding until Payment verifies completion. Operational logs identify
-  unresolved work without exposing tokens, secrets, or recipient PII.
-
-This is a proposed recovery design for gaps identified in SA-01–SA-03. It does
-not promise exactly-once network delivery. SMTP response loss can cause repeated
-email submission even when job/ticket issuance is deduplicated; retain the same
-ticket identities and record uncertainty. Retry limits, alerting, retention,
-and any operator recovery permissions still require implementation decisions.
+- Payment claims compensation work with a time-limited lease and a unique
+  claim token in a short DB transaction. It persists the submission intent
+  before external I/O and accepts worker updates only from the current lease
+  holder. Every attempt uses the same compensation operation identity.
+- After a timeout, an expired lease, or a crash with a saved submission intent,
+  Payment reconciles the operation with the gateway before sending it again.
+  It records completion only after verification. When safe resubmission cannot
+  be established, the obligation stays `required` for operational review.
+- Notification deduplicates logical email jobs by delivery ID. After SMTP
+  response loss, the same job can be submitted again with the same ticket/QR
+  identities. Record the uncertain outcome. Acceptance tests check one logical
+  job, one issuance per Ticket, and recovery of email submission.
+- Use bounded automatic retries and record unresolved work without secrets or
+  recipient PII. Exhausted compensation stays visible for reconciliation.
+  §12.2 tracks retry budgets, retention, and operator permissions.
 
 ## 6. Process view — Main runtime flows and concurrency
 
@@ -913,7 +919,7 @@ sequenceDiagram
     Core->>Pay: Deliver identified attempt [API Key + Ed25519]
     Pay->>Pay: Process simulated payment or EXT-02 gateway + IPN, persist in Payment DB
     Pay->>Core: Deliver signed payment result [HMAC + timestamp + event_id]
-    Core->>CDB: Deduplicate and serialize confirmation guards (Core DB NOW)
+    Core->>CDB: Deduplicate and check Core DB time after taking the required locks
     alt New success and all confirmation guards hold
         Core->>CDB: Confirm, consume hold, book seats, issue tickets (1 QR/unit) and outbox
         Core-->>SPA: Broadcast booked seats [WSS, EXT-01]
@@ -921,8 +927,8 @@ sequenceDiagram
         Notify->>Email: Submit QR e-ticket email [SMTP]
         Notify-->>Core: Stored submission outcome when queried
     else Successful payment cannot confirm
-        Core->>CDB: Preserve established booking or expire ineligible pending booking
-        Core->>Pay: Durable identified reversal of unused success
+        Core->>CDB: Preserve booking state unless hold/showtime eligibility ended
+        Core->>Pay: Durable reversal of verified amount collected for the unused payment
     else Definitive payment failure
         Core->>CDB: No confirmation, expire only when eligibility ends
     end
@@ -938,9 +944,14 @@ while `Payment Service` verifies the signed gateway IPN before emitting its
 internal HMAC event to `Core`. Unknown outcomes and duplicate callbacks follow
 section 5, not the new-result branches above.
 
-At commit, Core verifies the exact payment/booking association, locked amount,
-unexpired owned hold, `on_sale` status, authoritative `Core DB NOW()` strictly
-before scheduled start, and absence of another confirming payment (BR-32/56/80).
+After acquiring the required locks, Core checks the payment/booking association,
+the verified amount collected against the locked total, the owned hold,
+`on_sale` status, and absence of another confirming payment. It uses
+`clock_timestamp()` for the expiry and scheduled-start guards at the
+state-changing statement (BR-32/56/80). When the amount mismatches, Core records
+an `amount_mismatch` reversal for the verified amount collected. The booking
+remains `pending` while its hold and showtime are eligible and expires when
+that eligibility ends.
 A browser return URL cannot establish success. A valid repeat of confirming
 payment A preserves its result even after start; a different successful payment B
 is reversed separately. A wrong-booking payment cannot alter either booking's
@@ -978,7 +989,7 @@ sequenceDiagram
     Core->>Core: Enforce rate limit (BR-71) and check code proof or Customer userId
     Core->>CDB: Fetch booking, seats, combos, tickets, and refund status
     alt Authorized caller and matching booking
-        Core->>Core: Evaluate cancellation eligibility using Core DB NOW and mask contact PII
+        Core->>Core: Evaluate cancellation eligibility using Core DB time and mask contact PII
         Core-->>SPA: 200 OK (masked contacts, 1 QR per unit if confirmed, cancellation flag)
     else Invalid code, unknown resource, or another user booking (BR-67, BR-70)
         Core-->>SPA: 404 Not Found (no PII or resource existence disclosed)
@@ -1003,7 +1014,7 @@ sequenceDiagram
     SPA->>Core: POST /api/v1/bookings/:bookingId/cancel [Idempotency-Key]
     Core->>Core: Verify code authorization or Customer ownership
     Core->>CDB: Begin TX and lock booking, showtime, and ticket rows (serialize vs UC-22)
-    Core->>CDB: Check confirmed status, showtime on_sale, Core DB NOW before start, 0 checked_in tickets
+    Core->>CDB: Check confirmed status, showtime on_sale, Core DB time before start, 0 checked_in tickets
     alt Eligible and guards hold at commit
         Core->>CDB: Transition booking cancelled, tickets cancelled, seats released, record PC-02 refund outbox
         CDB-->>Core: Commit transaction
@@ -1054,7 +1065,7 @@ sequenceDiagram
     SPA->>Core: POST /api/v1/operations/showtimes/:showtimeId/check-in [JWT]
     Core->>Core: Enforce scan rate limit (BR-71), role, and cinema scope
     Core->>CDB: Begin TX and lock ticket, booking, and showtime rows (serialize vs UC-15)
-    Core->>CDB: Check showtime match, confirmed booking, valid ticket, on_sale, Core DB NOW before start
+    Core->>CDB: Check showtime match, confirmed booking, valid ticket, on_sale, Core DB time before start
     alt All admission guards hold
         Core->>CDB: Update ticket checked_in (1 QR admits full Couple pair) and insert CheckIn record
         CDB-->>Core: Commit transaction
@@ -1067,11 +1078,11 @@ sequenceDiagram
 
 **Behavioral and concurrency invariants:**
 
-- **Protected lookup (`UC-14`, `BR-30`, `BR-67`, `BR-70`, `BR-91`):** Booking codes are sent in request payloads rather than URL paths or query strings (`SCR-BKG-06`) and protected by rate limiting (`BR-71`). Authorized responses return masked contact PII, show valid QR identifiers (`1 QR/unit`) only while confirmed, hide/invalidate cancelled or expired QR tickets (`SCR-BKG-07`), and compute cancellation eligibility against `Core DB NOW()`. Unauthorized or cross-owner lookups return `404 Not Found` without leaking existence or private data.
-- **Cancellation serialization and full scope (`UC-15`, `BR-36`–`BR-42`, `BR-80`):** Core validates Guest/Customer cancellation authorization, presents terms and full-booking consequences (`SCR-BKG-08`), and serializes the confirmed-booking cancellation against check-in using row locks in `Core DB`. Approved eligibility requires `on_sale`, `Core DB NOW()` strictly before scheduled start, and no checked-in ticket. The whole booking, including concessions, is cancelled; cancelled booking state alone never implies a completed refund.
+- **Protected lookup (`UC-14`, `BR-30`, `BR-67`, `BR-70`, `BR-91`):** Booking codes are sent in request payloads rather than URL paths or query strings (`SCR-BKG-06`) and protected by rate limiting (`BR-71`). Authorized responses return masked contact PII, show valid QR identifiers (`1 QR/unit`) only while confirmed, hide/invalidate cancelled or expired QR tickets (`SCR-BKG-07`), and compute cancellation eligibility using Core DB time. Unauthorized or cross-owner lookups return `404 Not Found` without leaking existence or private data.
+- **Cancellation serialization and full scope (`UC-15`, `BR-36`–`BR-42`, `BR-80`):** Core validates Guest/Customer cancellation authorization, presents terms and full-booking consequences (`SCR-BKG-08`), and serializes the confirmed-booking cancellation against check-in using row locks in `Core DB`. Approved eligibility requires `on_sale`, a post-lock Core DB time check strictly before scheduled start, and no checked-in ticket. The whole booking, including concessions, is cancelled; cancelled booking state alone never implies a completed refund.
 - **Local cancellation, seat release, and compensation (`BP-07`, `AD-04`, `EXT-01`, `EXT-02`):** A successful local cancellation transitions Booking to `cancelled` (`BK-04`), invalidates all associated tickets (`TK-03`), releases booked seats (`SS-05`) with a post-commit `WSS` availability broadcast (`EXT-01`) alongside polling fallback, and records one full-refund obligation (`PC-02`) with durable outbox work in Core. Payment executes the simulated refund (or `EXT-02` gateway refund when enabled) idempotently; Core learns completion through authenticated HMAC result delivery/verification (`PC-04`). User feedback reflects the verified outcome.
 - **Unused-payment reversal consistency (`BR-78`–`BR-79`):** Unused successful payments are reversed through the same compensation interface, with a distinct reason and operation identity (`PC-03`). Failed or unknown compensation stays pending for bounded retry and never recreates a booking or restores cancelled tickets.
-- **Scoped audience viewing and atomic QR check-in (`UC-22`, `BR-43`–`BR-50`, `BR-68`–`BR-69`, `BR-92`):** Staff/Manager check-in verifies rate limits (`BR-71`), role (`403 Forbidden` for `Admin` or non-operational callers), derived `cinema_id` scope (`404 Not Found` for resources outside the assigned cluster), QR identity, showtime match, confirmed booking, unused ticket, `on_sale` status, and `Core DB NOW() < scheduled_start`. One atomic Core transaction records the single `CheckIn` row with server timestamp and responsible account (1 QR check-in admits the complete pair for a Couple Seat Selection). Cancellation and check-in cannot both win. Audience-list viewing is scoped independently of admission's time window, and check-in neither releases a booked seat nor changes Booking state (`TK-02`).
+- **Scoped audience viewing and atomic QR check-in (`UC-22`, `BR-43`–`BR-50`, `BR-68`–`BR-69`, `BR-92`):** Staff/Manager check-in verifies rate limits (`BR-71`), role (`403 Forbidden` for `Admin` or non-operational callers), derived `cinema_id` scope (`404 Not Found` for resources outside the assigned cluster), QR identity, showtime match, confirmed booking, unused ticket, `on_sale` status, and `clock_timestamp() < scheduled_start`. One atomic Core transaction records the single `CheckIn` row with server timestamp and responsible account (1 QR check-in admits the complete pair for a Couple Seat Selection). Cancellation and check-in cannot both win. Audience-list viewing is scoped independently of admission's time window, and check-in neither releases a booked seat nor changes Booking state (`TK-02`).
 
 ### 6.4 Seat synchronization and isolated-seat / couple-seat concurrency
 
@@ -1087,15 +1098,16 @@ sequenceDiagram
     participant CDB as Core DB
 
     User->>SPA: Open showtime seat map (SCR-BKG-01)
+    SPA->>Core: Subscribe WSS showtime channel and buffer seat deltas [EXT-01]
     SPA->>Core: GET /api/v1/showtimes/:id/seats [TanStack Query]
-    Core->>CDB: Read current ShowtimeSeat states and segment layout
-    Core-->>SPA: 200 OK (authoritative seat map snapshot)
-    SPA->>Core: Subscribe WSS showtime channel [EXT-01]
+    Core->>CDB: Read current ShowtimeSeat states, layout and seat version together
+    Core-->>SPA: 200 OK (authoritative versioned seat map snapshot)
+    SPA->>SPA: Apply buffered deltas newer than the snapshot, in version order
 
     par Continuous seat synchronization (QAS-03)
         alt WebSocket healthy (EXT-01 primary)
-            Core-->>SPA: Push committed seat delta [WSS, post-commit only]
-            SPA->>SPA: Reconcile TanStack Query seat cache
+            Core-->>SPA: Push versioned seat delta [WSS, post-commit only]
+            SPA->>SPA: Apply the next version or refetch on a gap
         else WebSocket unavailable or disconnected (AD-05 fallback)
             loop Bounded non-overlapping poll (paused in background tab)
                 SPA->>Core: Poll seats via TanStack Query [AbortSignal dedupe]
@@ -1110,10 +1122,10 @@ sequenceDiagram
         SPA->>Core: POST /api/v1/showtimes/:id/holds [unitIds]
         Core->>Core: Enforce rate limit (BR-71) and hold-cap per session/IP (QAS-12)
         Core->>CDB: Begin TX and lock Showtime -> Booking -> ShowtimeSeat
-        Core->>CDB: Re-read seats and verify on_sale and Core DB NOW before start
+        Core->>CDB: Re-read seats and verify on_sale and Core DB time before start
         Core->>Shared: Expand Couple pairs and run pure segment check on locked rows
         alt All seats free, Couple intact, and no new isolated gap created
-            Core->>CDB: Reserve unit seats (expires_at = Core DB NOW + 10 min)
+            Core->>CDB: Reserve unit seats (expires_at = Core DB time + 10 min)
             CDB-->>Core: Commit transaction
             Core-->>SPA: Broadcast held seats to channel subscribers [WSS, EXT-01]
             Core-->>SPA: 201 Created (hold ID, locked unit list, authoritative expiresAt)
@@ -1126,8 +1138,8 @@ sequenceDiagram
 
 #### 1. Real-time synchronization and bounded polling fallback (`EXT-01`, `AD-05`, `QAS-03`)
 
-- **Post-commit WebSocket emission (`EXT-01`):** `Core Service` hosts per-showtime WebSocket channels (`AD-11`) and broadcasts seat-state changes only **after** `Core DB` commits a hold creation (`SS-02`), expiry/scheduled-start release (`SS-03`), booking confirmation (`SS-04`), or cancellation release (`SS-05`). Uncommitted in-flight selections are never broadcast.
-- **Bounded non-overlapping polling (`AD-05`):** `React SPA` manages seat-map reads with `TanStack Query 5`. When WebSocket is connected and healthy, periodic REST polling is throttled/disabled; when WebSocket disconnects or degrades, bounded REST polling activates (`≤ 5 s` fallback target in `QAS-03` vs. `≤ 1 s` push via `WSS`). `TanStack Query` avoids overlapping network requests through key-based request deduplication, `AbortSignal` cancellation of superseded fetches, and disabling background-tab polling (`refetchIntervalInBackground: false`). On WebSocket reconnect or window refocus, `SPA` performs one authoritative REST query resync so missed events never leave stale seat states cached.
+- **Versioned post-commit updates (`EXT-01`):** Increment a per-showtime seat version in the same Core transaction as each committed change to availability, including hold revision and expiry. Emit one delta for the resulting version after commit. REST reads the seats and version from the same database snapshot. On initial subscription and reconnect, the SPA buffers deltas while fetching the snapshot, ignores versions already included, and applies consecutive newer versions. A gap triggers another REST snapshot. A low-frequency refresh while the tab is visible also repairs a missed final delta. The initial deployment uses one Core instance. Additional replicas require distribution of committed updates to each instance serving subscribers.
+- **Bounded non-overlapping polling (`AD-05`):** `React SPA` manages seat-map reads with `TanStack Query 5`. When WebSocket is connected and healthy, periodic REST polling is throttled/disabled; when WebSocket disconnects or degrades, bounded REST polling activates (`≤ 5 s` fallback target in `QAS-03` vs. `≤ 1 s` push via `WSS`). `TanStack Query` avoids overlapping network requests through key-based request deduplication, `AbortSignal` cancellation of superseded fetches, and disabling background-tab polling (`refetchIntervalInBackground: false`). On reconnect or window refocus, the SPA resynchronizes against an authoritative REST snapshot.
 - **Advisory UI vs. transactional authority (`QAS-12`, `QAS-14`):** Neither `WSS` updates nor polling responses reserve seats in the browser. Two competing users clicking the same seat within network latency both reach `Core`, where deterministic lock ordering (`§4.3`) and the unique per-showtime seat ownership constraint guarantee **at most `1` winner** while the losing client receives `409 Conflict` plus updated availability to re-render `SeatMap`. Rate limiting (`BR-71`) and per-session/IP active-hold limits (`BR-03`, `QAS-12`) prevent phantom seat locking.
 
 #### 2. Atomic Couple-seat semantics (`BR-07`, `BR-87`, `DEC-07`)
@@ -1163,7 +1175,7 @@ CinemaBookingSystem/
 │   └── notification/         # Notification Service (Express 5, Knex 3)
 ├── packages/
 │   └── shared/               # Pure ESM contracts & domain logic
-│       ├── schemas/          # zod 4 + OpenAPI 3.1 helpers
+│       ├── schemas/          # Browser-safe Zod 4 schemas
 │       ├── contracts/        # Canonical enums & S2S envelopes
 │       ├── domain/           # Seat, Couple & pricing rules
 │       └── formatters/       # Intl time, VND & mask helpers
@@ -1179,7 +1191,7 @@ CinemaBookingSystem/
 | `services/core` | Node.js 22, Express 5, Knex 3, `pino`, `jose`, `ws` | Auth & `EXT-04` Google OAuth, catalog/pricing, showtimes, holds & `EXT-01` WS sync, bookings, QR check-in, reports, SSR share pages, `EXT-03` LLM assistant, outbox & hold-expiry workers |
 | `services/payment` | Node.js 22, Express 5, Knex 3, `pino` | Payment attempts, simulated checkout, `EXT-02` gateway adapter & IPN verification, compensation/refunds, signed result outbox |
 | `services/notification` | Node.js 22, Express 5, Knex 3, Nodemailer, `qrcode` | Email job intake/inbox deduplication, escaped HTML templates, QR rendering, SMTP delivery & retry outbox |
-| `packages/shared` | Pure ES2023 modules (`zod` 4, `zod-to-openapi`) | Shared validation schemas, OpenAPI registry helpers, canonical enums/error codes, pure isolated-seat/Couple/`BR-23` rules, `Asia/Ho_Chi_Minh` & VND formatters |
+| `packages/shared` | Pure ES2023 modules with `zod` 4 | Shared validation schemas, canonical enums/error codes, pure isolated-seat/Couple/`BR-23` rules, `Asia/Ho_Chi_Minh` & VND formatters |
 
 #### UML package diagram — Monorepo compile-time dependencies
 
@@ -1201,7 +1213,7 @@ flowchart TB
 
     subgraph SHARED_PKG["«package» packages/shared (Pure ES2023 ESM — Zero Framework, DB, DOM, or Secrets)"]
         direction LR
-        P_SCH["«package» ./schemas<br/>zod 4 DTOs &amp; OpenAPI helpers"]
+        P_SCH["«package» ./schemas<br/>Browser-safe Zod 4 DTO schemas"]
         P_CTR["«package» ./contracts<br/>Canonical enums, errors &amp; S2S envelopes"]
         P_DOM["«package» ./domain<br/>Isolated-seat, Couple &amp; BR-23 rules"]
         P_FMT["«package» ./formatters<br/>Intl VN time, VND &amp; PII maskers"]
@@ -1232,7 +1244,7 @@ All workspaces target `Node.js >= 22 LTS` with native ESM (`"type": "module"`) a
 
 | Package / Scope | Allocated External Dependencies | Isolation & Tree-Shaking Rule |
 | --- | --- | --- |
-| **`packages/shared`** | `zod` 4, `zod-to-openapi` (via dedicated subpath `exports`: `./schemas`, `./contracts`, `./domain`, `./formatters`) | Zero framework, DB, DOM, or `process.env` imports; subpath `exports` let Vite drop OpenAPI registry metadata from the client bundle |
+| **`packages/shared`** | `zod` 4 for `./schemas`. `./contracts`, `./domain` and `./formatters` use pure ESM. | Browser-safe schema and rule imports. OpenAPI generators and registry metadata belong to the Express workspaces. |
 | **`apps/web`** | `react` 19, `react-dom`, `react-router` (Data Router v8), `@tanstack/react-query` 5, `react-hook-form`, `@hookform/resolvers`, `tailwindcss` 4, copied `shadcn/ui` primitives, `recharts`, `vite` | Browser-only runtime (`PERF-03` initial bundle `≤ 250 KB` gzip); receives only public `VITE_*` config (`ARC-06`) |
 | **`services/core`** | `express` 5, `knex` 3, `pg` (PostgreSQL 17), `jose`, `bcrypt`, `cookie-parser`, `helmet`, `cors`, `express-rate-limit`, `pino`, `pino-http`, `swagger-ui-express`, `ws` (`EXT-01`), Node built-in `crypto`/`fetch` (S2S Ed25519/HMAC, OAuth `EXT-04`, LLM `EXT-03`) | Owns browser auth, CORS/Origin checks, `scopeToCinema`, and WebSocket seat hub; never exposes DB driver or private keys to `apps/web` |
 | **`services/payment`** | `express` 5, `knex` 3, `pg`, `helmet`, `express-rate-limit`, `pino`, `pino-http`, `swagger-ui-express`, Node built-in `crypto`/`fetch` (S2S auth, HMAC webhook, `EXT-02` gateway HTTP/IPN) | No browser CORS or session cookies (`AD-01`); accepts S2S commands and signed gateway IPNs only |
@@ -1336,7 +1348,7 @@ flowchart LR
 | **Routes & OpenAPI** | Mount `/api/v1/*` and `/health`; register `zod` schemas with `zod-to-openapi` | No business logic, SQL, or direct `req`/`res` HTML building |
 | **Middlewares** | Enforce security headers, `requestId` tracing, rate/body limits, JWT/S2S auth, RBAC `authorize`, `scopeToCinema`, and `zod` input parsing | No DB writes beyond auth/rate-limit checks or silent cross-cluster fallbacks |
 | **Controllers** | Map validated inputs to one service call and serialize via DTO mapper | No Knex queries, raw password/token fields, or `stack` exposure |
-| **Services (Domain)** | Own local TX boundaries (`§4.3`), `Core DB NOW()` guards, `packages/shared` rules, and post-commit triggers (`WSS`, outbox) | No Express `req`/`res` objects or cross-service DB access (`ARC-04`) |
+| **Services (Domain)** | Own local TX boundaries (`§4.3`), post-lock Core DB time guards, `packages/shared` rules, and post-commit triggers (`WSS`, outbox) | No Express `req`/`res` objects or cross-service DB access (`ARC-04`) |
 | **Repositories (Knex)** | Parameterized queries, allowlisted `ORDER BY` columns (`SEC-04`), TX handle (`trx`) propagation | No raw SQL string concatenation or reading sibling-service schemas |
 | **Workers (In-process)** | Outbox relay (`AD-04`), hold-expiry / showtime cutoff cleanup (`Core`), SMTP retry (`Notification`) | No browser-facing state or bypassing `Core` confirmation invariants |
 
@@ -1693,7 +1705,7 @@ flowchart TB
         CORE_B["Core Service Perimeter [Express 5 + WS Hub]<br/>Explicit CORS &amp; Origin check · Rate/Body limit ·<br/>jose JWT · Refresh cookie · authorize · scopeToCinema ·<br/>zod validate · SSR HTML escape · LLM grounding"]
     end
 
-    subgraph Z4["Boundary 4: Internal S2S-Only Zone (No Browser CORS, No User JWT)"]
+    subgraph Z4["Boundary 4: Private Service APIs and Signed Gateway IPN"]
         direction LR
         PAY_B["Payment Service Perimeter [Express 5]<br/>Constant-time API Key + Ed25519 (60s) ·<br/>Signed Gateway IPN verifier · HMAC emitter"]
         NOTIF_B["Notification Service Perimeter [Express 5]<br/>Constant-time API Key + Ed25519 (60s) ·<br/>HTML &amp; QR escaping · Minimal snapshot intake"]
@@ -1889,10 +1901,10 @@ by default):
 | --- | --- | --- | --- |
 | **Spoofing** | Tampered/expired/`alg: none` JWT; replayed rotated refresh cookie; spoofed S2S callers or gateway IPNs; forged OAuth `state`/`nonce` | `SEC-01` (`jose` verify + env key `≥ 32 B`), `SEC-02` (hashed refresh cookie + family reuse revoke), `SEC-07` (`API Key` constant-time + `Ed25519` `60 s`), gateway IPN signature verify (`EXT-02`), OAuth `state`/`nonce` + verified email (`EXT-04`) | `Core` & `Payment` middlewares (`QAS-06`, `QAS-07`, `QAS-11`, `QAS-22`) |
 | **Tampering** | Client-modified prices/totals or post-payment carts; SQL injection in `q`/`sort`; `<script>` XSS in movie titles, booker names, SSR pages, or emails; tampered gateway redirect URLs | Server pricing & `BR-84` lock; `SEC-04` (Knex parameter binding, sort allowlist, `zod`, JSX auto-escape, zero `dangerouslySetInnerHTML`, SSR & email HTML escaping); S2S `HMAC` + `timestamp ≤ 5 min` (`SEC-07`) + `EXT-02` IPN check | `packages/shared`, `Core`, `Payment`, `Notification` (`QAS-10`, `QAS-11`, `AVS-02`) |
-| **Repudiation** | Disputed check-in attribution; conflicting cancel vs. payment/refund outcomes; untraced failures across services | Attributable `CheckIn` (`Core DB NOW()` + actor `user_id`, `BR-50`); decoupled `Outbox`/`Inbox` logs & signed `event_id` (`AD-04`, `AD-08`); end-to-end `requestId` correlation in `pino` JSON logs (`OPS-02`) | `Core`, `Payment`, `Notification` (`QAS-16`, `QAS-19`) |
+| **Repudiation** | Disputed check-in attribution; conflicting cancel vs. payment/refund outcomes; untraced failures across services | Attributable `CheckIn` (Core DB time + actor `user_id`, `BR-50`); decoupled `Outbox`/`Inbox` logs & signed `event_id` (`AD-04`, `AD-08`); end-to-end `requestId` correlation in `pino` JSON logs (`OPS-02`) | `Core`, `Payment`, `Notification` (`QAS-16`, `QAS-19`) |
 | **Information Disclosure** | Cross-user booking/ticket IDOR or cross-cluster enumeration; unmasked guest PII; `password_hash`/`token_hash` or SQL/stack traces in responses; secrets in `dist/` or logs; LLM prompt injection (`EXT-03`) | `SEC-03` (`404` on foreign/out-of-cluster IDs), `SEC-08` (DTO allowlists, PII masking, centralized error handler, `Helmet` headers, `Cache-Control: no-store`), `SEC-09` (`pino` secret redaction, clean `dist/`), `EXT-03` public-DTO grounding & `0` PII | All Express services & Vite `dist/` (`QAS-09`, `QAS-13`, `QAS-23`) |
 | **Denial of Service** | Floods on login, forgot-password, lookup, holds, check-in, `WSS`, or LLM assistant; phantom seat-holding (`giữ ghế ảo`); huge JSON payloads; `pageSize > 100`; hung queries | `SEC-06` (global & route-specific `express-rate-limit` → `429`, body size cap → `413`, `pageSize ≤ 100`, PostgreSQL `statement_timeout`, bounded HTTP timeouts, per-session/IP active hold cap, `WSS` connection limits, `EXT-03` rate limit) | `Core`, `Payment`, `Notification` (`QAS-12`, `QAS-23`) |
-| **Elevation of Privilege** | `Customer` hitting `/admin/*`; `Manager` editing rooms or querying foreign-cluster `FR-18` reports via filters; `Admin` attempting QR check-in; user JWT sent to `Payment`/`Notification` | `SEC-03` (`authorize`, `scopeToCinema` overwriting untrusted `cinemaId` params), `SEC-07` / `AD-01` (S2S-only `Payment`/`Notification` with no user JWT/CORS), explicit cluster/role provisioning (`Staff`/`Manager`/`Admin` excluded from default `EXT-04` OAuth self-signup) | `Core`, `Payment`, `Notification` (`QAS-09`, `QAS-11`, `QAS-22`) |
+| **Elevation of Privilege** | `Customer` hitting `/admin/*`; `Manager` editing rooms or querying foreign-cluster `FR-18` reports via filters; `Admin` attempting QR check-in; user JWT sent to `Payment`/`Notification` | `SEC-03` (`authorize`, `scopeToCinema` overwriting untrusted `cinemaId` params), `SEC-07` / `AD-01` (private commands use service authentication, and Payment verifies gateway IPN separately), explicit cluster/role provisioning (`Staff`/`Manager`/`Admin` excluded from default `EXT-04` OAuth self-signup) | `Core`, `Payment`, `Notification` (`QAS-09`, `QAS-11`, `QAS-22`) |
 
 ## 9. Deployment, operations, and cross-cutting concerns
 
@@ -2124,7 +2136,7 @@ included in performance verification.
 CSR remains the main application rendering model. For the required CSR/SSR
 comparison, use equivalent public sharing content and record the environment,
 dataset, cold/warm conditions, repeated runs, response timing, browser paint
-metrics, transferred JavaScript, and Lighthouse results. AD-09 proposes a small
+metrics, transferred JavaScript, and Lighthouse results. AD-09 uses a small
 Core HTML renderer using escaped public DTOs for that comparison/sharing case;
 service-to-service traffic remains REST/JSON. No authenticated personal/booking
 data is embedded in share HTML or public caches. Do not replace the main SPA
@@ -2152,18 +2164,18 @@ and executed automatically on every Pull Request (`§9.3`):
 
 The eleven decisions below justify the architectural choices summarized in `§1.3` and
 trace how extension features (`EXT-01`–`EXT-05`) fit within the mandatory project
-constraints. Decisions labelled `AD-*` remain team architectural proposals until final
-implementation review (`§12.2`).
+constraints. `AD-01`–`AD-11` are accepted for implementation. §12.2 records the
+remaining specifications, deployment checks, and policy decisions.
 
 ### `AD-01`: Core-Mediated Browser Communication (No Direct SPA Calls to Payment or Notification)
 - **Context:** The system splits backend responsibilities across `Core`, `Payment`, and `Notification`, while the SPA renders checkout and payment simulation UI (`SCR-BKG-04`) and needs confirmation/lookup feedback.
-- **Decision:** The React SPA communicates exclusively with `Core` (plus public browser redirects when `EXT-02` external gateway mode is used). `Payment` and `Notification` expose S2S-only endpoints without browser CORS or user-JWT authentication.
+- **Decision:** The React SPA communicates exclusively with `Core` (plus public browser redirects when `EXT-02` external gateway mode is used). `Payment` and `Notification` expose private service-authenticated endpoints. Payment also exposes a dedicated external gateway IPN endpoint verified with the provider's signature. The SPA receives the authoritative payment result through Core.
 - **Alternatives Considered:** Letting the browser call `Payment` directly with a user JWT for checkout and polling. Rejected because it expands CORS/CSRF/XSS trust surfaces (`SEC-05`, `AD-01`), forces user-auth awareness into `Payment`, and tempts client-authoritative payment confirmation before `Core` transaction guards run (`BR-32`, `BR-80`).
 - **Consequences / Trade-offs:** Centralizes end-user auth, rate limits, and booking state authority in `Core`; increases `Core`'s orchestration responsibility (`AD-04`) without delaying `Payment` settlement isolation (`ARC-04`).
 
 ### `AD-02`: Single Transactional Boundary in Core for Booking, Holds, Tickets, and Check-in
 - **Context:** Seat holds (`BR-08`), isolated-seat/Couple invariants (`BR-17`, `BR-87`), booking price locking (`BR-84`), payment confirmation races (`BR-80`), cancellation (`BR-38`), and QR check-in (`BR-48`) compete concurrently over the same showtime and ticket entities.
-- **Decision:** Co-locate cinema configuration, showtimes, seat holds, bookings, ticket issuance, and check-in inside `Core Service` backed by `Core DB` using deterministic lock ordering (`§4.3`) and `Core DB NOW()` at commit.
+- **Decision:** Co-locate cinema configuration, showtimes, seat holds, bookings, ticket issuance, and check-in inside `Core Service` backed by `Core DB` using deterministic lock ordering (`§4.3`). Evaluate `clock_timestamp()` in Core DB after acquiring the required locks at each guarded state change.
 - **Alternatives Considered:** Extracting a separate Booking or Check-in microservice, or using distributed 2PC/sagas across services for hold vs. confirmation vs. check-in. Rejected because it would violate `ARC-02` (exactly three Express services) and introduce distributed lock failures on tightly coupled operations.
 - **Consequences / Trade-offs:** Guarantees atomic serialization (`1` winner on competing holds, `1` winner between cancel and check-in) with standard PostgreSQL ACID transactions; concentrates domain complexity inside `Core`, mitigated via internal modular boundaries (`AD-07`).
 
@@ -2173,15 +2185,15 @@ implementation review (`§12.2`).
 - **Alternatives Considered:** Shared database schemas queried across services with table prefixes. Rejected because cross-schema joins violate `ARC-04` and erode service isolation over time.
 - **Consequences / Trade-offs:** Enforces strict database ownership at the DB credential layer (`Z5`); cross-service data needs (`Core ↔ Payment`, `Core → Notification`) use explicit REST contracts and immutable snapshots (`§4.2`, `§5.1`).
 
-### `AD-04`: Synchronous REST with Durable Internal Outbox / Inbox (No Broker, No 2PC)
+### `AD-04`: Asynchronous Work Delivery over REST with Durable Outbox / Inbox
 - **Context:** `Core`, `Payment`, and `Notification` must exchange commands/outcomes reliably across crashes, timeouts, and retries without losing payment reversals, refunds, or QR e-tickets, while staying within the required REST + Express/PostgreSQL stack.
-- **Decision:** Persist outbound integration work (`outbox`) inside the sender's local domain transaction and relay asynchronously/idempotently over authenticated REST (`API Key + Ed25519` / `HMAC + event_id`), paired with receiver-side durable deduplication (`inbox` keyed by `(sender, operation_id)` + payload digest).
+- **Decision:** Persist outbound integration work (`outbox`) inside the sender's local domain transaction and relay asynchronously/idempotently over authenticated REST (`API Key + Ed25519`, plus `HMAC + timestamp + event_id` on result webhooks). Deduplicate in the receiver's inbox using the authenticated sender, stable message identity and payload digest. Lease compensation work and reconcile unknown outcomes as specified in §5.4.
 - **Alternatives Considered:** (a) Introducing Kafka/RabbitMQ message brokers (rejected as unmandated operational overhead in Compose/cloud); (b) Distributed two-phase commit (`2PC`) across DBs (rejected for availability and complexity); (c) Fire-and-forget HTTP calls (rejected because crashes lose refunds/tickets).
 - **Consequences / Trade-offs:** Survives service restarts without losing obligations (`QAS-16`) using only PostgreSQL and Express; adds outbox/inbox tables and in-process relay loops, and leaves exact retry/alert/retention tuning for implementation (`§12.2`).
 
 ### `AD-05`: Core-Hosted WebSocket Seat Sync (`EXT-01`) with Bounded REST Polling Fallback
 - **Context:** `FR-04` requires continuous seat availability updates during selection, and the team opted into real-time WebSocket updates (`EXT-01`) alongside reliable degradation if `WSS` connections drop or proxy environments block upgrades.
-- **Decision:** Host per-showtime WebSocket channels inside `Core` (`AD-11`) emitting strictly post-commit seat deltas (`≤ 1 s` target), paired with bounded, non-overlapping `TanStack Query` REST polling (`≤ 5 s` fallback target, `refetchIntervalInBackground: false`, `AbortSignal` deduplication, resync on reconnect). Neither transport grants client holds.
+- **Decision:** Host per-showtime WebSocket channels inside `Core` (`AD-11`) emitting versioned post-commit seat deltas (`≤ 1 s` target), paired with bounded, non-overlapping `TanStack Query` REST polling (`≤ 5 s` fallback target, `refetchIntervalInBackground: false`, `AbortSignal` deduplication, snapshot resync on initialization, version gaps and reconnect). Core alone grants holds.
 - **Alternatives Considered:** (a) Polling-only without WebSocket (leaves `EXT-01` unused); (b) WebSocket-only without REST fallback or authoritative DB checks (fragile across proxy disconnects and unsafe under race conditions).
 - **Consequences / Trade-offs:** Achieves low-latency UX under `EXT-01` while remaining resilient on degraded networks (`QAS-03`); adds WebSocket room broadcast hooks after `Core DB` commits (`§6.4`).
 
@@ -2199,7 +2211,7 @@ implementation review (`§12.2`).
 
 ### `AD-08`: Decouple Payment Attempts, Compensation, and Email Delivery from Booking State
 - **Context:** Confirmed bookings must survive email delivery outages (`BR-66`), and cancelled bookings can exist before refunds settle (`BP-07`, `SA-02`), while multiple payment attempts (`Payment A` vs. `Payment B`) require independent reversal handling (`BR-78`–`BR-79`).
-- **Decision:** Keep `Booking` (`pending`, `confirmed`, `expired`, `cancelled`) and `Ticket` (`valid`, `checked_in`, `cancelled`) cleanly separated from `Payment` attempt/compensation ledgers and `Notification` delivery states.
+- **Decision:** Keep `Booking` (`pending`, `confirmed`, `expired`, `cancelled`) and `Ticket` (`valid`, `checked_in`, `cancelled`) cleanly separated from `Payment` attempt/compensation ledgers and `Notification` delivery states. Payment records the verified amount collected alongside the requested amount. Core checks it against the booking total and records `amount_mismatch` when scheduling reversal of an incorrect charge.
 - **Alternatives Considered:** Collapsing payment/refund/email flags into overloaded `Booking` states (e.g., `paid` or `refund_pending`). Rejected because it contradicts `state-models.md` (`SA-02`) and breaks `BR-66`/`BR-79`.
 - **Consequences / Trade-offs:** Preserves canonical state machines and prevents email failures from cancelling valid tickets; requires UI (`SCR-BKG-05`, `SCR-BKG-07`) to render booking, ticket, and compensation statuses truthfully without conflating them.
 
@@ -2207,11 +2219,11 @@ implementation review (`§12.2`).
 - **Context:** `ARC-01` requires a React CSR SPA (`React Router 8` Data Router) and explicitly forbids Next.js / React Router framework mode for the main app, while requiring SSR link previews (`Facebook`/`Zalo` crawlers) and measured CSR vs. SSR comparison data (`§10.2`).
 - **Decision:** Keep the entire booking/auth/ops/admin product in the `Vite` React CSR SPA (`apps/web`), and serve lightweight SSR HTML pages (`/share/:id` with escaped public movie/showtime DTOs and Open Graph tags) directly from `Core` (`§3.3`).
 - **Alternatives Considered:** Migrating to Next.js or React Router SSR framework mode. Rejected by `ARC-01`.
-- **Consequences / Trade-offs:** Satisfies crawler Open Graph previews and provides an apples-to-apples CSR/SSR benchmark surface (`§10.2`) with zero risk of leaking authenticated PII into public SSR caches.
+- **Consequences / Trade-offs:** Satisfies crawler Open Graph previews and provides an apples-to-apples CSR/SSR benchmark surface (`§10.2`) using only the public DTO allowlist for cacheable sharing pages.
 
 ### `AD-10`: Pure `ES2023` Monorepo Layout with `packages/shared` *(Implementation Decision)*
 - **Context:** Frontend (`SeatMap`, checkout price preview, `react-hook-form`) and Backend (`Core` transaction guards, `zod-to-openapi`, `Payment`/`Notification` S2S validators) must share validation schemas, VND/timezone `Intl` formatters, Couple unit rules, and segment-based isolated-seat logic without duplicating code (`QA-01`, `ARC-05`).
-- **Decision:** Organize the repository as a single JavaScript (`"type": "module"`) monorepo (`apps/web`, `services/core`, `services/payment`, `services/notification`, `packages/shared`), using subpath `exports` so `packages/shared` stays dependency-free and tree-shakeable (`§7.1`).
+- **Decision:** Organize the repository as a single JavaScript (`"type": "module"`) monorepo (`apps/web`, `services/core`, `services/payment`, `services/notification`, `packages/shared`), using subpath `exports` for browser-safe Zod schemas and pure modules (`§7.1`). Each Express workspace owns its `zod-to-openapi` generator.
 - **Alternatives Considered:** Separate repositories or copy-pasted validation/isolated-seat code between FE and BE. Rejected due to high risk of schema/rule drift (`QAS-17`) and duplicated test effort.
 - **Consequences / Trade-offs:** Guarantees FE/BE parity on `BR-17`, `BR-23`, `BR-87` and simplifies PR CI (`QA-07`); requires keeping `services/core`, `services/payment`, and `services/notification` strictly isolated from each other and ensuring all three meet `services/api ≥ 60%` CI coverage (`§12.2`).
 
@@ -2230,7 +2242,7 @@ implementation review (`§12.2`).
 | FR-01–FR-02 | Core discovery, autocomplete and filtering; SPA URL/query state | Filter/search integration and public discovery UI checks |
 | FR-03–FR-04 | Per-showtime seat ownership, guarded transactions, WebSocket + fallback synchronization | Competing holds, Couple/isolated-seat rules, expiry equality, WS/polling updates |
 | FR-05–FR-06 | Core checkout/locked pricing; Customer ownership/prefill versus Guest contact/code path | Both mandatory booking journeys; no-account checkout and protected lookup |
-| FR-07–FR-08 | Payment authority, serialized Core confirmation, durable ticket delivery | Failed/unknown/duplicate/late payments; crash/retry after commits; delivery failure without reissuance |
+| FR-07–FR-08 | Payment authority, serialized Core confirmation, durable ticket delivery | Failed/unknown/duplicate/late payments; reverse actual charge on amount mismatch and preserve an eligible booking; crash recovery without ticket reissuance |
 | FR-09 | Scoped lookup, serialized cancellation/check-in, separate compensation | Unauthorized lookup, whole cancellation, races, refund timeout and recovery |
 | FR-10 | Core account and secure session lifecycle | Register/verify/login/history; refresh reuse, logout and required revocation |
 | FR-11–FR-13 | Core configuration/catalog/pricing modules | Admin setup flow, invalid configuration/pricing, non-Admin denial |
@@ -2270,12 +2282,12 @@ delivery statuses are infrastructure records, not new Booking states.
 
 | Topic | Finding / required follow-up |
 | --- | --- |
-| Architecture proposals | AD-01–AD-11 need team review; schema/endpoint details and retry/retention parameters require implementation specifications |
+| Implementation specifications | Finalize OpenAPI endpoint shapes and migrations within the accepted AD-01–AD-11 baseline |
 | Extension providers & linking | Exact `EXT-02` payment gateway (e.g., VNPay/MoMo/Stripe sandbox), `EXT-03` LLM provider/model, and `EXT-04` Google OAuth same-email account-linking policy require selection |
 | Account and lookup policy | Initial operational accounts, verification link expiry/resend limits, editable profile fields and any additional booking-code proof need specification |
 | Admin booking actions / reports | Required capabilities exist but exact Admin mutation commands (`FR-15`) and revenue/refund/occupancy formulas (`FR-18`) remain unfinalized; architecture grants no bypass |
-| Recovery scope | AD-04 supplies a proposed technical recovery approach; definitive operation contracts, compensation ordering, user feedback and operator permissions still need review |
-| Frontend/API domains | Strict cookie requirement must be verified in actual deployment; unrelated default hosting domains cannot be assumed compatible (`AD-06`) |
+| Recovery settings | Set per-operation timeouts and retry budgets, retention windows and permissions for manual reconciliation under the accepted §5.4 recovery contract |
+| Frontend/API domains | Verify the deployed SPA-to-Core refresh flow with the Strict cookie and the WSS upgrade on the selected topology (`AD-06`). |
 | Required package/version wording | Requirements flags React Router 8 verification and `services/api` coverage naming across three Express services; still unconfirmed by team/lecturer |
 | Hosting and assets | Provider choice, same-site domains, poster/media storage and demonstration SMTP access are not finalized; no paid infrastructure is provisioned here |
 
@@ -2307,9 +2319,9 @@ Aligned strictly with [Domain Model](domain-model.md) and [State Analysis](state
 | **Cinema Cluster** | Cụm rạp | Operational cinema unit governing `Staff`/`Manager` access scope (`scopeToCinema`) |
 | **Screening Room** | Phòng chiếu | Physical screening room inside one cluster, owning one `Seat Map` |
 | **Seat Map / Seating Segment** | Sơ đồ ghế / Phân đoạn ghế | Visual seat layout partitioned at aisles/gaps/row edges for isolated-seat checks (`BR-15`) |
-| **Showtime (`draft` / `on_sale` / `started` / `completed`)** | Suất chiếu | Scheduled movie screening (`scheduled` is disallowed; booking/cancel/check-in require `on_sale` and `Core DB NOW() < scheduled_start`) |
+| **Showtime (`draft` / `on_sale` / `started` / `completed`)** | Suất chiếu | Scheduled movie screening (`scheduled` is disallowed; booking/cancel/check-in require `on_sale` and `clock_timestamp() < scheduled_start`) |
 | **Showtime Seat (`available` / `held` / `booked`)** | Trạng thái ghế theo suất chiếu | Per-showtime availability of a physical seat (`SS-01`–`SS-05`) |
-| **Seat Reservation (Hold)** | Giữ chỗ tạm thời | 10-minute temporary lock (`active`, `consumed`, `expired`, `released`; invalid at `NOW() >= expires_at`) |
+| **Seat Reservation (Hold)** | Giữ chỗ tạm thời | 10-minute temporary lock (`active`, `consumed`, `expired`, `released`; invalid at `clock_timestamp() >= expires_at`) |
 | **Seat Selection (`Regular` / `VIP` / `Couple`)** | Đơn vị chọn ghế | Logical seat unit (`1` physical seat, or `2` paired seats for `Couple`); each confirmed unit issues **1 `Ticket` (1 QR)** (`DEC-07`) |
 | **Booking (`pending` / `confirmed` / `expired` / `cancelled`)** | Đơn đặt vé | Transaction record with locked contents/VND total (`BR-84`; `paid` is not a Booking state) |
 | **Booking Code** | Mã đặt vé | Unique unpredictable lookup identifier for Guest/authorized retrieval (`BR-34`, kept out of URLs) |

@@ -24,7 +24,7 @@ system architecture into physical PostgreSQL 17 database designs for `core_db`,
 | `#3` — [Domain Model](domain-model.md) | 19 conceptual entities + `Report`, cardinalities, `1 QR/Couple`, `EXT-02`/`04` | Maps all conceptual entities and relationships into physical tables, junction tables, and `ON DELETE` rules (§1.4) |
 | `#5` — [State Analysis](state-models.md) | Canonical lifecycles (`Showtime`, `Booking`, `SeatReservation`, `ShowtimeSeat`, `Ticket`, `Payment`) | Translates exact state vocabularies and transition guards into `CHECK` constraints, unique ownership rules, and post-lock `clock_timestamp()` checks |
 | `#6` — [Business Process Analysis](business-processes.md) | `BP-01`–`BP-09`, handoffs, compensation & failure decoupling | Supports `Core` local tx serialization alongside `AD-04` Outbox/Inbox recovery across `Payment` and `Notification` |
-| `#16` — [System Architecture](system-architecture.md) | `AD-01`–`AD-11`, `§3`–`§4`, `§8`–`§10`, `§12.2` | Enforces service DB ownership, cross-service opaque IDs/snapshots, indexing directions, lock ordering, and flags open `AD-*`/`§12.2` items for joint review |
+| `#16` — [System Architecture](system-architecture.md) | `AD-01`–`AD-11`, `§3`–`§4`, `§8`–`§10`, `§12.2` | Records accepted ADRs for service DB ownership, cross-service IDs and snapshots, indexing, and lock ordering. §12.2 tracks open specifications. |
 
 ### 1.2 Classification of design decisions
 
@@ -32,7 +32,7 @@ system architecture into physical PostgreSQL 17 database designs for `core_db`,
 | --- | --- | --- |
 | **`[Required]`** | Directly mandated by [Software Requirements](requirement.md) (`ARC-04`, `SEC-*`, `PERF-*`, `OPS-04`). | Binding baseline |
 | **`[Approved]`** | Derived from Phase 0 approved policies in [Business Rules](business-rules.md) (`10-min hold`, isolated-seat rules, `BR-84` lock, `BR-38`–`42`, `BR-55`–`60`, `BR-92`), confirmed `1 Ticket (1 QR) / Couple Seat Selection` (`DEC-07`), and opted-in extensions (`EXT-01`–`EXT-05`). | Confirmed baseline |
-| **`[Proposed — Pending Team Review]`** | Physical schema choices or open upstream details (`AD-01`–`AD-11`, `DEC-01`–`DEC-06`, `DEC-08`, and `system-architecture.md §12.2`) proposed here so the team can review them together with `doc/system-architecture.md`. | **Requires team review before freezing Knex migrations** |
+| **`[Proposed — Pending Team Review]`** | Physical schema choices within the accepted architecture or open upstream details (`DEC-01`–`DEC-06`, `DEC-08`, and `system-architecture.md §12.2`). | **Requires team review before freezing Knex migrations** |
 
 ### 1.3 Global database conventions
 
@@ -327,6 +327,7 @@ erDiagram
         timestamptz scheduled_start
         timestamptz scheduled_end
         varchar status
+        bigint seat_version
         uuid created_by FK
     }
     showtime_seats {
@@ -388,6 +389,7 @@ erDiagram
         uuid payment_id UK
         varchar execution_mode
         bigint amount_vnd
+        bigint collected_amount_vnd
         varchar attempt_status
         varchar compensation_status
         varchar compensation_reason
@@ -677,6 +679,7 @@ erDiagram
 | `seat_map_version_id` | `UUID` | `NOT NULL REFERENCES seat_map_versions(id) ON DELETE RESTRICT` | `[Proposed — DB-REV-02]` pins immutable room layout version; Core verifies it belongs to `screening_room_id` |
 | `format` | `VARCHAR(10)` | `NOT NULL CHECK (format IN ('2d','3d','imax'))` | `FR-02` |
 | `scheduled_start` | `TIMESTAMPTZ` | `NOT NULL` | Authoritative cutoff timestamp (`BR-56`, `BR-72`) |
+| `seat_version` | `BIGINT` | `NOT NULL DEFAULT 0 CHECK (seat_version >= 0)` | Increment once per committed transaction that changes seat availability for this showtime. REST reads it with the seat states in one snapshot. Each WebSocket delta carries the resulting version (`AD-05`). |
 | `scheduled_end` | `TIMESTAMPTZ` | `NOT NULL CHECK (scheduled_end > scheduled_start)` | `[Proposed]` `scheduled_start + movie.duration_minutes (+ buffer)` |
 | `status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','on_sale','started','completed'))` | `BR-55` canonical states |
 | `created_by` | `UUID` | `NOT NULL REFERENCES users(id) ON DELETE RESTRICT` | Admin or Manager account |
@@ -779,7 +782,7 @@ erDiagram
 - **Unique:** `uq_concession_per_booking (booking_id, concession_combo_id)`.
 
 #### `booking_payments` (`[Required]` `ARC-04`/`PAYMENT-08`/`AD-08`, `[Proposed — Pending Team Review (DB-REV-07)]`)
-Read-only Core projection of payment attempts and gateway reversals synced from `Payment` (`payment_db.payments` remains the single authoritative financial ledger per `ARC-04`). Supports multiple retry attempts (`failed` → `succeeded`), active checkout resumption, and `reversal` visibility on `expired` or already-`confirmed` bookings (`PAYMENT-08`) without cross-DB SQL queries.
+Read-only Core projection of payment attempts and gateway reversals synced from `Payment` (`payment_db.payments` remains the single authoritative financial ledger per `ARC-04`). Supports separate attempts after a definitive failure, active checkout resumption, and `reversal` visibility for unusable successful attempts, including ones on bookings that are still `pending` (`PAYMENT-08`) without cross-DB SQL queries.
 
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
@@ -789,10 +792,11 @@ Read-only Core projection of payment attempts and gateway reversals synced from 
 | `payment_id` | `UUID` | `NULL UNIQUE` | Opaque `payment_db.payments.id` projected upon ACK / event |
 | `execution_mode` | `VARCHAR(20)` | `NOT NULL CHECK (execution_mode IN ('simulated','gateway'))` | |
 | `gateway_provider` | `VARCHAR(30)` | `NULL` | e.g., `'vnpay'` |
-| `amount_vnd` | `BIGINT` | `NOT NULL CHECK (amount_vnd >= 0)` | Snapshot matching `bookings.total_amount_vnd` |
+| `amount_vnd` | `BIGINT` | `NOT NULL CHECK (amount_vnd >= 0)` | Requested amount matching the locked `bookings.total_amount_vnd` |
+| `collected_amount_vnd` | `BIGINT` | `NULL CHECK (collected_amount_vnd >= 0)` | Verified actual charge copied from Payment. Required on a successful attempt and checked against the locked total before confirmation. |
 | `attempt_status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'pending' CHECK (attempt_status IN ('pending','succeeded','failed'))` | Tracks per-attempt outcome |
 | `compensation_status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'none' CHECK (compensation_status IN ('none','required','completed'))` | Synchronized via `core_inbox_events` (`AD-08`) |
-| `compensation_reason` | `VARCHAR(30)` | `NULL CHECK (compensation_reason IN ('user_cancellation','late_payment','duplicate_payment') OR compensation_reason IS NULL)` | Non-null iff `compensation_status != 'none'` |
+| `compensation_reason` | `VARCHAR(30)` | `NULL CHECK (compensation_reason IN ('user_cancellation','late_payment','duplicate_payment','amount_mismatch') OR compensation_reason IS NULL)` | Non-null iff `compensation_status != 'none'`. `late_payment` includes an expired hold or a showtime that is no longer eligible. `duplicate_payment` denotes another successful payment for the same booking. |
 | `checkout_url` | `VARCHAR(1000)` | `NULL` | `[Proposed — EXT-02]` cached redirect URL for resuming an active attempt |
 | `gateway_session_expires_at` | `TIMESTAMPTZ` | `NULL` | `[Proposed — EXT-02]` strictly `<= seat_reservations.expires_at` |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
@@ -800,6 +804,7 @@ Read-only Core projection of payment attempts and gateway reversals synced from 
 
 - **Partial `UNIQUE` & `CHECK` constraints:**
   - `uq_booking_payments_active_attempt (booking_id) WHERE attempt_status = 'pending'` — allows at most **1** in-flight pending payment attempt per booking at a time while preserving `'failed'` attempts and late `'succeeded'` projections.
+  - `chk_booking_payments_collected_amount`: `(attempt_status = 'succeeded') = (collected_amount_vnd IS NOT NULL)`.
   - `chk_booking_payments_comp_reason`: `(compensation_status = 'none' AND compensation_reason IS NULL) OR (compensation_status IN ('required','completed') AND compensation_reason IS NOT NULL)`.
 
 #### `tickets` & `check_ins` (`[Required]` `FR-08`/`FR-17`, `[Approved]` `BR-46`–`BR-50`, `DEC-07`)
@@ -832,6 +837,7 @@ erDiagram
         uuid operation_id UK
         uuid booking_id "Opaque Core ID (no FK)"
         bigint amount_vnd
+        bigint collected_amount_vnd
         varchar execution_mode
         varchar gateway_provider
         varchar gateway_tx_ref
@@ -842,6 +848,9 @@ erDiagram
         varchar compensation_reason
         uuid compensation_operation_id UK
         integer compensation_attempts
+        timestamptz compensation_submission_started_at
+        uuid compensation_lease_token
+        timestamptz compensation_locked_until
         timestamptz next_compensation_retry_at
     }
     payment_gateway_ipn_logs {
@@ -887,6 +896,7 @@ erDiagram
 | `operation_id` | `UUID` | `NOT NULL UNIQUE` | Idempotency key from Core initiation (`BR-35`) |
 | `booking_id` | `UUID` | `NOT NULL` | Opaque Core `bookings.id` (indexed; no FK) |
 | `amount_vnd` | `BIGINT` | `NOT NULL CHECK (amount_vnd >= 0)` | Requested charge amount |
+| `collected_amount_vnd` | `BIGINT` | `NULL CHECK (collected_amount_vnd >= 0)` | Actual charge verified by Payment on success. Authoritative amount for reversing an unused successful payment, including an incorrect charge (`BR-78`). |
 | `execution_mode` | `VARCHAR(20)` | `NOT NULL CHECK (execution_mode IN ('simulated','gateway'))` | Default `'simulated'`; `'gateway'` for `EXT-02` |
 | `gateway_provider` | `VARCHAR(50)` | `NULL` | `[Proposed — Pending §12.2]` e.g., `'vnpay'`, `'momo'`, `'stripe'` |
 | `gateway_tx_ref` | `VARCHAR(255)` | `NULL` | External gateway transaction ID (`EXT-02`) |
@@ -898,7 +908,10 @@ erDiagram
 | `compensation_reason` | `VARCHAR(20)` | `NULL CHECK (compensation_reason IN ('refund','reversal') OR compensation_reason IS NULL)` | `'refund'` (`BR-40`) vs `'reversal'` (`BR-78`) |
 | `compensation_operation_id` | `UUID` | `NULL UNIQUE` | Idempotency key for compensation command |
 | `compensation_attempts` | `INTEGER` | `NOT NULL DEFAULT 0 CHECK (compensation_attempts >= 0)` | `[Proposed — PC-04]` retry count for external gateway refund/reversal execution |
-| `next_compensation_retry_at` | `TIMESTAMPTZ` | `NULL` | `[Proposed — PC-04]` backoff schedule for pending gateway compensation workers |
+| `compensation_submission_started_at` | `TIMESTAMPTZ` | `NULL` | Persist before the first gateway submission. If the result is unknown, reconcile the existing operation before another submission. |
+| `compensation_lease_token` | `UUID` | `NULL` | Unique claim token for the current worker. Check it when applying worker updates. |
+| `compensation_locked_until` | `TIMESTAMPTZ` | `NULL` | Compensation lease expiry. A new claim after expiry replaces the token. |
+| `next_compensation_retry_at` | `TIMESTAMPTZ` | `NULL` | Next automatic attempt. A `required` operation without a scheduled attempt stays visible for reconciliation. |
 | `last_compensation_error` | `TEXT` | `NULL` | `[Proposed — SEC-09]` sanitized compensation error detail |
 | `gateway_refund_ref` | `VARCHAR(255)` | `NULL` | External gateway refund reference (`EXT-02`) |
 | `compensated_at` | `TIMESTAMPTZ` | `NULL` | |
@@ -908,6 +921,8 @@ erDiagram
 - **Unique & invariant constraints:**
   - Partial unique index: `uq_payments_gateway_ref (gateway_provider, gateway_tx_ref) WHERE gateway_tx_ref IS NOT NULL` (`§4.2`).
   - Partial worker index: `idx_payments_comp_retry (compensation_status, next_compensation_retry_at) WHERE compensation_status = 'required'` supports retrying failed gateway refunds/reversals without stalling confirmation callbacks.
+  - `chk_payments_collected_amount`: `(attempt_status = 'succeeded') = (collected_amount_vnd IS NOT NULL)`.
+  - `chk_payments_compensation_lease`: the claim token and lease expiry are both set or both null.
   - `chk_payments_comp_only_on_success`: `compensation_status = 'none' OR attempt_status = 'succeeded'` (only a succeeded payment can be refunded or reversed).
   - `chk_payments_gateway_session`: `gateway_session_expires_at IS NULL OR execution_mode = 'gateway'`.
 
@@ -1004,7 +1019,7 @@ erDiagram
   4. `showtime_seats` row(s) (`ORDER BY id ASC`)
   5. `tickets` row(s) (`ORDER BY id ASC`)
 - **Authoritative server clock (`BR-12`, `BR-56`, `BR-80`, `QAS-15`):** Because PostgreSQL `NOW()` / `CURRENT_TIMESTAMP` freezes at transaction start (`BEGIN`) and goes stale if a transaction blocks waiting for a lock, Core transactions MUST evaluate `SELECT clock_timestamp() AS server_now` **after** acquiring `SELECT ... FOR UPDATE` row locks — never `NOW()` and never application memory clocks.
-- **Worker claiming & lease reclaim (`FOR UPDATE SKIP LOCKED`):** Relay and dispatch workers on `core_outbox_events`, `payment_outbox_events`, and `notification_jobs` claim batches matching `((status = 'pending' AND next_retry_at <= clock_timestamp()) OR (status = 'processing' AND locked_until < clock_timestamp()))` (using `status IN ('queued','retrying')` for `notification_jobs`) via **`SELECT ... FOR UPDATE SKIP LOCKED LIMIT :batch_size`**, immediately updating `status = 'processing'` and `locked_until = clock_timestamp() + INTERVAL '60 seconds'` inside a short DB transaction before releasing the connection for network I/O. Pending gateway refunds/reversals in `payment_db.payments` (`compensation_status = 'required' AND next_compensation_retry_at <= clock_timestamp()`) follow the same `SKIP LOCKED` batch claim pattern.
+- **Worker claiming & lease reclaim (`FOR UPDATE SKIP LOCKED`):** Relay and dispatch workers on `core_outbox_events`, `payment_outbox_events`, and `notification_jobs` claim batches matching `((status = 'pending' AND next_retry_at <= clock_timestamp()) OR (status = 'processing' AND locked_until < clock_timestamp()))` (using `status IN ('queued','retrying')` for `notification_jobs`) via **`SELECT ... FOR UPDATE SKIP LOCKED LIMIT :batch_size`**, immediately updating `status = 'processing'` and `locked_until = clock_timestamp() + INTERVAL '60 seconds'` inside a short DB transaction before releasing the connection for network I/O. Payment claims due `required` compensation rows with no active lease using `SKIP LOCKED`. It sets `compensation_lease_token` and `compensation_locked_until` before committing the claim, then performs gateway I/O. Worker writes require the same unexpired claim token. An expired claim with a saved submission intent requires gateway reconciliation before any resubmission (`AD-04`, architecture §5.4).
 - **Inline lazy expiry during hold creation (`BR-08`, `QAS-14`, `QAS-15`):** If target `showtime_seats` are still `status = 'held'` while their owning `seat_reservations.expires_at <= clock_timestamp()` before the background reaper runs, the hold-creation handler performs atomic **inline lazy expiry** while strictly preserving canonical lock ordering: (1) acquire locks top-down (`showtimes` → candidate expired `bookings ORDER BY id ASC` [+ caller's booking if revising] → owning `seat_reservations ORDER BY id ASC` → union of target and expired-hold `showtime_seats ORDER BY id ASC`), (2) re-check `clock_timestamp() >= expired_res.expires_at` and `expired_booking.status = 'pending'` **post-lock** (returning `409 Conflict` if confirmed/extended concurrently), (3) mark those expired holds/bookings `'expired'` and release their seats to `'available'` before allocating `'held'` to the new request inside the same transaction.
 - **Timeout guard (`[Required]` `SEC-06`):** Each Knex pool sets PostgreSQL `statement_timeout` per connection so slow/hung queries abort cleanly without exhausting connections.
 
@@ -1015,9 +1030,9 @@ erDiagram
 | **Competing seat holds & inline lazy expiry (`BR-61`, `QAS-14`)** | `showtimes` → expired/active `bookings` → `seat_reservations` → target (+ expired-hold) `showtime_seats` | Evaluate `clock_timestamp()` **post-lock**: `showtimes.status = 'on_sale'`, `server_now < scheduled_start`, expired holds cleanly transitioned if `expires_at <= server_now`, target seats `'available'`, Couple/segment/`client_key_hash` cap valid | **Exactly 1 winner** commits `status = 'held'` (`chk_showtime_seats_ownership`); loser sees `held` and returns `409 Conflict` with fresh availability |
 | **Pre-payment hold revision (`SR-04`)** | `showtimes` → `bookings` → `seat_reservations` → union of old & new `showtime_seats` | `bookings.status = 'pending'`, `is_locked = FALSE`, active hold `clock_timestamp() < expires_at` evaluated post-lock | Atomic `released` on prior hold + `held` on requested selection; if new selection fails validation, tx rolls back without partial release |
 | **Payment confirmation vs. expiry / cutoff (`BR-80`, `QAS-15`)** | `showtimes` → `bookings` → `seat_reservations` → `showtime_seats` | `bookings.status = 'pending'`, `confirming_payment_id IS NULL`, `active` hold owns all seats, post-lock `clock_timestamp() < expires_at`, `showtimes.status = 'on_sale'`, `clock_timestamp() < scheduled_start` | If confirmation commits first: `confirmed` + `consumed` + `booked` + `tickets`; stale expiry skips non-`pending`. If expiry/start wins first: `expired` + `available`, and late payment queues `reversal` outbox (`PC-03`) synced to `booking_payments` |
-| **Cancellation (`UC-15`) vs. QR check-in (`UC-22`)** | `showtimes` → `bookings` → `tickets` → (`showtime_seats` on cancel) | Both re-check post-lock `showtimes.status = 'on_sale'` & `clock_timestamp() < scheduled_start`; cancel requires `0` `checked_in` tickets; check-in requires `tickets.status = 'valid'` | **At most 1 winner:** if check-in wins, cancel gets `409/422`; if cancel wins, check-in rejects invalidated ticket |
+| **Cancellation (`UC-15`) vs. QR check-in (`UC-22`)** | `showtimes` → `bookings` → (`showtime_seats` on cancel) → `tickets` | Both re-check post-lock `showtimes.status = 'on_sale'` & `clock_timestamp() < scheduled_start`; cancel requires `0` `checked_in` tickets; check-in requires `tickets.status = 'valid'` | **At most 1 winner:** if check-in wins, cancel gets `409/422`; if cancel wins, check-in rejects invalidated ticket |
 | **Duplicate QR scans (`BR-48`)** | `showtimes` → `bookings` → `tickets` | `tickets.status = 'valid'` + `UNIQUE (ticket_id)` on `check_ins` | **1** `Check-in` row created; second concurrent scan sees `'checked_in'` and returns `409 Conflict` |
-| **Parallel relay / SMTP workers (`QAS-16`)** | Eligible/expired-lease rows in `core_outbox_events`, `payment_outbox_events`, or `notification_jobs` | `FOR UPDATE SKIP LOCKED` + post-lock `locked_until` lease assignment via `clock_timestamp()` | Zero duplicate claims across worker replicas; crashed worker leases reclaim cleanly after `locked_until` |
+| **Parallel relay / SMTP workers (`QAS-16`)** | Eligible/expired-lease rows in `core_outbox_events`, `payment_outbox_events`, or `notification_jobs` | `FOR UPDATE SKIP LOCKED` + post-lock `locked_until` lease assignment via `clock_timestamp()` | An active lease prevents another worker from claiming the same job. Expired leases can be reclaimed, and SMTP response loss can still cause a repeated submission of the same logical job. |
 
 ### 5.3 Performance considerations (`[Required]` `PERF-01`, `PERF-06`, `PERF-07`, `EXT-05`)
 
@@ -1059,7 +1074,7 @@ Tables are ordered so every `FOREIGN KEY` references an already-created table wi
 
 ## 7. Open database decisions for joint team review (`[Proposed — Pending Team Review]`)
 
-All items below are intentionally tagged so they can be reviewed and approved **together with `AD-01`–`AD-11` and `DEC-01`–`DEC-08`** on the `design/system-architecture` branch before creating Knex migrations:
+These database questions remain for migration review within the accepted `AD-01`–`AD-11` architecture and the applicable business decisions.
 
 | Review ID | Linked Reference | Database Design Question to Confirm | Current Proposed Baseline in This Document |
 | --- | --- | --- | --- |
@@ -1069,4 +1084,4 @@ All items below are intentionally tagged so they can be reviewed and approved **
 | `DB-REV-04` | `DEC-03`, `DEC-04`, `DEC-05`, `QAS-12` | `users.phone`, editable profile columns, `account_tokens` expiry/resend rules, guest checkout token ownership & anonymous hold quota | `users.phone` nullable; `account_tokens`; `bookings.checkout_token_hash` (HttpOnly cookie SHA-256) & `bookings.client_key_hash` for Guest hold quotas |
 | `DB-REV-05` | `DEC-02`, `DEC-08` | Admin booking mutations (`FR-15`) & exact `FR-18` report revenue/refund/occupancy formulas | `bookings.cancelled_by_user_id`/`cancellation_reason` optional audit columns + split `ticket_total_vnd` / `concession_total_vnd` |
 | `DB-REV-06` | `EXT-02`, `EXT-04`, `§12.2` | Same-email linking policy for `EXT-04` Google OAuth and target `EXT-02` payment gateway provider | Separate `oauth_identities` table (`(provider, provider_subject)` unique) + `gateway_provider` / `checkout_url` / `gateway_session_expires_at` on `payments` |
-| `DB-REV-07` | `AD-01`–`AD-11`, `AD-04`, `PAYMENT-08` | Approval of architectural proposals (`AD-04` outbox/inbox schemas, `booking_payments` Core projection, lease/scrubbing, retry limits, retention windows) and `UUID` PK + `VARCHAR CHECK` convention | `*_outbox_events` / `*_inbox_events` + `booking_payments` read-only projection + lease/encryption rules included per DB |
+| `DB-REV-07` | `AD-04`, `AD-08`, `PAYMENT-08` | Final migration details, retry and retention settings, and access for manual reconciliation | Durable outbox/inbox, leased compensation and a synchronized `booking_payments` projection |

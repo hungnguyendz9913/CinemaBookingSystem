@@ -161,7 +161,7 @@ classified into three explicit statuses:
 | Account policies (verification resend/expiry, editable profile fields, email change, password reset, Staff/Manager provisioning, role-change session impact) | Missing policy | `Escalated` | `SCR-AUTH-01/02/03`, `SCR-ACC-01`, `SCR-ADM-13/14` omit unapproved resend/reset/provisioning actions |
 | Booking-code additional verification proof (`UC-14`) | Missing security policy | `Escalated` | `SCR-BKG-06` includes booking-code input only; no OTP flow assumed |
 | Destructive edits/deletions for referenced clusters, rooms, layouts, movies, combos | Missing policy | `Escalated` | Admin screens omit Delete buttons and cascading warnings |
-| Formal team approval of business rules (`business-rules.md`) vs. architecture proposals (`AD-01`–`AD-10`) | Team sign-off | `Partial` | Business rules in `business-rules.md` are now `[Approved]`; architectural proposals `AD-01`–`AD-10` still await review |
+| Approved business rules and architecture decisions | Decision status | `Resolved` | `business-rules.md` records the approved business baseline. [System Architecture §11](system-architecture.md#11-architecture-decision-records-adrs) records accepted `AD-01`–`AD-11`. |
 
 ## 7. Team decisions needed (in-repo sign-off)
 
@@ -177,7 +177,7 @@ directly in this table (or during PR review) **without creating additional GitHu
 | `DEC-05` | **Booking-code lookup security (`FR-06`, `FR-09`, `SCR-BKG-06`):** Whether booking code + rate limiting + masked PII is sufficient | **A:** Booking code only / **B:** Require extra proof (e.g., email/phone match) | `Pending` |
 | `DEC-06` | **Destructive configuration changes (`FR-11`–`FR-13`, `SCR-ADM-*`):** Deleting/editing clusters, rooms, seat maps, movies, or combos already referenced by showtimes/bookings | **A:** Block when referenced / **B:** Soft-archive only | `Pending` |
 | `DEC-07` | **Couple ticket QR cardinality (`domain-model.md §6`, `SCR-BKG-07`, `SCR-OPS-04`):** Number of QR tickets issued per Couple Seat Selection | **A:** 1 QR ticket per pair / **B:** 2 QR tickets (1 per physical seat) | `Approved` — **Option A** (1 QR ticket per Couple pair) |
-| `DEC-08` | **Report formulas (`FR-18`, `SCR-OPS-07`), `[Approved]` rules & `AD-01`–`AD-10`:** Revenue/refund/time basis, Couple occupancy counting; baseline business rules; architecture proposals | Confirm report metric definitions (`FR-18`) and review `AD-01`–`AD-10` | `Partial` — Business rules baseline (`10-min hold`, `isolated-seat rule`, `cancellation window`) **Approved**; Report formulas & `AD-01`–`AD-10` remain `Pending` |
+| `DEC-08` | **Report formulas (`FR-18`, `SCR-OPS-07`), approved business rules and accepted `AD-01`–`AD-11`** | Confirm revenue, refund, reporting period and Couple occupancy definitions | `Partial` — Business baseline approved. ADRs accepted. Report formulas pending. |
 
 ## 8. Design coverage checklist (for `#13` Wireframes & Figma review)
 
