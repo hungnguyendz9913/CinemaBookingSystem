@@ -325,6 +325,15 @@ Booking-code validation, account ownership, role authorization, and cinema-level
 
 The HTTP 404 policy in BR-92 is a team-approved decision consistent with the Actor Analysis. The original assignment explicitly requires HTTP 404 for unauthorized access to another user's resources under BR-70.
 
+## 10. Account provisioning, email verification, and booking-code access
+
+- **BR-98 [Approved] (FR-10, DEC-03).** Local self-registration creates an unverified Customer account. Send a single-use email link valid for **24 hours** from issuance. The email recipient redeems the link and sets the account password in the same step. Enable password sign-in only after successful verification. Verification does not sign the user in. Resend may issue a replacement after **60 seconds**, at most **5 per rolling hour** per normalized email and subject to IP limits. Successful replacement invalidates the previous unused link. Expired, replaced, or used proof cannot change account state. Use generic responses for registration and resend so a caller cannot distinguish an existing email from an unknown one.
+- **BR-99 [Approved] (FR-10, DEC-03).** Customer can edit their own full name and optional phone number. Email and verification status are read-only in the profile. Password change, password recovery, and email change remain separate policy decisions. Guest checkout never requires an account or prior email verification.
+- **BR-100 [Approved] (FR-16, DEC-04).** Core's operator bootstraps the first Admin on the deployment host. An initial pending Admin may have their activation link reissued through the same operator workflow. Demo identities are created from fixtures in local/test only. An authenticated Admin invites new Staff/Manager accounts by email, assigns exactly one role and the required single Cinema Cluster, and may resend an unaccepted invitation. The recipient verifies email and sets their own password through a one-time 24-hour link. The invitation resend and expiry rules in BR-98 apply. Core rejects duplicate accounts. Public registration provisions Customer only.
+- **BR-101 [Approved] (FR-16, DEC-04).** A role or cluster change revokes every refresh family and immediately invalidates old access tokens. Core rechecks the current role and cluster on each protected request. The user's next sign-in uses the new access scope. Invalidate a pending invitation on role or cluster change and issue a new one with the current assignment. Core preserves SEC-02 session revocation for logout, account lock and password change.
+- **BR-102 [Approved] (FR-06/09, DEC-05).** A valid booking code submitted to Core permits a limited summary of movie, cinema, showtime and booking status. To view QR tickets or cancel through the code path, the caller must verify a one-time code sent only to the booking's recorded email. Customer access through an authenticated owned booking uses the ownership check. The authorized checkout flow and delivery of confirmed tickets by email continue under BR-29.
+- **BR-103 [Approved] (FR-06/09, DEC-05).** A booking OTP has six cryptographically random digits and expires **10 minutes** after issuance. Allow **5 failed attempts per booking in a rolling 10-minute window**, including across replacements, with additional IP limits. Allow replacement after **60 seconds** and up to **5 sends per booking per rolling hour**. Replacement invalidates the previous unused code. Verification consumes the code and issues a separate **10-minute authorization scoped to that booking**. Core still checks the booking and ticket state at disclosure and rechecks BR-38–BR-42 when cancelling. Invalid codes or proofs expose no private data. Booking codes, OTPs and authorization credentials stay out of URLs, logs and analytics.
+
 ## Requirement traceability
 
 | Requirement                                            | Related business rules                                                          |
@@ -332,21 +341,23 @@ The HTTP 404 policy in BR-92 is a team-approved decision consistent with the Act
 | FR-03: Seat map and seat types                         | BR-01, BR-07                                                                    |
 | FR-04: Seat synchronization and reservation control    | BR-02–BR-12, BR-61–BR-63                                                        |
 | FR-05: Booking workflow                                | BR-01, BR-21–BR-23, BR-25, BR-32, BR-73–BR-74, BR-84                            |
-| FR-06: Guest checkout                                  | BR-25–BR-26, BR-30, BR-73                                                       |
+| FR-06: Guest checkout | BR-25–BR-26, BR-30, BR-73, BR-99, BR-102–BR-103 |
 | FR-07: Simulated payment                               | BR-28, BR-32, BR-35, BR-63–BR-65, BR-77–BR-80, BR-84                            |
 | FR-08: QR electronic tickets                           | BR-29, BR-46, BR-66                                                             |
-| FR-09: Booking lookup and cancellation                 | BR-30, BR-34, BR-36–BR-42, BR-67, BR-70, BR-91                                  |
-| FR-10: Customer booking-related account capabilities   | BR-27, BR-37, BR-74                                                             |
+| FR-09: Booking lookup and cancellation | BR-30, BR-34, BR-36–BR-42, BR-67, BR-70, BR-91, BR-102–BR-103 |
+| FR-10: Customer account and profile | BR-27, BR-37, BR-74, BR-98–BR-99, BR-101 |
 | FR-13: Ticket prices and concession combos             | BR-18–BR-24, BR-81–BR-84                                                        |
 | FR-14: Showtime management                             | BR-51–BR-60, BR-72                                                              |
 | FR-15: Booking management | BR-38–BR-42, BR-75–BR-76, BR-93 |
 | FR-17: Ticket check-in and audience lists              | BR-43–BR-50, BR-68                                                              |
+| FR-16: Operational account management | BR-100–BR-101 |
 | FR-18: Statistics and reporting | BR-89–BR-90, BR-94–BR-97 |
 | ARC-04: Service data ownership                         | BR-78–BR-80, Section 9.1                                                        |
 | ARC-07: Currency display                               | BR-19                                                                           |
 | SEC-03: Authorization and IDOR                         | BR-37, BR-45, BR-52, BR-58, BR-67, BR-69–BR-70, BR-75–BR-76, BR-89–BR-90, BR-92–BR-93 |
-| SEC-06: DoS and rate limiting                          | BR-03, BR-71                                                                    |
-| SEC-08: Personal information protection                | BR-30, BR-67, BR-70, BR-91                                                      |
+| SEC-02: Account sessions | BR-101 |
+| SEC-06: DoS and rate limiting | BR-03, BR-71, BR-98, BR-103 |
+| SEC-08: Personal information protection | BR-30, BR-67, BR-70, BR-91, BR-98, BR-102–BR-103 |
 | QA-01: Unit testing of isolated-seat rules and pricing | BR-13–BR-17, BR-20–BR-24, BR-81–BR-88                                           |
 
 This traceability table covers requirements relevant to the business-rule scope of this document. Team-approved rules support implementation and testing but are not additional lecturer-defined requirements.
@@ -370,5 +381,6 @@ The team has confirmed and approved the following baseline policies:
 | Exceptional scenarios    | Concurrent state changes, late payment reversal, notification retry, and duplicate-effect prevention                                                                                                                                      |
 | Access response policy   | HTTP 404 for individual resources outside the assigned cinema cluster                                                                                                                                                                     |
 | Reporting | Showtime-date basis, gross and net revenue, pending refunds, net ticket count, and physical-seat occupancy under BR-94–BR-97 |
+| Accounts and booking-code access | Staff/Manager invitation, first Admin bootstrap, email-link lifecycle, session invalidation, and OTP for QR disclosure or cancellation under BR-98–BR-103 |
 
 See [System Architecture §12.2](system-architecture.md#122-unresolved-decisions-and-consistency-findings) for pending implementation and policy decisions.

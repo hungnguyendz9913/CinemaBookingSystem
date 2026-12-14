@@ -187,75 +187,45 @@ not silently introduced here.
 
 ### SCR-AUTH-02 - Customer registration
 
-**Access:** Guest.
+**Access:** Guest. **Route:** `/register`.
 
-**Route:** `/register`.
+**References:** FR-10, UC-07, BR-98, SEC-04/06/08.
 
-**References:** FR-10; [UC-07](use-cases.md#uc-07--register-and-verify-email); SEC-04,
-SEC-06, SEC-08; account-policy decision in section 10.
+**Purpose and inputs.** Start Customer registration using full name and email.
+The recipient sets the password when redeeming the email link. Show generic
+verification instructions for new and existing emails. Field validation and
+rate-limit feedback remain visible without disclosing account existence.
 
-**Purpose:** Create an unverified Customer registration; G only.
+**Navigation and states.** Check email, request a replacement link subject to
+BR-98, or return to SCR-AUTH-01. Use COMMON + AUTH.
 
-**Displayed information and inputs:** Registration information associated with the User
-Account: name and email, together with account credentials for registration and
-subsequent sign-in. The source does not enumerate field constraints. The form explains
-the email-verification step before Customer sign-in (UC-07; Domain Model, Business
-Entities).
+### SCR-AUTH-03 - Email verification and activation
 
-**Actions and validation:** Submission validates fields, prevents duplicate creation,
-and preserves safe input on failure. No Staff/Manager/Admin role or cinema selector is present.
+**Access:** Public entry scoped to email proof. **Route:** `/verify-email`.
 
-**Navigation:** Successful submission displays verification-pending feedback and points
-to email instructions; sign-in -> SCR-AUTH-01. An unverified account is neither
-auto-authenticated nor promised an unspecified resend/expiry policy.
+**References:** FR-10, FR-16, UC-07, UC-21, BR-98, BR-100.
 
-**Presentation and UI states:** Form; COMMON + AUTH.
+**Purpose and inputs.** A Customer or operational invitee redeems the one-time
+24-hour link and sets a password. Clear the proof from the URL before submitting
+it with the new password. Display a generic error for an expired, replaced or
+used proof. Customer can request a replacement under BR-98. A Staff/Manager
+invitee contacts Admin for resend.
 
-### SCR-AUTH-03 - Email verification result
-
-**Access:** Public entry with verification proof.
-
-**Route:** `/verify-email`.
-
-**References:** FR-10; [UC-07](use-cases.md#uc-07--register-and-verify-email).
-
-**Purpose:** Verify the account associated with valid proof; public entry from the
-verification email, with the server validating that proof.
-
-**Displayed information and inputs:** Verification progress, success, or safe
-invalid-proof feedback. Verification proof is sensitive and excluded from
-analytics/logs; transport and cleanup are implementation/security decisions.
-
-**Actions and validation:** The flow validates proof through the approved mechanism and offers sign-in
-after success. Missing/invalid proof cannot mark an account verified. Resend,
-repeat-link, and expiry behavior depend on the account-policy decision in section 10.
-
-**Navigation:** Success -> SCR-AUTH-01; safe failure -> sign-in/public navigation.
-
-**Presentation and UI states:** Form/result panel; COMMON + AUTH.
+**Navigation and states.** Upon success, offer SCR-AUTH-01. The account is
+verified and the user signs in separately. Use COMMON + AUTH.
 
 ### SCR-ACC-01 - Customer profile
 
-**Access:** Customer, authenticated.
+**Access:** Authenticated Customer. **Route:** `/account/profile`.
 
-**Route:** `/account/profile`.
+**References:** FR-10, UC-09, BR-99, SEC-02/03/08.
 
-**References:** FR-10;
-[UC-09](use-cases.md#uc-09--manage-own-profile-and-view-booking-history); SEC-02,
-SEC-03, SEC-08. Editable-field policy remains open.
+**Displayed information and inputs.** Full name and optional phone are editable.
+Email and verification status are read-only. Validate and save only the approved
+fields for the authenticated Customer.
 
-**Purpose:** View and update permitted own-account information; C only.
-
-**Displayed information and inputs:** Authorized profile fields and verification status;
-editing is limited to approved profile fields. Email-change and password-change UX are not
-assumed by the generic profile-management requirement.
-
-**Actions and validation:** Allowed changes can be saved and unsaved changes cancelled, with
-server validation. Role, scope, identity, and verification status are not self-editable.
-
-**Navigation:** Account navigation to SCR-ACC-02 or discovery; shell sign-out.
-
-**Presentation and UI states:** Form; COMMON + AUTH.
+**Navigation and states.** Link to SCR-ACC-02 and offer shell sign-out. Use
+COMMON + AUTH.
 
 ### SCR-ACC-02 - Customer booking history
 
@@ -434,27 +404,17 @@ new selection -> SCR-BKG-01; public lookup -> SCR-BKG-06 if proof is lost.
 
 ### SCR-BKG-06 - Booking-code lookup
 
-**Access:** Guest/Customer action; public entry.
+**Access:** Guest/Customer public entry. **Route:** `/booking-lookup`.
 
-**Route:** `/booking-lookup`.
+**References:** FR-06/09, UC-14, BR-30/34/67/70/71/91, BR-102–BR-103.
 
-**References:** FR-06, FR-09; [UC-14](use-cases.md#uc-14--look-up-a-booking); BR-30,
-BR-34, BR-37, BR-67, BR-70, BR-71, BR-91; SEC-03, SEC-08.
+**Actions.** Submit the booking code to view movie, cinema, showtime and status.
+To continue to QR tickets or cancellation, request a code sent to the recorded
+booking email and enter the six-digit OTP. Show safe error, expired-code and
+resend feedback under BR-103. Keep booking codes and credentials out of URLs.
 
-**Purpose:** Retrieve an authorized booking without requiring account registration; G/C.
-Operational roles use their scoped booking views instead.
-
-**Displayed information and inputs:** Labelled booking-code input and safe assistance
-text. The interface does not expose whether a guessed code belongs to a particular person.
-
-**Actions and validation:** Submitting a code triggers server validation of format,
-access, rate limits, and allowed disclosure. Additional verification is an unresolved
-security decision; no mandatory OTP flow is asserted.
-
-**Navigation:** Accepted authorization -> SCR-BKG-07; denied/missing result remains here
-with safe feedback and editable input. Booking codes are kept out of URLs.
-
-**Presentation and UI states:** Form; COMMON + BOOKING.
+**Navigation and states.** Continue to SCR-BKG-07 after verification. Invalid
+proof keeps the caller here with permitted feedback. Use COMMON + BOOKING.
 
 ### SCR-BKG-07 - Authorized booking and electronic tickets
 
@@ -466,7 +426,7 @@ with safe feedback and editable input. Booking codes are kept out of URLs.
 [UC-14](use-cases.md#uc-14--look-up-a-booking); BR-24, BR-29, BR-30, BR-36 through
 BR-42, BR-66, BR-91.
 
-**Purpose:** Inspect own/valid-code-authorized booking and tickets; G/C.
+**Purpose:** Inspect an owned booking, an authorized checkout, or a code lookup with a current booking-scoped authorization.
 
 **Displayed information:** Booking reference/status, movie/cinema/room/time, seats and
 combos, retained prices/total, permitted masked contacts, issued QR tickets and readable
@@ -486,7 +446,7 @@ alternative; COMMON + BOOKING + PAYMENT.
 
 ### SCR-BKG-08 - Whole-booking cancellation confirmation
 
-**Access:** Guest/Customer, booking context plus cancellation eligibility.
+**Access:** Guest/Customer with ownership or current code-path OTP authorization, plus cancellation eligibility.
 
 **Route:** Confirmation dialog on SCR-BKG-07; no independent route.
 
@@ -500,7 +460,7 @@ authorization. This contextual dialog has no independent route.
 invalidation, and full simulated-refund consequence under the proposed policy.
 
 **Actions and validation:** Explicit confirmation or keeping the booking. Core rechecks
-confirmed booking, `on_sale`, server time before scheduled start, and no ticket already
+the booking authorization, confirmed booking, `on_sale`, server time before scheduled start, and no ticket already
 checked in. Duplicate requests are prevented, and unknown results are reconciled.
 
 **Navigation:** Cancel dialog -> unchanged SCR-BKG-07; accepted cancellation -> updated
@@ -967,52 +927,34 @@ locked/confirmed snapshots and referenced historical records. Return -> SCR-ADM-
 
 ### SCR-ADM-13 - User list
 
-**Access:** Admin, authenticated.
+**Access:** Authenticated Admin. **Route:** `/admin/users`.
 
-**Route:** `/admin/users`.
+**References:** FR-16, UC-21, BR-100–BR-101, SEC-03/08.
 
-**References:** FR-16; [UC-21](use-cases.md#uc-21--manage-users-and-assigned-roles);
-SEC-03, SEC-08.
+**Purpose and actions.** Filter and page users by identity, role, assigned cluster
+and account status. Open an existing account or choose `Mời nhân viên` to invite
+Staff/Manager through SCR-ADM-14. Never display credential hashes or proof.
 
-**Purpose and displayed information:** Find users for permitted administration;
-paginated authorized account identity, assigned role, and relevant cluster/status
-information.
+**Presentation:** OperationsList.
 
-**Inputs and available actions:** Search/filter/page; inspect/edit permitted account ->
-SCR-ADM-14. Password hashes and tokens are never exposed.
+### SCR-ADM-14 - Account invitation and role assignment
 
-**Validation and navigation:** Admin-only listing and detail authorization;
-account-provisioning controls await policy. Safe list context is preserved.
+**Access:** Authenticated Admin. **Routes:** `/admin/users/new` and `/admin/users/:userId`.
 
-**Presentation:** OperationsList
+**References:** FR-16, UC-21, BR-100–BR-101, SEC-02/03/08.
 
-### SCR-ADM-14 - User details and role assignment
+**Invite.** Enter name and email, choose Staff or Manager, and select one Cinema
+Cluster. Core validates uniqueness and role/scope. Show a pending invitation
+and allow resend on the existing pending account under BR-100. The invitee sets
+their password through SCR-AUTH-03.
 
-**Access:** Admin, authenticated.
+**Edit.** Assign one allowed role and enforce one Cinema Cluster for Staff or
+Manager. Customer and Admin carry no cluster. On role/scope change, show that
+existing sessions end and invalidate any pending invitation. Admin may issue a
+new invitation for the current assignment.
 
-**Route:** `/admin/users/:userId`.
-
-**References:** FR-16; [UC-21](use-cases.md#uc-21--manage-users-and-assigned-roles);
-SEC-02, SEC-03, SEC-08; Domain Model.
-
-**Purpose and displayed information:** Review/update permitted user fields and assign
-one Customer/Staff/Manager/Admin role under the current domain assumption.
-
-**Inputs and available actions:** Assign a Customer, Staff, Manager, or Admin role;
-select the required single cinema cluster for Staff/Manager; save permitted
-user-information changes or cancel. Customer/Admin do not require a cinema assignment.
-Additional account actions are not enumerated by UC-21.
-
-**Validation:** Invalid role/scope combinations are rejected. If locking/password change is
-supported, SEC-02 requires refresh-session revocation. Role-change session behavior and
-detailed provisioning are unresolved; no dynamic permission builder, self-registration
-of staff, or multiple-role support is inferred.
-
-**Navigation and presentation:** Return -> SCR-ADM-13; OperationsForm.
-
-**UI states:** COMMON + OPERATIONS + AUTH. AUTH covers the session consequences
-described in the source security requirements; role-change session behavior
-remains unspecified upstream.
+**Navigation and states.** Return to SCR-ADM-13. Use OperationsForm plus
+COMMON, OPERATIONS and AUTH.
 
 ### SCR-SYS-01 - Shared access, not-found, and route-error feedback
 
@@ -1059,7 +1001,7 @@ for the broader requirements traceability matrix in issue #11.
 | FR-13 | [UC-18](use-cases.md#uc-18--configure-prices-and-concession-combos) | SCR-ADM-09 through SCR-ADM-12 |
 | FR-14 | [UC-19](use-cases.md#uc-19--manage-showtimes-and-their-lifecycle) | SCR-OPS-01, SCR-OPS-02, SCR-OPS-03 |
 | FR-15 | [UC-20](use-cases.md#uc-20--view-and-administer-bookings) | SCR-OPS-05, SCR-OPS-06; Admin-only eligible full cancellation with reason |
-| FR-16 | [UC-21](use-cases.md#uc-21--manage-users-and-assigned-roles) | SCR-ADM-13, SCR-ADM-14; account-action/provisioning details unresolved |
+| FR-16 | [UC-21](use-cases.md#uc-21--manage-users-and-assigned-roles) | SCR-ADM-13/14 with Staff/Manager invitations and role/scope invalidation |
 | FR-17 | [UC-22](use-cases.md#uc-22--view-audience-lists-and-check-in-tickets) | SCR-OPS-01, SCR-OPS-03, SCR-OPS-04 |
 | FR-18 | [UC-23](use-cases.md#uc-23--view-revenue-ticket-sales-and-occupancy-reports) | SCR-OPS-07; approved definitions per BR-94–BR-97 |
 
@@ -1088,8 +1030,7 @@ retain their source classification throughout the three UX documents.
 
 | Source limitation | Source evidence | Affected screens and treatment |
 | --- | --- | --- |
-| Registration, editable profile fields, verification recovery, and account provisioning are not fully specified | [Use Cases, section 8](use-cases.md#8-upstream-gaps-and-decisions-requiring-confirmation); UC-07/09/21 | SCR-AUTH-02/03, SCR-ACC-01, SCR-ADM-13/14 identify the required information and permitted actions without setting expiry/resend values, new account journeys, or additional provisioning controls |
-| The exact proof for booking-code access is unspecified | [UC-14](use-cases.md#uc-14--look-up-a-booking); BR-30/37/67/91 | SCR-BKG-06/07 require authorized lookup and protected disclosure without selecting an OTP, storage, or session-transport mechanism |
+| Account credential changes and recovery | BR-99 and System Architecture §12.2 | Email/password changes and password recovery await policy. Registration verification, profile fields and invitation rules are defined in BR-98–BR-101. |
 | Configuration-change/deletion effects are unspecified; genre-management wording differs between requirements and actor analysis | [Use Cases, section 8](use-cases.md#8-upstream-gaps-and-decisions-requiring-confirmation); [Actor administration matrix](actor-analysis.md#system-administration) | SCR-ADM-01 through SCR-ADM-12 retain the specified setup/edit responsibilities; SCR-ADM-06 covers genre entry. Unspecified destructive operations and broader genre mutations are not added |
 | Price-table criteria and precedence are not fully defined | [Business Rules, pricing](business-rules.md#4-ticket-and-concession-pricing); BR-81 through BR-84 | SCR-ADM-09/10 and SCR-BKG-03 describe configured pricing and unresolved-price feedback without choosing new pricing dimensions or a matching algorithm |
 | Couple ticket cardinality is confirmed (`DEC-07`) | [Domain Model, section 6](domain-model.md#6-modeling-assumptions); [Ticket lifecycle](state-models.md#7-ticket-lifecycle) | `SCR-BKG-07` and `SCR-OPS-04` treat each Couple Seat Selection as issuing **1 Ticket (1 QR code)** for the complete pair |

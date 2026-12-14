@@ -85,9 +85,9 @@ Notes:
 - Successful authentication establishes the user's authenticated role.
 - Customer registration requires email verification (or a verified email claim when using Google OAuth under `EXT-04`).
 - Staff, Manager, and Admin must be authenticated before accessing
-  protected operations. Google OAuth is scoped to Customer sign-in/onboarding by default unless an operational account is explicitly provisioned and linked.
-- The original requirements do not specify the detailed account
-  provisioning and sign-in workflows for Staff and Manager.
+  protected operations. Google OAuth is scoped to Customer sign-in/onboarding. Operational accounts use local credentials under BR-100.
+- Under `BR-100`, the deployment operator bootstraps the first Admin. Admin invites Staff and Manager by email and assigns a single Cinema Cluster. The invitee verifies email and sets their password before sign-in.
+- Under `BR-101`, changes to a user's role or assigned Cinema Cluster end existing sessions and take effect on the next sign-in.
 - Session management must comply with the JWT and refresh token
   security requirements.
 
@@ -192,6 +192,7 @@ Notes:
 | Configure price tables      |   —   |    —     |   —   |    —    |  All  |
 | Configure concession combos |   —   |    —     |   —   |    —    |  All  |
 | Manage users                |   —   |    —     |   —   |    —    |  All  |
+| Invite Staff/Manager and assign a cluster (`BR-100`) | — | — | — | — | All |
 
 Notes:
 
@@ -252,7 +253,7 @@ cinema cluster.
   to the authenticated Customer's own account.
 - Booking-code access must be validated separately from authenticated
   account ownership.
-- Booking-code lookup must not expose unauthorized personal information.
+- A valid booking code returns the limited summary in `BR-102`. Viewing QR tickets or cancelling through that path requires the email OTP in `BR-103`. A signed-in Customer uses ownership for their own booking.
 - Ticket cancellation must comply with authorization checks and
   the cancellation policy.
 

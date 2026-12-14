@@ -207,7 +207,7 @@ Guest/Customer booking, and UC-22; it does not give Manager booking rights.
 **References:** FR-10–FR-14; BR-18, BR-51–BR-60.
 
 **Preconditions:** An Admin account has been provisioned; the system is available.
-The initial Admin provisioning mechanism is outside the specified workflow.
+The deployment operator bootstraps the first Admin under `BR-100` before setup.
 
 **Main success scenario:**
 
@@ -370,22 +370,22 @@ is an architectural decision, as stated in Actor Analysis.
 1. Guest provides the required registration details and submits the form.
 2. The server validates the details and records an unverified registration.
 3. The system sends email verification instructions.
-4. Guest follows the verification instructions; the server validates the proof.
+4. Guest opens the single-use 24-hour link and sets the password. Core redeems the proof and stores the password hash in one transaction.
 5. The account is marked email-verified and becomes eligible for Customer sign-in.
 
 **Success postconditions:** A verified Customer account exists; authentication is
 performed separately through UC-08.
 **Alternatives and exceptions:** Invalid data or an existing email prevents creation
 of a duplicate account. Invalid verification proof does not verify the account.
-Email failure leaves it unverified. Verification expiry, resend, and repeated-link
-behavior are not specified upstream and require a documented policy (section 8).
+Email failure leaves it unverified. Resend follows BR-98, replaces the old link,
+and gives generic feedback. Reused or expired links do not verify the account.
 
 ### UC-08 — Sign in, maintain a session, and sign out
 
 **Primary actors:** Guest signing in; authenticated Customer, Staff, Manager, Admin.
 **Secondary actors:** Google Identity Provider (`EXT-04`, for Google sign-in). **Collaborator:** Core.
 **References:** FR-10, EXT-04; SEC-01–SEC-03, SEC-05–SEC-06.
-**Preconditions:** Either a provisioned account exists (with verified Customer email for password login), or the user initiates Google OAuth (`EXT-04`).
+**Preconditions:** A verified account with password credentials exists, or the user initiates Customer Google OAuth (`EXT-04`). Staff/Manager and initial Admin complete activation under BR-100.
 
 **Main success scenario:**
 
@@ -395,8 +395,7 @@ behavior are not specified upstream and require a documented policy (section 8).
    establishes its assigned role and cinema scope where applicable.
 2. The system issues a 15-minute access token kept only in memory and a refresh
    token stored as a hash server-side and delivered via the restricted secure cookie.
-3. Protected requests validate the token and permissions. When refresh is needed,
-   the server validates the refresh request and rotates the refresh token.
+3. Protected requests validate the token against current session version, role and scope. When refresh is needed, Core validates and rotates the token. Role or cluster changes invalidate old access tokens and all refresh families under BR-101.
 4. User signs out; the server revokes the session and the client clears its access token.
 
 **Success postconditions:** Access is available only within the authenticated role;
@@ -417,7 +416,7 @@ defined by this use case.
 **Main success scenario:**
 
 1. Customer opens their profile and views their account information.
-2. Customer edits permitted profile fields; the server validates and saves them.
+2. Customer edits their full name and optional phone; Core validates and saves them.
 3. Customer opens their paginated booking history.
 4. Customer selects an owned booking to view details through UC-14.
 
@@ -425,8 +424,7 @@ defined by this use case.
 and details are returned.
 **Alternatives and exceptions:** Customer may only view the profile without editing.
 Invalid edits leave stored data unchanged. Empty history is valid. Attempts to
-access another account's private records return 404. Editable fields and email-change
-verification policy remain unspecified; no privilege or cinema-scope editing is granted.
+access another account's private records return 404. Email remains read-only in the Customer profile under BR-99.
 
 ### UC-10 — Select and reserve seats
 
@@ -559,31 +557,22 @@ Selection issues one Ticket (one QR identifier) for the complete pair.
 
 ### UC-14 — Look up a booking
 
-**Primary actors:** Guest, Customer. **Secondary actors:** None. **Collaborator:** Core.
-**References:** FR-06, FR-09–FR-10; BR-30, BR-34, BR-37, BR-67, BR-70, BR-91.
-**Preconditions:** User has a booking code or Customer selects an owned booking
-from authenticated history.
+**Primary actors:** Guest, Customer. **Collaborators:** Core and Notification.
+**References:** FR-06, FR-09–FR-10, BR-30/34/67/70/91, BR-102–BR-103.
 
-**Main success scenario:**
+1. Caller submits the booking code in the lookup form. Core validates it and returns the limited booking summary.
+2. For QR viewing or cancellation, the caller requests an OTP. Notification sends it only to the booking's recorded email.
+3. Core checks the booking-scoped OTP, expiry and attempt limits. A valid code is consumed and Core grants 10 minutes of access for this booking. The detail shows permitted masked contact information and currently valid QR tickets.
+4. An authenticated Customer accessing an owned booking through history uses ownership and can view authorized details directly.
 
-1. User supplies a booking code, or Customer requests an owned booking.
-2. The server validates booking-code authorization or authenticated ownership.
-3. The system returns authorized booking/ticket details with protected personal
-   information masked as required and shows cancellation eligibility.
-
-**Success postconditions:** Authorized details are displayed without modifying the booking.
-**Alternatives and exceptions:** Invalid code or unauthorized access returns no
-private information; another user's private resource returns 404. Repeated guessing
-is rate limited. A cancelled/expired booking, if authorized, displays its actual
-status and does not become a valid ticket. Additional code-access verification
-details are an open security design point, not an assumed OTP requirement.
+**Exceptions.** Invalid or unauthorized lookup returns a safe result without private information. Proof expiry, retry limits, resend and replacement follow BR-103. A cancelled or expired booking retains its true status and exposes no usable QR. The scoped authorization creates no account session.
 
 ### UC-15 — Cancel an eligible booking
 
 **Primary actors:** Guest, Customer. **Secondary actors:** None.
 **Collaborators:** Core and simulated Payment Service.
 **References:** FR-09; BR-36–BR-42, BR-70; Business Rules section 9.2.
-**Preconditions:** Booking-code authorization or Customer ownership is verified.
+**Preconditions:** For the code path, the booking-scoped authorization from UC-14 is current. The Customer history path uses authenticated ownership.
 Under BR-38, booking is confirmed, showtime is `on_sale`, server time is
 before scheduled start, and none of its tickets has been checked in.
 
@@ -711,7 +700,7 @@ at scheduled start even if Manager has not yet changed the status.
 ### UC-21 — Manage users and assigned roles
 
 **Primary actor:** Admin. **Secondary actors:** None. **Collaborator:** Core.
-**References:** FR-16; SEC-02–SEC-03; Actor Analysis, System administration.
+**References:** FR-16, SEC-02–SEC-03, BR-100–BR-101, Actor Analysis.
 **Preconditions:** Admin is authenticated.
 
 **Main success scenario:**
@@ -720,15 +709,14 @@ at scheduled start even if Manager has not yet changed the status.
 2. Admin reviews/updates permitted user information and assigns a specified role
    (Customer, Staff, Manager, or Admin).
 3. For Staff/Manager, Admin supplies the required single cinema-cluster assignment.
-4. The server validates the role/scope combination and saves the permitted change.
+4. Core validates the role and scope combination and saves the change. On a role or cluster change it invalidates old access tokens and every refresh family in the same transaction.
+5. For a new Staff/Manager, Admin provides name, email, role and cluster. Core creates the pending account and invitation. The recipient opens the 24-hour link and sets their own password before sign-in.
 
 **Success postconditions:** User data and role/cinema scope remain consistent;
 account locking or password change revokes refresh sessions under SEC-02.
 **Alternatives and exceptions:** Invalid role or missing Staff/Manager cluster is
 rejected. Non-Admin calls are denied. A dynamic permission editor is not required.
-Detailed provisioning, editable fields, multiple-role support, and the effect of
-role changes on active sessions require clarification (section 8); the domain model
-currently assumes one assigned role per account.
+Duplicate email or an invalid role/scope combination leaves the account unchanged. Invitation expiry, resend and invalidation follow BR-100–BR-101. The domain model uses one assigned role per account.
 
 ### UC-22 — View audience lists and check in tickets
 
@@ -836,8 +824,7 @@ reported so downstream specifications do not silently invent policies.
 | --- | --- | --- |
 | Approved business policies | Business Rules classification and final decision table | Business policies (10-min hold, isolated-seat rules, pre-payment lock, cancellation/refund, showtime lifecycle, concurrency, `404` scope) are confirmed baseline. |
 | Refund/reversal failure recovery | BR-40, BR-78–BR-80 define successful refund/reversal effects, but not service-failure recovery | No invented interim booking/payment states, retry schedule, or manual recovery action. Define those during payment/process design; never claim a refund succeeded on timeout. |
-| Account policy | Actor Analysis notes unspecified Staff/Manager provisioning; FR-10 and SEC-02 do not define all account flows | Verification expiry/resend, editable profile fields, email changes, account provisioning, role-change session behavior, and Google OAuth (`EXT-04`) same-email account-linking rules need specification. SEC-02 revocation requirements remain binding. Forgot-password rate limiting is required where that endpoint exists; a complete reset journey is not established here. |
-| Booking-code protection | FR-06/09, SEC-03/08, BR-30/37/67/91 | Code access must preserve ownership/data protection; exact additional verification, if any, remains a security design choice. No extra OTP step is assumed. |
+| Account recovery, credential changes and Google linking | BR-98–BR-101, FR-10, SEC-02, `EXT-04` | Password change, password recovery, email change and Google same-email linking remain separate policy decisions. |
 | Configuration changes/deletion | FR-11–FR-13 and Actor Analysis specify management without detailed destructive-operation policies | Define effects on existing showtimes, bookings, and historical data before adding delete/layout-change actions. No cascading deletion or unrestricted movie/genre removal is inferred. |
 | Genre scope wording | FR-12 says manage genres and movies; Actor Analysis explicitly says setup requires genre entry and does not explicitly require a separate full genre CRUD module | UC-17 follows the existing actor analysis. Confirm the expected extent of genre editing/deletion before expanding it. |
 | Couple ticket cardinality | Domain Model relationship table (`Seat Selection — Ticket = 1 : 0..1`) and Business Rules (`BR-29`) | Confirmed as **1 Ticket (1 QR code) per Couple Seat Selection pair**; UC-10 treats the Couple pair as a complete unit and UC-13 issues 1 Ticket per selected unit. |

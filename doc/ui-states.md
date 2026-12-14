@@ -124,21 +124,20 @@ without defining endpoint contracts or transport-level error handling.
 
 | ID / state | Trigger / authoritative condition | Feedback | Actions / recovery / source |
 | --- | --- | --- | --- |
-| AUTH-01 Registration rejected | Invalid registration or duplicate account prevents creation | Safe field/form errors; no duplicate-account success | Correct/retry under rate limits; SCR-AUTH-02; [UC-07](use-cases.md#uc-07--register-and-verify-email), SEC-04/06/08 |
-| AUTH-02 Verification pending | Registration accepted, email not verified | Explain email step; account is not signed in | Follow verification instructions; if email delivery fails show that issue without promising resend; [UC-07](use-cases.md#uc-07--register-and-verify-email) |
-| AUTH-03 Verifying | Verification proof submitted for validation | Progress, no premature verified badge | Await result; no duplicate activation; SCR-AUTH-03 |
-| AUTH-04 Verified | Server accepts proof and marks Customer verified | Verification success, sign-in action | SCR-AUTH-01; verification does not itself create a session; [UC-07](use-cases.md#uc-07--register-and-verify-email)/08 |
-| AUTH-05 Verification rejected | Missing/invalid proof; expiry/repeat behavior only if policy defines it | Safe invalid/unusable-proof message | Sign-in/public navigation or approved recovery; resend and additional verification remain policy-dependent |
+| AUTH-01 Registration rejected | Invalid registration fields | Safe field errors. Existing email gets the same general response as a new submission. | Correct input or wait on rate limiting. SCR-AUTH-02, BR-98 |
+| AUTH-02 Verification pending | Generic accepted submission or pending invitation | Check-email guidance and 24-hour link validity. | Customer may resend under BR-98. Admin can resend a pending invitation under BR-100. |
+| AUTH-03 Verifying | Link proof and new password submitted | Progress without claiming the account is verified. | Await the result of the single activation request. SCR-AUTH-03 |
+| AUTH-04 Verified | Core consumes proof and sets verified password credential | Email verified or invitation accepted. | Sign in separately through SCR-AUTH-01. |
+| AUTH-05 Verification rejected | Missing, unusable, expired, replaced or already-used proof | Safe message that the link is unusable. | Customer may request a replacement. Invitee contacts Admin. BR-98/100 |
 | AUTH-06 Sign-in denied | Invalid credentials, unverified Customer, or ineligible account | Safe authentication error; appropriate verification guidance without unnecessary disclosure | Correct credentials or complete approved verification; never choose a more privileged role; [UC-08](use-cases.md#uc-08--sign-in-maintain-a-session-and-sign-out) |
 | AUTH-07 Session recovery | Protected access requires the session to be checked | Brief session-check progress; private actions blocked | Resume the permitted view if the session remains valid; otherwise SCR-AUTH-01 with an authorized return destination; UC-08, SEC-01/02 |
-| AUTH-08 Session ended/revoked | Logout, refresh reuse rejection, account lock/password-change revocation, or failed renewal | Signed-out/session-ended message; private data cleared | Sign in again if eligible; Guest public flow remains available; SEC-02 |
+| AUTH-08 Session ended/revoked | Logout, token reuse, lock, changed credentials, role/cluster changes or failed renewal | Session ended. Clear private data. | Reauthenticate if eligible. BR-101, SEC-02 |
 | AUTH-09 Forbidden | Authenticated role lacks permission or scope | Access-denied view with permitted navigation | SCR-SYS-01; no automatic privilege escalation; private resource may instead require COMMON-12; SEC-03 |
 | AUTH-10 Session operation rejected | A session operation is rejected under the security controls in UC-08 | Safe session-operation failure; no unverified success message | Offer permitted sign-in or public navigation; protected actions remain unavailable until access is verified; SEC-05 |
 
 Session recovery terminates after a definitive authentication or security rejection. Access-token expiry does not extend a
 seat hold, transfer a Guest booking, or grant missing resource permissions.
-Account/profile field policies, verification resend/expiry, and role-change session
-behavior remain the source limitations recorded in Screen Specification.
+Verification, profile edits and role/scope invalidation follow BR-98–BR-101.
 
 ## 6. SEAT: seat availability and selection states
 
@@ -255,7 +254,9 @@ stateDiagram-v2
 
 | ID / state | Trigger / authoritative condition | Feedback | Actions / recovery / source |
 | --- | --- | --- | --- |
-| BOOKING-01 Lookup idle/submitting | Code entry / server validation in flight | Labelled input, protected submission progress | Submit once; no code in URL or telemetry; SCR-BKG-06; BR-30/91 |
+| BOOKING-01 Lookup idle/submitting | Booking code being entered or checked | Labelled input and protected progress. A valid code opens the limited summary. | Request an email OTP for QR/cancellation. Keep credentials out of URL/telemetry. BR-102 |
+| BOOKING-12 Booking OTP required | Summary is valid and caller requests QR or cancellation | Explain that the six-digit code goes to the booking email. | Enter code or resend after cooldown. An invalid or expired code shows safe feedback and the approved attempt limits. BR-103 |
+| BOOKING-13 Booking authorization expired | Code-path authorization reaches 10 minutes or is lost | Remove QR and disable cancellation. | Return to SCR-BKG-06 and verify again. The booking remains unchanged. BR-103 |
 | BOOKING-02 Lookup unavailable | Invalid/missing/inaccessible booking or rejected proof | Same safe unavailable result without owner/record disclosure | Correct code or use owned history; no probing hints; SEC-03/08, BR-67/70/91 |
 | BOOKING-03 Pending | Core reports booking `pending` | Preparation/payment status and current eligibility | Continue only if guards hold; otherwise check result; no issued-ticket claim; BK-01 |
 | BOOKING-04 Confirmed with valid tickets | Core confirms and returns authorized issued tickets | Booking reference, QR/seat identities, validity and delivery information | View tickets; cancellation only if G-07 holds; no duplicate issuance; BK-02, TK-01 |
@@ -307,7 +308,7 @@ selected showtime and focus.
 | OPERATIONS-04 Unsaved/saving/saved | Dirty editor, pending save, verified saved result | Unsaved warning, busy action, then server-confirmed result | Cancel safely, wait, or return to list; unknown save uses COMMON-13 |
 | OPERATIONS-05 Lifecycle action available | Authorized M/A, server permits next transition | Current status and explicit open-sales/start/complete action | Confirm exact showing/consequence; submit once; SH-02/03/04 |
 | OPERATIONS-06 Lifecycle action rejected | Stale lifecycle, time/dependency guard, unauthorized caller | Safe conflict/denial; current status after refetch | Refresh and review; no backwards transition or reopening completed show; BR-55-60 |
-| OPERATIONS-07 Role/scope updated | Server accepts valid user role/cluster assignment | Show confirmed assigned role and cluster | Refresh permitted data; apply approved session policy; lock/password-change revocation remains required under SEC-02 |
+| OPERATIONS-07 Role/scope updated | Core accepts user role/cluster change | Confirm the assigned role/cluster and explain that existing sessions end. | Reissue a pending invitation for the current assignment when needed. BR-101 |
 
 Staff's showtime views use list/detail loading and access states without offering
 lifecycle/editor states. Manager booking views are read-only. Changes to movie,

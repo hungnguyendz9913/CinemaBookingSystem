@@ -134,7 +134,7 @@ authorization is transported or stored.
 | SCR-PUB-02 | `/movies/:movieId` | Public, all roles | Published movie and showtimes; search/card |
 | SCR-AUTH-01 | `/sign-in` | Public entry | Account sign-in; header/protected navigation |
 | SCR-AUTH-02 | `/register` | G | Customer registration; header/sign-in |
-| SCR-AUTH-03 | `/verify-email` | Public entry with verification proof | Verify only the account linked to valid proof; email/registration status |
+| SCR-AUTH-03 | `/verify-email` | Public entry with valid single-use proof | Customer verification or operational invitation. Set password, then sign in. |
 | SCR-ACC-01 | `/account/profile` | C, authenticated | Own profile; account navigation |
 | SCR-ACC-02 | `/account/bookings` | C, authenticated | Own paginated history; account navigation |
 | SCR-BKG-01 | `/showtimes/:showtimeId/seats` | G/C; accepted holds require booking authorization | One eligible showtime; discovery/details |
@@ -142,7 +142,7 @@ authorization is transported or stored.
 | SCR-BKG-03 | `/checkout/:bookingId/review` | G/C, booking context | Own attempt; concessions/back from payment before lock |
 | SCR-BKG-04 | `/checkout/:bookingId/payment` | G/C, booking context | Ready/locked booking; review, or result after Core authorizes a new attempt |
 | SCR-BKG-05 | `/checkout/:bookingId/result` | G/C, booking context | Authoritative outcome, including unresolved/expired; payment/reload |
-| SCR-BKG-06 | `/booking-lookup` | G/C action; public entry | Submit code for server validation; header |
+| SCR-BKG-06 | `/booking-lookup` | Guest/Customer public entry | Code summary and email OTP for QR or cancellation (`BR-102`–`BR-103`) |
 | SCR-BKG-07 | `/bookings/:bookingId` | G/C, booking context | Authorized detail/tickets; history, lookup, result |
 | SCR-BKG-08 | Confirmation dialog on SCR-BKG-07; no independent route | G/C, booking context plus cancellation eligibility | Whole-booking cancellation; detail action |
 | SCR-OPS-01 | `/operations/showtimes` | S/M/A, authenticated | S/M assigned cluster; A system-wide; sidebar |
@@ -165,7 +165,7 @@ authorization is transported or stored.
 | SCR-ADM-11 | `/admin/combos` | A, authenticated | Concession list; sidebar |
 | SCR-ADM-12 | `/admin/combos/new`, `/admin/combos/:comboId/edit` | A, authenticated | Concession configuration; list |
 | SCR-ADM-13 | `/admin/users` | A, authenticated | User list; sidebar |
-| SCR-ADM-14 | `/admin/users/:userId` | A, authenticated | Permitted account/role/cluster management; user row |
+| SCR-ADM-14 | `/admin/users/new`, `/admin/users/:userId` | Admin, authenticated | Invite Staff/Manager or edit existing role and cluster; entry from SCR-ADM-13 |
 | SCR-SYS-01 | `/forbidden`, unmatched routes, or contextual route-error boundary | Any caller; disclosure depends on authorization | Safe navigation recovery; denied/missing/failed route |
 
 Authentication pages redirect an already authenticated caller to an authorized
@@ -254,13 +254,10 @@ User flows (#10), the requirements traceability matrix (#11), and wireframes
 
 ## 8. Upstream scope limitations
 
-The [limitations affecting screen behavior](screen-specification.md#10-upstream-limitations-affecting-screens)
-identify details left unspecified by the source analyses. These include
-account recovery, booking-code proof, administrative booking commands, and
-configuration changes affecting existing records. The sitemap retains the
-required destinations without adding pages or actions for those unspecified
-policies. Their presence in the source limitations does not add a decision-making
-task to issue #7.
+The [screen limitations](screen-specification.md#10-upstream-limitations-affecting-screens)
+track pending account recovery, credential changes and configuration changes
+affecting existing records. Verification, invitations and booking-code access
+follow BR-98–BR-103 and use the destinations above.
 
 ## 9. In-scope extension routes & navigation additions (`EXT-01`–`EXT-04`)
 

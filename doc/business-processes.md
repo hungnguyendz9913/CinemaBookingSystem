@@ -123,10 +123,10 @@ model. Setup does not automatically open sales or create customer bookings.
 
 | Step | Responsibility | Activity and handoff |
 | --- | --- | --- |
-| 1 | Guest → Core | Submit required registration information. |
+| 1 | Guest → Core | Submit name and email. Core returns generic verification guidance. |
 | 2 | Core | Validate input and prevent duplicate account creation; record an unverified registration. |
-| 3 | System → Guest | Send verification instructions via email infrastructure; the responsible sending service is not fixed here. |
-| 4 | Guest → Core | Submit/follow the email proof; Core verifies it and marks the account verified. |
+| 3 | Notification → Guest | Deliver the single-use 24-hour email link queued by Core. |
+| 4 | Guest → Core | Open the link and set the password. Core consumes the proof and stores the credential hash and verified timestamp atomically. |
 | 5 | Guest → Core | Sign in with the verified account; Core establishes the Customer role and secure session. |
 | 6 | Customer → Core | Open personal booking history; Core returns only owned records, possibly an empty list. |
 
@@ -138,8 +138,8 @@ flowchart TD
     R --> A
     B -->|Yes| C["Core: record unverified registration"]
     C --> M{"System: verification email delivered?"}
-    M -->|No| F(["Unverified; delivery recovery policy unresolved"])
-    M -->|Yes| U["Guest: submit verification proof"]
+    M -->|No| F(["Account stays pending; resend follows BR-98"])
+    M -->|Yes| U["Guest: submit proof and new password"]
     U --> V{"Core: proof valid?"}
     V -->|No| I(["Reject verification; account remains unverified"])
     V -->|Yes| W["Core: mark email verified"]
@@ -151,9 +151,9 @@ flowchart TD
 
 **Decisions and exceptions:** Invalid registration/proof cannot create a verified
 account. Duplicate submissions cannot create duplicate accounts. Delivery failure
-leaves registration incomplete. Verification expiry, resend, repeated-link
-behavior, and email-change policy require confirmation; no OTP or reset workflow
-is invented. Failed login creates no session; empty history is a successful result.
+leaves registration incomplete. BR-98 governs link expiry, replacement and
+single-use behavior. Success requires separate sign-in. Empty history is a
+successful result.
 
 **Outcome and state handoff:** A verified Customer and authenticated session
 exist. Under `EXT-04`, Guest may alternatively authenticate via Google OAuth
@@ -232,7 +232,7 @@ BR-25–BR-26, BR-30, BR-34, BR-67, BR-73, BR-91.
 | 4 | Core → Guest | Validate contact data, resolve configured pricing, and present the full booking summary; Guest reviews and confirms it. |
 | 5 | Core | Recheck hold/showtime eligibility and lock booking contents and price snapshot. |
 | 6 | Guest and services | Run BP-06 without requiring an account; receive QR tickets and the booking reference. |
-| 7 | Guest → Core | Submit the booking code; Core validates code access and returns authorized booking/ticket information with required PII masking. |
+| 7 | Guest → Core | Submit the booking code for the limited summary. To retrieve QR or cancel via code, request and verify the OTP sent to the booking email. |
 
 ```mermaid
 flowchart TD
@@ -254,7 +254,11 @@ flowchart TD
     Q -->|Yes| K["Guest: submit booking code"]
     K --> O{"Core: code access authorized?"}
     O -->|No| X(["Reject lookup without disclosing private information"])
-    O -->|Yes| E(["Core: return authorized booking details with protected PII"])
+    O -->|Yes| E["Core: return limited summary"]
+    E --> T["Guest: verify OTP sent to the booking email"]
+    T --> XOTP{"OTP and limits valid?"}
+    XOTP -->|Yes| DTL(["Core: booking-scoped access to QR and details"])
+    XOTP -->|No| X
 ```
 
 The final eligibility decision is a fresh check after summary review, even if
@@ -264,9 +268,8 @@ the earlier contact/pricing/eligibility decision passed.
 failures follow the same rules as Customer checkout. Invalid contact data blocks
 payment; registration is never a prerequisite. Invalid/unauthorized booking-code
 lookup reveals no private information and does not undo the booking. Repeated
-guessing is rate limited. Additional code-verification details remain a security
-design decision, not an assumed OTP requirement. A confirmed booking remains
-available for authorized lookup even when its email delivery needs retry.
+guessing is rate limited. BR-102–BR-103 control summary fields, valid email proof,
+and authorization expiry. Guest checkout and confirmed ticket email remain available.
 
 **Outcome and state handoff:** Booking has no User Account association. SR-01,
 SS-02, and BK-01 precede BP-06. Code lookup reads the actual state; it cannot
@@ -397,8 +400,8 @@ mechanisms are not prescribed by this analysis.
 
 **Trigger:** Guest/Customer requests self-service cancellation or Admin requests
 operational cancellation.
-**Preconditions:** Valid booking-code access, Customer ownership, or authenticated
-Admin under BR-93. Booking is confirmed, the showtime is `on_sale`, server time
+**Preconditions:** Current booking OTP authorization, authenticated Customer
+ownership, or authenticated Admin under BR-93. Booking is confirmed, the showtime is `on_sale`, server time
 is strictly before scheduled start and no ticket has been checked in.
 **References:** UC-14–UC-15, UC-20, FR-09, FR-15, BR-30, BR-36–BR-42, BR-67,
 BR-70, BR-91 and BR-93.
@@ -415,7 +418,7 @@ BR-70, BR-91 and BR-93.
 
 ```mermaid
 flowchart TD
-    S(["Caller opens booking"]) --> A{"Core: booking code, ownership or Admin role authorized?"}
+    S(["Caller opens booking"]) --> A{"Core: booking OTP authorization, ownership or Admin role valid?"}
     A -->|No| R(["Reject without disclosing private booking data"])
     A -->|Yes| B["Core: show authorized details and terms"]
     B --> C{"Caller confirms whole cancellation and Admin supplies reason?"}
@@ -554,8 +557,8 @@ The following items track open process details and the approved policies they bu
 | Approved business policies | Business Rules classification and final decision table | Timing (10-min hold), isolated-seat, cancellation/refund, showtime lifecycle, concurrency, and `404` scope policies are approved team baseline. |
 | Payment/refund/reversal recovery | UC-12/15 and Use Case Analysis section 8; State Analysis sections 6/11 | Define durable service recovery, reconciliation, retries, compensation persistence, and truthful interim user feedback; diagrams do not imply distributed atomicity. |
 | Hold revision before payment | State Analysis SR-04 and section 11 | Update-versus-replacement and preservation of old selection on failure remain open; refreshing/retrying never extends expiry. |
-| Verification, provisioning & Google OAuth | Actor Analysis account notes; Use Case Analysis section 8 | Confirm Admin/Staff/Manager provisioning, verification expiry/resend/repeated-proof policies, and Google OAuth (`EXT-04`) same-email account-linking policy. |
-| Booking-code protection | SEC-03/08, BR-30/37/67/91 | Specify the code-access verification details while preserving ownership and masked private information. |
+| Account recovery and Google OAuth linking | BR-98–BR-101, Use Cases §8 | Provisioning and validation are agreed. Email/password changes, recovery and Google same-email linking remain separate. |
+| Booking-code protection | BR-102–BR-103 | Code summary is limited. Verify a booking-scoped email OTP for QR or cancellation. |
 | Couple ticket count | Domain Model (`1 : 0..1`) and Business Rules (`BR-29`) | Confirmed as **1 Ticket (1 QR code) per Couple Seat Selection pair** across booking, delivery, cancellation, and check-in. |
 | Configuration changes/removal and genre scope | UC-16–UC-18 and Use Case Analysis section 8 | Confirm destructive-operation rules for referenced data and the intended extent of genre management; do not infer unrestricted CRUD from setup steps. |
 | Lifecycle command timing | State Analysis section 8/11 | Confirm stricter open/start/end command guards if needed; scheduled-time cutoff is independent of manual lifecycle progression. |

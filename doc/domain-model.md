@@ -163,7 +163,7 @@ The diagram represents conceptual business relationships only. It does not presc
 | Manager              | A user responsible for showtimes, bookings, and reports within an assigned cinema cluster. |
 | Admin                | A system-wide administrator.                                                               |
 | Booking              | A transaction representing a ticket booking.                                               |
-| Booking Code         | A code used to retrieve an eligible booking.                                               |
+| Booking Code | A code used to retrieve a limited booking summary. A separate booking-scoped email OTP authorization protects QR disclosure and cancellation through code lookup. |
 | Seat Reservation     | A temporary hold on selected seats.                                                        |
 | Seat Selection       | One selectable seat unit included in a booking; may represent one or two physical seats.   |
 | Concession Combo     | A configurable popcorn/drink combination.                                                  |

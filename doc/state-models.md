@@ -38,7 +38,7 @@ database enums, endpoints, locks, background jobs, or a distributed transaction.
 
 | Guard | Definition | Source / status |
 | --- | --- | --- |
-| G-01 — Authorized caller | Correct role, own-resource or booking-code authorization, and cinema scope as applicable; service events must also be authenticated | SEC-03/07, BR-37, BR-45, BR-52, BR-58, BR-67, BR-69–BR-70; Required |
+| G-01 — Authorized caller | Correct authenticated role/scope, ownership or operation-specific booking authorization. Code-path QR and cancellation require current booking-scoped proof under BR-102/103. Authenticate service events separately. | SEC-03/07, BR-37/45/52/58/67/69–70/102–103 |
 | G-02 — Showtime accepts booking | Status is `on_sale` and server time is strictly before scheduled start | BR-56; Approved upstream |
 | G-03 — Reservation valid | Reservation is active, still owns every selected seat, and server time is strictly before its expiry timestamp | BR-05, BR-08–BR-12, BR-32; Approved upstream; `active` is Proposed here |
 | G-04 — Selection valid | Seats belong to one showtime, Couple units are complete, and the final selection creates no new isolated selectable units within seating segments | BR-06–BR-07, BR-14–BR-17, BR-85–BR-88; Approved upstream |

@@ -155,9 +155,9 @@ flowchart TB
 
     %% External System Relationships
     CRAWLER -->|"Fetch public share pages &amp; Open Graph metadata"| SYS
-    SYS -->|"Send verification, e-ticket, and password-reset emails"| EMAIL
-    EMAIL -->|"Deliver e-tickets, verification &amp; reset emails"| GUEST & CUSTOMER
-    EMAIL -->|"Deliver password-reset emails"| STAFF & MANAGER & ADMIN
+    SYS -->|"Send verification, invitation, booking OTP and e-ticket emails"| EMAIL
+    EMAIL -->|"Deliver e-tickets, verification and booking OTP emails"| GUEST & CUSTOMER
+    EMAIL -->|"Deliver operational invitations"| STAFF & MANAGER & ADMIN
 
     CUSTOMER -.->|"Authenticate via Google account"| GOOGLE
     SYS -.->|"Exchange code &amp; verify ID token [OIDC]"| GOOGLE
@@ -190,7 +190,7 @@ flowchart TB
 | **Staff** | Person | Mandatory | Cinema employee viewing audience lists and checking in QR tickets within one assigned cinema cluster |
 | **Manager** | Person | Mandatory | Cluster manager managing showtimes, viewing cluster bookings/reports, and checking in QR tickets within one assigned cluster |
 | **Admin** | Person | Mandatory | System-wide administrator configuring venues, rooms, seat maps, catalog, pricing, showtimes, users, and global reports |
-| **Email Delivery System** | External System | Mandatory | Transactional SMTP service delivering registration verification and QR e-tickets (`Guest`, `Customer`) plus any password-reset emails (`Guest`–`Admin` where enabled); `Mailpit` simulates SMTP in dev/demo |
+| **Email Delivery System** | External System | Mandatory | Delivers verification links, operational invitations, booking OTPs and QR e-tickets. Mailpit simulates SMTP in dev/demo. |
 | **Social Platform Crawler** | External System | Mandatory | Social preview bots (e.g., Facebook, Zalo) fetching escaped Open Graph SSR HTML from public sharing pages (`ARC-01`) |
 | **Google Identity Provider** | External System | Extension (`EXT-04`) | External OAuth2/OIDC provider authenticating Customers via browser redirect and authorization-code / ID-token verification |
 | **Payment Gateway** | External System | Extension (`EXT-02`) | External sandbox/real payment gateway processing transactions/refunds and sending signed IPN/webhooks; internal simulated payment remains default and gateway mode is switched via configuration |
@@ -260,7 +260,7 @@ flowchart TB
     CRAWLER -->|"Fetches SSR share pages &amp; Open Graph tags [HTTPS]"| CORE
     NOTIFY -->|"Sends verification, e-ticket &amp; reset emails [SMTP]"| EMAIL
     EMAIL -->|"Delivers e-tickets, verification &amp; reset emails"| GUEST & CUSTOMER
-    EMAIL -->|"Delivers password-reset emails"| STAFF & MANAGER & ADMIN
+    EMAIL -->|"Delivers operational invitations"| STAFF & MANAGER & ADMIN
     CORE -->|"Exchanges auth code &amp; verifies ID token [HTTPS, OIDC]"| GOOGLE
     CORE -->|"Sends public movie/showtime prompts [HTTPS, REST/JSON]"| LLM
     PAY -->|"Creates charges &amp; refunds [HTTPS, REST/JSON]"| PGW
@@ -675,9 +675,9 @@ Generate per-service OpenAPI 3.1 from shared validation schemas as required.
 | Interface | Caller → Owner | Contract |
 | --- | --- | --- |
 | Public discovery | SPA → Core | Paginated/filterable movie/showtime/seat DTOs; autocomplete; no private fields |
-| Identity and sessions | SPA → Core | Registration/verification/login; protected profile/history; refresh/logout with Origin checks and required cookie controls |
+| Identity and sessions | SPA → Core | Register, resend and redeem proof. Sign in, profile/history, refresh/logout. Admin invites Staff/Manager. Role/scope changes invalidate sessions (`BR-98`–`BR-101`). |
 | Reservations and checkout | SPA → Core | Server validates seat selection and contact information, calculates prices, locks booking before payment |
-| Booking result/lookup/cancellation | SPA → Core | Account ownership or separately validated code access; masked PII; state and compensation feedback are distinct |
+| Booking result/lookup/cancellation | SPA → Core | Owned booking or authorized checkout, or code summary plus email OTP for QR and cancellation. Code-path authorization is short-lived and scoped to one booking (`BR-102`–`BR-103`). |
 | Operations | SPA → Core | Role and cinema scope on each request. Admin-only `POST /api/v1/operations/bookings/{bookingId}/cancel` accepts a cancellation `reason` (§6.3). Manager and Admin read reports through Core (§6.5). |
 | Payment commands | Core → Payment | Stable operation ID, booking association, locked amount, operation type; authenticated service request |
 | Payment result events | Payment → Core | Stable event and payment IDs, booking association, verified amount collected for successful payments, outcome, timestamp and HMAC |
@@ -810,14 +810,14 @@ sequenceDiagram
         User->>SPA: Submit registration form (SCR-AUTH-02)
         SPA->>Core: POST /api/v1/auth/register
         Core->>CDB: Validate, check duplicate email, save unverified user, proof and outbox job
-        Core-->>SPA: 201 Created (verification pending)
-        Note over Core,Notify: Async outbox relay (AD-04), SMTP failure does not block 201
+        Core-->>SPA: 202 Accepted (generic verification guidance)
+        Note over Core,Notify: Async outbox relay (AD-04), SMTP failure does not block registration acceptance
         Core->>Notify: Deliver verification email job [API Key + Ed25519]
         Notify->>Email: Submit verification email [SMTP]
         Email-->>User: Deliver verification link/proof
         User->>SPA: Open verification link (SCR-AUTH-03)
-        SPA->>Core: Submit verification proof
-        Core->>CDB: Validate proof and mark Customer verified
+        SPA->>Core: Submit proof and new password
+        Core->>CDB: Consume proof, store password hash and verify email atomically
         Core-->>SPA: 200 OK (account verified, proceed to sign-in)
     else Google OAuth onboarding or sign-in (EXT-04)
         Note over User,Core: Scoped to Customer onboarding/sign-in by default (Staff/Manager/Admin remain role-provisioned)
@@ -874,26 +874,32 @@ sequenceDiagram
     Note over Core,CDB: Password changes or Admin account locks also revoke active refresh families server-side (SEC-02)
 ```
 
-Core validates registration and owns verification proofs and verified status.
-Under `AD-01` and `AD-04`, Core dispatches durable verification-email requests
-(and any enabled `forgot-password` reset emails, rate-limited under `SEC-06`)
-to Notification Service via its outbox; Actor Analysis left the sending service
-open, and proof expiry, resend, and repeated-link policies remain open in §12.2.
-Google OAuth (`EXT-04`) is scoped to Customer onboarding/sign-in by default,
-preserving explicit cluster/role provisioning for Staff, Manager, and Admin.
+Core creates a pending Customer from the full name and normalized email. It
+queues verification with the outbox and gives generic guidance for new or
+existing emails. The recipient sets the password while redeeming the one-time
+24-hour link. Opening the page alone leaves the account unverified. Use a URL
+fragment for the verification or invitation proof, clear it from browser
+history, and send proof in the POST body when the recipient submits the
+password. Serialize issue, resend and redemption on the user row. Resend uses
+the same rate-limit buckets for known and unknown normalized emails (BR-98).
+Customer profile writes are limited to full name and optional phone (BR-99).
 
-Verified Customers and provisioned operational users sign in through Core.
-Access tokens are valid for 15 minutes and remain only in browser memory.
-Refresh tokens are random values stored hashed in Core, rotated on use, and
-carried in cookies with `HttpOnly`, `Secure`, `SameSite=Strict`, and restricted
-Path. Reuse revokes the token family. Logout, password changes, and locking
-revoke refresh sessions under SEC-02. Role/cinema authorization is checked from
-trusted server-side state so stale UI or claims cannot grant new permissions.
+The deployment operator invites the first Admin via a Core bootstrap command.
+The command creates at most one initial Admin and may reissue that pending
+account's link. Core serializes bootstrap attempts. Admin invites Staff/Manager
+by email with one Cinema Cluster. The invitee sets their own password under
+the same expiry and resend rules. Pending invitations are invalidated on a role
+or cluster change and can be reissued for the current assignment. Demo identity
+fixtures run only in local/test. Operational password sign-in requires verified email and a local password. A
+newly invited account supplies the password at activation. Google OAuth remains a Customer flow.
 
-AD-06 requires a deployment supporting these cookie semantics. Prefer same-origin
-API routing; if separate subdomains are used, verify the full cookie, CORS, and
-Origin behavior in the real browser deployment. Do not silently weaken Strict
-to make unrelated frontend/API hosting domains work.
+Access JWTs carry the Core session version and remain in SPA memory for up to
+15 minutes. Role or cluster change increments the user version and revokes all
+refresh families atomically. Protected requests resolve current account state,
+version, role and scope before authorization. Core checks current state again
+on refresh. Refresh tokens stay hashed and rotated under SEC-02 with the
+restricted `HttpOnly`, `Secure`, `SameSite=Strict` cookie. Verify the real
+browser deployment and Origin behavior under AD-06.
 
 ### 6.2 Reservation, payment, and ticket delivery
 
@@ -980,20 +986,27 @@ sequenceDiagram
     participant Core as Core Service
     participant CDB as Core DB
 
-    alt Guest or Customer submits booking code (SCR-BKG-06)
-        User->>SPA: Enter booking code and lookup proof
-        SPA->>Core: POST booking lookup request (code kept out of URL)
+    participant Notify as Notification
+
+    alt Guest or Customer uses booking code (SCR-BKG-06)
+        User->>SPA: Enter booking code
+        SPA->>Core: Lookup summary with code in request body
+        Core-->>SPA: Limited summary, or safe 404
+        opt Request QR or cancellation
+            SPA->>Core: Request booking OTP
+            Core->>CDB: Replace unused challenge and queue email atomically
+            Core->>Notify: Deliver OTP to the booking email
+            User->>SPA: Enter email OTP
+            SPA->>Core: Verify challenge and OTP
+            Core->>CDB: Check limits and consume challenge
+            Core-->>SPA: Short-lived booking authorization
+            SPA->>Core: Read booking with scoped authorization
+            Core-->>SPA: Masked details and eligible QR tickets
+        end
     else Authenticated Customer views own history (SCR-ACC-02)
         User->>SPA: Select owned booking
-        SPA->>Core: GET /api/v1/bookings/:bookingId [JWT]
-    end
-    Core->>Core: Enforce rate limit (BR-71) and check code proof or Customer userId
-    Core->>CDB: Fetch booking, seats, combos, tickets, and refund status
-    alt Authorized caller and matching booking
-        Core->>Core: Evaluate cancellation eligibility using Core DB time and mask contact PII
-        Core-->>SPA: 200 OK (masked contacts, 1 QR per unit if confirmed, cancellation flag)
-    else Invalid code, unknown resource, or another user booking (BR-67, BR-70)
-        Core-->>SPA: 404 Not Found (no PII or resource existence disclosed)
+        SPA->>Core: GET /api/v1/bookings/:bookingId [JWT + ownership]
+        Core-->>SPA: Owned booking details, or safe 404
     end
 ```
 
@@ -1013,7 +1026,7 @@ sequenceDiagram
 
     User->>SPA: Review terms and confirm whole-booking cancellation (SCR-BKG-08)
     SPA->>Core: POST /api/v1/bookings/:bookingId/cancel [Idempotency-Key]
-    Core->>Core: Verify code authorization or Customer ownership
+    Core->>Core: Verify the current booking OTP authorization or Customer ownership
     Core->>CDB: Begin TX and lock booking, showtime, and ticket rows (serialize vs UC-22)
     Core->>CDB: Check confirmed status, showtime on_sale, Core DB time before start, 0 checked_in tickets
     alt Eligible and guards hold at commit
@@ -1079,7 +1092,7 @@ sequenceDiagram
 
 **Behavioral and concurrency invariants:**
 
-- **Protected lookup (`UC-14`, `BR-30`, `BR-67`, `BR-70`, `BR-91`):** Booking codes are sent in request payloads rather than URL paths or query strings (`SCR-BKG-06`) and protected by rate limiting (`BR-71`). Authorized responses return masked contact PII, show valid QR identifiers (`1 QR/unit`) only while confirmed, hide/invalidate cancelled or expired QR tickets (`SCR-BKG-07`), and compute cancellation eligibility using Core DB time. Unauthorized or cross-owner lookups return `404 Not Found` without leaking existence or private data.
+- **Protected lookup (`UC-14`, `BR-102`–`BR-103`).** Core accepts booking codes in request bodies and enforces the send and attempt limits. Code-only responses omit QR and contact details. Store a keyed OTP digest tied to the challenge. On success, consume the OTP and issue an independent random authorization whose digest is stored in Core. The SPA keeps the token in memory and sends `X-Booking-Access` on authorized detail and cancellation requests. Core checks expiry and booking binding on use. Apply `no-store` and redact those credentials. The checkout context, Customer ownership and Admin cancellation paths retain their existing separate authorization.
 - **Cancellation serialization and full scope (`UC-15`, `UC-20`, `BR-36`–`BR-42`, `BR-93`):** Core authorizes the self-service or Admin path and calls the same whole-booking cancellation service. It takes the canonical locks and rechecks confirmed booking, `on_sale`, `clock_timestamp()` strictly before scheduled start, and zero checked-in tickets. The transaction cancels the booking, invalidates tickets, releases seats and records one full refund obligation. An Admin cancellation also records the authenticated actor, reason and time in that transaction.
 - **Local cancellation, seat release, and compensation (`BP-07`, `AD-04`, `EXT-01`, `EXT-02`):** A successful local cancellation transitions Booking to `cancelled` (`BK-04`), invalidates all associated tickets (`TK-03`), releases booked seats (`SS-05`) with a post-commit `WSS` availability broadcast (`EXT-01`) alongside polling fallback, and records one full-refund obligation (`PC-02`) with durable outbox work in Core. Payment executes the simulated refund (or `EXT-02` gateway refund when enabled) idempotently; Core learns completion through authenticated HMAC result delivery/verification (`PC-04`). User feedback reflects the verified outcome.
 - **Unused-payment reversal consistency (`BR-78`–`BR-79`):** Unused successful payments are reversed through the same compensation interface, with a distinct reason and operation identity (`PC-03`). Failed or unknown compensation stays pending for bounded retry and never recreates a booking or restores cancelled tickets.
@@ -1804,10 +1817,9 @@ callbacks still require cryptographic verification and never trust browser-suppl
 amounts or status. Payment and Notification never accept arbitrary client-provided
 callback URLs; destinations come from validated configuration.
 
-Credential distribution/rotation, exact user JWT signing algorithm (`HS256`/asymmetric),
-additional booking-code verification proof, initial operational account provisioning,
-and `EXT-04` Google OAuth same-email account-linking policy need detailed security/implementation
-contracts (`§12.2`). Those decisions cannot remove any required controls above.
+Credential distribution/rotation, the user JWT signing algorithm and Google
+OAuth same-email linking remain in §12.2. Email verification, provisioning and
+booking OTP contracts follow BR-98–BR-103.
 
 ### 8.3 Token lifecycle and CSRF/CORS controls (`SEC-01`, `SEC-02`, `SEC-05`)
 
@@ -1901,10 +1913,10 @@ by default):
 | Resource & Capability Group | Guest | Customer | Staff | Manager | Admin | Enforcement Notes |
 | --- | :---: | :---: | :---: | :---: | :---: | --- |
 | **Movie/showtime discovery, SSR share & LLM assistant (`EXT-03`)** | Public | Public | Public | Public | Public | Published DTOs only (`0` PII or private bookings) |
-| **Customer sign-up, verification & Google OAuth (`EXT-04`)** | ✓ | — | N/S | N/S | N/S | Operational OAuth denied unless explicitly provisioned |
+| **Customer sign-up, verification & Google OAuth (`EXT-04`)** | ✓ | — | N/S | N/S | N/S | Operational password sign-in uses BR-100 |
 | **Customer profile & booking history** | — | Own | N/S | N/S | N/S | Foreign private resources return `404` (`BR-70`) |
 | **Seat selection, holds, booking & checkout (`BR-25`, `EXT-01`/`EXT-02`)** | ✓ | ✓ | — | — | — | Operational roles do not book under default role permissions (`actor-analysis.md`) |
-| **Booking-code lookup & policy cancellation (`UC-14`, `UC-15`)** | Code | Code / Own | — | — | — | Separate code proof vs. ownership; masked lookup PII (`BR-91`) |
+| **Booking-code summary and protected QR/cancellation (`UC-14`, `UC-15`)** | Code | Code / Own | — | — | — | Code returns a limited summary. QR or cancellation requires booking-scoped OTP authorization or authenticated Customer ownership. |
 | **Showtime audience list & QR check-in (`FR-17`, `UC-22`)** | — | — | Cinema | Cinema | N/S (`403`) | `Admin` denied by default (`BR-50` note); cross-cluster returns `404` (`BR-92`) |
 | **Showtime CRUD, room assignment & lifecycle (`FR-14`, `UC-19`)** | — | — | — | Cinema | All | `Manager` limited to own cluster & own cluster's rooms; no room/seat-map editing |
 | **Operational booking viewing (`FR-15`, `UC-20`)** | — | — | — | Cinema (read) | All (read) | Manager read scope is tied to the assigned cluster |
@@ -2005,7 +2017,7 @@ Seed fictional data and demo accounts for all five roles, never production secre
 | **`postgres` (PostgreSQL 17)** | Internal `:5432` only; `healthcheck` via `pg_isready`; mounted `pgdata` volume | First-boot init SQL provisions separate `core_db`, `payment_db`, `notification_db`, least-privilege roles (`AD-03`), and optional `*_test` schemas (`QA-02`) |
 | **`core` (`services/core`)** | Exposed API/SSR/Swagger/WSS port; waits on `postgres` (`service_healthy`); `/health` readiness check | Validates env (`OPS-01`), runs Core Knex migrations and idempotent 5-role demo seed (`Guest` test data, `Customer`, `Staff`, `Manager`, `Admin` fictional creds), then starts Express + workers |
 | **`payment` (`services/payment`)** | Internal S2S port (`cinema_net` only); waits on `postgres` (`service_healthy`); `/health` readiness check | Runs Payment Knex migrations; defaults to deterministic simulated payment mode locally (with `EXT-02` sandbox adapter configurable via env) |
-| **`notification` (`services/notification`)** | Internal S2S port (`cinema_net` only); waits on `postgres` (`service_healthy`) & `mailpit` | Runs Notification Knex migrations; delivers rendered HTML/QR verification, reset, and e-ticket messages to `mailpit:1025` |
+| **`notification` (`services/notification`)** | Internal S2S port (`cinema_net` only); waits on `postgres` (`service_healthy`) & `mailpit` | Runs Notification Knex migrations; delivers verification, invitation, booking OTP and e-ticket messages to `mailpit:1025` |
 | **`web` (`apps/web`)** | Exposed static SPA port (`3000`); waits on `core` (`service_healthy`) | Serves production Vite bundle (`dist/`) over Nginx (and can proxy `/api/*` + `/ws` to `core` on same origin to preserve `AD-06` `SameSite=Strict` cookies locally) |
 | **`mailpit`** | Web UI exposed (`8025`); SMTP internal (`1025`) | Captures all local demonstration emails without external SMTP credentials (`OPS-04`) |
 
@@ -2269,11 +2281,11 @@ remaining specifications, deployment checks, and policy decisions.
 | FR-03–FR-04 | Per-showtime seat ownership, guarded transactions, WebSocket + fallback synchronization | Competing holds, Couple/isolated-seat rules, expiry equality, WS/polling updates |
 | FR-05–FR-06 | Core checkout/locked pricing; Customer ownership/prefill versus Guest contact/code path | Both mandatory booking journeys; no-account checkout and protected lookup |
 | FR-07–FR-08 | Payment authority, serialized Core confirmation, durable ticket delivery | Failed/unknown/duplicate/late payments; reverse actual charge on amount mismatch and preserve an eligible booking; crash recovery without ticket reissuance |
-| FR-09 | Scoped lookup, serialized cancellation/check-in, separate compensation | Unauthorized lookup, whole cancellation, races, refund timeout and recovery |
-| FR-10 | Core account and secure session lifecycle | Register/verify/login/history; refresh reuse, logout and required revocation |
+| FR-09 | Scope-separated lookup, OTP authorization, serialized cancellation and verified refund | Code-only summary, missing/expired/reused/wrong-booking proof, five failed attempts across replacements, owner history, cancellation vs. check-in and refund outcome |
+| FR-10 | Email verification, profile and secure session lifecycle (`BR-98`–`BR-101`) | Generic registration/resend, 24-hour expiry and one-time consumption, only name/phone editable, refresh rotation and revocation |
 | FR-11–FR-13 | Core configuration/catalog/pricing modules | Admin setup flow, invalid configuration/pricing, non-Admin denial |
 | FR-14 | Core showtime lifecycle and server-time guards | Room conflict, scope, lifecycle, cutoff even while on_sale |
-| FR-15–FR-16 | Scoped operational viewing, Admin cancellation and identity modules | Manager cannot cancel through Operations. Admin requires a reason and can cancel only an eligible booking. Verify cancellation vs. check-in, audit and one refund. |
+| FR-15–FR-16 | Scoped viewing, Admin cancellation and operational accounts | Verify Admin cancellation guards, audit and one refund. Verify single-cluster invitations and rejection of old access/refresh tokens after scope changes. |
 | FR-17 | Core ticket/check-in authority | Wrong/used/cancelled QR, cross-cluster access, concurrent scans, Admin denial by default |
 | FR-18 | Core scoped report aggregation under `BR-94`–`BR-97` | Verify source scope, local date boundaries, refunds, ticket vs. seat counts and zero capacity. |
 | ARC-01–ARC-07 | Sections 1–10 | Three-service boundary, OpenAPI/DB isolation, CSR comparison, env and locale review |
@@ -2304,6 +2316,9 @@ delivery statuses are infrastructure records, not new Booking states.
 - **Approved business rules (`business-rules.md`):** Hold duration (10 minutes), equality expiry cutoff, segment-based isolated-seat validation, pre-payment booking/price locking, full-booking cancellation and full simulated refund policy, showtime lifecycle (`draft → on_sale → started → completed`), check-in concurrency guards, and HTTP `404` out-of-scope response (`BR-92`) are confirmed team baseline.
 - **Couple ticket cardinality (`domain-model.md`, `ui-traceability.md DEC-07`):** Confirmed as **1 Ticket (1 QR identifier) per Couple Seat Selection** (`Seat Selection — Ticket = 1 : 0..1`).
 
+**DEC-03 through DEC-05.** Provisioning, email verification, profile scope,
+session invalidation and code-based booking authorization follow BR-98–BR-103.
+
 **DEC-02 and DEC-08:** Admin cancellation and report formulas follow the
 approved `BR-93`–`BR-97` policies in [Business Rules](business-rules.md).
 
@@ -2313,7 +2328,7 @@ approved `BR-93`–`BR-97` policies in [Business Rules](business-rules.md).
 | --- | --- |
 | Implementation specifications | Finalize OpenAPI endpoint shapes and migrations within the accepted AD-01–AD-11 baseline |
 | Extension providers & linking | Exact `EXT-02` payment gateway (e.g., VNPay/MoMo/Stripe sandbox), `EXT-03` LLM provider/model, and `EXT-04` Google OAuth same-email account-linking policy require selection |
-| Account and lookup policy | Initial operational accounts, verification link expiry/resend limits, editable profile fields and any additional booking-code proof need specification |
+| Account recovery and credential changes | Password change, recovery and email-change workflows remain pending. `DEC-03`–`DEC-05` cover the agreed provisioning, verification, profile and lookup behavior (`BR-98`–`BR-103`). |
 | Recovery settings | Set per-operation timeouts and retry budgets, retention windows and permissions for manual reconciliation under the accepted §5.4 recovery contract |
 | Frontend/API domains | Verify the deployed SPA-to-Core refresh flow with the Strict cookie and the WSS upgrade on the selected topology (`AD-06`). |
 | Required package/version wording | Requirements flags React Router 8 verification and `services/api` coverage naming across three Express services; still unconfirmed by team/lecturer |
@@ -2336,7 +2351,7 @@ remain subsequent work.
 | **`RISK-03`** | **`WSS` fallback polling load & proxy drops:** Cloud proxies closing idle `WSS` connections trigger REST polling fallback, increasing `Core` read load during peak showtime sales | Medium | Use `TanStack Query` `AbortSignal` deduplication, pause background tabs (`refetchIntervalInBackground: false`), index `ShowtimeSeat(showtime_id)`, and benchmark with `autocannon` (`EXT-05`) | `§6.4`, `§9.2`, `§10.1` |
 | **`RISK-04`** | **Backend coverage & audit wording drift:** Split monorepo folders (`services/core`, `payment`, `notification`) vs. `services/api ≥ 60%` and `pnpm` vs. `npm audit` | Low | Enforce `≥ 60%` coverage across **all three** backend packages in CI and confirm `npm audit` / package-manager command compliance with lecturer | `§7.1`, `§10.3`, `§12.2` |
 | **`RISK-05`** | **Extension dependency flakiness (`EXT-02`–`EXT-04`):** External LLM latency/prompt injection, sandbox gateway IPN delays, or ambiguous `EXT-04` same-email Google OAuth account linking | Medium | Keep strict server-only timeouts, rate limits, public-DTO LLM grounding (`0` PII), optional fallback to simulated payment, and resolve `EXT-04` linking policy before implementation | `§8.2`, `§11 AD-11`, `§12.2` |
-| **`RISK-06`** | **Unresolved account policies:** Booking-code proof and operational account provisioning | Medium | Enforce the existing authorized access paths. Record any additional proof or provisioning policy in §12.2. | `§8.4`, `§12.2` |
+| **`RISK-06`** | **Account and code-proof abuse:** Stale operational sessions, mail delays and repeated OTP attempts | Medium | Test session version revocation, one-time proof consumption, resend/attempt limits and booking-scoped authorization | `§6.1`, `§6.3`, `BR-98`–`BR-103` |
 
 #### Canonical domain and architecture glossary (English ↔ Vietnamese)
 

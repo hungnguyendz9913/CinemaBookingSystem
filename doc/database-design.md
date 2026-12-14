@@ -32,7 +32,7 @@ system architecture into physical PostgreSQL 17 database designs for `core_db`,
 | --- | --- | --- |
 | **`[Required]`** | Directly mandated by [Software Requirements](requirement.md) (`ARC-04`, `SEC-*`, `PERF-*`, `OPS-04`). | Binding baseline |
 | **`[Approved]`** | Derived from Phase 0 approved policies in [Business Rules](business-rules.md) (`10-min hold`, isolated-seat rules, `BR-84` lock, `BR-38`–`42`, `BR-55`–`60`, `BR-92`), confirmed `1 Ticket (1 QR) / Couple Seat Selection` (`DEC-07`), and opted-in extensions (`EXT-01`–`EXT-05`). | Confirmed baseline |
-| **`[Proposed — Pending Team Review]`** | Physical schema choices within the accepted architecture or open upstream details (`DEC-01`, `DEC-03`–`DEC-06`, and `system-architecture.md §12.2`). | **Requires team review before freezing Knex migrations** |
+| **`[Proposed — Pending Team Review]`** | Physical schema choices within the accepted architecture or open upstream details (`DEC-01`, `DEC-06`, and `system-architecture.md §12.2`). | **Requires team review before freezing Knex migrations** |
 
 ### 1.3 Global database conventions
 
@@ -88,6 +88,7 @@ All 19 conceptual entities and derived `Report` defined in [Domain Model §1](do
 | `bookings` → `tickets` | `tickets.booking_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
 | `seat_selections` → `tickets` | `tickets.seat_selection_id` UNIQUE FK (`DEC-07`) | `1 : 0..1` | `ON DELETE RESTRICT` |
 | `tickets` → `check_ins` ← `users` | `check_ins.ticket_id` UNIQUE FK & `checked_in_by` FK | `1 : 0..1` / `1 : 0..*` | `ON DELETE RESTRICT` |
+| `bookings` → `booking_lookup_challenges` | `booking_lookup_challenges.booking_id` | `1 : 0..*` | Booking-scoped OTP and authorization (`BR-102`–`BR-103`) |
 | `bookings` (`core_db`) → `payments` (`payment_db`) | `payments.booking_id` opaque UUID (indexed) + `bookings.confirming_payment_id` / `booking_payments.payment_id` | `1 : 0..*` | Cross-DB (`ARC-04`): **No SQL FK** |
 | `payments` → `payment_gateway_ipn_logs`, `payment_outbox_events` | `*.payment_id` FK inside `payment_db` | `1 : 0..*` | `ON DELETE RESTRICT` |
 | `notification_jobs` → `delivery_attempts` | `delivery_attempts.notification_job_id` FK inside `notification_db` | `1 : 0..*` | `ON DELETE CASCADE` |
@@ -104,7 +105,7 @@ flowchart TB
     subgraph CORE_BOUNDARY["Boundary 1: Core Service (services/core)"]
         direction TB
         CORE_APP["Core Service<br/>(Express 5 + Knex 3)"]
-        CORE_DB[("core_db (PostgreSQL 17)<br/>Role: core_role | 29 tables<br/>Identity · Venues & Layout Versions · Catalog<br/>Pricing & Holidays · Showtimes · Holds · Bookings<br/>Payment Projection · Tickets · Check-ins · Outbox/Inbox")]
+        CORE_DB[("core_db (PostgreSQL 17)<br/>Role: core_role | 30 tables<br/>Identity · Venues & Layout Versions · Catalog<br/>Pricing & Holidays · Showtimes · Holds · Bookings<br/>Payment Projection · Tickets · Check-ins · Outbox/Inbox")]
         CORE_APP -->|"SQL/TCP (core_role only)"| CORE_DB
     end
 
@@ -136,18 +137,18 @@ flowchart TB
 ## 2. Database 1: `core_db` (`services/core`)
 
 **Owner:** `Core Service` (`core_role`, `[Proposed — AD-02 / AD-03]`).
-Contains 4 domain areas plus `booking_payments` and 2 `AD-04` integration tables (**29 tables** total).
+Contains 4 domain areas, including booking OTP/access and payment projection, plus 2 `AD-04` integration tables (**30 tables** total).
 
-### 2.1 Entity-Relationship Diagrams (`core_db` — 29 tables)
+### 2.1 Entity-Relationship Diagrams (`core_db` — 30 tables)
 
-#### Overview ERD — All 29 tables in `core_db`
+#### Overview ERD — All 30 tables in `core_db`
 
 ```mermaid
 erDiagram
     roles ||--o{ users : "assigns role"
     cinema_clusters ||--o{ users : "scopes staff/manager (0..1)"
     users ||--o{ oauth_identities : "links Google OAuth (EXT-04)"
-    users ||--o{ account_tokens : "owns verify/reset tokens"
+    users ||--o{ account_tokens : "owns verification and invitation proofs"
     users ||--o{ refresh_tokens : "owns rotation families"
 
     cinema_clusters ||--o{ screening_rooms : "contains"
@@ -167,6 +168,7 @@ erDiagram
     users ||--o{ bookings : "owns (nullable for Guest)"
     showtimes ||--o{ bookings : "booked for"
     bookings ||--o{ booking_payments : "tracks payment attempts & reversals"
+    bookings ||--o{ booking_lookup_challenges : "has lookup OTP and grants"
     bookings ||--o{ seat_reservations : "holds via (<=1 active)"
     seat_reservations ||--|{ seat_reservation_items : "reserves"
     showtime_seats ||--o{ seat_reservation_items : "held in"
@@ -222,6 +224,7 @@ erDiagram
         varchar role_code FK
         uuid cinema_cluster_id FK
         timestamptz email_verified_at
+        integer session_version
         boolean is_locked
     }
     oauth_identities {
@@ -238,6 +241,7 @@ erDiagram
         varchar token_hash UK
         timestamptz expires_at
         timestamptz consumed_at
+        timestamptz revoked_at
     }
     refresh_tokens {
         uuid id PK
@@ -361,7 +365,7 @@ erDiagram
     seats ||--o{ showtime_seats : "per show"
 ```
 
-#### Sub-ERD B — `core_db` Bookings, Holds, Selections, Tickets, Check-ins & Outbox/Inbox (11 tables + anchors)
+#### Sub-ERD B — `core_db` Bookings, Holds, Selections, Tickets, Check-ins & Outbox/Inbox (12 tables + anchors)
 
 ```mermaid
 erDiagram
@@ -471,6 +475,17 @@ erDiagram
 
     users ||--o{ bookings : "owns (nullable)"
     showtimes ||--o{ bookings : "for"
+    booking_lookup_challenges {
+        uuid id PK
+        uuid booking_id FK
+        varchar otp_digest
+        timestamptz otp_expires_at
+        timestamptz used_at
+        timestamptz revoked_at
+        varchar grant_hash UK
+        timestamptz grant_expires_at
+    }
+    bookings ||--o{ booking_lookup_challenges : "scopes OTP and grants to booking"
     bookings ||--o{ booking_payments : "tracks projection"
     bookings ||--o{ seat_reservations : "holds (<=1 active)"
     showtimes ||--o{ seat_reservations : "scopes"
@@ -498,24 +513,25 @@ erDiagram
 | `code` | `VARCHAR(20)` | `PRIMARY KEY`, `CHECK (code IN ('customer','staff','manager','admin'))` | Fixed 4 system roles (`Guest` is unauthenticated) |
 | `name` | `VARCHAR(50)` | `NOT NULL` | Display/admin label |
 
-#### `users` (`UserAccount` — `[Required]` `FR-10`/`FR-16`, `[Proposed — DEC-03/04, EXT-04]`)
+#### `users` (`UserAccount` — `[Required]` `FR-10`/`FR-16`, `BR-98`–`BR-101`, `[Proposed — EXT-04]`)
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | User identifier |
 | `email` | `VARCHAR(255)` | `NOT NULL`, `UNIQUE` | Normalized lowercase email |
-| `full_name` | `VARCHAR(150)` | `NOT NULL` | Display/booking name (`[Proposed — DEC-03]` editable fields) |
-| `phone` | `VARCHAR(30)` | `NULL` | `[Proposed — Pending Team Review (DEC-03)]` optional profile phone |
-| `password_hash` | `VARCHAR(255)` | `NULL` | `bcrypt` hash; nullable only for `EXT-04` Google OAuth-only `customer` (`[Proposed — EXT-04]`) |
+| `full_name` | `VARCHAR(150)` | `NOT NULL` | Customer-editable full name (`BR-99`) |
+| `phone` | `VARCHAR(30)` | `NULL` | Optional Customer-editable profile phone (`BR-99`) |
+| `password_hash` | `VARCHAR(255)` | `NULL` | Store the bcrypt hash when the recipient sets a password. Pending local registration/invitation and verified Google OAuth-only Customer accounts may have no password hash. |
 | `role_code` | `VARCHAR(20)` | `NOT NULL REFERENCES roles(code) ON DELETE RESTRICT` | Single role per account (`domain-model.md §6`) |
 | `cinema_cluster_id` | `UUID` | `NULL REFERENCES cinema_clusters(id) ON DELETE RESTRICT` | Single cluster for `staff`/`manager` (`actor-analysis.md`) |
-| `email_verified_at` | `TIMESTAMPTZ` | `NULL` | Non-null required for Customer password login |
+| `email_verified_at` | `TIMESTAMPTZ` | `NULL` | Local password sign-in requires verified email. Activation sets this with the credential hash. |
+| `session_version` | `INTEGER` | `NOT NULL DEFAULT 1 CHECK (session_version > 0)` | Include in the access JWT. Increment with role/cluster changes and compare to the live version on protected requests (`BR-101`). |
 | `is_locked` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | `[Proposed — SEC-02]` revokes refresh families when locked |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
 - **Table `CHECK` constraints:**
   - `chk_users_cluster_scope`: `(role_code IN ('staff', 'manager') AND cinema_cluster_id IS NOT NULL) OR (role_code IN ('customer', 'admin') AND cinema_cluster_id IS NULL)` — enforces `Staff`/`Manager` single-cluster binding at DB level.
-  - `chk_users_ops_password`: `role_code = 'customer' OR password_hash IS NOT NULL` — operational accounts always require credentials (`EXT-04` scoped to `customer` by default).
+  - `chk_users_ops_password`: `role_code = 'customer' OR email_verified_at IS NULL OR password_hash IS NOT NULL` — verified operational accounts require a local password. Reject assigning an operational role to a verified OAuth-only Customer without a local credential.
 
 #### `oauth_identities` (`[Proposed — Pending Team Review (EXT-04, system-architecture.md §12.2)]`)
 | Column | Type | Constraints | Notes |
@@ -530,16 +546,19 @@ erDiagram
 - **Unique:** `uq_oauth_provider_sub (provider, provider_subject)` (`§4.2`).
 - **Open review note (`EXT-04`):** Team must confirm same-email auto-linking vs. manual confirmation policy (`§12.2`).
 
-#### `account_tokens` (`[Proposed — Pending Team Review (DEC-03)]`)
+#### `account_tokens` (`BR-98`, `BR-100`, `BR-101`)
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
 | `user_id` | `UUID` | `NOT NULL REFERENCES users(id) ON DELETE CASCADE` | Target user |
-| `token_type` | `VARCHAR(30)` | `NOT NULL CHECK (token_type IN ('email_verification','password_reset'))` | `password_reset` activated only if enabled (`SEC-06`) |
+| `token_type` | `VARCHAR(30)` | `NOT NULL CHECK (token_type IN ('email_verification','operational_invitation'))` | Distinguishes Customer verification and operational invitations. |
 | `token_hash` | `VARCHAR(128)` | `NOT NULL UNIQUE` | SHA-256 hash of single-use token |
-| `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | `[Proposed — DEC-03]` TTL awaiting team sign-off |
-| `consumed_at` | `TIMESTAMPTZ` | `NULL` | Marks single-use consumption |
+| `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | 24 hours from issuance in Core DB |
+| `consumed_at` | `TIMESTAMPTZ` | `NULL` | Set atomically with the password hash and verified timestamp. |
+| `revoked_at` | `TIMESTAMPTZ` | `NULL` | Replaced proofs and unused invitations with a changed assignment are revoked. |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+
+Index `(user_id, token_type, created_at)` for resend windows. Serialize issuance and redemption on the user row. Retain issuance history through the rolling limit window, including replacements.
 
 #### `refresh_tokens` (`[Required]` `SEC-02`, `system-architecture.md §8.3`)
 | Column | Type | Constraints | Notes |
@@ -551,7 +570,7 @@ erDiagram
 | `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | Session expiry |
 | `used_at` | `TIMESTAMPTZ` | `NULL` | Set upon rotation; non-null replay triggers family revocation |
 | `revoked_at` | `TIMESTAMPTZ` | `NULL` | Set on logout, reuse detection, lock, or password change |
-| `revoked_reason` | `VARCHAR(50)` | `NULL` | `'logout' \| 'reuse_detected' \| 'password_change' \| 'account_locked' \| 'role_changed'` (`[Proposed — DEC-04]`) |
+| `revoked_reason` | `VARCHAR(50)` | `NULL` | `logout`, `reuse_detected`, `password_change`, `account_locked` or `role_or_scope_changed`. Role/scope updates revoke every refresh family and increment `users.session_version` atomically. |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
 ---
@@ -735,8 +754,8 @@ erDiagram
 | `checkout_token_hash` | `VARCHAR(128)` | `NULL` | `[Proposed — DB-REV-04]` SHA-256 hash of HttpOnly `guest_checkout_token` cookie (required when `user_id IS NULL` so guests cannot hijack pending bookings; raw token never stored in DB) |
 | `client_key_hash` | `VARCHAR(128)` | `NULL` | `[Proposed — QAS-12 / BR-03]` salted SHA-256 client/session/IP hash for Guest concurrent active hold limits (`DB-REV-04`) |
 | `contact_name` | `VARCHAR(150)` | `NULL` | `[Proposed — BR-73/74]` populated & required before lock |
-| `contact_email` | `VARCHAR(255)` | `NULL` | `[Proposed — BR-29/73]` recipient for QR e-tickets |
-| `contact_phone` | `VARCHAR(30)` | `NULL` | `[Proposed — Pending Team Review (DEC-03/05)]` |
+| `contact_email` | `VARCHAR(255)` | `NULL` | Recorded recipient for tickets and OTPs (`BR-29`, `BR-102`). Required before payment initiation. |
+| `contact_phone` | `VARCHAR(30)` | `NULL` | Optional contact phone. Proof delivery uses the booking email. |
 | `status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed','expired','cancelled'))` | `BR-31` canonical states (`AD-08`) |
 | `is_locked` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Locked before first payment initiation (`BR-84`) |
 | `locked_at` | `TIMESTAMPTZ` | `NULL` | |
@@ -761,6 +780,24 @@ erDiagram
   - `chk_bookings_refund_scope`: `refund_status = 'none' OR status = 'cancelled'` — limits booking-level `refund_status` strictly to cancelled bookings (`BR-38`–`42`); gateway `reversal` compensations on `expired` or already-`confirmed` bookings (`PAYMENT-08`) are tracked per attempt in `booking_payments`.
   - `chk_bookings_status_timestamps`: `(status NOT IN ('confirmed', 'cancelled') OR confirmed_at IS NOT NULL) AND (status != 'expired' OR expired_at IS NOT NULL) AND (status != 'cancelled' OR cancelled_at IS NOT NULL)`. Preserve `confirmed_at` after cancellation for `BR-95`.
   - `chk_bookings_cancellation_audit`: require `cancellation_source` exactly when status is `cancelled`. For `admin`, require a non-null `cancelled_by_user_id` and a reason of 1–255 characters after trimming. For `customer_owner`, require `cancelled_by_user_id`. Core verifies the actor and writes the audit fields alongside the refund obligation.
+
+#### `booking_lookup_challenges` (`BR-102`–`BR-103`)
+
+| Column | Type | Constraints and use |
+| --- | --- | --- |
+| `id` | `UUID` | Primary key and opaque challenge identifier. |
+| `booking_id` | `UUID` | Required FK to `bookings`. Bound to this booking only. |
+| `otp_digest` | `VARCHAR(128)` | Server-keyed digest bound to the challenge ID. |
+| `created_at`, `otp_expires_at` | `TIMESTAMPTZ` | Required. Issuance and 10-minute expiry. |
+| `failed_attempts_at` | `TIMESTAMPTZ[]` | Defaults to an empty array. Retain timestamps through the rolling 10-minute budget window across replacements. |
+| `used_at`, `revoked_at` | `TIMESTAMPTZ` | Nullable. A used or replaced OTP cannot be redeemed. |
+| `grant_hash`, `grant_expires_at` | `VARCHAR(128)`, `TIMESTAMPTZ` | Nullable until verification. Unique hash of the independent authorization token and its 10-minute expiry. |
+
+Index `(booking_id, created_at)` for issuance history. Serialize issuance,
+budget updates and redemption on the booking row. Treat proof and grants as expired at equality with Core DB time. Count recent sends and
+failed checks across challenges. Consume the challenge and save the grant
+hash atomically. Replacement revokes unused OTPs. Existing grants keep their
+original expiry.
 
 #### `seat_reservations` & `seat_reservation_items` (`[Approved]` `BR-08`–`BR-12`, `[Proposed]` retention)
 | Table | Columns & Types | Constraints / Notes |
@@ -825,7 +862,7 @@ Read-only Core projection of payment attempts and gateway reversals synced from 
 | **`core_outbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `operation_id` `UUID NOT NULL UNIQUE`, `target_service` `VARCHAR(30) NOT NULL CHECK (target_service IN ('payment','notification'))`, `event_type` `VARCHAR(80) NOT NULL`, `aggregate_id` `UUID NOT NULL`, `payload` `JSONB NOT NULL`, `request_id` `VARCHAR(100) NOT NULL`, `status` `VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','delivered','failed_terminal'))`, `attempts` `INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)`, `next_retry_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `locked_until` `TIMESTAMPTZ NULL`, `last_error` `TEXT NULL`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | Index `(status, next_retry_at, locked_until)` supports `FOR UPDATE SKIP LOCKED` relay workers and expired-lease reclaim. |
 | **`core_inbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `sender_service` `VARCHAR(50) NOT NULL`, `event_id` `VARCHAR(100) NOT NULL`, `payload_digest` `VARCHAR(128) NOT NULL`, `response_status` `INTEGER NULL`, `response_body` `JSONB NULL`, `processed_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `UNIQUE (sender_service, event_id)` deduplicates Payment HMAC callbacks after `SEC-07` signature/timestamp checks pass. |
 
-- **At-rest secret protection & post-delivery scrubbing (`[Required]` `SEC-08`, `[Proposed]`):** Any sensitive token inside `core_outbox_events.payload` (e.g., email verification, password reset, or ticket `qr_token` relayed to `Notification`) is envelope-encrypted at the application layer (e.g., **AES-256-GCM** using Core's local secret key before insert; decrypted only during TLS S2S delivery) and immediately scrubbed (`{"_redacted": true}`) once `status IN ('delivered', 'failed_terminal')`, retaining only non-sensitive metadata (`operation_id`, `event_type`, `aggregate_id`, `request_id`).
+- **At-rest secret protection & post-delivery scrubbing (`[Required]` `SEC-08`, `[Proposed]`):** Any sensitive token inside `core_outbox_events.payload` (verification or invitation proof, booking OTP, or QR admission token relayed to `Notification`) is envelope-encrypted at the application layer (e.g., **AES-256-GCM** using Core's local secret key before insert; decrypted only during TLS S2S delivery) and immediately scrubbed (`{"_redacted": true}`) once `status IN ('delivered', 'failed_terminal')`, retaining only non-sensitive metadata (`operation_id`, `event_type`, `aggregate_id`, `request_id`).
 
 ---
 
@@ -990,11 +1027,11 @@ erDiagram
 
 | Table | Columns & Types | Constraints & Notes |
 | --- | --- | --- |
-| **`notification_jobs`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `delivery_id` `UUID NOT NULL UNIQUE`, `request_id` `VARCHAR(100) NOT NULL` (`QAS-19`), `template_type` `VARCHAR(40) NOT NULL CHECK (template_type IN ('email_verification','ticket_e_tickets','password_reset'))`, `booking_id` `UUID NULL`, `user_id` `UUID NULL`, `recipient_email` `VARCHAR(255) NOT NULL`, `payload_snapshot` `JSONB NOT NULL`, `status` `VARCHAR(20) NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','processing','retrying','sent','failed_terminal'))` **`[Proposed]`**, `attempts` `INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)`, `next_retry_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `locked_until` `TIMESTAMPTZ NULL`, `sent_at` `TIMESTAMPTZ NULL`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `CHECK (status != 'sent' OR sent_at IS NOT NULL)` | Minimal snapshot of Core-issued QR tokens and display strings (`SEC-08`); index `(status, next_retry_at, locked_until)` for `FOR UPDATE SKIP LOCKED` + lease reclaim, and `(booking_id)`. |
+| **`notification_jobs`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `delivery_id` `UUID NOT NULL UNIQUE`, `request_id` `VARCHAR(100) NOT NULL` (`QAS-19`), `template_type` `VARCHAR(40) NOT NULL CHECK (template_type IN ('email_verification','operational_invitation','booking_lookup_otp','ticket_e_tickets'))`, `booking_id` `UUID NULL`, `user_id` `UUID NULL`, `recipient_email` `VARCHAR(255) NOT NULL`, `payload_snapshot` `JSONB NOT NULL`, `status` `VARCHAR(20) NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','processing','retrying','sent','failed_terminal'))` **`[Proposed]`**, `attempts` `INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)`, `next_retry_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `locked_until` `TIMESTAMPTZ NULL`, `sent_at` `TIMESTAMPTZ NULL`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `CHECK (status != 'sent' OR sent_at IS NOT NULL)` | Minimal snapshot of Core-issued QR tokens and display strings (`SEC-08`); index `(status, next_retry_at, locked_until)` for `FOR UPDATE SKIP LOCKED` + lease reclaim, and `(booking_id)`. |
 | **`delivery_attempts`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `notification_job_id` `UUID NOT NULL REFERENCES notification_jobs(id) ON DELETE CASCADE`, `attempt_number` `INTEGER NOT NULL CHECK (attempt_number > 0)`, `smtp_message_id` `VARCHAR(255) NULL`, `outcome` `VARCHAR(20) NOT NULL CHECK (outcome IN ('accepted','transient_error','permanent_error'))` **`[Proposed]`**, `error_summary` `VARCHAR(500) NULL`, `attempted_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `UNIQUE (notification_job_id, attempt_number)`; sanitized errors only (`SEC-09`). |
 | **`notification_inbox_events`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `sender_service` `VARCHAR(50) NOT NULL`, `delivery_id` `UUID NOT NULL`, `payload_digest` `VARCHAR(128) NOT NULL`, `response_status` `INTEGER NULL`, `response_body` `JSONB NULL`, `processed_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `UNIQUE (sender_service, delivery_id)` (`§4.2`). |
 
-- **At-rest secret protection & post-send scrubbing (`[Required]` `SEC-08`, `[Proposed]`):** Verification links, password-reset tokens, and QR admission tokens inside `notification_jobs.payload_snapshot` are envelope-encrypted at the application layer before DB insert (e.g., **AES-256-GCM** using Notification's local key after receiving over TLS S2S) and immediately scrubbed (`{"_redacted": true}`) once `status IN ('sent', 'failed_terminal')`, retaining only audit metadata (`delivery_id`, `request_id`, `template_type`, `booking_id`, `sent_at`).
+- **At-rest secret protection & post-send scrubbing (`[Required]` `SEC-08`, `[Proposed]`):** Verification and invitation links, booking OTPs, and QR admission tokens inside `notification_jobs.payload_snapshot` are envelope-encrypted at the application layer before DB insert (e.g., **AES-256-GCM** using Notification's local key after receiving over TLS S2S) and immediately scrubbed (`{"_redacted": true}`) once `status IN ('sent', 'failed_terminal')`, retaining only audit metadata (`delivery_id`, `request_id`, `template_type`, `booking_id`, `sent_at`).
 
 ---
 
@@ -1086,7 +1123,7 @@ are zero. Both readings show one net Ticket and `2 / 30 ≈ 6.67%` occupancy.
 
 Tables are ordered so every `FOREIGN KEY` references an already-created table without circular migration dependencies:
 
-1. **`core_db` migration order (29 tables):**
+1. **`core_db` migration order (30 tables):**
    1. Extensions (`pgcrypto` if needed for `gen_random_uuid()`, `btree_gist`)
    2. `roles`, `cinema_clusters`, `genres`, `movies`, `concession_combos`
    3. `screening_rooms`, `users`, `price_tables`, `movie_genres`
@@ -1095,7 +1132,7 @@ Tables are ordered so every `FOREIGN KEY` references an already-created table wi
    6. `seats`, `showtimes` (with `EXCLUDE USING gist`)
    7. `bookings`, `booking_payments`, `seat_reservations`, `seat_selections`, `concession_selections`
    8. `showtime_seats`, `seat_reservation_items`, `seat_selection_items`, `tickets`, `check_ins`
-   9. `core_outbox_events`, `core_inbox_events`
+   9. `booking_lookup_challenges`, `core_outbox_events`, `core_inbox_events`
 2. **`payment_db` migration order:** `payments` → `payment_gateway_ipn_logs` → `payment_outbox_events`, `payment_inbox_events`.
 3. **`notification_db` migration order:** `notification_jobs` → `delivery_attempts` → `notification_inbox_events`.
 
@@ -1110,7 +1147,7 @@ These database questions remain for migration review within the accepted `AD-01`
 | `DB-REV-01` | `BR-81`–`BR-83`, `§12.2` | Exact pricing criteria columns on `price_tables`, holiday calendar, and time-slot cutoffs | `cinema_cluster_id`, `format`, `day_type`, `time_slot`, `priority`, `valid_from/to` + `holiday_dates` table and `Asia/Ho_Chi_Minh` windows (`morning` `[05:00,12:00)`, `afternoon` `[12:00,17:00)`, `evening` `[17:00,22:00)`, `late` `[22:00,05:00)`) |
 | `DB-REV-02` | `BR-57`, `domain-model.md §6` | Room layout versioning, catalog/showtime columns for overlap & UI (`seat_map_versions`, `movies.duration_minutes`, `movies.poster_url`, `showtimes.scheduled_end`) | Immutable `seat_map_versions` (`is_current` partial unique) + `showtimes.seat_map_version_id` pinning + `EXCLUDE USING gist` |
 | `DB-REV-03` | `DEC-01`, `DEC-06`, `domain-model.md §6` | Delete vs. soft-archive policy (`is_active` vs `ON DELETE RESTRICT`) and retention of historical `expired`/`released` `seat_reservations` | `ON DELETE RESTRICT` + `is_active` flags (plus partial unique active constraints on `seats`) + historical reservations retained |
-| `DB-REV-04` | `DEC-03`, `DEC-04`, `DEC-05`, `QAS-12` | `users.phone`, editable profile columns, `account_tokens` expiry/resend rules, guest checkout token ownership & anonymous hold quota | `users.phone` nullable; `account_tokens`; `bookings.checkout_token_hash` (HttpOnly cookie SHA-256) & `bookings.client_key_hash` for Guest hold quotas |
+| `DB-REV-04` | `BR-98`–`BR-103`, `DEC-03`–`DEC-05` | Verify proof expiry, session invalidation, OTP budgets under concurrency and cleanup of expired records | `account_tokens`, `users.session_version`, booking-grant hashes and durable issuance/attempt history |
 | `DB-REV-05` | `BR-93`–`BR-97`, `DEC-02`, `DEC-08` | Verify the migration constraints and report query plan for the approved policies | Admin audit columns and reporting from scoped showtimes, booking/payment snapshots, Tickets and physical seat rows |
 | `DB-REV-06` | `EXT-02`, `EXT-04`, `§12.2` | Same-email linking policy for `EXT-04` Google OAuth and target `EXT-02` payment gateway provider | Separate `oauth_identities` table (`(provider, provider_subject)` unique) + `gateway_provider` / `checkout_url` / `gateway_session_expires_at` on `payments` |
 | `DB-REV-07` | `AD-04`, `AD-08`, `PAYMENT-08` | Final migration details, retry and retention settings, and access for manual reconciliation | Durable outbox/inbox, leased compensation and a synchronized `booking_payments` projection |

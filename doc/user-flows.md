@@ -22,10 +22,9 @@ No upstream document is modified by this deliverable.
 - UI feedback and recovery states reference the composable families in
   [UI State Analysis](ui-states.md) (`COMMON`, `AUTH`, `SEAT`, `CHECKOUT`, `PAYMENT`,
   `BOOKING`, `ADMISSION`, `OPERATIONS`, `REPORT`).
-- **Unspecified upstream policies remain open:** password-reset journeys, email
-  verification resend/expiry, editable Customer profile fields, Staff/Manager account
-  provisioning, additional booking-code verification proof and destructive
-  configuration cascades are tracked separately.
+- **Open policies:** Account recovery, credential changes and destructive
+  configuration cascades are tracked separately. Email verification, invitations
+  and booking lookup follow BR-98–BR-103.
 
 ### 1.1 Issue dependencies and their application
 
@@ -81,23 +80,23 @@ flowchart LR
 **Primary actor:** Guest. **Related:** `UC-02`, `UC-07`, `BP-02`, `FR-10`.
 
 1. Guest navigates from header or `SCR-AUTH-01` to `SCR-AUTH-02` (`/register`).
-2. Guest enters registration fields and submits (`COMMON-07`).
-3. Core validates input and rejects duplicates (`AUTH-01`); on success Core records an unverified registration and triggers verification email delivery (`AUTH-02`).
-4. Guest opens the verification link to `SCR-AUTH-03` (`/verify-email?token=...` or approved proof mechanism; proof is excluded from logs/analytics).
-5. Core verifies the proof (`AUTH-03`) and marks the account verified (`AUTH-04`).
+2. Guest submits full name and email (`COMMON-07`).
+3. Core validates fields and returns generic check-email guidance (`AUTH-02`). Resend follows BR-98.
+4. Guest opens the 24-hour link to `SCR-AUTH-03` and sets the password. The proof is kept out of analytics and cleared from the address.
+5. Core consumes the proof and activates the account (`AUTH-04`).
 6. Guest navigates to `SCR-AUTH-01` (`/sign-in`) to authenticate.
 
 ```mermaid
 flowchart TD
     S(["Guest: Header or SCR-AUTH-01"]) --> R["SCR-AUTH-02: Registration Form"]
-    R --> V{"Core: Valid & unique email?"}
+    R --> V{"Core: Fields valid?"}
     V -->|No| E1["AUTH-01 / COMMON-06: Show adjacent errors, preserve safe input"]
     E1 --> R
     V -->|Rate limited| RL["COMMON-11: Temporary limit feedback"]
     V -->|Yes| P["AUTH-02: Show verification-pending guidance"]
     P --> M{"Email delivered?"}
-    M -->|No| MF["Show delivery issue without promising resend policy"]
-    M -->|Yes| L["SCR-AUTH-03: Submit verification proof (AUTH-03)"]
+    M -->|No| MF["Allow replacement subject to BR-98"]
+    M -->|Yes| L["SCR-AUTH-03: Set password and redeem proof (AUTH-03)"]
     L --> PV{"Core: Proof valid?"}
     PV -->|No| PF["AUTH-05: Safe invalid-proof feedback -> SCR-AUTH-01 / SCR-PUB-01"]
     PV -->|Yes| OK["AUTH-04: Account verified -> SCR-AUTH-01"]
@@ -234,14 +233,16 @@ flowchart TD
 1. **Lookup entry:**
    - **Customer:** Selects an owned booking from `SCR-ACC-02` (`/account/bookings`) or uses booking-code lookup.
    - **Guest:** Opens `SCR-BKG-06` (`/booking-lookup`) and submits the booking code (`BOOKING-01`; kept out of URLs).
-2. Core validates ownership or booking-code authorization (rate-limited per `SEC-06` / `COMMON-11`) and opens `SCR-BKG-07` (`/bookings/:bookingId`) with masked PII (`BR-91`, `SEC-08`), issued QR tickets (when confirmed), and cancellation eligibility.
+2. Customer ownership opens authorized `SCR-BKG-07` directly. Code lookup returns only the limited summary. Viewing QR or cancellation from `SCR-BKG-06` requires OTP sent to the booking's recorded email. Successful verification grants access to `SCR-BKG-07` for 10 minutes (`BR-102`–`BR-103`).
 3. If eligible (`G-07`: `confirmed`, `on_sale`, strictly before scheduled start, zero checked-in tickets), user clicks **Hủy đặt vé** → opens modal `SCR-BKG-08` (`BOOKING-06`) showing affected seats/combos, ticket invalidation, and full simulated refund terms.
 4. User confirms cancellation → Core serializes against check-in (`BR-80`), cancels the entire booking (`BK-04`), invalidates all tickets (`TK-03`), releases booked seats (`SS-05`), and requests one full simulated refund from Payment Service (`PC-02`).
 5. `SCR-BKG-07` updates to `BOOKING-08` (`cancelled`) with separate refund status (`PAYMENT-09` pending/required, `PAYMENT-10` completed, or `PAYMENT-11` unverified/timeout).
 
 ```mermaid
 flowchart TD
-    L["SCR-BKG-06: Code Lookup"] -->|Submit code| AUTH{"Core: Authorized?"}
+    L["SCR-BKG-06: Code Lookup"] -->|Valid code| SUM["Limited booking summary"]
+    SUM -->|Request QR or cancellation| OTP["Verify email OTP"]
+    OTP --> AUTH{"Core: Authorized?"}
     H["SCR-ACC-02: Customer History"] -->|Select owned booking| AUTH
     AUTH -->|No / invalid / other user| DEN["BOOKING-02 / COMMON-12: Safe unavailable feedback (no PII leak)"]
     AUTH -->|Rate limited| RL["COMMON-11: Temporary limit"]
@@ -265,7 +266,7 @@ flowchart TD
    - **Venues & Seat Maps (`FR-11`):** `SCR-ADM-01` (cluster list) → `SCR-ADM-02` (cluster editor) → `SCR-ADM-03` (room list) → `SCR-ADM-04` (room editor) → `SCR-ADM-05` (visual seat-map editor with aisles/segments and complete Couple pairing).
    - **Genres & Movies (`FR-12`):** `SCR-ADM-06` (genre list & entry form) and `SCR-ADM-07` → `SCR-ADM-08` (movie list & editor).
    - **Pricing & Combos (`FR-13`):** `SCR-ADM-09` → `SCR-ADM-10` (price tables, displaying missing/ambiguous matching conflicts under `OPERATIONS-03`) and `SCR-ADM-11` → `SCR-ADM-12` (concession combos).
-   - **Users & Roles (`FR-16`):** `SCR-ADM-13` → `SCR-ADM-14` (assign single role `Customer`/`Staff`/`Manager`/`Admin` and required single cinema cluster for `Staff`/`Manager`; `OPERATIONS-07`).
+   - **Users & Roles (`FR-16`):** `SCR-ADM-13` → `SCR-ADM-14`. Admin invites new Staff/Manager with one Cinema Cluster. The invitee activates at `SCR-AUTH-03` and sets a password. Updating an existing role or cluster ends current sessions (`OPERATIONS-07`, BR-100–BR-101).
 2. **System-wide Operational Screens.** Admin opens `SCR-OPS-05/06` for booking details and can confirm a whole-booking cancellation with a reason when eligible. The detail shows booking and refund outcomes separately. Admin can manage showtimes in `SCR-OPS-01/02/03` and read system-wide `SCR-OPS-07` reports by local showtime date. Ticket check-in remains a Staff/Manager action.
 
 ```mermaid

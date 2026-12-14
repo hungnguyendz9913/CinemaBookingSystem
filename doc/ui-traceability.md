@@ -21,7 +21,7 @@ and subsequent high-fidelity Figma designs can be systematically reviewed.
 | Dependency specified in issue #11 | Source sections | Application in this document |
 | --- | --- | --- |
 | #4 - SA-01: Use Case Analysis | [Use case catalog](use-cases.md#2-use-case-catalog-and-actors), [Traceability](use-cases.md#7-requirement-and-acceptance-traceability), [Upstream gaps](use-cases.md#8-upstream-gaps-and-decisions-requiring-confirmation) | Sections 2, 3, and 6 map `UC-01`–`UC-23` and carry forward upstream specification gaps |
-| #8 - UX-02: Screen Inventory and Specification | [Screens](screen-specification.md#4-public-screens), [Coverage](screen-specification.md#9-requirement-and-use-case-coverage), [Limitations](screen-specification.md#10-upstream-limitations-affecting-screens) | Maps all 37 `SCR-*` identifiers to `FR-01`–`FR-18` and `BR-01`–`BR-97` |
+| #8 - UX-02: Screen Inventory and Specification | [Screens](screen-specification.md#4-public-screens), [Coverage](screen-specification.md#9-requirement-and-use-case-coverage), [Limitations](screen-specification.md#10-upstream-limitations-affecting-screens) | Maps all 37 `SCR-*` identifiers to `FR-01`–`FR-18` and `BR-01`–`BR-103` |
 | #9 - UX-03: UI State Analysis | [State families](ui-states.md#4-common-shared-states), [Per-screen matrix](ui-states.md#14-per-screen-state-applicability) | Connects each requirement and rule to observable UI feedback and recovery states |
 | #10 - UX-04: User Flow Design | [Composite workflows](user-flows.md#2-five-mandatory-composite-business-workflows), [User flows](user-flows.md#3-user-flow-catalog) | Maps `UF-01`–`UF-11` and `UC-01`–`UC-05` to screens and functional requirements |
 
@@ -46,17 +46,17 @@ classified into three explicit statuses:
 | `FR-03` | Visual seat map; Regular, VIP, and Couple seats | `UC-10`, `UC-16`; `UC-03`–`05` | `UF-04`, `UF-05`, `UF-08` | `SCR-BKG-01`, `SCR-ADM-05` | `SEAT-01/02/05/06/10` | Covered |
 | `FR-04` | Continuous seat sync, controlled hold, anti-abuse | `UC-10`, `UC-12` | `UF-04`, `UF-05`, `UF-06` | `SCR-BKG-01`–`SCR-BKG-05` | `SEAT-03/04/07/08/09`, `CHECKOUT-06/08`, `COMMON-11` | Covered (`[Approved]` rules) |
 | `FR-05` | Select showtime, seats, combos & review details before payment | `UC-10`, `UC-11`, `UC-12`; `UC-03`–`04` | `UF-04`, `UF-05` | `SCR-BKG-01`–`SCR-BKG-04` | `CHECKOUT-01`–`09` | Covered |
-| `FR-06` | Guest checkout without account & code lookup | `UC-11`, `UC-14`; `UC-04` | `UF-05`, `UF-07` | `SCR-BKG-03`, `SCR-BKG-06`, `SCR-BKG-07` | `CHECKOUT-02/09`, `BOOKING-01/02` | Covered (extra proof `Escalated`) |
+| `FR-06` | Guest checkout without account and code lookup | `UC-11`, `UC-14`, `UC-04` | `UF-05`, `UF-07` | `SCR-BKG-03`, `SCR-BKG-06/07` | `CHECKOUT-02/09`, `BOOKING-01/02/12/13` | Code summary and email OTP for QR under `BR-102`–`BR-103`. |
 | `FR-07` | Simulated payment integration in booking flow | `UC-12`; `UC-03`, `UC-04` | `UF-06` | `SCR-BKG-04`, `SCR-BKG-05` | `PAYMENT-01`–`12` | Covered (`[Approved]` rules) |
 | `FR-08` | QR e-ticket delivery via email after confirmation | `UC-13`; `UC-03`, `UC-04` | `UF-06` | `SCR-BKG-05`, `SCR-BKG-07` | `BOOKING-04/05` | Covered (`DEC-07`: 1 QR/Couple pair confirmed) |
-| `FR-09` | Code lookup & policy-based cancellation with PII protection | `UC-14`, `UC-15` | `UF-07` | `SCR-BKG-06`, `SCR-BKG-07`, `SCR-BKG-08` | `BOOKING-01/02/06`–`11`, `PAYMENT-09/10/11`, `COMMON-11/12` | Covered (`[Approved]` policy) |
-| `FR-10` | Registration, email verification, sign-in/out, profile, history & session security | `UC-07`, `UC-08`, `UC-09`, `UC-11`, `UC-14`; `UC-02`, `UC-03` | `UF-01`, `UF-02`, `UF-04` | `SCR-AUTH-01`–`03`, `SCR-ACC-01`, `SCR-ACC-02` (+ shell sign-out) | `AUTH-01`–`10`, `COMMON-06/07/08/11` | Covered (account policy gaps `Escalated`) |
+| `FR-09` | Summary by code, scoped OTP for QR/cancellation, owner access | `UC-14`, `UC-15` | `UF-07` | `SCR-BKG-06/07/08` | `BOOKING-01/02/06`–`13`, `PAYMENT-09/10/11`, `COMMON-11/12` | Covered by `BR-38`–`BR-42` and `BR-102`–`BR-103`. |
+| `FR-10` | Registration, email verification, session, profile and history | `UC-07/08/09`, `UC-02` | `UF-01`, `UF-02` | `SCR-AUTH-01`–`03`, `SCR-ACC-01/02` | `AUTH-01`–`10`, `COMMON-06/07/08/11` | Verification and editable fields follow `BR-98`–`BR-99`. Credential changes and account recovery remain separate. |
 | `FR-11` | Admin manages cinema clusters, rooms & seat maps | `UC-16`; `UC-01` | `UF-08` | `SCR-ADM-01`–`SCR-ADM-05` | `OPERATIONS-01/02/04`, `COMMON-04/06/09` | Covered (destructive rules `Escalated`) |
 | `FR-12` | Admin manages genres and movies | `UC-17`; `UC-01` | `UF-08` | `SCR-ADM-06`, `SCR-ADM-07`, `SCR-ADM-08` | `OPERATIONS-01/02/04` | **Partial** — entry + movie CRUD covered; genre edit/delete scope `Escalated` |
 | `FR-13` | Admin configures price tables and concession combos | `UC-18`, `UC-11`; `UC-01` | `UF-08` | `SCR-ADM-09`–`SCR-ADM-12` | `OPERATIONS-01/02/03/04`, `CHECKOUT-04` | Covered (criteria/priority `Accommodated`) |
 | `FR-14` | Admin/Manager manage showtimes, rooms & `on_sale`/`started`/`completed` | `UC-19`; `UC-01`, `UC-05` | `UF-08`, `UF-09` | `SCR-OPS-01`, `SCR-OPS-02`, `SCR-OPS-03` | `OPERATIONS-01`–`06`, `COMMON-12` | Covered (`[Approved]` lifecycle) |
 | `FR-15` | Admin system-wide viewing and eligible cancellation; Manager views only within assigned cluster | `UC-20` | `UF-08`, `UF-09` | `SCR-OPS-05`, `SCR-OPS-06` | `OPERATIONS-01`, `BOOKING-06`–`09`, `PAYMENT-*`, `COMMON-12` | Covered in the screen specification. Prototype delta tracked in §6. |
-| `FR-16` | Admin manages users and role assignments | `UC-21` | `UF-08` | `SCR-ADM-13`, `SCR-ADM-14` | `OPERATIONS-01/02/04/07`, `AUTH-08` | Covered (provisioning/role-change session `Escalated`) |
+| `FR-16` | Admin manages users and invites Staff/Manager | `UC-21` | `UF-08` | `SCR-ADM-13/14`, `SCR-AUTH-03` | `OPERATIONS-01/02/04/07`, `AUTH-02`–`05`, `AUTH-08` | Invitations, single-role scope and session revocation follow `BR-100`–`BR-101`. |
 | `FR-17` | Staff/Manager ticket check-in & audience lists in assigned cluster | `UC-22`; `UC-05` | `UF-10` | `SCR-OPS-01`, `SCR-OPS-03`, `SCR-OPS-04` | `ADMISSION-01`–`11`, `OPERATIONS-01`, `COMMON-11/12` | Covered |
 | `FR-18` | Scoped revenue, net ticket sales and physical-seat occupancy by showtime period | `UC-23` | `UF-08`, `UF-09` | `SCR-OPS-07` | `REPORT-01`–`04` | Covered in the screen specification by `BR-94`–`BR-97`. |
 
@@ -93,7 +93,7 @@ classified into three explicit statuses:
 - `UC-22` → `UF-10` → `SCR-OPS-01`, `SCR-OPS-03`, `SCR-OPS-04`
 - `UC-23` → `UF-08`, `UF-09` → `SCR-OPS-07`
 
-## 4. Business rules (`BR-01` – `BR-97`) traceability
+## 4. Business rules (`BR-01` – `BR-103`) traceability
 
 | Rule range | Topic & classification | UI-observable screens & states | Server / backend enforcement |
 | --- | --- | --- | --- |
@@ -108,6 +108,8 @@ classified into three explicit statuses:
 | `BR-61`–`BR-72`, `BR-77`–`BR-80`, `BR-91`–`BR-92` | Exceptional concurrency, late/duplicate/wrong-amount payment reversals, email retry, rate limiting, PII masking, 404 cross-cluster (`BR-67`, `69`–`71`, `91` `[Required]`; rest `[Approved]`) | `SCR-BKG-01/04/05/06/07`, `SCR-OPS-04`, `SCR-SYS-01`; `SEAT-08`, `PAYMENT-03/08/12`, `BOOKING-02/05`, `COMMON-11/12` | Core serialized commit/expiry, Payment reversal, rate limits, DTO masking |
 | `BR-89`–`BR-90`, `BR-94`–`BR-97` | Scoped reporting, local showtime dates, refund handling, net ticket count and weighted physical-seat occupancy | `SCR-OPS-07`; `REPORT-01`–`04` | Authorize source rows before aggregation and show the approved metric definitions |
 | `BR-93` | Admin-only eligible full cancellation with audit | `SCR-OPS-06`; `BOOKING-06`–`09` | Require a reason, preserve the check-in guard, and show booking/refund outcomes separately |
+| `BR-98`–`BR-101` | Email verification, editable profile, operational invitations and session invalidation | `SCR-AUTH-02/03`, `SCR-ACC-01`, `SCR-ADM-13/14`; `AUTH-02`–`05`, `AUTH-08`, `OPERATIONS-07` | Enforce proof lifetime, verify role/cluster state and invalidate old sessions |
+| `BR-102`–`BR-103` | Booking-code summary and booking-scoped email OTP | `SCR-BKG-06/07/08`; `BOOKING-01/02/12/13` | Enforce OTP limits, disclosure boundaries, ownership and verified cancellation eligibility |
 
 ## 5. Three-way classification of non-screen requirements
 
@@ -159,8 +161,8 @@ classified into three explicit statuses:
 | Failed refund user-facing interim UX (`state-models.md §6.2`) | Upstream gap | `Accommodated` | `PAYMENT-09/11` show separate unverified refund status; backend retry/recovery remains escalated |
 | Admin cancellation (`FR-15`, `UC-20`) | Approved policy; asset delta | `Resolved` in policy | `SCR-OPS-06` specifies Admin-only whole cancellation with a required reason. Apply the control/dialog to the older mockups. |
 | Genre management scope: `FR-12` ("manage") vs `actor-analysis.md` ("enter") | Upstream inconsistency (affects `FR-12`) | `Escalated` | `SCR-ADM-06` provides list + entry form only; edit/delete awaits decision |
-| Account policies (verification resend/expiry, editable profile fields, email change, password reset, Staff/Manager provisioning, role-change session impact) | Missing policy | `Escalated` | `SCR-AUTH-01/02/03`, `SCR-ACC-01`, `SCR-ADM-13/14` omit unapproved resend/reset/provisioning actions |
-| Booking-code additional verification proof (`UC-14`) | Missing security policy | `Escalated` | `SCR-BKG-06` includes booking-code input only; no OTP flow assumed |
+| Account verification and provisioning | Approved policy; visual delta | `Resolved` in policy | Update SCR-AUTH-02/03, SCR-ACC-01 and SCR-ADM-13/14 mockups to match BR-98–BR-101. Credential changes, recovery and Google linking remain separate. |
+| Booking-code proof (`UC-14`) | Approved policy; visual delta | `Resolved` in policy | Apply code summary, OTP request/verification, and proof-expiry feedback to SCR-BKG-06/07 mockups. |
 | Destructive edits/deletions for referenced clusters, rooms, layouts, movies, combos | Missing policy | `Escalated` | Admin screens omit Delete buttons and cascading warnings |
 | Approved business rules and architecture decisions | Decision status | `Resolved` | `business-rules.md` records the approved business baseline. [System Architecture §11](system-architecture.md#11-architecture-decision-records-adrs) records accepted `AD-01`–`AD-11`. |
 
@@ -173,9 +175,9 @@ directly in this table (or during PR review) **without creating additional GitHu
 | --- | --- | --- | --- |
 | `DEC-01` | **Genre management (`FR-12` vs `actor-analysis.md`, `SCR-ADM-06`):** `requirement.md` says "manage", while `actor-analysis.md` specifies entry-only | **A:** Entry + list only (current wireframe) / **B:** Add edit & delete | `Pending` |
 | `DEC-02` | **Admin booking mutations (`FR-15`, `UC-20`, `SCR-OPS-06`)** | Admin may cancel an eligible whole booking system-wide with a required reason and recorded actor/time. Manager remains read-only. | `Approved` — `BR-93` |
-| `DEC-03` | **Account & verification policies (`FR-10`, `SCR-AUTH-01..03`, `SCR-ACC-01`):** Resend/expiry for verification email, editable profile fields, email/password change, password reset | Confirm exact rules & fields for high-fidelity forms | `Pending` |
-| `DEC-04` | **Staff/Manager provisioning & role changes (`FR-16`, `SCR-ADM-13/14`):** How operational accounts are created and what happens to active sessions on role change | **A:** Seeded/DB-provisioned only / **B:** Admin create form + revoke session on role change | `Pending` |
-| `DEC-05` | **Booking-code lookup security (`FR-06`, `FR-09`, `SCR-BKG-06`):** Whether booking code + rate limiting + masked PII is sufficient | **A:** Booking code only / **B:** Require extra proof (e.g., email/phone match) | `Pending` |
+| `DEC-03` | **Customer email verification and profile** | Pending registration, set password with a single-use 24-hour link, resend cooldown and limits. Edit name and optional phone. | `Approved` — `BR-98`–`BR-99`. Recovery and credential changes are separate decisions. |
+| `DEC-04` | **Initial Admin, Staff/Manager invitation and role changes** | Deployment bootstrap, Admin invitation with one cluster, and session invalidation on role/cluster change. | `Approved` — `BR-100`–`BR-101` |
+| `DEC-05` | **Booking-code lookup** | Code shows a limited summary. Email OTP grants 10 minutes of scoped access for QR or cancellation. Customer ownership path stays available. | `Approved` — `BR-102`–`BR-103` |
 | `DEC-06` | **Destructive configuration changes (`FR-11`–`FR-13`, `SCR-ADM-*`):** Deleting/editing clusters, rooms, seat maps, movies, or combos already referenced by showtimes/bookings | **A:** Block when referenced / **B:** Soft-archive only | `Pending` |
 | `DEC-07` | **Couple ticket QR cardinality (`domain-model.md §6`, `SCR-BKG-07`, `SCR-OPS-04`):** Number of QR tickets issued per Couple Seat Selection | **A:** 1 QR ticket per pair / **B:** 2 QR tickets (1 per physical seat) | `Approved` — **Option A** (1 QR ticket per Couple pair) |
 | `DEC-08` | **Report formulas (`FR-18`, `SCR-OPS-07`)** | Group by local showtime dates. Use locked confirmed totals, subtract completed cancellation refunds, and distinguish Ticket count from physical-seat occupancy. | `Approved` — `BR-94`–`BR-97`; business baseline approved and `AD-01`–`AD-11` accepted. |
