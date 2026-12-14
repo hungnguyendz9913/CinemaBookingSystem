@@ -7,9 +7,9 @@ Related document: [Actor Analysis](actor-analysis.md).
 ## Rule classification
 
 - **[Required]**: Explicitly specified or directly required by the original assignment.
-- **[Proposed]**: A proposed team decision for business policies or implementation details not explicitly specified in the original assignment.
+- **[Approved]**: A team-approved business policy or implementation rule established where the original assignment did not specify exact details.
 
-Proposed rules must be reviewed and approved by the team before implementation.
+All rules below are active baseline business rules. Areas still awaiting team definition (such as Admin booking mutations and report metric formulas) are noted explicitly at the end of this document.
 
 ## 1. Seat selection and reservation
 
@@ -19,45 +19,45 @@ Proposed rules must be reviewed and approved by the team before implementation.
 
 - **BR-03 [Required]:** The system shall control seat reservations and prevent reservation abuse.
 
-- **BR-04 [Proposed]:** A seat shall have one of three states for a showtime: `available`, `held`, or `booked`.
+- **BR-04 [Approved]:** A seat shall have one of three states for a showtime: `available`, `held`, or `booked`.
 
-- **BR-05 [Proposed]:** Only available seats can be newly reserved. A seat cannot be held by multiple users or booked twice for the same showtime.
+- **BR-05 [Approved]:** Only available seats can be newly reserved. A seat cannot be held by multiple users or booked twice for the same showtime.
 
-- **BR-06 [Proposed]:** All seats in one booking shall belong to the same showtime.
+- **BR-06 [Approved]:** All seats in one booking shall belong to the same showtime.
 
-- **BR-07 [Proposed]:** Couple seats shall be reserved and booked as a complete unit.
+- **BR-07 [Approved]:** Couple seats shall be reserved and booked as a complete unit.
 
 ## 2. Seat reservation expiration
 
-- **BR-08 [Proposed]:** A seat reservation shall expire 10 minutes after it is successfully created.
+- **BR-08 [Approved]:** A seat reservation shall expire 10 minutes after it is successfully created.
 
-- **BR-09 [Proposed]:** Expired reservations shall automatically release only the seats still held by those reservations. Confirmed bookings shall not be affected.
+- **BR-09 [Approved]:** Expired reservations shall automatically release only the seats still held by those reservations. Confirmed bookings shall not be affected.
 
-- **BR-10 [Proposed]:** Refreshing the page or retrying payment shall not extend the original reservation expiration time.
+- **BR-10 [Approved]:** Refreshing the page or retrying payment shall not extend the original reservation expiration time.
 
-- **BR-11 [Proposed]:** An expired reservation cannot be used to confirm a booking. The user must select available seats again.
+- **BR-11 [Approved]:** An expired reservation cannot be used to confirm a booking. The user must select available seats again.
 
-- **BR-12 [Proposed]:** Reservation expiration shall be determined using server time. A reservation is valid only while the current server time is earlier than its expiration timestamp.
+- **BR-12 [Approved]:** Reservation expiration shall be determined using server time. A reservation is valid only while the current server time is earlier than its expiration timestamp.
 
 ## 3. Isolated-seat restrictions
 
 - **BR-13 [Required]:** The system shall implement isolated-seat selection rules and include corresponding unit tests.
 
-- **BR-14 [Proposed]:** An available selectable seat unit is isolated when it has no adjacent available selectable unit within the same continuous seating segment.
+- **BR-14 [Approved]:** An available selectable seat unit is isolated when it has no adjacent available selectable unit within the same continuous seating segment.
 
-- **BR-15 [Proposed]:** Aisles, physical gaps, and row boundaries shall separate independent seating segments.
+- **BR-15 [Approved]:** Aisles, physical gaps, and row boundaries shall separate independent seating segments.
 
-- **BR-16 [Proposed]:** An existing isolated seat may be selected if the selection does not create any new isolated seats.
+- **BR-16 [Approved]:** An existing isolated seat may be selected if the selection does not create any new isolated seats.
 
-- **BR-17 [Proposed]:** Isolated-seat validation shall be enforced on the server before a seat reservation is accepted.
+- **BR-17 [Approved]:** Isolated-seat validation shall be enforced on the server before a seat reservation is accepted.
 
-- **BR-85 [Proposed]:** Booked seats and seats held by other users shall be treated as unavailable. The user's existing held seats shall be evaluated according to the requested final selection.
+- **BR-85 [Approved]:** Booked seats and seats held by other users shall be treated as unavailable. The user's existing held seats shall be evaluated according to the requested final selection.
 
-- **BR-86 [Proposed]:** The system shall compare the seating state before and after applying the requested selection. A selection shall be rejected if it creates any new isolated available seat units.
+- **BR-86 [Approved]:** The system shall compare the seating state before and after applying the requested selection. A selection shall be rejected if it creates any new isolated available seat units.
 
-- **BR-87 [Proposed]:** A couple-seat pair shall be treated as one selectable reservation unit. Both physical seats shall become unavailable when the unit is held or booked.
+- **BR-87 [Approved]:** A couple-seat pair shall be treated as one selectable reservation unit. Both physical seats shall become unavailable when the unit is held or booked.
 
-- **BR-88 [Proposed]:** Seats across different seating segments shall not be considered adjacent during isolated-seat validation.
+- **BR-88 [Approved]:** Seats across different seating segments shall not be considered adjacent during isolated-seat validation.
 
 ### Validation examples
 
@@ -84,7 +84,7 @@ Proposed rules must be reviewed and approved by the team before implementation.
 
 - **BR-22 [Required]:** The system shall calculate concession prices and booking amounts using the configured pricing data.
 
-- **BR-23 [Proposed]:** The server shall calculate the booking total using the following formulas:
+- **BR-23 [Approved]:** The server shall calculate the booking total using the following formulas:
 
   `Ticket Total = Sum of selected ticket prices`
 
@@ -94,15 +94,15 @@ Proposed rules must be reviewed and approved by the team before implementation.
 
   Client-supplied prices and totals shall not be trusted.
 
-- **BR-24 [Proposed]:** Confirmed bookings shall retain their original price snapshot regardless of subsequent pricing changes.
+- **BR-24 [Approved]:** Confirmed bookings shall retain their original price snapshot regardless of subsequent pricing changes.
 
-- **BR-81 [Proposed]:** The system shall select exactly one applicable ticket price table according to the configured pricing criteria.
+- **BR-81 [Approved]:** The system shall select exactly one applicable ticket price table according to the configured pricing criteria.
 
-- **BR-82 [Proposed]:** If no applicable price table exists, the booking shall not proceed to payment.
+- **BR-82 [Approved]:** If no applicable price table exists, the booking shall not proceed to payment.
 
-- **BR-83 [Proposed]:** If multiple price tables match and no configured priority resolves the conflict, the pricing calculation shall be rejected.
+- **BR-83 [Approved]:** If multiple price tables match and no configured priority resolves the conflict, the pricing calculation shall be rejected.
 
-- **BR-84 [Proposed]:** The final booking contents, including the selected showtime, seats, concession combos, quantities, and price snapshot, shall be locked before the first payment attempt.
+- **BR-84 [Approved]:** The final booking contents, including the selected showtime, seats, concession combos, quantities, and price snapshot, shall be locked before the first payment attempt.
   - Changes to the locked booking contents shall not be permitted after payment has been initiated.
   - Payment retries shall use the same locked booking contents and price snapshot.
   - Subsequent pricing configuration changes shall not affect the locked booking total or the confirmed booking.
@@ -130,17 +130,18 @@ The prices above are illustrative test data, not prices specified by the origina
 - **BR-28 [Required]:** Payment shall be processed through the simulated Payment Service.
 
 - **BR-29 [Required]:** Successful bookings shall receive electronic tickets containing QR codes via email.
+  - *Approved team baseline:* Each `Seat Selection` (Regular, VIP, or one paired Couple unit) issues **1 Ticket (1 QR code)**.
 
 - **BR-30 [Required]:** Guests and Customers shall be able to look up bookings and tickets using a valid booking code, subject to authorization and data-protection requirements.
 
-- **BR-31 [Proposed]:** A booking shall have one of the following states: `pending`, `confirmed`, `expired`, or `cancelled`.
+- **BR-31 [Approved]:** A booking shall have one of the following states: `pending`, `confirmed`, `expired`, or `cancelled`.
 
   Allowed transitions:
   - `pending` → `confirmed`
   - `pending` → `expired`
   - `confirmed` → `cancelled`
 
-- **BR-32 [Proposed]:** A pending booking shall only be confirmed when all of the following conditions are satisfied:
+- **BR-32 [Approved]:** A pending booking shall only be confirmed when all of the following conditions are satisfied:
   - Payment has succeeded.
   - The payment is associated with the correct locked booking under BR-84.
   - The payment amount matches the locked booking total.
@@ -150,11 +151,11 @@ The prices above are illustrative test data, not prices specified by the origina
 
   Matching the payment amount alone shall not be sufficient to confirm a booking. Payment association shall be verified by the server.
 
-- **BR-33 [Proposed]:** Confirmed booking seats shall become booked and unavailable to other users.
+- **BR-33 [Approved]:** Confirmed booking seats shall become booked and unavailable to other users.
 
-- **BR-34 [Proposed]:** Each booking shall have a unique, unpredictable booking code.
+- **BR-34 [Approved]:** Each booking shall have a unique, unpredictable booking code.
 
-- **BR-35 [Proposed]:** Repeated requests for the same payment attempt shall not create duplicate charges, booking confirmations, or tickets. Additional successful payments shall be handled according to BR-78 and BR-79.
+- **BR-35 [Approved]:** Repeated requests for the same payment attempt shall not create duplicate charges, booking confirmations, or tickets. Additional successful payments shall be handled according to BR-78 and BR-79.
 
 - **BR-73 [Required]:** Guest shall enter the required contact and booking information before proceeding to payment.
 
@@ -176,18 +177,18 @@ Manager has booking-viewing permission, not general booking-management permissio
   - Customer access through an authenticated account shall be limited to their own bookings.
   - All cancellation requests shall comply with the applicable cancellation policy.
 
-- **BR-38 [Proposed]:** A confirmed booking may be cancelled only when:
+- **BR-38 [Approved]:** A confirmed booking may be cancelled only when:
   - The current server time is earlier than the scheduled showtime start time.
   - The showtime is in the `on_sale` state.
   - None of its tickets have been checked in.
 
-- **BR-39 [Proposed]:** Cancellation shall apply to the entire booking, including its tickets and concessions.
+- **BR-39 [Approved]:** Cancellation shall apply to the entire booking, including its tickets and concessions.
 
-- **BR-40 [Proposed]:** An eligible paid booking cancellation shall receive a full simulated refund of the payment used to confirm the booking.
+- **BR-40 [Approved]:** An eligible paid booking cancellation shall receive a full simulated refund of the payment used to confirm the booking.
 
-- **BR-41 [Proposed]:** Successful cancellation shall invalidate the associated tickets and release the booked seats.
+- **BR-41 [Approved]:** Successful cancellation shall invalidate the associated tickets and release the booked seats.
 
-- **BR-42 [Proposed]:** A cancelled booking shall not be cancelled again or receive a duplicate refund. Concurrent cancellation requests shall produce only one successful cancellation.
+- **BR-42 [Approved]:** A cancelled booking shall not be cancelled again or receive a duplicate refund. Concurrent cancellation requests shall produce only one successful cancellation.
 
 The original assignment requires cancellation according to a policy but does not specify cancellation eligibility, refund amounts, or partial-cancellation behavior.
 
@@ -199,15 +200,15 @@ The original assignment requires cancellation according to a policy but does not
 
 - **BR-45 [Required]:** Staff and Manager shall only access audience lists and perform check-in operations for showtimes belonging to their assigned cinema cluster.
 
-- **BR-46 [Proposed]:** Each ticket shall have a unique QR identifier that can be validated by the system.
+- **BR-46 [Approved]:** Each ticket shall have a unique QR identifier that can be validated by the system.
 
-- **BR-47 [Proposed]:** Only valid tickets belonging to confirmed, non-cancelled bookings and the corresponding showtime can be checked in.
+- **BR-47 [Approved]:** Only valid tickets belonging to confirmed, non-cancelled bookings and the corresponding showtime can be checked in.
 
-- **BR-48 [Proposed]:** Each ticket may be successfully checked in only once. Concurrent check-in attempts shall not result in multiple successful check-ins.
+- **BR-48 [Approved]:** Each ticket may be successfully checked in only once. Concurrent check-in attempts shall not result in multiple successful check-ins.
 
-- **BR-49 [Proposed]:** Ticket check-in shall only be permitted when the showtime is in the `on_sale` state and the current server time is earlier than its scheduled start time.
+- **BR-49 [Approved]:** Ticket check-in shall only be permitted when the showtime is in the `on_sale` state and the current server time is earlier than its scheduled start time.
 
-- **BR-50 [Proposed]:** Successful check-in shall record the check-in timestamp and the responsible Staff or Manager account.
+- **BR-50 [Approved]:** Successful check-in shall record the check-in timestamp and the responsible Staff or Manager account.
 
 Admin check-in and dedicated audience-list permissions are not explicitly specified by the original assignment and shall not be granted by default.
 
@@ -221,19 +222,19 @@ Admin check-in and dedicated audience-list permissions are not explicitly specif
 
 - **BR-54 [Required]:** The showtime workflow shall include opening sales (`on_sale`), starting (`started`), and completing (`completed`) a showtime.
 
-- **BR-55 [Proposed]:** The showtime lifecycle shall follow:
+- **BR-55 [Approved]:** The showtime lifecycle shall follow:
 
   `draft` → `on_sale` → `started` → `completed`
 
-- **BR-56 [Proposed]:** A showtime may accept new reservations, initiate payment, or confirm pending bookings only when its status is `on_sale` and the current server time is earlier than its scheduled start time.
+- **BR-56 [Approved]:** A showtime may accept new reservations, initiate payment, or confirm pending bookings only when its status is `on_sale` and the current server time is earlier than its scheduled start time.
 
-- **BR-57 [Proposed]:** Showtimes assigned to the same screening room shall not overlap.
+- **BR-57 [Approved]:** Showtimes assigned to the same screening room shall not overlap.
 
 - **BR-58 [Required]:** Manager shall only assign screening rooms belonging to their assigned cinema cluster when creating or updating showtimes.
 
-- **BR-59 [Proposed]:** A showtime with active reservations or confirmed bookings shall not change its screening room, movie, or scheduled start time.
+- **BR-59 [Approved]:** A showtime with active reservations or confirmed bookings shall not change its screening room, movie, or scheduled start time.
 
-- **BR-60 [Proposed]:** Completed showtimes shall not be reopened for booking or check-in.
+- **BR-60 [Approved]:** Completed showtimes shall not be reopened for booking or check-in.
 
 ### Reporting
 
@@ -247,23 +248,23 @@ Report filters and aggregations shall not bypass cinema-level access restriction
 
 | ID    | Classification | Scenario                                                                                                                                                                                                                  | Expected behavior                                                                                                                                                                                                                                                                                               |
 | ----- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-61 | Proposed       | Multiple users attempt to reserve the same seat                                                                                                                                                                           | Only one reservation succeeds. Other users receive updated seat availability.                                                                                                                                                                                                                                   |
-| BR-62 | Proposed       | Selected seats become unavailable before reservation confirmation                                                                                                                                                         | Reject the affected reservation and request seat reselection.                                                                                                                                                                                                                                                   |
-| BR-63 | Proposed       | Reservation expires during payment                                                                                                                                                                                        | Do not confirm the pending booking. Expire the booking, release its held seats, and apply BR-78 if payment succeeds afterward.                                                                                                                                                                                  |
-| BR-64 | Proposed       | Payment fails                                                                                                                                                                                                             | Do not confirm the booking or issue tickets. Allow payment retry only while the reservation remains valid and BR-56 is satisfied.                                                                                                                                                                               |
-| BR-65 | Proposed       | Duplicate payment notification                                                                                                                                                                                            | Process repeated notifications idempotently according to the unique payment identifier and BR-79.                                                                                                                                                                                                               |
-| BR-66 | Proposed       | QR ticket email delivery fails                                                                                                                                                                                            | Preserve the confirmed booking and its tickets. Allow email delivery to be retried without issuing duplicate tickets.                                                                                                                                                                                           |
+| BR-61 | Approved       | Multiple users attempt to reserve the same seat                                                                                                                                                                           | Only one reservation succeeds. Other users receive updated seat availability.                                                                                                                                                                                                                                   |
+| BR-62 | Approved       | Selected seats become unavailable before reservation confirmation                                                                                                                                                         | Reject the affected reservation and request seat reselection.                                                                                                                                                                                                                                                   |
+| BR-63 | Approved       | Reservation expires during payment                                                                                                                                                                                        | Do not confirm the pending booking. Expire the booking, release its held seats, and apply BR-78 if payment succeeds afterward.                                                                                                                                                                                  |
+| BR-64 | Approved       | Payment fails                                                                                                                                                                                                             | Do not confirm the booking or issue tickets. Allow payment retry only while the reservation remains valid and BR-56 is satisfied.                                                                                                                                                                               |
+| BR-65 | Approved       | Duplicate payment notification                                                                                                                                                                                            | Process repeated notifications idempotently according to the unique payment identifier and BR-79.                                                                                                                                                                                                               |
+| BR-66 | Approved       | QR ticket email delivery fails                                                                                                                                                                                            | Preserve the confirmed booking and its tickets. Allow email delivery to be retried without issuing duplicate tickets.                                                                                                                                                                                           |
 | BR-67 | Required       | Invalid booking code or unauthorized booking lookup                                                                                                                                                                       | Reject the request without exposing private booking information.                                                                                                                                                                                                                                                |
-| BR-68 | Proposed       | Invalid, cancelled, wrong-showtime, or previously used QR ticket                                                                                                                                                          | Reject check-in without changing the ticket state.                                                                                                                                                                                                                                                              |
+| BR-68 | Approved       | Invalid, cancelled, wrong-showtime, or previously used QR ticket                                                                                                                                                          | Reject check-in without changing the ticket state.                                                                                                                                                                                                                                                              |
 | BR-69 | Required       | Staff or Manager accesses another cinema cluster's operational resources                                                                                                                                                  | Reject unauthorized access through server-side role and cinema-scope checks.                                                                                                                                                                                                                                    |
 | BR-70 | Required       | A user attempts to access another user's private booking or ticket without authorization                                                                                                                                  | Return HTTP 404 without exposing unauthorized information.                                                                                                                                                                                                                                                      |
 | BR-71 | Required       | Excessive requests to sensitive endpoints                                                                                                                                                                                 | Apply rate limiting to login, forgot-password, booking lookup, seat reservation, and ticket check-in endpoints.                                                                                                                                                                                                 |
-| BR-72 | Proposed       | A showtime reaches its scheduled start time or transitions to `started` while a booking is pending                                                                                                                        | Expire the pending booking, release its held seats, and prevent booking confirmation. Apply BR-78 if payment succeeds afterward.                                                                                                                                                                                |
-| BR-77 | Proposed       | Payment succeeds concurrently with reservation expiration or showtime start                                                                                                                                               | Apply the serialized validation rules in BR-80.                                                                                                                                                                                                                                                                 |
-| BR-78 | Proposed       | A successful payment cannot be used to confirm its booking because the reservation has expired, the showtime is no longer eligible, the payment amount is incorrect, or another payment has already confirmed the booking | Reverse the unused successful payment exactly once. Do not issue tickets for an unconfirmed booking or modify an already confirmed booking.                                                                                                                                                                     |
-| BR-79 | Proposed       | Repeated callbacks or multiple successful payments for the same booking                                                                                                                                                   | Process each payment identifier idempotently. Repeated callbacks shall not duplicate effects. Additional successful payments shall be evaluated independently and reversed under BR-78 without affecting the original confirmed booking or its tickets.                                                         |
-| BR-80 | Proposed       | Booking confirmation, reservation expiration, and showtime state changes occur concurrently                                                                                                                               | Serialize conflicting Core Service state changes. Confirm a pending booking only when BR-32 is satisfied at commit time. If the reservation has expired or BR-56 is no longer satisfied, expire the pending booking and release its held seats. Handle unused successful payments according to BR-78 and BR-79. |
-| BR-92 | Proposed       | An individual operational resource belongs to a cinema cluster outside the caller's permitted scope                                                                                                                       | Return HTTP 404 without disclosing the existence of that resource.                                                                                                                                                                                                                                              |
+| BR-72 | Approved       | A showtime reaches its scheduled start time or transitions to `started` while a booking is pending                                                                                                                        | Expire the pending booking, release its held seats, and prevent booking confirmation. Apply BR-78 if payment succeeds afterward.                                                                                                                                                                                |
+| BR-77 | Approved       | Payment succeeds concurrently with reservation expiration or showtime start                                                                                                                                               | Apply the serialized validation rules in BR-80.                                                                                                                                                                                                                                                                 |
+| BR-78 | Approved       | A successful payment cannot be used to confirm its booking because the reservation has expired, the showtime is no longer eligible, the payment amount is incorrect, or another payment has already confirmed the booking | Reverse the unused successful payment exactly once. Do not issue tickets for an unconfirmed booking or modify an already confirmed booking.                                                                                                                                                                     |
+| BR-79 | Approved       | Repeated callbacks or multiple successful payments for the same booking                                                                                                                                                   | Process each payment identifier idempotently. Repeated callbacks shall not duplicate effects. Additional successful payments shall be evaluated independently and reversed under BR-78 without affecting the original confirmed booking or its tickets.                                                         |
+| BR-80 | Approved       | Booking confirmation, reservation expiration, and showtime state changes occur concurrently                                                                                                                               | Serialize conflicting Core Service state changes. Confirm a pending booking only when BR-32 is satisfied at commit time. If the reservation has expired or BR-56 is no longer satisfied, expire the pending booking and release its held seats. Handle unused successful payments according to BR-78 and BR-79. |
+| BR-92 | Approved       | An individual operational resource belongs to a cinema cluster outside the caller's permitted scope                                                                                                                       | Return HTTP 404 without disclosing the existence of that resource.                                                                                                                                                                                                                                              |
 
 ### 9.1 Payment consistency
 
@@ -307,7 +308,7 @@ The `on_sale` status alone shall not be sufficient after the scheduled start tim
 
 Concurrent cancellation and check-in operations shall be serialized so that a cancelled ticket cannot be checked in and a checked-in ticket cannot be cancelled under the proposed policy.
 
-The time-boundary and concurrency policies are proposed team decisions.
+The time-boundary and concurrency policies are team-approved decisions.
 
 ### 9.3 Data protection
 
@@ -315,7 +316,7 @@ The time-boundary and concurrency policies are proposed team decisions.
 
 Booking-code validation, account ownership, role authorization, and cinema-level access restrictions shall be enforced on the server.
 
-The HTTP 404 policy in BR-92 is a proposed team decision consistent with the Actor Analysis. The original assignment explicitly requires HTTP 404 for unauthorized access to another user's resources under BR-70.
+The HTTP 404 policy in BR-92 is a team-approved decision consistent with the Actor Analysis. The original assignment explicitly requires HTTP 404 for unauthorized access to another user's resources under BR-70.
 
 ## Requirement traceability
 
@@ -341,24 +342,25 @@ The HTTP 404 policy in BR-92 is a proposed team decision consistent with the Act
 | SEC-08: Personal information protection                | BR-30, BR-67, BR-70, BR-91                                                      |
 | QA-01: Unit testing of isolated-seat rules and pricing | BR-13–BR-17, BR-20–BR-24, BR-81–BR-88                                           |
 
-This traceability table covers requirements relevant to the business-rule scope of this document. Proposed rules support implementation and testing but are not additional lecturer-defined requirements.
+This traceability table covers requirements relevant to the business-rule scope of this document. Team-approved rules support implementation and testing but are not additional lecturer-defined requirements.
 
-## Proposed team decisions requiring confirmation
+## Team-approved business policies and remaining open items
 
-The original assignment specifies mandatory business capabilities but does not define all detailed business policies and algorithms.
+The original assignment specifies mandatory business capabilities but did not define all detailed business policies and algorithms.
 
-The team must confirm the following proposed decisions before implementation.
+The team has confirmed and approved the following baseline policies:
 
-| Area                     | Decisions requiring confirmation                                                                                                                                                                                                          |
+| Area                     | Approved baseline decisions                                                                                                                                                                                                               |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Seat reservation         | Reservation duration of 10 minutes, seat states, expiration, and seat-release behavior                                                                                                                                                    |
+| Seat reservation         | Reservation duration of 10 minutes, seat states (`available`/`held`/`booked`), expiration, and seat-release behavior                                                                                                                      |
 | Isolated seats           | Isolated-seat definition, seating segments, held-seat treatment, and couple-seat representation                                                                                                                                           |
 | Pricing                  | Price calculation formula, price-table selection criteria, conflict handling, and price-lock point                                                                                                                                        |
 | Booking and payment      | Booking states, locking booking contents before payment, prohibiting modifications after payment initiation, payment-to-booking association, payment retries, unique payment identification, idempotency, and additional payment handling |
+| Couple ticket cardinality| 1 `Ticket` (1 QR identifier) issued per Couple Seat Selection (covering the complete two-seat pair)                                                                                                                                       |
 | Cancellation and refunds | Cancellation eligibility, full-booking cancellation, full simulated refund, and ticket invalidation                                                                                                                                       |
 | Ticket check-in          | QR validation, duplicate check-in prevention, and the permitted check-in time window                                                                                                                                                      |
 | Showtime operations      | The `draft` state, scheduling conflicts, modification restrictions, and scheduled-start cutoff                                                                                                                                            |
 | Exceptional scenarios    | Concurrent state changes, late payment reversal, notification retry, and duplicate-effect prevention                                                                                                                                      |
 | Access response policy   | HTTP 404 for individual resources outside the assigned cinema cluster                                                                                                                                                                     |
 
-All proposed decisions must be reviewed and approved by the team before being treated as final business rules.
+**Remaining open items (not yet finalized):** Admin booking mutation commands under `FR-15` (beyond read-only viewing) and exact report metric formulas under `FR-18`.

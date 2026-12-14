@@ -15,18 +15,20 @@ The requirements and upstream analyses remain the source of truth.
 - A primary actor initiates a goal. A secondary actor participates in that goal
   without initiating it. Other human participants in composite workflows are
   listed explicitly. Internal services are collaborators, not external actors.
-- All five roles are primary actors for their permitted goals. There are no
-  mandatory external secondary system actors at the whole-system boundary.
-  Core, Payment, and Notification Services belong inside that boundary;
-  Mailpit is supporting email infrastructure. Real payment gateways, Google
-  authentication, and LLM integrations remain optional and are excluded here.
+- All five roles are primary actors for their permitted goals. Core, Payment,
+  and Notification Services belong inside the system boundary; Mailpit is
+  supporting email infrastructure. Under the team's extension opt-in decision
+  (`EXT-01`–`EXT-05`), Google Identity Provider (`EXT-04`), Real Payment Gateway
+  (`EXT-02`), and LLM-based Assistant Service (`EXT-03`) act as external
+  secondary system actors, while WebSocket seat sync (`EXT-01`) and `autocannon`
+  load testing (`EXT-05`) are in project scope.
 - Every scenario below is subject to the common controls in section 3.
   Numbered steps describe the main success scenario; alternatives identify
   their triggering condition and outcome.
-- **Proposed policy:** Any use of a rule marked **[Proposed]** in Business Rules
-  remains conditional on team approval. This includes states, time cutoffs,
-  the 10-minute hold, isolated-seat algorithm, price locking, refund policy,
-  and concurrency handling. Describing a scenario does not approve that rule.
+- **Approved baseline policies:** Business policies marked **[Approved]** in
+  Business Rules (10-minute hold, isolated-seat rules, pre-payment price lock,
+  cancellation/refund policy, showtime lifecycle, concurrency rules, `404` scope,
+  and 1 Ticket per Couple pair) form the active team baseline.
 - Detailed screens, routes, API schemas, and database design belong to
   downstream design work and are not prescribed here.
 
@@ -41,11 +43,11 @@ The requirements and upstream analyses remain the source of truth.
 | UC-05 | Operate a showtime | Manager | Guest/Customer book; Staff/Manager check in; Core, Payment, Notification | FR-03–FR-08, FR-14, FR-17 |
 | UC-06 | Discover movies and showtimes | Guest, Customer; public access for all roles | Core | FR-01–FR-02 |
 | UC-07 | Register and verify email | Guest | Core; verification email infrastructure | FR-10 |
-| UC-08 | Sign in, maintain a session, and sign out | Guest signing in; authenticated Customer, Staff, Manager, Admin | Core | FR-10 |
+| UC-08 | Sign in, maintain a session, and sign out | Guest signing in; authenticated Customer, Staff, Manager, Admin | Core; external Google Identity Provider (`EXT-04`) | FR-10, EXT-04 |
 | UC-09 | Manage own profile and view booking history | Customer | Core | FR-10 |
-| UC-10 | Select and reserve seats | Guest, Customer | Core | FR-03–FR-04 |
+| UC-10 | Select and reserve seats | Guest, Customer | Core (WebSocket + REST sync under `EXT-01`) | FR-03–FR-04, EXT-01 |
 | UC-11 | Select concessions and review booking information | Guest, Customer | Core | FR-05–FR-06, FR-10, FR-13 |
-| UC-12 | Pay and confirm a booking | Guest, Customer | Core, simulated Payment Service | FR-07 |
+| UC-12 | Pay and confirm a booking | Guest, Customer | Core, Payment Service (simulated + `EXT-02` real payment gateway) | FR-07, EXT-02 |
 | UC-13 | Receive QR e-tickets | Guest, Customer as recipients | Core, Notification Service; email infrastructure | FR-08 |
 | UC-14 | Look up a booking | Guest, Customer | Core | FR-06, FR-09–FR-10 |
 | UC-15 | Cancel an eligible booking | Guest, Customer | Core, simulated Payment Service | FR-09 |
@@ -57,6 +59,7 @@ The requirements and upstream analyses remain the source of truth.
 | UC-21 | Manage users and assigned roles | Admin | Core | FR-16 |
 | UC-22 | View audience lists and check in tickets | Staff, Manager within assigned cluster | Core | FR-17 |
 | UC-23 | View revenue, ticket sales, and occupancy reports | Admin, Manager within assigned cluster | Core | FR-18 |
+| UC-24 | Query LLM virtual assistant (`EXT-03`) | All roles (public discovery Q&A) | Core; external LLM-based service | EXT-03 |
 
 Customer inherits Guest capabilities; Manager inherits Staff capabilities.
 No further role inheritance is assumed. An account holder can use Guest
@@ -102,7 +105,9 @@ These Mermaid diagrams use ovals for use cases and a box for the whole-system
 boundary. Solid lines show actor associations, including inherited access
 where drawn. Dotted arrows labelled `include` denote required sub-behavior;
 they do not specify execution order. The composite workflows are expanded
-in section 5. Internal services and optional external actors are omitted.
+in section 5. Internal services are omitted; external extension actors
+(`Google Identity Provider`, `Real Payment Gateway`, `LLM Service`) collaborate
+behind Core/Payment boundaries in the corresponding supporting use cases.
 
 ### 4.1 Discovery, accounts, and booking
 
@@ -114,6 +119,7 @@ flowchart LR
     P["All roles: public access"]
     subgraph System["Cinema Ticket Booking System"]
         D(["UC-06 Discover movies and showtimes"])
+        VA(["UC-24 LLM virtual assistant"])
         R(["UC-07 Register and verify email"])
         A(["UC-08 Sign in / session / sign out"])
         H(["UC-09 Own profile and history"])
@@ -137,6 +143,7 @@ flowchart LR
         GB -. include .-> L
     end
     P --- D
+    P --- VA
     G --- R
     G --- A
     U --- A
@@ -376,14 +383,16 @@ behavior are not specified upstream and require a documented policy (section 8).
 ### UC-08 — Sign in, maintain a session, and sign out
 
 **Primary actors:** Guest signing in; authenticated Customer, Staff, Manager, Admin.
-**Secondary actors:** None. **Collaborator:** Core.
-**References:** FR-10; SEC-01–SEC-03, SEC-05–SEC-06.
-**Preconditions:** A provisioned account exists; Customer email is verified.
+**Secondary actors:** Google Identity Provider (`EXT-04`, for Google sign-in). **Collaborator:** Core.
+**References:** FR-10, EXT-04; SEC-01–SEC-03, SEC-05–SEC-06.
+**Preconditions:** Either a provisioned account exists (with verified Customer email for password login), or the user initiates Google OAuth (`EXT-04`).
 
 **Main success scenario:**
 
-1. User submits credentials; the server authenticates the account and establishes
-   its assigned role and cinema scope where applicable.
+1. User submits credentials OR completes Google OAuth (`EXT-04`) callback with
+   validated CSRF `state`/`nonce` and verified email claim; the server
+   authenticates (or creates/links a Customer account per `EXT-04` policy) and
+   establishes its assigned role and cinema scope where applicable.
 2. The system issues a 15-minute access token kept only in memory and a refresh
    token stored as a hash server-side and delivered via the restricted secure cookie.
 3. Protected requests validate the token and permissions. When refresh is needed,
@@ -446,7 +455,8 @@ is rejected under the proposed rules. Existing isolated seats may be selected if
 no new isolated unit is created. Expiry releases only seats still held by that
 reservation; confirmed bookings are unaffected. Refresh/payment retry never extends
 the hold. Expired holds require a new valid selection; rate limits prevent abuse.
-Continuous synchronization is mandatory; WebSocket transport is optional.
+Continuous synchronization is mandatory and uses WebSocket real-time updates
+(`EXT-01`) with REST polling fallback; neither transport grants a hold on its own.
 
 ### UC-11 — Select concessions and review booking information
 
@@ -478,18 +488,20 @@ snapshot. Expiry or showtime ineligibility blocks checkout without extending the
 
 ### UC-12 — Pay and confirm a booking
 
-**Primary actors:** Guest, Customer. **Secondary external actors:** None.
-**Collaborators:** Core and simulated Payment Service.
-**References:** FR-07; BR-28, BR-31–BR-35, BR-56, BR-63–BR-65, BR-72,
+**Primary actors:** Guest, Customer. **Secondary external actors:** Real Payment Gateway (`EXT-02`, when external gateway mode is selected).
+**Collaborators:** Core and Payment Service (simulated + `EXT-02` gateway adapter).
+**References:** FR-07, EXT-02; BR-28, BR-31–BR-35, BR-56, BR-63–BR-65, BR-72,
 BR-77–BR-80, BR-84; ARC-04; SEC-07.
 **Preconditions:** A pending booking has valid reviewed information and locked
 contents/prices, an active reservation, and an eligible showtime.
 
 **Main success scenario:**
 
-1. User initiates simulated payment for the locked booking total.
+1. User initiates payment (via simulated flow or `EXT-02` gateway checkout) for
+   the locked booking total.
 2. The system creates/reuses the identified payment attempt associated with this
-   booking; the Payment Service processes the simulated payment.
+   booking; Payment Service processes the simulated attempt or adapts the
+   `EXT-02` gateway request and verifies its signed IPN/callback.
 3. Core receives an authenticated success notification and verifies the payment
    identifier, booking association, and amount against the locked snapshot.
 4. Core serializes confirmation against expiry and showtime changes; at commit
@@ -518,9 +530,10 @@ the selected seats are booked and ticket issuance is triggered.
   the same identifiers and rules without duplicate effects. Operational recovery
   details remain open in section 8.
 
-Reversals occur through Payment Service, never by writing its database from Core.
-All state, locking, idempotency, and reversal policies above retain their upstream
-**Proposed** classification.
+Reversals occur through Payment Service (including via `EXT-02` gateway
+refund/reversal adapter when applicable), never by writing its database from
+Core. All state, locking, idempotency, and reversal policies above reflect the
+**Approved** team baseline in Business Rules.
 
 ### UC-13 — Receive QR e-tickets
 
@@ -540,8 +553,9 @@ All state, locking, idempotency, and reversal policies above retain their upstre
 the recipient receives them.
 **Alternatives and exceptions:** Email delivery failure preserves the booking and
 issued tickets; delivery can be retried without reissuing tickets under BR-66.
-Unconfirmed/expired bookings cannot obtain tickets. Exact ticket count for Couple
-units remains a domain-model assumption (section 8); this case does not decide it.
+Unconfirmed/expired bookings cannot obtain tickets. Under the confirmed Domain
+Model relationship (`Seat Selection — Ticket = 1 : 0..1`), each Couple Seat
+Selection issues one Ticket (one QR identifier) for the complete pair.
 
 ### UC-14 — Look up a booking
 
@@ -773,6 +787,29 @@ result rather than fabricated values. Invalid periods are rejected. Filters cann
 bypass scope. Metric formulas, refund treatment, time basis, and Couple-seat
 occupancy counting remain open in section 8 and must be consistent with approved rules.
 
+### UC-24 — Query LLM virtual assistant (`EXT-03`)
+
+**Primary actors:** All roles (public catalog and showtime discovery assistance).
+**Secondary external actor:** LLM-based service (`EXT-03`). **Collaborator:** Core.
+**References:** EXT-03; FR-01–FR-02; SEC-04, SEC-06, SEC-08, SEC-09.
+**Preconditions:** Assistant service is configured in `Core` with server-only API credentials.
+
+**Main success scenario:**
+
+1. User submits a natural-language question about movies, showtimes, cinema locations,
+   or booking guidance.
+2. `Core` validates and rate-limits the input, grounds the prompt using public
+   catalog/showtime DTOs from `Core DB` (never exposing private bookings, PII, or
+   service secrets), and calls the external LLM provider.
+3. `Core` sanitizes/formats the response and returns movie/showtime guidance to the SPA.
+
+**Success postconditions:** User receives grounded cinema/showtime guidance without
+exposing unauthorized data or client-side LLM credentials.
+**Alternatives and exceptions:** Rate-limited bursts return 429; LLM provider
+timeouts or errors fail gracefully without blocking core discovery/booking flows.
+Prompt-injection attempts cannot access private tables, other users' bookings, or
+server configuration.
+
 ## 7. Requirement and acceptance traceability
 
 | Requirement | Use cases providing coverage | Observable coverage |
@@ -795,6 +832,7 @@ occupancy counting remain open in section 8 and must be consistent with approved
 | FR-16 | UC-21 | Admin user/role management, Staff/Manager cluster assignment |
 | FR-17 | UC-22; UC-05 | Scoped audience lists, validated single check-in |
 | FR-18 | UC-23 | Revenue, ticket sales, occupancy by movie/cinema/time with scope |
+| EXT-01–EXT-05 | UC-08, UC-10, UC-12, UC-24 | WebSocket seat sync, real payment gateway, LLM virtual assistant, Google OAuth, `autocannon` load testing |
 
 | Mandatory workflow from Requirements section 4 | Expansion here | E2E/demo completion evidence |
 | --- | --- | --- |
@@ -815,15 +853,15 @@ reported so downstream specifications do not silently invent policies.
 
 | Topic | Upstream evidence | Treatment in this analysis |
 | --- | --- | --- |
-| Proposed business policies | Business Rules classification and final decision table | All proposed rules retain that status, even though BA-02 is closed. Team approval is still required before treating these policies as final. |
+| Approved business policies | Business Rules classification and final decision table | Business policies (10-min hold, isolated-seat rules, pre-payment lock, cancellation/refund, showtime lifecycle, concurrency, `404` scope) are confirmed baseline. |
 | Administrative booking actions | Actor Analysis, Booking management; BR-76 | UC-20 records the required permission and concrete viewing flow; the allowed mutation commands and their policies remain unspecified. Full behavioral acceptance for Admin mutations needs that decision. |
 | Refund/reversal failure recovery | BR-40, BR-78–BR-80 define successful refund/reversal effects, but not service-failure recovery | No invented interim booking/payment states, retry schedule, or manual recovery action. Define those during payment/process design; never claim a refund succeeded on timeout. |
-| Account policy | Actor Analysis notes unspecified Staff/Manager provisioning; FR-10 and SEC-02 do not define all account flows | Verification expiry/resend, editable profile fields, email changes, account provisioning, and role-change session behavior need specification. SEC-02 revocation requirements remain binding. Forgot-password rate limiting is required where that endpoint exists; a complete reset journey is not established here. |
+| Account policy | Actor Analysis notes unspecified Staff/Manager provisioning; FR-10 and SEC-02 do not define all account flows | Verification expiry/resend, editable profile fields, email changes, account provisioning, role-change session behavior, and Google OAuth (`EXT-04`) same-email account-linking rules need specification. SEC-02 revocation requirements remain binding. Forgot-password rate limiting is required where that endpoint exists; a complete reset journey is not established here. |
 | Booking-code protection | FR-06/09, SEC-03/08, BR-30/37/67/91 | Code access must preserve ownership/data protection; exact additional verification, if any, remains a security design choice. No extra OTP step is assumed. |
 | Configuration changes/deletion | FR-11–FR-13 and Actor Analysis specify management without detailed destructive-operation policies | Define effects on existing showtimes, bookings, and historical data before adding delete/layout-change actions. No cascading deletion or unrestricted movie/genre removal is inferred. |
 | Genre scope wording | FR-12 says manage genres and movies; Actor Analysis explicitly says setup requires genre entry and does not explicitly require a separate full genre CRUD module | UC-17 follows the existing actor analysis. Confirm the expected extent of genre editing/deletion before expanding it. |
-| Couple ticket cardinality | Domain Model relationship table assumes at most one ticket per Seat Selection, but section 6 lists one-ticket-per-pair versus per-physical-seat as unresolved | UC-13 leaves ticket count conditional; UC-10 still treats the Couple pair as a complete reservation unit under proposed BR-07/87. |
-| Roles and reports | Domain Model assumes one role; BR-89/90 specify report dimensions without metric definitions | UC-21 follows the current single-role assumption; report formulas, refunds/time basis, and Couple occupancy counting need agreement before implementation/testing. |
+| Couple ticket cardinality | Domain Model relationship table (`Seat Selection — Ticket = 1 : 0..1`) and Business Rules (`BR-29`) | Confirmed as **1 Ticket (1 QR code) per Couple Seat Selection pair**; UC-10 treats the Couple pair as a complete unit and UC-13 issues 1 Ticket per selected unit. |
+| Roles, reports, and extensions | Domain Model assumes one role; BR-89/90 omit metric definitions; `EXT-01`–`EXT-05` opted in | UC-21 follows the current single-role assumption; report formulas, refunds/time basis, Couple occupancy counting, plus exact `EXT-02` gateway and `EXT-03` LLM provider choices need confirmation. |
 
 These open details do not remove any FR from scope. They distinguish documented
 required capabilities from policies the upstream documents have not finalized.

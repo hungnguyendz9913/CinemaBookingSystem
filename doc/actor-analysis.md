@@ -64,6 +64,7 @@ not specified for the Admin role.
 | View showtimes                                | Public |  Public  | Public | Public  | Public |
 | Search movies and showtimes with autocomplete | Public |  Public  | Public | Public  | Public |
 | Filter by cinema, date, format, and time slot | Public |  Public  | Public | Public  | Public |
+| Query movie/showtime info via LLM Assistant (`EXT-03`) | Public |  Public  | Public | Public  | Public |
 
 ### Authentication and accounts
 
@@ -72,6 +73,7 @@ not specified for the Admin role.
 | Register for a customer account           |   ✓    |    —     |   —    |    —    |   —    |
 | Verify email during customer registration |   ✓    |    —     |   —    |    —    |   —    |
 | Access the sign-in entry point            | Public |  Public  | Public | Public  | Public |
+| Sign in via Google Identity Provider (`EXT-04`) |   ✓    |    —     |  N/S   |   N/S   |  N/S   |
 | Sign out of an authenticated session      |   —    |    ✓     |   ✓    |    ✓    |   ✓    |
 | Manage personal profile                   |   —    |   Own    |  N/S   |   N/S   |  N/S   |
 | View personal booking history             |   —    |   Own    |   —    |    —    |   —    |
@@ -81,9 +83,9 @@ Notes:
 
 - Guest represents an unauthenticated user state.
 - Successful authentication establishes the user's authenticated role.
-- Customer registration requires email verification.
+- Customer registration requires email verification (or a verified email claim when using Google OAuth under `EXT-04`).
 - Staff, Manager, and Admin must be authenticated before accessing
-  protected operations.
+  protected operations. Google OAuth is scoped to Customer sign-in/onboarding by default unless an operational account is explicitly provisioned and linked.
 - The original requirements do not specify the detailed account
   provisioning and sign-in workflows for Staff and Manager.
 - Session management must comply with the JWT and refresh token
@@ -329,16 +331,16 @@ Email verification is a required part of customer registration.
 The exact internal service responsible for sending verification
 emails is an architectural decision.
 
-### Optional external actors
+### In-scope extension external actors (`EXT-02`–`EXT-04`)
 
-| External actor           | Responsibility                            | Status   |
-| ------------------------ | ----------------------------------------- | -------- |
-| Real payment gateway     | Processes real payments.                  | Optional |
-| Google Identity Provider | Provides Google-based authentication.     | Optional |
-| LLM-based service        | Supports an AI-powered virtual assistant. | Optional |
+| External actor           | Responsibility                                                            | Status                             |
+| ------------------------ | ------------------------------------------------------------------------- | ---------------------------------- |
+| Real payment gateway     | Processes real/sandbox payments via Payment Service (`EXT-02`).           | In-scope (Team Extension)          |
+| Google Identity Provider | Provides Google OAuth authentication for Customer sign-in (`EXT-04`).     | In-scope (Team Extension)          |
+| LLM-based service        | Powers the AI virtual assistant through Core (`EXT-03`).                  | In-scope (Team Extension)          |
 
-These integrations are optional extensions mentioned in the original
-assignment. They are not mandatory baseline requirements.
+These integrations correspond to `EXT-02`–`EXT-04` in the project requirements
+and have been opted into project scope by team decision.
 
-The simulated Payment Service remains part of the required
-booking workflow.
+The simulated Payment Service remains supported alongside or wrapped by the
+real payment gateway adapter (`EXT-02`).

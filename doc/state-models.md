@@ -17,9 +17,9 @@ database enums, endpoints, locks, background jobs, or a distributed transaction.
 
 - **Required** means a capability explicitly required upstream, such as simulated
   payment, QR tickets, cancellation under a policy, and showtime operations.
-- **Proposed upstream** means a policy already labelled `[Proposed]` in Business
-  Rules. Those policies retain that status here; a closed prerequisite issue
-  does not constitute approval of every proposed policy.
+- **Approved upstream** means a policy labelled `[Approved]` in Business Rules
+  (including the 10-minute hold, isolated-seat rules, cancellation/refund policy,
+  showtime lifecycle, concurrency rules, and 1-ticket-per-Couple-unit cardinality).
 - **Proposed here** marks state names or modeling details introduced to express
   the upstream behavior where no complete vocabulary is specified. These need
   team confirmation and do not become lecturer requirements.
@@ -39,13 +39,13 @@ database enums, endpoints, locks, background jobs, or a distributed transaction.
 | Guard | Definition | Source / status |
 | --- | --- | --- |
 | G-01 — Authorized caller | Correct role, own-resource or booking-code authorization, and cinema scope as applicable; service events must also be authenticated | SEC-03/07, BR-37, BR-45, BR-52, BR-58, BR-67, BR-69–BR-70; Required |
-| G-02 — Showtime accepts booking | Status is `on_sale` and server time is strictly before scheduled start | BR-56; Proposed upstream |
-| G-03 — Reservation valid | Reservation is active, still owns every selected seat, and server time is strictly before its expiry timestamp | BR-05, BR-08–BR-12, BR-32; Proposed upstream; `active` is Proposed here |
-| G-04 — Selection valid | Seats belong to one showtime, Couple units are complete, and the final selection creates no new isolated selectable units within seating segments | BR-06–BR-07, BR-14–BR-17, BR-85–BR-88; Proposed upstream |
-| G-05 — Booking ready for payment | Required contact information is entered/reviewed, configured pricing resolves, and contents/prices are locked before the first payment attempt | BR-20–BR-22, BR-73–BR-74 Required; BR-23, BR-81–BR-84 Proposed upstream |
-| G-06 — Confirmation valid | Booking is `pending`; payment succeeded for this exact locked booking and amount; G-02 and G-03 hold; no other payment has confirmed it | BR-32, BR-80; Proposed upstream |
-| G-07 — Cancellation eligible | Booking is `confirmed`, showtime is `on_sale`, server time is before scheduled start, and none of its tickets is checked in | BR-38; Proposed upstream |
-| G-08 — Check-in eligible | Ticket belongs to a confirmed, non-cancelled booking and the selected showtime; unused ticket, authorized Staff/Manager in that cluster, `on_sale`, and before scheduled start | BR-43–BR-45 Required; BR-47–BR-49 Proposed upstream |
+| G-02 — Showtime accepts booking | Status is `on_sale` and server time is strictly before scheduled start | BR-56; Approved upstream |
+| G-03 — Reservation valid | Reservation is active, still owns every selected seat, and server time is strictly before its expiry timestamp | BR-05, BR-08–BR-12, BR-32; Approved upstream; `active` is Proposed here |
+| G-04 — Selection valid | Seats belong to one showtime, Couple units are complete, and the final selection creates no new isolated selectable units within seating segments | BR-06–BR-07, BR-14–BR-17, BR-85–BR-88; Approved upstream |
+| G-05 — Booking ready for payment | Required contact information is entered/reviewed, configured pricing resolves, and contents/prices are locked before the first payment attempt | BR-20–BR-22, BR-73–BR-74 Required; BR-23, BR-81–BR-84 Approved upstream |
+| G-06 — Confirmation valid | Booking is `pending`; payment succeeded for this exact locked booking and amount; G-02 and G-03 hold; no other payment has confirmed it | BR-32, BR-80; Approved upstream |
+| G-07 — Cancellation eligible | Booking is `confirmed`, showtime is `on_sale`, server time is before scheduled start, and none of its tickets is checked in | BR-38; Approved upstream |
+| G-08 — Check-in eligible | Ticket belongs to a confirmed, non-cancelled booking and the selected showtime; unused ticket, authorized Staff/Manager in that cluster, `on_sale`, and before scheduled start | BR-43–BR-45 Required; BR-47–BR-49 Approved upstream |
 
 The following invariants apply throughout the model:
 
@@ -72,7 +72,7 @@ The following invariants apply throughout the model:
    interfaces. No service writes another service's database (ARC-04, SEC-07).
    Serialization inside Core does not imply an atomic transaction across services.
 
-All invariants derived from proposed rules remain conditional on their approval.
+All invariants derived from approved upstream rules form part of the team baseline.
 
 ## 3. Seat Reservation lifecycle
 
@@ -123,7 +123,7 @@ it does not change the consumed reservation back into an active/expired hold.
 
 ## 4. Showtime Seat lifecycle
 
-These three state names and their policies are **Proposed upstream** under BR-04.
+These three state names and their policies are **Approved upstream** under BR-04.
 Availability belongs to a physical seat for one showtime, not to the seat globally.
 
 | State | Meaning |
@@ -154,12 +154,12 @@ stateDiagram-v2
 and a new reservation. Check-in does not free a booked seat. Showtime completion
 does not make that show's booked seats available to another showtime; each
 showtime has separate availability. Releasing one physical half of a Couple unit
-is invalid. Continuous synchronization (BR-02) reports authoritative changes and
-cannot itself grant a hold.
+is invalid. Continuous synchronization (BR-02), including WebSocket updates (`EXT-01`) and
+REST fallback, reports authoritative changes and cannot itself grant a hold.
 
 ## 5. Booking lifecycle
 
-The four states and three state-changing edges are **Proposed upstream**, exactly
+The four states and three state-changing edges are **Approved upstream**, exactly
 as enumerated by BR-31. This analysis does not add `paid`, `failed`, `checked_in`,
 `completed`, or `refunded` booking states.
 
@@ -216,7 +216,9 @@ an upstream booking state for a failed refund.
 
 ## 6. Payment lifecycle
 
-Payment belongs to the simulated Payment Service (BR-28, ARC-04).
+Payment belongs to the Payment Service (BR-28, ARC-04), supporting both the
+simulated payment mode and the integrated real/sandbox payment gateway adapter
+under `EXT-02`.
 The Domain Model distinguishes payment status from refund/reversal status.
 This analysis therefore uses two separate dimensions. **All payment status names
 below are Proposed here**; the behaviors derive from BR-32/35/40/64/78/79.
@@ -244,8 +246,9 @@ stateDiagram-v2
     failed --> [*]
 ```
 
-An HTTP timeout or missing callback is not authoritative failure; the result
-remains unresolved until verified. A retry of the same identified request cannot
+An HTTP timeout, browser redirect/return URL, or missing callback/IPN (`EXT-02`)
+is not authoritative success or failure; the result remains unresolved until
+verified inside Payment Service. A retry of the same identified request cannot
 charge again. A new attempt after a definitive failure is a distinct Payment
 object for the same locked booking. Provider-specific reconciliation and retry
 protocols are not defined upstream and must preserve these invariants.
@@ -327,18 +330,19 @@ cannot invalidate an issued ticket or issue a second set (BR-66). Unknown,
 wrong-showtime, or malformed QR identifiers are rejected inputs, not ticket states.
 
 **Invalid transitions and no-ops:** `checked_in` → `valid/cancelled` and `cancelled`
-→ `valid/checked_in` are disallowed under the proposed policy. A second scan
+→ `valid/checked_in` are disallowed under the approved policy. A second scan
 creates no successful Check-in record. Admin is not granted check-in permission.
 If scheduled start is reached while a ticket is still `valid`, check-in is denied
 by G-08; a new persisted `expired` ticket state is not implied. Likewise, refund
-completion does not revalidate a cancelled ticket. The unresolved ticket count
-for Couple units remains the Domain Model assumption rather than a new decision.
+completion does not revalidate a cancelled ticket. Under the confirmed Domain
+Model relationship (`Seat Selection — Ticket = 1 : 0..1`), each Couple Seat
+Selection issues one Ticket (one QR identifier) for the complete pair.
 
 ## 8. Showtime lifecycle
 
 `on_sale`, `started`, and `completed` are required operational statuses under
 FR-14/BR-54. The initial `draft` and the exact linear lifecycle, guards, and
-restrictions below are **Proposed upstream** under BR-55–BR-60.
+restrictions below are **Approved upstream** under BR-55–BR-60.
 
 | State | Meaning |
 | --- | --- |
@@ -379,7 +383,7 @@ assign a room or manage a showtime outside the assigned cluster.
 
 ## 9. Boundary and concurrency scenarios
 
-These scenarios derive from the **Proposed upstream** time and concurrency
+These scenarios derive from the **Approved upstream** time and concurrency
 policies in Business Rules sections 9.1–9.2. Equality is always on the denied side.
 
 | Time/status condition | New hold / payment initiation / confirmation | Cancellation | Check-in |
@@ -435,11 +439,11 @@ before these conceptual models can become implementation contracts.
 
 | Topic | Existing evidence / gap | Treatment here |
 | --- | --- | --- |
-| Rule approval | Business Rules marks detailed states, timing, cancellation, locking, and concurrency as Proposed | Preserve classification; do not treat this analysis as approval. |
+| Rule approval | Business Rules `[Approved]` policies (10-min hold, isolated-seat rules, cancellation/refund, showtime lifecycle, concurrency, and 404 scope) are confirmed | Treated as active baseline; no longer pending approval. |
 | Reservation status vocabulary and selection revision | Domain Model gives reservation status/expiry but no full state enumeration; BR-85 supports a requested final selection | Propose `active/consumed/expired/released`; confirm revision strategy, release semantics, behavior on failed replacement, and expiry handling without refresh-based extension. |
 | Payment status vocabulary | Business Rules specifies success/failure/reversal behavior but no complete Payment state machine | Propose attempt `pending/succeeded/failed` separately from compensation `none/required/completed`. Confirm terminal-result conflict handling and provider reconciliation before implementation. |
 | Distributed refund/reversal recovery | BR-40 and BR-78–BR-80 require successful effects but do not define partial failures, interim states, or retry protocols | Keep outstanding obligation distinct from verified completion; no automatic rollback across services is assumed. Define durable recovery, retry/idempotency contract, and user-visible pending-refund behavior. |
-| Ticket status and ticket count | BR-47–BR-50 give validation/check-in behavior; Domain Model assumes one ticket per Seat Selection but also flags Couple ticket cardinality as unresolved | Propose `valid/checked_in/cancelled`; treat time eligibility as a guard. Leave Couple ticket count unresolved. |
+| Ticket status and ticket count | BR-47–BR-50 give validation/check-in behavior; Domain Model and Business Rules confirm 1 Ticket (1 QR) per Seat Selection (including Couple units) | Propose `valid/checked_in/cancelled`; treat time eligibility as a guard. Couple ticket count is confirmed as 1 Ticket per Couple pair. |
 | Showtime command timing | BR-56/72 define eligibility cutoff, but not all lifecycle command timing guards | Scheduled time alone does not automatically set `started`; opening after scheduled start cannot enable booking. Confirm any stricter open/start/end command timing rules. |
 | Booking creation and reservation history | Domain Model allows multiple reservation attempts but does not prescribe creation/retention or an empty draft entity | Create pending booking with a valid selection in this model; do not add empty draft/abandoned booking states. Confirm retention and selection-revision behavior separately. |
 | Administrative override | BR-76 grants Admin management but does not enumerate booking mutations | Do not add force-confirm, cancellation bypass, or recovery transitions without an approved policy. |

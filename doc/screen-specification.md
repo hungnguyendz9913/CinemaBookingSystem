@@ -1071,8 +1071,9 @@ Background processing, service integration, and infrastructure have no separate
 screen unless a source use case defines a user interaction. Their visible
 outcomes, such as reservation expiry or email-delivery failure, appear in
 [UI State Analysis](ui-states.md). API contracts, storage, retry mechanisms,
-and deployment are outside the screen-inventory scope. Optional extensions in
-Requirements section 11 remain outside the required inventory.
+and deployment are outside the screen-inventory scope. In-scope extension
+deltas from Requirements section 11 (`EXT-01`–`EXT-04`) are specified in
+section 12 below without renumbering the 37 baseline `SCR-*` screens.
 
 ## 10. Upstream limitations affecting screens
 
@@ -1088,7 +1089,7 @@ retain their source classification throughout the three UX documents.
 | Admin booking-management commands are not enumerated | [UC-20](use-cases.md#uc-20--view-and-administer-bookings); BR-76 | SCR-OPS-06 covers the specified viewing behavior and records the missing mutation scope; no cancellation override or force-confirm action is added |
 | Configuration-change/deletion effects are unspecified; genre-management wording differs between requirements and actor analysis | [Use Cases, section 8](use-cases.md#8-upstream-gaps-and-decisions-requiring-confirmation); [Actor administration matrix](actor-analysis.md#system-administration) | SCR-ADM-01 through SCR-ADM-12 retain the specified setup/edit responsibilities; SCR-ADM-06 covers genre entry. Unspecified destructive operations and broader genre mutations are not added |
 | Price-table criteria and precedence are not fully defined | [Business Rules, pricing](business-rules.md#4-ticket-and-concession-pricing); BR-81 through BR-84 | SCR-ADM-09/10 and SCR-BKG-03 describe configured pricing and unresolved-price feedback without choosing new pricing dimensions or a matching algorithm |
-| Couple ticket cardinality is an unresolved modeling assumption | [Domain Model, section 6](domain-model.md#6-modeling-assumptions); [Ticket lifecycle](state-models.md#7-ticket-lifecycle) | SCR-BKG-07 displays the authorized issued tickets without selecting one or two QR tickets per Couple unit |
+| Couple ticket cardinality is confirmed (`DEC-07`) | [Domain Model, section 6](domain-model.md#6-modeling-assumptions); [Ticket lifecycle](state-models.md#7-ticket-lifecycle) | `SCR-BKG-07` and `SCR-OPS-04` treat each Couple Seat Selection as issuing **1 Ticket (1 QR code)** for the complete pair |
 | Report formulas, refund treatment, time basis, and Couple occupancy counting are unspecified | [UC-23](use-cases.md#uc-23--view-revenue-ticket-sales-and-occupancy-reports) | SCR-OPS-07 covers required metrics, filters, scope, and empty/error feedback without defining formulas or an accounting policy |
 | Hold replacement behavior, booking creation/retention, and compensation recovery have open details | [State Analysis, section 11](state-models.md#11-upstream-gaps-and-proposed-decisions); [Process consistency findings](business-processes.md#13-unresolved-policies-and-consistency-findings) | SCR-BKG-01 through SCR-BKG-08 distinguish current eligibility and verified outcomes without guaranteeing old-hold retention, choosing a history policy, or introducing manual recovery actions |
 
@@ -1111,3 +1112,12 @@ cancellation/check-in operations. The traceability artifact in
 issue #11 relates those flows to the requirements and business rules. The
 wireframe artifact in issue #13 represents screen information, actions, and
 states at the responsive widths specified in section 3.
+
+## 12. In-scope extension screen deltas (`EXT-01`–`EXT-04`)
+
+| Extension | Affected Screen(s) / Surface | UI & Interaction Delta |
+| --- | --- | --- |
+| `EXT-01` | `SCR-BKG-01` | Live connection status indicator (`WebSocket` active vs. reconnecting / REST polling fallback); selection & hold authority remain in Core |
+| `EXT-02` | `SCR-BKG-04`, `SCR-BKG-05` | Payment method selector (Simulated Payment vs. configured Real Payment Gateway), external gateway redirect notice, and pending-IPN verification state on `SCR-BKG-05` |
+| `EXT-03` | Storefront shell (`SCR-PUB-01`, `SCR-PUB-02`) | Floating trigger & accessible slide-over **LLM Virtual Assistant Drawer** with Vietnamese prompts, loading/streaming feedback, rate-limit alert (`429`), and safe fallback |
+| `EXT-04` | `SCR-AUTH-01`, `SCR-AUTH-02`, `/auth/google/callback` | `"Tiếp tục với Google"` button with accessible label, OAuth callback loading/error recovery, and safe same-email linking error handling |
