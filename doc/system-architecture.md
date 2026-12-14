@@ -109,7 +109,7 @@ Rather than duplicating full use-case diagrams or user stories from [Use Case An
 | `AVS-04` | Session lifecycle, Google OAuth, token rotation & reuse detection (`UC-08`, `EXT-04`) | `Customer`/`Staff`/`Manager`/`Admin` → `SPA` ↔ `Core` ↔ `Google Identity Provider (EXT-04)` | `QAS-04`, `QAS-06`–`QAS-08`, `QAS-12`, `QAS-13`, `QAS-22` | Password login & Google OAuth (`EXT-04`) `state`/`nonce` validation; memory-only 15-minute access token (`localStorage` unused); hashed `SameSite=Strict` refresh cookie (`AD-06` domain compatibility); `Origin` check on `/auth/refresh` & `/auth/logout`; rotation & token-family revocation on replay | Tampered/expired/`alg: none` JWT → `401`; replayed refresh token → `401` and entire token family revoked; untrusted `Origin` or invalid OAuth `state` → `403`/`401` (`SEC-01`/`SEC-02`/`SEC-05`/`EXT-04` Vitest + Supertest) | [Session lifecycle](#61-account-registration-email-verification-and-session-lifecycle), [Frontend state](#73-frontend-architecture--routes-components-flux-and-state-placement), [Token lifecycle](#83-token-lifecycle-and-csrfcors-controls-sec-01-sec-02-sec-05), [Cloud topology](#92-cloud-topology-and-samesitestrict-compatibility) |
 | `AVS-05` | Showtime operation & cancellation vs. QR check-in contention (`UC-05`, `UC-19`, `UC-22`) | `Manager` / `Staff` → `SPA` → `Core` | `QAS-09`, `QAS-12`, `QAS-14`, `QAS-15` | `scopeToCinema` & HTTP `404` out-of-cluster enforcement (`BR-92`), showtime lifecycle (`draft → on_sale → started → completed`), Core DB clock cutoff even while `on_sale`, and serialized cancellation vs. QR check-in (including 1 QR Couple pair admission) | Out-of-cluster access returns `404`; `Admin` check-in denied (`403`); check-in at/after start denied; concurrent cancel + check-in yields at most `1` winner, never both (`E2E-UC-05` Playwright + concurrency Supertest) | [Authz boundaries](#23-service-responsibilities-exclusions-and-core-authorization-boundaries), [Core transactions](#43-cinema-transactions-in-core), [Check-in flow](#63-lookup-cancellation-compensation-and-check-in), [Authz matrix](#84-authorization-matrix-scopetocinema-and-stride-threat-model-sec-03-sec-04-sec-06sec-09) |
 | `AVS-06` | System setup, seat-map modeling, room overlap & price-lock immutability (`UC-01`, `UC-16`–`UC-19`) | `Admin` → `SPA` → `Core` | `QAS-09`, `QAS-10`, `QAS-17`, `QAS-18`, `QAS-20`, `QAS-21` | Clean `docker compose up` bootstrap, seat-map editor modeling Regular/VIP/Couple units & aisle segments, room-time overlap rejection (`BR-57`), and editing price tables/combos after bookings exist without mutating locked booking snapshots (`BR-24`, `BR-84`) | Clean Compose starts & seeds without manual edits; non-Admin setup denied (`403`); overlapping room showtimes rejected; existing bookings keep locked unit prices after price-table edits (`E2E-UC-01` Playwright + integration tests) | [Core transactions](#43-cinema-transactions-in-core), [Seat & couple rules](#64-seat-synchronization-and-isolated-seat--couple-seat-concurrency), [Local Compose](#91-local-environment-docker-compose), [Testing](#103-architecture-level-testing-strategy-qa-01qa-07) |
-| `AVS-07` | Revenue, ticket sales & occupancy reporting (`FR-18`, `UC-23`) | `Manager` / `Admin` → `SPA` → `Core` | `QAS-01`, `QAS-09` | **Data source of truth under `ARC-04`:** `Core` aggregates sales, ticket counts, and occupancy strictly from `Core DB` (`Booking` locked totals, `Ticket`, `ShowtimeSeat`) without cross-DB SQL to `Payment` (exact revenue/refund formulas remain open in §12.2); server-derived `scopeToCinema` for `Manager` vs. global scope for `Admin`; indexed aggregation latency | `Manager` sees only assigned-cluster metrics across all filter combinations (`404` on foreign cluster filter if scoped individually); `Admin` sees global aggregates; list/report query stays `p95 < 200 ms` without N+1 (`FR-18` Supertest + `EXPLAIN ANALYZE`) | [Authz boundaries](#23-service-responsibilities-exclusions-and-core-authorization-boundaries), [DB ownership](#41-service-database-ownership-and-permitted-references), [Indexing](#42-cross-service-reference-rules-and-indexing-direction), [Performance](#101-performance-targets-and-strategies) |
+| `AVS-07` | Revenue, ticket sales & occupancy reporting (`FR-18`, `UC-23`) | Manager / Admin → SPA → Core | `QAS-01`, `QAS-09` | Core filters by authorized cluster, movie and local showtime date. It aggregates locked booking totals, verified cancellation refunds, Tickets and physical seat rows in Core DB (`BR-94`–`BR-97`). | Out-of-scope Manager cinema filter returns `404`. Verify local midnight, pending vs. completed refunds, one Couple Ticket/two seats, and weighted occupancy (`FR-18` Supertest, `EXPLAIN ANALYZE`). | [Report calculation](#65-operational-report-calculation), [Authorization](#84-authorization-matrix-scopetocinema-and-stride-threat-model-sec-03-sec-04-sec-06sec-09) |
 | `AVS-08` | LLM virtual assistant discovery guidance (`UC-24`, `EXT-03`) | `All roles` → `SPA` → `Core` ↔ `External LLM Service (EXT-03)` | `QAS-10`, `QAS-12`, `QAS-13`, `QAS-19`, `QAS-23` | `Core`-hosted assistant module grounds prompts strictly on public movie/showtime DTOs, applies dedicated rate limiting and prompt sanitization, keeps `LLM_API_KEY` server-only, and isolates LLM failures from core discovery/booking | Rate-limit burst → `429`; prompt injection exposes `0` PII/private records/secrets; provider timeout returns safe fallback message without degrading `SCR-PUB-*` or booking (`EXT-03` Supertest) | [Authz boundaries](#23-service-responsibilities-exclusions-and-core-authorization-boundaries), [Security controls](#82-security-control-allocation-sec-01sec-09), [Observability](#94-observability-ci-and-cross-cutting-concerns) |
 
 *Bidirectional QAS coverage check:* Every scenario in §1.4 (`QAS-01`–`QAS-23`) is exercised by at least one verification scenario above (`AVS-01`–`AVS-08`).
@@ -323,7 +323,8 @@ start time triggers pending-booking expiry (`BR-72`).
 | Email Delivery System (SMTP / Mailpit) | Simulated SMTP/mailbox in dev/demo (`Mailpit`) or configured SMTP in production | SMTP acceptance is not proof that a real customer has read an email |
 
 Guest/Customer booking does not inherit operational roles. Manager is limited
-to one assigned cinema cluster and can view bookings, not generally mutate them.
+to viewing bookings within the assigned cluster. Admin can view and cancel an
+eligible whole booking system-wide under `BR-93`.
 Staff/Manager check in tickets; Admin is not granted check-in or dedicated
 audience-list permission by default. These restrictions apply inside Core even
 if the SPA has hidden routes/buttons.
@@ -677,7 +678,7 @@ Generate per-service OpenAPI 3.1 from shared validation schemas as required.
 | Identity and sessions | SPA → Core | Registration/verification/login; protected profile/history; refresh/logout with Origin checks and required cookie controls |
 | Reservations and checkout | SPA → Core | Server validates seat selection and contact information, calculates prices, locks booking before payment |
 | Booking result/lookup/cancellation | SPA → Core | Account ownership or separately validated code access; masked PII; state and compensation feedback are distinct |
-| Operations | SPA → Core | Role/cinema scope on every list, detail, mutation, and aggregate |
+| Operations | SPA → Core | Role and cinema scope on each request. Admin-only `POST /api/v1/operations/bookings/{bookingId}/cancel` accepts a cancellation `reason` (§6.3). Manager and Admin read reports through Core (§6.5). |
 | Payment commands | Core → Payment | Stable operation ID, booking association, locked amount, operation type; authenticated service request |
 | Payment result events | Payment → Core | Stable event and payment IDs, booking association, verified amount collected for successful payments, outcome, timestamp and HMAC |
 | Payment verification | Core → Payment | Read authoritative outcome by stable attempt/operation ID for unresolved delivery; authenticated and bounded |
@@ -1079,10 +1080,18 @@ sequenceDiagram
 **Behavioral and concurrency invariants:**
 
 - **Protected lookup (`UC-14`, `BR-30`, `BR-67`, `BR-70`, `BR-91`):** Booking codes are sent in request payloads rather than URL paths or query strings (`SCR-BKG-06`) and protected by rate limiting (`BR-71`). Authorized responses return masked contact PII, show valid QR identifiers (`1 QR/unit`) only while confirmed, hide/invalidate cancelled or expired QR tickets (`SCR-BKG-07`), and compute cancellation eligibility using Core DB time. Unauthorized or cross-owner lookups return `404 Not Found` without leaking existence or private data.
-- **Cancellation serialization and full scope (`UC-15`, `BR-36`–`BR-42`, `BR-80`):** Core validates Guest/Customer cancellation authorization, presents terms and full-booking consequences (`SCR-BKG-08`), and serializes the confirmed-booking cancellation against check-in using row locks in `Core DB`. Approved eligibility requires `on_sale`, a post-lock Core DB time check strictly before scheduled start, and no checked-in ticket. The whole booking, including concessions, is cancelled; cancelled booking state alone never implies a completed refund.
+- **Cancellation serialization and full scope (`UC-15`, `UC-20`, `BR-36`–`BR-42`, `BR-93`):** Core authorizes the self-service or Admin path and calls the same whole-booking cancellation service. It takes the canonical locks and rechecks confirmed booking, `on_sale`, `clock_timestamp()` strictly before scheduled start, and zero checked-in tickets. The transaction cancels the booking, invalidates tickets, releases seats and records one full refund obligation. An Admin cancellation also records the authenticated actor, reason and time in that transaction.
 - **Local cancellation, seat release, and compensation (`BP-07`, `AD-04`, `EXT-01`, `EXT-02`):** A successful local cancellation transitions Booking to `cancelled` (`BK-04`), invalidates all associated tickets (`TK-03`), releases booked seats (`SS-05`) with a post-commit `WSS` availability broadcast (`EXT-01`) alongside polling fallback, and records one full-refund obligation (`PC-02`) with durable outbox work in Core. Payment executes the simulated refund (or `EXT-02` gateway refund when enabled) idempotently; Core learns completion through authenticated HMAC result delivery/verification (`PC-04`). User feedback reflects the verified outcome.
 - **Unused-payment reversal consistency (`BR-78`–`BR-79`):** Unused successful payments are reversed through the same compensation interface, with a distinct reason and operation identity (`PC-03`). Failed or unknown compensation stays pending for bounded retry and never recreates a booking or restores cancelled tickets.
 - **Scoped audience viewing and atomic QR check-in (`UC-22`, `BR-43`–`BR-50`, `BR-68`–`BR-69`, `BR-92`):** Staff/Manager check-in verifies rate limits (`BR-71`), role (`403 Forbidden` for `Admin` or non-operational callers), derived `cinema_id` scope (`404 Not Found` for resources outside the assigned cluster), QR identity, showtime match, confirmed booking, unused ticket, `on_sale` status, and `clock_timestamp() < scheduled_start`. One atomic Core transaction records the single `CheckIn` row with server timestamp and responsible account (1 QR check-in admits the complete pair for a Couple Seat Selection). Cancellation and check-in cannot both win. Audience-list viewing is scoped independently of admission's time window, and check-in neither releases a booked seat nor changes Booking state (`TK-02`).
+
+The Admin endpoint accepts `{ reason }` trimmed to 1–255 characters. On success
+it returns HTTP `200` with authoritative booking and refund statuses. Core
+returns `403` for a disallowed role, `404` for a missing booking, `422` for an
+invalid reason, and `409` when the current state prevents cancellation. A repeat
+after cancellation creates no new obligation. The UI re-reads authorized
+details after a timeout or conflict. A verified completed refund updates the
+refund status independently of cancellation.
 
 ### 6.4 Seat synchronization and isolated-seat / couple-seat concurrency
 
@@ -1154,6 +1163,22 @@ sequenceDiagram
   - **Rejected (`422`):** Any selection that introduces at least one **new** isolated available unit (`isolated(after) \ isolated(before) ≠ ∅`).
   - **Permitted:** Any selection leaving zero new isolated units, including selections that fill or preserve a pre-existing isolated gap (`BR-16`).
 - **Single pure domain implementation (`packages/shared`, `QA-01`, `AVS-06`):** Both segment partitioning and isolated-seat diff evaluation live as pure, side-effect-free JavaScript functions in `packages/shared`. `React SPA` runs them locally before dispatch for immediate UX guidance, while `Core Service` re-executes the identical function inside its serialized `Core DB` transaction over locked seat rows (`BR-17`). Keeping the logic pure guarantees FE/BE parity and lets Vitest verify edge cases (aisles, row edges, Couple units, existing holds, pre-existing gaps) without a database.
+
+### 6.5 Operational report calculation
+
+`GET /api/v1/operations/reports` accepts the required `dateFrom` and `dateTo`
+local calendar dates and optional `movieId` and `cinemaId`. Here `cinemaId`
+identifies a `Cinema Cluster` through the showtime's screening room. Core
+validates the range and applies Manager cluster scope before grouping. An explicitly selected
+cinema outside the assigned cluster returns `404`. Admin may query all clusters.
+
+Core calculates `BR-94`–`BR-97` using one consistent view of Core DB. It first
+selects the showtimes, then aggregates bookings/refunds, Tickets and physical
+seat rows separately to avoid multiplying totals across joins. The response
+includes the applied period, gross and net VND revenue, completed and pending
+refund VND amounts, net ticket count, booked and sellable seat counts, and
+occupancy (`null` for zero capacity). The same definitions apply to totals and
+movie/cinema/date breakdowns. See [Database Design](database-design.md#53-performance-considerations-required-perf-01-perf-06-perf-07-ext-05).
 
 ## 7. Development view — Internal backend and frontend architecture
 
@@ -1882,8 +1907,9 @@ by default):
 | **Booking-code lookup & policy cancellation (`UC-14`, `UC-15`)** | Code | Code / Own | — | — | — | Separate code proof vs. ownership; masked lookup PII (`BR-91`) |
 | **Showtime audience list & QR check-in (`FR-17`, `UC-22`)** | — | — | Cinema | Cinema | N/S (`403`) | `Admin` denied by default (`BR-50` note); cross-cluster returns `404` (`BR-92`) |
 | **Showtime CRUD, room assignment & lifecycle (`FR-14`, `UC-19`)** | — | — | — | Cinema | All | `Manager` limited to own cluster & own cluster's rooms; no room/seat-map editing |
-| **Operational booking viewing (`FR-15`, `UC-20`)** | — | — | — | Cinema (read) | All (read) | `Manager` read-only (`—` modify); exact `Admin` mutation commands open (`§12.2`) |
-| **Revenue, sales & occupancy reports (`FR-18`, `UC-23`)** | — | — | — | Cinema | All | Movie/date filters cannot bypass `scopeToCinema`; exact formulas open (`§12.2`) |
+| **Operational booking viewing (`FR-15`, `UC-20`)** | — | — | — | Cinema (read) | All (read) | Manager read scope is tied to the assigned cluster |
+| **Operational whole-booking cancellation (`BR-93`, `UC-20`)** | — | — | — | — | All | Admin reason and audit required. Core applies the same cancellation and check-in race guards as self-service. |
+| **Revenue, sales & occupancy reports (`FR-18`, `UC-23`)** | — | — | — | Cinema | All | Apply scope before aggregating with `BR-94`–`BR-97` |
 | **Cinemas, rooms, seat maps, genres, movies, prices, combos, users (`FR-11`–`FR-13`, `FR-16`)** | — | — | — | — | All | System-wide admin only (`403` for all other roles) |
 
 #### Server-side enforcement: `authorize`, `scopeToCinema`, and IDOR `404` (`BR-70`, `BR-92`, `QAS-09`)
@@ -2247,9 +2273,9 @@ remaining specifications, deployment checks, and policy decisions.
 | FR-10 | Core account and secure session lifecycle | Register/verify/login/history; refresh reuse, logout and required revocation |
 | FR-11–FR-13 | Core configuration/catalog/pricing modules | Admin setup flow, invalid configuration/pricing, non-Admin denial |
 | FR-14 | Core showtime lifecycle and server-time guards | Room conflict, scope, lifecycle, cutoff even while on_sale |
-| FR-15–FR-16 | Scoped operational viewing and Admin management/identity modules | Manager read-only booking access and user-role/cluster validation; Admin mutation details still open |
+| FR-15–FR-16 | Scoped operational viewing, Admin cancellation and identity modules | Manager cannot cancel through Operations. Admin requires a reason and can cancel only an eligible booking. Verify cancellation vs. check-in, audit and one refund. |
 | FR-17 | Core ticket/check-in authority | Wrong/used/cancelled QR, cross-cluster access, concurrent scans, Admin denial by default |
-| FR-18 | Core scoped report aggregation | Manager source-data scope across filters; approved metric formulas still needed |
+| FR-18 | Core scoped report aggregation under `BR-94`–`BR-97` | Verify source scope, local date boundaries, refunds, ticket vs. seat counts and zero capacity. |
 | ARC-01–ARC-07 | Sections 1–10 | Three-service boundary, OpenAPI/DB isolation, CSR comparison, env and locale review |
 | SEC-01–SEC-09 | Section 8 | Required positive/negative security cases from Requirements section 6 |
 | QA-01–QA-07 | Section 9.4 and Section 10.3 | Required per-module/endpoint/component tests, five E2E flows, coverage and CI evidence |
@@ -2278,6 +2304,9 @@ delivery statuses are infrastructure records, not new Booking states.
 - **Approved business rules (`business-rules.md`):** Hold duration (10 minutes), equality expiry cutoff, segment-based isolated-seat validation, pre-payment booking/price locking, full-booking cancellation and full simulated refund policy, showtime lifecycle (`draft → on_sale → started → completed`), check-in concurrency guards, and HTTP `404` out-of-scope response (`BR-92`) are confirmed team baseline.
 - **Couple ticket cardinality (`domain-model.md`, `ui-traceability.md DEC-07`):** Confirmed as **1 Ticket (1 QR identifier) per Couple Seat Selection** (`Seat Selection — Ticket = 1 : 0..1`).
 
+**DEC-02 and DEC-08:** Admin cancellation and report formulas follow the
+approved `BR-93`–`BR-97` policies in [Business Rules](business-rules.md).
+
 **Remaining unresolved items:**
 
 | Topic | Finding / required follow-up |
@@ -2285,7 +2314,6 @@ delivery statuses are infrastructure records, not new Booking states.
 | Implementation specifications | Finalize OpenAPI endpoint shapes and migrations within the accepted AD-01–AD-11 baseline |
 | Extension providers & linking | Exact `EXT-02` payment gateway (e.g., VNPay/MoMo/Stripe sandbox), `EXT-03` LLM provider/model, and `EXT-04` Google OAuth same-email account-linking policy require selection |
 | Account and lookup policy | Initial operational accounts, verification link expiry/resend limits, editable profile fields and any additional booking-code proof need specification |
-| Admin booking actions / reports | Required capabilities exist but exact Admin mutation commands (`FR-15`) and revenue/refund/occupancy formulas (`FR-18`) remain unfinalized; architecture grants no bypass |
 | Recovery settings | Set per-operation timeouts and retry budgets, retention windows and permissions for manual reconciliation under the accepted §5.4 recovery contract |
 | Frontend/API domains | Verify the deployed SPA-to-Core refresh flow with the Strict cookie and the WSS upgrade on the selected topology (`AD-06`). |
 | Required package/version wording | Requirements flags React Router 8 verification and `services/api` coverage naming across three Express services; still unconfirmed by team/lecturer |
@@ -2308,7 +2336,7 @@ remain subsequent work.
 | **`RISK-03`** | **`WSS` fallback polling load & proxy drops:** Cloud proxies closing idle `WSS` connections trigger REST polling fallback, increasing `Core` read load during peak showtime sales | Medium | Use `TanStack Query` `AbortSignal` deduplication, pause background tabs (`refetchIntervalInBackground: false`), index `ShowtimeSeat(showtime_id)`, and benchmark with `autocannon` (`EXT-05`) | `§6.4`, `§9.2`, `§10.1` |
 | **`RISK-04`** | **Backend coverage & audit wording drift:** Split monorepo folders (`services/core`, `payment`, `notification`) vs. `services/api ≥ 60%` and `pnpm` vs. `npm audit` | Low | Enforce `≥ 60%` coverage across **all three** backend packages in CI and confirm `npm audit` / package-manager command compliance with lecturer | `§7.1`, `§10.3`, `§12.2` |
 | **`RISK-05`** | **Extension dependency flakiness (`EXT-02`–`EXT-04`):** External LLM latency/prompt injection, sandbox gateway IPN delays, or ambiguous `EXT-04` same-email Google OAuth account linking | Medium | Keep strict server-only timeouts, rate limits, public-DTO LLM grounding (`0` PII), optional fallback to simulated payment, and resolve `EXT-04` linking policy before implementation | `§8.2`, `§11 AD-11`, `§12.2` |
-| **`RISK-06`** | **Unresolved upstream functional policies:** Missing `FR-15` Admin booking mutation scope, `FR-18` report revenue/refund/occupancy formulas, and booking-code proof / operational account seeding policies | Medium | Maintain read-only `FR-15` boundaries and lock `Core DB`-only `FR-18` ownership (`AVS-07`) without inventing unapproved permissions until product/team finalization | `§8.4`, `§12.2` |
+| **`RISK-06`** | **Unresolved account policies:** Booking-code proof and operational account provisioning | Medium | Enforce the existing authorized access paths. Record any additional proof or provisioning policy in §12.2. | `§8.4`, `§12.2` |
 
 #### Canonical domain and architecture glossary (English ↔ Vietnamese)
 

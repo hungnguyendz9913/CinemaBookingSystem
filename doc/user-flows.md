@@ -24,9 +24,8 @@ No upstream document is modified by this deliverable.
   `BOOKING`, `ADMISSION`, `OPERATIONS`, `REPORT`).
 - **Unspecified upstream policies remain open:** password-reset journeys, email
   verification resend/expiry, editable Customer profile fields, Staff/Manager account
-  provisioning, additional booking-code verification proof, Admin booking mutation
-  commands, Couple ticket cardinality, destructive configuration cascades, and report
-  metric formulas are not invented here.
+  provisioning, additional booking-code verification proof and destructive
+  configuration cascades are tracked separately.
 
 ### 1.1 Issue dependencies and their application
 
@@ -267,7 +266,7 @@ flowchart TD
    - **Genres & Movies (`FR-12`):** `SCR-ADM-06` (genre list & entry form) and `SCR-ADM-07` → `SCR-ADM-08` (movie list & editor).
    - **Pricing & Combos (`FR-13`):** `SCR-ADM-09` → `SCR-ADM-10` (price tables, displaying missing/ambiguous matching conflicts under `OPERATIONS-03`) and `SCR-ADM-11` → `SCR-ADM-12` (concession combos).
    - **Users & Roles (`FR-16`):** `SCR-ADM-13` → `SCR-ADM-14` (assign single role `Customer`/`Staff`/`Manager`/`Admin` and required single cinema cluster for `Staff`/`Manager`; `OPERATIONS-07`).
-2. **System-wide Operational Screens:** Admin also uses `SCR-OPS-01/02/03` (manage showtimes across all clusters), `SCR-OPS-05/06` (system-wide booking list/detail; exact Admin mutation commands remain escalated pending upstream policy), and `SCR-OPS-07` (system-wide reports). Admin has **no access** to `SCR-OPS-04` (ticket check-in).
+2. **System-wide Operational Screens.** Admin opens `SCR-OPS-05/06` for booking details and can confirm a whole-booking cancellation with a reason when eligible. The detail shows booking and refund outcomes separately. Admin can manage showtimes in `SCR-OPS-01/02/03` and read system-wide `SCR-OPS-07` reports by local showtime date. Ticket check-in remains a Staff/Manager action.
 
 ```mermaid
 flowchart TD
@@ -281,6 +280,7 @@ flowchart TD
     ADM --> US["SCR-ADM-13/14: Users & Role/Cluster"]
     ADM --> OPS["SCR-OPS-01/02/03: All-Cluster Showtimes"]
     ADM --> BKS["SCR-OPS-05/06: System Bookings"]
+    BKS -->|Eligible booking and reason supplied| CANCEL["SCR-OPS-06: Confirm whole cancellation and show refund status"]
     ADM --> RPT["SCR-OPS-07: System Reports"]
     SM -->|Validation / incomplete Couple| INV["OPERATIONS-02: Adjacent errors, keep unsaved edits"]
     PR -->|Ambiguous criteria| CONF["OPERATIONS-03: Conflict warning"]

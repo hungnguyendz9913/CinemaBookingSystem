@@ -87,8 +87,8 @@ items retain their status from [Requirements Traceability Matrix](ui-traceabilit
 ### 3.4 Manager and Staff operations (`SCR-OPS-01`–`07`)
 - **`SCR-OPS-01`–`03` ([ops-01-02-03-showtimes.svg](wireframes/ops-01-02-03-showtimes.svg)):** Operational sidebar (persistent `1280 px`, collapsible drawer `768 px`), scoped showtime table, editor with `BR-57`/`BR-59` conflict banners, and lifecycle actions (`draft` → `on_sale` → `started` → `completed`) with confirmation dialogs. Staff sees only scoped list/summary and check-in entry; Admin sees no check-in button.
 - **`SCR-OPS-04` ([ops-04-check-in.svg](wireframes/ops-04-check-in.svg)):** Prominent showtime header, QR scan/input panel + next-scan readiness, paginated audience list, and explicit labelled feedback cards for `ADMISSION-04..11` (never flash-only).
-- **`SCR-OPS-05`–`06` ([ops-05-06-bookings.svg](wireframes/ops-05-06-bookings.svg)):** Scoped booking list/detail (`Manager` read-only, `Admin` system-wide context without unapproved mutation buttons), plus `COMMON-12` `404` handling.
-- **`SCR-OPS-07` ([ops-07-reports.svg](wireframes/ops-07-reports.svg)):** Filter bar, KPI cards in VND, chart + equivalent accessible data table (`UI-04`), metric-definition banner (`Accommodated`), and `REPORT-01/03/04` states.
+- **`SCR-OPS-05`–`06` ([ops-05-06-bookings.svg](wireframes/ops-05-06-bookings.svg)).** The existing SVG shows scoped inspection. The approved screen specification adds Admin-only full cancellation with a reason and separate refund feedback (`BR-93`). The SVG dialog is a pending visual update.
+- **`SCR-OPS-07` ([ops-07-reports.svg](wireframes/ops-07-reports.svg)).** The existing SVG shows the chart, data table and metric area. Updating the placeholders and labels to the approved local showtime period, gross/net revenue, pending refunds, net tickets and physical-seat occupancy is a pending visual update (`BR-94`–`BR-97`).
 
 ### 3.5 Admin configuration (`SCR-ADM-01`–`14`)
 - **`SCR-ADM-01`–`04` ([adm-01-02-03-04-venues.svg](wireframes/adm-01-02-03-04-venues.svg)):** Cluster & room lists/editors with parent-child breadcrumbs and no unapproved Delete buttons.

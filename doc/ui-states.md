@@ -260,7 +260,7 @@ stateDiagram-v2
 | BOOKING-03 Pending | Core reports booking `pending` | Preparation/payment status and current eligibility | Continue only if guards hold; otherwise check result; no issued-ticket claim; BK-01 |
 | BOOKING-04 Confirmed with valid tickets | Core confirms and returns authorized issued tickets | Booking reference, QR/seat identities, validity and delivery information | View tickets; cancellation only if G-07 holds; no duplicate issuance; BK-02, TK-01 |
 | BOOKING-05 Email delivery problem | Booking/tickets exist but delivery fails or is unverified | Booking remains confirmed; distinguish delivery from ticket validity | View issued tickets; check exposed status; resend availability remains policy-dependent; BR-66 |
-| BOOKING-06 Cancellation confirmation | Authorized caller requests eligible whole cancellation | All affected seats/combos, ticket invalidation, full simulated-refund consequence | Confirm/cancel dialog; Core rechecks G-07, not just client state; BR-36-42 |
+| BOOKING-06 Cancellation confirmation | Authorized caller requests eligible whole cancellation | All affected seats/combos, ticket invalidation and full refund consequence. SCR-OPS-06 also requires an Admin reason. | Confirm or dismiss. Core rechecks G-07 and the role on submit. BR-38–42/93 |
 | BOOKING-07 Cancellation pending/unknown | Cancellation submitted; result not verified | Processing or unknown outcome; no false cancellation/refund success | Re-read booking/tickets; suppress duplicate action; COMMON-13 |
 | BOOKING-08 Cancelled | Core verifies cancellation | Cancelled booking, unusable tickets, separate refund status | Read status; no restore/partial reuse/check-in; BK-04, TK-03 |
 | BOOKING-09 Cancellation denied | Not confirmed, time cutoff, wrong status, prior check-in, or authorization fails | Permitted reason; no private details if unauthorized | Refresh detail; keep authoritative booking status; no override button; G-07 |
@@ -319,8 +319,8 @@ booking snapshots. No generic Delete action is implied by an editor state.
 | ID / state | Trigger / condition | Feedback | Actions / recovery / source |
 | --- | --- | --- | --- |
 | REPORT-01 Loading/recalculating | Valid authorized filters submitted | Busy chart/table region; retain old result only with its old filter labels | Wait/cancel navigation; do not present old metrics as the new filter result |
-| REPORT-02 Ready | Server returns authorized metrics | VND revenue, ticket sales, occupancy; period/definitions and accessible table equivalents | Change permitted filters/page; never allow M to aggregate another cluster; BR-89/90 |
-| REPORT-03 Empty/zero | Valid query returns no relevant data | Explicit no-data or genuine zero according to approved metric definition | Change filters; do not fabricate a ratio or show NaN/Infinity for no denominator |
+| REPORT-02 Ready | Server returns authorized metrics | Gross and net VND, completed and pending refunds, net tickets, and physical-seat occupancy with the local showtime period | Change permitted filters. Present chart and table equivalents. BR-89–90/94–97 |
+| REPORT-03 Empty/zero | No qualifying showtime, zero capacity or no bookings | Explain empty results. Occupancy is unavailable at zero capacity and is 0% with positive capacity and zero booked seats. | Change filters. BR-97 |
 | REPORT-04 Invalid/filter failure | Invalid period, denied scope, or retrieval failure | Field errors, safe denial, or retryable load error as appropriate | Correct filters or retry read; never substitute zero for service failure; [UC-23](use-cases.md#uc-23--view-revenue-ticket-sales-and-occupancy-reports) |
 
 ## 13. Boundary and concurrency acceptance scenarios
@@ -382,7 +382,7 @@ primary specialization and meaningful recovery destination.
 | SCR-OPS-03 | OPERATIONS-05/06; Staff read-only; showtime eligibility follows BR-56/72 | Refetch detail or SCR-OPS-01 |
 | SCR-OPS-04 | ADMISSION-01 through ADMISSION-11; OPERATIONS-01 audience list; COMMON list feedback | Verify selected showtime/ticket; SCR-OPS-01/03 |
 | SCR-OPS-05 | OPERATIONS-01; BOOKING statuses; M read-only | Filters/retry or SCR-OPS-06 |
-| SCR-OPS-06 | BOOKING/PAYMENT read-only outcomes; Admin commands depend on the documented policy | Refresh authorized detail or SCR-OPS-05 |
+| SCR-OPS-06 | BOOKING/PAYMENT outcomes; BOOKING-06–09 for the Admin-only cancellation with reason | Refresh authorized details after conflict or unknown result. Manager can view details only. |
 | SCR-OPS-07 | REPORT-01 through REPORT-04 | Correct authorized filters or retry read |
 | SCR-ADM-01 | OPERATIONS-01; COMMON empty/filter | SCR-ADM-02 if configuration is empty |
 | SCR-ADM-02 | OPERATIONS-02/03/04 | Correct fields or SCR-ADM-01 |

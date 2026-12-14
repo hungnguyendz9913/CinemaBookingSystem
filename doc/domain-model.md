@@ -26,7 +26,7 @@
 | Ticket               | Represents an electronic ticket issued after successful booking.   | QR identifier, status                                      |
 | Check-in             | Represents the validation of a ticket at a cinema.                 | Ticket, check-in time, responsible Staff/Manager           |
 
-**Additional concept:** Report represents derived business statistics, including revenue, tickets sold, and occupancy rate.
+**Additional concept.** Report is derived from Booking, Payment outcome, Ticket and Showtime Seat data. Revenue, tickets and physical-seat occupancy use `BR-94`–`BR-97`.
 
 Guest is an unauthenticated actor, not a registered User Account.
 

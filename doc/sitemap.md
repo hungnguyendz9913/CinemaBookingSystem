@@ -150,7 +150,7 @@ authorization is transported or stored.
 | SCR-OPS-03 | `/operations/showtimes/:showtimeId` | S/M/A, authenticated | S audience-entry summary only; M/A permitted lifecycle actions; list |
 | SCR-OPS-04 | `/operations/showtimes/:showtimeId/check-in` | S/M, authenticated | Assigned cluster and selected showtime; list/detail |
 | SCR-OPS-05 | `/operations/bookings` | M/A, authenticated | M assigned cluster, read-only; A system-wide; sidebar |
-| SCR-OPS-06 | `/operations/bookings/:bookingId` | M/A, authenticated | Same scope as list; no inferred Admin override; booking row |
+| SCR-OPS-06 | `/operations/bookings/:bookingId` | M/A, authenticated | M cluster read-only; A system-wide and eligible whole cancellation with reason (`BR-93`); booking row |
 | SCR-OPS-07 | `/operations/reports` | M/A, authenticated | M assigned cluster; A system-wide; sidebar |
 | SCR-ADM-01 | `/admin/cinemas` | A, authenticated | Cinema cluster list; sidebar |
 | SCR-ADM-02 | `/admin/cinemas/new`, `/admin/cinemas/:cinemaId/edit` | A, authenticated | Cluster configuration; list |
@@ -235,10 +235,10 @@ booking views or sign out before using Guest lookup.
 | FR-12 | SCR-ADM-06 through SCR-ADM-08 |
 | FR-13 | SCR-ADM-09 through SCR-ADM-12 |
 | FR-14 | SCR-OPS-01, SCR-OPS-02, SCR-OPS-03 |
-| FR-15 | SCR-OPS-05, SCR-OPS-06; Admin mutations still require policy decisions |
+| FR-15 | SCR-OPS-05, SCR-OPS-06; scoped viewing and Admin-only eligible full cancellation |
 | FR-16 | SCR-ADM-13, SCR-ADM-14 |
 | FR-17 | SCR-OPS-01, SCR-OPS-03, SCR-OPS-04 |
-| FR-18 | SCR-OPS-07 |
+| FR-18 | SCR-OPS-07; scoped statistics with local showtime dates (`BR-94`–`BR-97`) |
 
 [UC-01](use-cases.md#uc-01--set-up-the-system) uses the Admin configuration screens and showtime management. [UC-02](use-cases.md#uc-02--register-and-access-a-customer-account) uses
 registration, verification, sign-in, and booking history. [UC-03](use-cases.md#uc-03--book-tickets-as-a-customer)/[UC-04](use-cases.md#uc-04--book-tickets-as-a-guest) use discovery

@@ -168,7 +168,7 @@ Notes:
 | ------------------------------------------ | :---: | :------: | :---: | :-----: | :---: |
 | View booking lists for cinema operations   |   —   |    —     |   —   | Cinema  |  All  |
 | View booking details for cinema operations |   —   |    —     |   —   | Cinema  |  All  |
-| Manage bookings                            |   —   |    —     |   —   |    —    |  All  |
+| Cancel an eligible whole booking with an audit reason (`BR-93`) | — | — | — | — | All |
 
 Notes:
 
@@ -178,9 +178,7 @@ Notes:
   cinema cluster.
 - Manager is not granted general booking modification or cancellation
   permissions by the original requirements.
-- Admin can manage bookings across the system.
-- The exact administrative booking-management operations are subject
-  to detailed business requirements.
+- Admin can view bookings across the system and cancel an eligible whole booking under `BR-93`. Core records the Admin, reason and cancellation time.
 
 ### System administration
 
@@ -294,7 +292,7 @@ while Cinema Cluster B is outside their assigned scope.
 | Manager A assigns a screening room from Cinema B                           | Denied            |
 | Manager A views bookings in Cinema A                                       | Allowed           |
 | Manager A views bookings in Cinema B                                       | Denied            |
-| Manager A modifies a customer's booking                                    | Denied by default |
+| Manager A attempts to cancel an operational booking                        | Denied            |
 | Manager A views reports for Cinema A                                       | Allowed           |
 | Manager A views reports for Cinema B                                       | Denied            |
 | Customer views their own booking history                                   | Allowed           |
@@ -303,6 +301,8 @@ while Cinema Cluster B is outside their assigned scope.
 | Guest looks up an authorized booking using a valid booking code            | Allowed           |
 | Guest looks up a booking using an invalid booking code                     | Denied            |
 | Admin manages showtimes in Cinema A and Cinema B                           | Allowed           |
+| Admin cancels an eligible booking in any cluster and supplies a reason    | Allowed           |
+| Admin attempts cancellation at the scheduled start or after check-in     | Denied            |
 | Admin views system-wide reports                                            | Allowed           |
 
 ## External system actors

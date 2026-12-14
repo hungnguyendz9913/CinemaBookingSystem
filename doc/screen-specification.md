@@ -649,23 +649,25 @@ authorization enforces cinema scope; changing filters cannot bypass it.
 
 **Route:** `/operations/bookings/:bookingId`.
 
-**References:** FR-15; [UC-20](use-cases.md#uc-20--view-and-administer-bookings); BR-75,
-BR-76. The exact Admin mutation commands remain unresolved; the viewing behavior alone
-covers only the read portion of FR-15.
+**References:** FR-15, [UC-20](use-cases.md#uc-20--view-and-administer-bookings),
+BR-38–BR-42 and BR-75–BR-76/93.
 
-**Purpose:** Inspect a booking under M read-only or A administrative scope.
+**Purpose:** Inspect a booking. Admin may cancel an eligible whole booking.
 
-**Displayed information:** Authorized booking, showtime, seats/combos, snapshot totals,
-payment/compensation and ticket/admission facts only where allowed for that role.
+**Displayed information:** Authorized booking, showtime, seats/combos, locked
+amount, ticket/admission facts and separate refund status.
 
-**Actions and validation:** Refresh and navigate related authorized showtime. M has no
-mutation controls. A's required management capability is represented here, but specific
-commands require the upstream policy decision in section 10; force-confirmation,
-cancellation overrides, and check-in are outside the established actions of this screen.
+**Actions and validation.** Manager can refresh or navigate to the related
+showtime. For an eligible booking, Admin can select `Hủy toàn bộ đặt chỗ`.
+The confirmation dialog requires `Lý do hủy`, lists affected seats and combos,
+and states that ticket invalidation and refund processing are separate outcomes.
+Core rechecks all guards. A conflict refreshes the current detail. After success,
+show `Đã hủy` with `Đang hoàn tiền` or `Đã hoàn tiền` based on the verified outcome.
 
 **Navigation:** Back -> SCR-OPS-05 with filters; appropriate showtime -> SCR-OPS-03.
 
-**Presentation and UI states:** OperationsDetail; COMMON + BOOKING + PAYMENT.
+**Presentation and UI states:** OperationsDetail with BOOKING-06–09 and the
+separate PAYMENT refund states. Only Admin sees the cancellation controls.
 
 ### SCR-OPS-07 - Revenue, ticket sales, and occupancy reports
 
@@ -675,13 +677,15 @@ cancellation overrides, and check-in are outside the established actions of this
 
 **References:** FR-18;
 [UC-23](use-cases.md#uc-23--view-revenue-ticket-sales-and-occupancy-reports); BR-89,
-BR-90; UI-04, UI-05. Metric formulas/refund/time/Couple counting remain open.
+BR-90, BR-94–BR-97, UI-04 and UI-05.
 
 **Purpose:** Review required statistics; M assigned cluster, A system-wide.
 
-**Displayed information and inputs:** Revenue in VND, tickets sold, occupancy; movie,
-cinema, and period filters; accessible charts and equivalent paginated detail tables.
-Filter/time basis and approved metric definitions appear alongside results.
+**Displayed information and inputs:** Gross and net revenue in VND, completed and
+pending refunds, net tickets sold, and physical-seat occupancy. Filter by movie,
+cinema and local showtime dates. Show accessible charts and equivalent tables.
+Explain that a Couple sale counts as one ticket and two seats. Display `—` for
+occupancy with zero capacity and `0%` with capacity and no booked seats.
 
 **Actions and validation:** Apply valid date ranges/filters, reset, inspect tables. M
 cannot expand cluster scope through a filter or aggregate query. Export, forecasting,
@@ -1054,10 +1058,10 @@ for the broader requirements traceability matrix in issue #11.
 | FR-12 | [UC-17](use-cases.md#uc-17--enter-genres-and-manage-movies) | SCR-ADM-06 through SCR-ADM-08 |
 | FR-13 | [UC-18](use-cases.md#uc-18--configure-prices-and-concession-combos) | SCR-ADM-09 through SCR-ADM-12 |
 | FR-14 | [UC-19](use-cases.md#uc-19--manage-showtimes-and-their-lifecycle) | SCR-OPS-01, SCR-OPS-02, SCR-OPS-03 |
-| FR-15 | [UC-20](use-cases.md#uc-20--view-and-administer-bookings) | SCR-OPS-05, SCR-OPS-06; Admin mutation policy unresolved |
+| FR-15 | [UC-20](use-cases.md#uc-20--view-and-administer-bookings) | SCR-OPS-05, SCR-OPS-06; Admin-only eligible full cancellation with reason |
 | FR-16 | [UC-21](use-cases.md#uc-21--manage-users-and-assigned-roles) | SCR-ADM-13, SCR-ADM-14; account-action/provisioning details unresolved |
 | FR-17 | [UC-22](use-cases.md#uc-22--view-audience-lists-and-check-in-tickets) | SCR-OPS-01, SCR-OPS-03, SCR-OPS-04 |
-| FR-18 | [UC-23](use-cases.md#uc-23--view-revenue-ticket-sales-and-occupancy-reports) | SCR-OPS-07; report formulas unresolved |
+| FR-18 | [UC-23](use-cases.md#uc-23--view-revenue-ticket-sales-and-occupancy-reports) | SCR-OPS-07; approved definitions per BR-94–BR-97 |
 
 | Mandatory workflow | Screen sequence / participation |
 | --- | --- |
@@ -1086,11 +1090,9 @@ retain their source classification throughout the three UX documents.
 | --- | --- | --- |
 | Registration, editable profile fields, verification recovery, and account provisioning are not fully specified | [Use Cases, section 8](use-cases.md#8-upstream-gaps-and-decisions-requiring-confirmation); UC-07/09/21 | SCR-AUTH-02/03, SCR-ACC-01, SCR-ADM-13/14 identify the required information and permitted actions without setting expiry/resend values, new account journeys, or additional provisioning controls |
 | The exact proof for booking-code access is unspecified | [UC-14](use-cases.md#uc-14--look-up-a-booking); BR-30/37/67/91 | SCR-BKG-06/07 require authorized lookup and protected disclosure without selecting an OTP, storage, or session-transport mechanism |
-| Admin booking-management commands are not enumerated | [UC-20](use-cases.md#uc-20--view-and-administer-bookings); BR-76 | SCR-OPS-06 covers the specified viewing behavior and records the missing mutation scope; no cancellation override or force-confirm action is added |
 | Configuration-change/deletion effects are unspecified; genre-management wording differs between requirements and actor analysis | [Use Cases, section 8](use-cases.md#8-upstream-gaps-and-decisions-requiring-confirmation); [Actor administration matrix](actor-analysis.md#system-administration) | SCR-ADM-01 through SCR-ADM-12 retain the specified setup/edit responsibilities; SCR-ADM-06 covers genre entry. Unspecified destructive operations and broader genre mutations are not added |
 | Price-table criteria and precedence are not fully defined | [Business Rules, pricing](business-rules.md#4-ticket-and-concession-pricing); BR-81 through BR-84 | SCR-ADM-09/10 and SCR-BKG-03 describe configured pricing and unresolved-price feedback without choosing new pricing dimensions or a matching algorithm |
 | Couple ticket cardinality is confirmed (`DEC-07`) | [Domain Model, section 6](domain-model.md#6-modeling-assumptions); [Ticket lifecycle](state-models.md#7-ticket-lifecycle) | `SCR-BKG-07` and `SCR-OPS-04` treat each Couple Seat Selection as issuing **1 Ticket (1 QR code)** for the complete pair |
-| Report formulas, refund treatment, time basis, and Couple occupancy counting are unspecified | [UC-23](use-cases.md#uc-23--view-revenue-ticket-sales-and-occupancy-reports) | SCR-OPS-07 covers required metrics, filters, scope, and empty/error feedback without defining formulas or an accounting policy |
 | Hold replacement behavior, booking creation/retention, and compensation recovery have open details | [State Analysis, section 11](state-models.md#11-upstream-gaps-and-proposed-decisions); [Process consistency findings](business-processes.md#13-unresolved-policies-and-consistency-findings) | SCR-BKG-01 through SCR-BKG-08 distinguish current eligibility and verified outcomes without guaranteeing old-hold retention, choosing a history policy, or introducing manual recovery actions |
 
 These limitations are preserved rather than resolved through changes to the

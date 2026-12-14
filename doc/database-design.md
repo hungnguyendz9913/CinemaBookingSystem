@@ -20,7 +20,7 @@ system architecture into physical PostgreSQL 17 database designs for `core_db`,
 | Upstream Dependency | Source Scope | Application in Database Design |
 | --- | --- | --- |
 | [Software Requirements](requirement.md) | `ARC-04`–`ARC-07`, `SEC-01`–`09`, `PERF-01`/`06`/`07`, `OPS-04`, PostgreSQL 17 + Knex 3 | Establishes 3 isolated DBs, `UUID`/VND/`TIMESTAMPTZ` conventions, security constraints, indexing targets, and Compose migrations/seeds |
-| `#2` — [Business Rules](business-rules.md) | `[Approved]` rules `BR-01`–`BR-92` | Enforces 10-min expiry (`BR-08`), segment/Couple metadata (`BR-15`/`87`), pre-payment price lock (`BR-84`), room overlap (`BR-57`), and once-only check-in (`BR-48`) |
+| `#2` — [Business Rules](business-rules.md) | Business rules `BR-01`–`BR-97` | Enforces 10-min expiry (`BR-08`), segment/Couple metadata (`BR-15`/`87`), pre-payment price lock (`BR-84`), room overlap (`BR-57`), and once-only check-in (`BR-48`) |
 | `#3` — [Domain Model](domain-model.md) | 19 conceptual entities + `Report`, cardinalities, `1 QR/Couple`, `EXT-02`/`04` | Maps all conceptual entities and relationships into physical tables, junction tables, and `ON DELETE` rules (§1.4) |
 | `#5` — [State Analysis](state-models.md) | Canonical lifecycles (`Showtime`, `Booking`, `SeatReservation`, `ShowtimeSeat`, `Ticket`, `Payment`) | Translates exact state vocabularies and transition guards into `CHECK` constraints, unique ownership rules, and post-lock `clock_timestamp()` checks |
 | `#6` — [Business Process Analysis](business-processes.md) | `BP-01`–`BP-09`, handoffs, compensation & failure decoupling | Supports `Core` local tx serialization alongside `AD-04` Outbox/Inbox recovery across `Payment` and `Notification` |
@@ -32,7 +32,7 @@ system architecture into physical PostgreSQL 17 database designs for `core_db`,
 | --- | --- | --- |
 | **`[Required]`** | Directly mandated by [Software Requirements](requirement.md) (`ARC-04`, `SEC-*`, `PERF-*`, `OPS-04`). | Binding baseline |
 | **`[Approved]`** | Derived from Phase 0 approved policies in [Business Rules](business-rules.md) (`10-min hold`, isolated-seat rules, `BR-84` lock, `BR-38`–`42`, `BR-55`–`60`, `BR-92`), confirmed `1 Ticket (1 QR) / Couple Seat Selection` (`DEC-07`), and opted-in extensions (`EXT-01`–`EXT-05`). | Confirmed baseline |
-| **`[Proposed — Pending Team Review]`** | Physical schema choices within the accepted architecture or open upstream details (`DEC-01`–`DEC-06`, `DEC-08`, and `system-architecture.md §12.2`). | **Requires team review before freezing Knex migrations** |
+| **`[Proposed — Pending Team Review]`** | Physical schema choices within the accepted architecture or open upstream details (`DEC-01`, `DEC-03`–`DEC-06`, and `system-architecture.md §12.2`). | **Requires team review before freezing Knex migrations** |
 
 ### 1.3 Global database conventions
 
@@ -381,6 +381,10 @@ erDiagram
         bigint total_amount_vnd
         uuid confirming_payment_id UK
         varchar refund_status
+        varchar cancellation_source
+        uuid cancelled_by_user_id FK
+        varchar cancellation_reason
+        timestamptz cancelled_at
     }
     booking_payments {
         uuid id PK
@@ -736,13 +740,14 @@ erDiagram
 | `status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed','expired','cancelled'))` | `BR-31` canonical states (`AD-08`) |
 | `is_locked` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Locked before first payment initiation (`BR-84`) |
 | `locked_at` | `TIMESTAMPTZ` | `NULL` | |
-| `ticket_total_vnd` | `BIGINT` | `NOT NULL DEFAULT 0 CHECK (ticket_total_vnd >= 0)` | Server-calculated `BR-23` snapshot (`[Proposed — DEC-08]` reporting breakdown) |
+| `ticket_total_vnd` | `BIGINT` | `NOT NULL DEFAULT 0 CHECK (ticket_total_vnd >= 0)` | Server-calculated `BR-23` snapshot included in the locked booking total for `BR-95` |
 | `concession_total_vnd` | `BIGINT` | `NOT NULL DEFAULT 0 CHECK (concession_total_vnd >= 0)` | Server-calculated `BR-23` snapshot |
 | `total_amount_vnd` | `BIGINT` | `NOT NULL DEFAULT 0 CHECK (total_amount_vnd = ticket_total_vnd + concession_total_vnd)` | Immutable once `is_locked = TRUE` |
 | `confirming_payment_id` | `UUID` | `NULL UNIQUE` | Opaque `payment_id` from `payment_db` (`BR-32`/`AD-02`) |
 | `refund_status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'none' CHECK (refund_status IN ('none','required','completed'))` | Verified cancellation refund projection (`AD-08`; `BR-38`–`42`) |
-| `cancelled_by_user_id` | `UUID` | `NULL REFERENCES users(id) ON DELETE RESTRICT` | `[Proposed — Pending Team Review (DEC-02)]` audit if Admin cancel added |
-| `cancellation_reason` | `VARCHAR(255)` | `NULL` | `[Proposed — Pending Team Review (DEC-02)]` |
+| `cancellation_source` | `VARCHAR(20)` | `NULL CHECK (cancellation_source IN ('booking_code','customer_owner','admin'))` | Set when cancelled. Identifies the authorized command path, including the Admin path (`BR-93`). |
+| `cancelled_by_user_id` | `UUID` | `NULL REFERENCES users(id) ON DELETE RESTRICT` | Required for Admin and account-owner cancellation. Anonymous booking-code cancellation has no user ID. |
+| `cancellation_reason` | `VARCHAR(255)` | `NULL` | Trimmed Admin reason of 1–255 characters. Required for the Admin path (`BR-93`). |
 | `confirmed_at` | `TIMESTAMPTZ` | `NULL` | |
 | `expired_at` | `TIMESTAMPTZ` | `NULL` | |
 | `cancelled_at` | `TIMESTAMPTZ` | `NULL` | |
@@ -754,7 +759,8 @@ erDiagram
   - `chk_bookings_confirming_payment`: `(status IN ('confirmed', 'cancelled') AND confirming_payment_id IS NOT NULL) OR (status IN ('pending', 'expired') AND confirming_payment_id IS NULL)` — prevents an unconfirmed/expired booking from recording a confirming payment and guarantees confirmed/cancelled bookings retain their confirming payment reference.
   - `chk_bookings_lock`: `(NOT is_locked OR locked_at IS NOT NULL) AND (status != 'confirmed' OR is_locked = TRUE)` — enforces pre-payment locking (`BR-84`).
   - `chk_bookings_refund_scope`: `refund_status = 'none' OR status = 'cancelled'` — limits booking-level `refund_status` strictly to cancelled bookings (`BR-38`–`42`); gateway `reversal` compensations on `expired` or already-`confirmed` bookings (`PAYMENT-08`) are tracked per attempt in `booking_payments`.
-  - `chk_bookings_status_timestamps`: `(status != 'confirmed' OR confirmed_at IS NOT NULL) AND (status != 'expired' OR expired_at IS NOT NULL) AND (status != 'cancelled' OR cancelled_at IS NOT NULL)`.
+  - `chk_bookings_status_timestamps`: `(status NOT IN ('confirmed', 'cancelled') OR confirmed_at IS NOT NULL) AND (status != 'expired' OR expired_at IS NOT NULL) AND (status != 'cancelled' OR cancelled_at IS NOT NULL)`. Preserve `confirmed_at` after cancellation for `BR-95`.
+  - `chk_bookings_cancellation_audit`: require `cancellation_source` exactly when status is `cancelled`. For `admin`, require a non-null `cancelled_by_user_id` and a reason of 1–255 characters after trimming. For `customer_owner`, require `cancelled_by_user_id`. Core verifies the actor and writes the audit fields alongside the refund obligation.
 
 #### `seat_reservations` & `seat_reservation_items` (`[Approved]` `BR-08`–`BR-12`, `[Proposed]` retention)
 | Table | Columns & Types | Constraints / Notes |
@@ -796,7 +802,7 @@ Read-only Core projection of payment attempts and gateway reversals synced from 
 | `collected_amount_vnd` | `BIGINT` | `NULL CHECK (collected_amount_vnd >= 0)` | Verified actual charge copied from Payment. Required on a successful attempt and checked against the locked total before confirmation. |
 | `attempt_status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'pending' CHECK (attempt_status IN ('pending','succeeded','failed'))` | Tracks per-attempt outcome |
 | `compensation_status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'none' CHECK (compensation_status IN ('none','required','completed'))` | Synchronized via `core_inbox_events` (`AD-08`) |
-| `compensation_reason` | `VARCHAR(30)` | `NULL CHECK (compensation_reason IN ('user_cancellation','late_payment','duplicate_payment','amount_mismatch') OR compensation_reason IS NULL)` | Non-null iff `compensation_status != 'none'`. `late_payment` includes an expired hold or a showtime that is no longer eligible. `duplicate_payment` denotes another successful payment for the same booking. |
+| `compensation_reason` | `VARCHAR(30)` | `NULL CHECK (compensation_reason IN ('user_cancellation','late_payment','duplicate_payment','amount_mismatch') OR compensation_reason IS NULL)` | Non-null iff `compensation_status != 'none'`. `user_cancellation` covers full cancellation through either self-service or Operations. `late_payment` includes an expired hold or a showtime that is no longer eligible. `duplicate_payment` denotes another successful payment for the same booking. |
 | `checkout_url` | `VARCHAR(1000)` | `NULL` | `[Proposed — EXT-02]` cached redirect URL for resuming an active attempt |
 | `gateway_session_expires_at` | `TIMESTAMPTZ` | `NULL` | `[Proposed — EXT-02]` strictly `<= seat_reservations.expires_at` |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
@@ -1045,6 +1051,29 @@ erDiagram
 
 ---
 
+**Reporting sources (`BR-94`–`BR-97`, `DEC-08`).** Use the scoped `showtimes`
+set selected by `[local start, local day after the end date)` converted to UTC.
+Resolve the cinema dimension through `screening_rooms.cinema_cluster_id`.
+Aggregate three independent contributions per showtime and combine their results.
+
+- Use `bookings.confirmed_at` and the immutable `bookings.total_amount_vnd` for gross
+  VND. Join the single confirming attempt from `booking_payments` by booking ID
+  and `bookings.confirming_payment_id = booking_payments.payment_id`. Attribute
+  `collected_amount_vnd` to completed or pending cancellation refunds according
+  to the verified booking-level `refund_status`. Core writes `required` with the
+  cancellation and applies authenticated Payment completion to that confirming
+  attempt. The booking-level projection excludes unused-payment reversals.
+- Count Tickets with status `valid` or `checked_in`, once per Ticket.
+- Count `showtime_seats` rows for capacity and `booked` rows for occupied seats.
+  Sum counts across showtimes before dividing. Return `null` at zero capacity.
+
+**Verification example.** Two eligible showtimes have 10 and 20 physical seats.
+A confirmed Couple booking for 200,000 VND is still valid. A second booking for
+100,000 VND was cancelled and its seats released. Gross revenue remains 300,000 VND.
+With that refund pending, net revenue is 300,000 VND and pending refunds are 100,000 VND.
+Once Payment verifies completion, net revenue is 200,000 VND and pending refunds
+are zero. Both readings show one net Ticket and `2 / 30 ≈ 6.67%` occupancy.
+
 ## 6. Knex migration & seed architecture (`OPS-04`, `QA-02`, `AD-03`)
 
 - Each service owns an independent Knex 3 migration history and seed folder:
@@ -1082,6 +1111,6 @@ These database questions remain for migration review within the accepted `AD-01`
 | `DB-REV-02` | `BR-57`, `domain-model.md §6` | Room layout versioning, catalog/showtime columns for overlap & UI (`seat_map_versions`, `movies.duration_minutes`, `movies.poster_url`, `showtimes.scheduled_end`) | Immutable `seat_map_versions` (`is_current` partial unique) + `showtimes.seat_map_version_id` pinning + `EXCLUDE USING gist` |
 | `DB-REV-03` | `DEC-01`, `DEC-06`, `domain-model.md §6` | Delete vs. soft-archive policy (`is_active` vs `ON DELETE RESTRICT`) and retention of historical `expired`/`released` `seat_reservations` | `ON DELETE RESTRICT` + `is_active` flags (plus partial unique active constraints on `seats`) + historical reservations retained |
 | `DB-REV-04` | `DEC-03`, `DEC-04`, `DEC-05`, `QAS-12` | `users.phone`, editable profile columns, `account_tokens` expiry/resend rules, guest checkout token ownership & anonymous hold quota | `users.phone` nullable; `account_tokens`; `bookings.checkout_token_hash` (HttpOnly cookie SHA-256) & `bookings.client_key_hash` for Guest hold quotas |
-| `DB-REV-05` | `DEC-02`, `DEC-08` | Admin booking mutations (`FR-15`) & exact `FR-18` report revenue/refund/occupancy formulas | `bookings.cancelled_by_user_id`/`cancellation_reason` optional audit columns + split `ticket_total_vnd` / `concession_total_vnd` |
+| `DB-REV-05` | `BR-93`–`BR-97`, `DEC-02`, `DEC-08` | Verify the migration constraints and report query plan for the approved policies | Admin audit columns and reporting from scoped showtimes, booking/payment snapshots, Tickets and physical seat rows |
 | `DB-REV-06` | `EXT-02`, `EXT-04`, `§12.2` | Same-email linking policy for `EXT-04` Google OAuth and target `EXT-02` payment gateway provider | Separate `oauth_identities` table (`(provider, provider_subject)` unique) + `gateway_provider` / `checkout_url` / `gateway_session_expires_at` on `payments` |
 | `DB-REV-07` | `AD-04`, `AD-08`, `PAYMENT-08` | Final migration details, retry and retention settings, and access for manual reconciliation | Durable outbox/inbox, leased compensation and a synchronized `booking_payments` projection |

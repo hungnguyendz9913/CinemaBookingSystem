@@ -175,7 +175,7 @@ as enumerated by BR-31. This analysis does not add `paid`, `failed`, `checked_in
 | BK-01 | New → `pending` | Booking is established with a valid seat selection/reservation | Associate Guest contact path or authenticated Customer ownership. Exact draft-creation point is an implementation decision; Domain Model, BR-25/26/31 |
 | BK-02 | `pending` → `confirmed` | Verified successful payment; G-06 checked at serialized commit | Consume reservation, mark seats booked, record confirming payment, issue tickets once; BR-32/33/35/80 |
 | BK-03 | `pending` → `expired` | Hold expires or G-02 ceases to hold | Release still-owned held seats; issue no tickets; reverse any unusable successful payment separately; BR-11/63/72/78/80 |
-| BK-04 | `confirmed` → `cancelled` | Guest/Customer authorized under G-01; G-07 rechecked against concurrent check-in | Cancel whole booking including concessions, invalidate tickets, release seats, require full simulated refund of the confirming payment; BR-36–BR-42 |
+| BK-04 | `confirmed` → `cancelled` | Guest/Customer under G-01 or Admin under BR-93; G-07 rechecked against concurrent check-in | Cancel whole booking, invalidate tickets, release seats, and require one full refund of the confirming payment. For Admin, record the actor, reason and time in the transition transaction. |
 
 ```mermaid
 stateDiagram-v2
@@ -204,9 +204,9 @@ stateDiagram-v2
 
 **Invalid transitions:** `pending` → `cancelled`, `confirmed` → `pending/expired`,
 `expired` → `pending/confirmed`, and any transition out of `cancelled`. A new
-attempt after expiry uses a new booking; Admin's generic management permission
-does not grant an undocumented override. Partial cancellation and cancellation
-after any ticket check-in are outside the proposed policy.
+attempt after expiry uses a new booking. `BR-93` uses the same `BK-04` transition
+and eligibility guard for Admin, with an audit reason. A prior ticket check-in
+or a request for partial cancellation blocks the transition.
 
 Cancellation's business effects and refund completion are related but are not an
 atomic cross-service transaction. A `cancelled` booking alone must not be treated
@@ -424,7 +424,7 @@ than showtime start; both must pass for confirmation.
 | Payment and compensation | FR-07, FR-09; ARC-04, SEC-07 | BR-28, BR-32/35/40/42, BR-63–BR-65, BR-77–BR-80, BR-84 | UC-12, UC-15 |
 | Ticket | FR-08–FR-09, FR-17 | BR-29, BR-39–BR-50, BR-66, BR-68 | UC-13, UC-15, UC-22 |
 | Showtime | FR-14 | BR-51–BR-60, BR-72, BR-80 | UC-05, UC-19 |
-| Authorization on transitions | FR-09, FR-14–FR-17; SEC-03 | BR-37/43–BR-45, BR-51/52/58, BR-67, BR-69/70, BR-75/76 | UC-14/15, UC-19–UC-22 |
+| Authorization on transitions | FR-09, FR-14–FR-17; SEC-03 | BR-37/43–BR-45, BR-51/52/58, BR-67, BR-69/70, BR-75/76/93 | UC-14/15, UC-19–UC-22 |
 
 The review scenarios in section 9 cover success, expiry equality, scheduled-start
 equality, failure, cancellation, competing ownership, and duplicate-event handling.
@@ -446,7 +446,6 @@ before these conceptual models can become implementation contracts.
 | Ticket status and ticket count | BR-47–BR-50 give validation/check-in behavior; Domain Model and Business Rules confirm 1 Ticket (1 QR) per Seat Selection (including Couple units) | Propose `valid/checked_in/cancelled`; treat time eligibility as a guard. Couple ticket count is confirmed as 1 Ticket per Couple pair. |
 | Showtime command timing | BR-56/72 define eligibility cutoff, but not all lifecycle command timing guards | Scheduled time alone does not automatically set `started`; opening after scheduled start cannot enable booking. Confirm any stricter open/start/end command timing rules. |
 | Booking creation and reservation history | Domain Model allows multiple reservation attempts but does not prescribe creation/retention or an empty draft entity | Create pending booking with a valid selection in this model; do not add empty draft/abandoned booking states. Confirm retention and selection-revision behavior separately. |
-| Administrative override | BR-76 grants Admin management but does not enumerate booking mutations | Do not add force-confirm, cancellation bypass, or recovery transitions without an approved policy. |
 
 No contradiction requiring an upstream edit was identified in the stated booking
 or showtime transitions. The incomplete vocabularies and unresolved policies above

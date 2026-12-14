@@ -55,7 +55,7 @@ The requirements and upstream analyses remain the source of truth.
 | UC-17 | Enter genres and manage movies | Admin | Core | FR-12 |
 | UC-18 | Configure prices and concession combos | Admin | Core | FR-13 |
 | UC-19 | Manage showtimes and their lifecycle | Admin, Manager within assigned cluster | Core | FR-14 |
-| UC-20 | View and administer bookings | Admin; Manager for viewing only | Core; Payment for an approved operation involving payment | FR-15 |
+| UC-20 | View and administer bookings | Admin; Manager for viewing only | Core; Payment for full cancellation refund | FR-15 |
 | UC-21 | Manage users and assigned roles | Admin | Core | FR-16 |
 | UC-22 | View audience lists and check in tickets | Staff, Manager within assigned cluster | Core | FR-17 |
 | UC-23 | View revenue, ticket sales, and occupancy reports | Admin, Manager within assigned cluster | Core | FR-18 |
@@ -584,10 +584,10 @@ details are an open security design point, not an assumed OTP requirement.
 **Collaborators:** Core and simulated Payment Service.
 **References:** FR-09; BR-36–BR-42, BR-70; Business Rules section 9.2.
 **Preconditions:** Booking-code authorization or Customer ownership is verified.
-Under proposed BR-38, booking is confirmed, showtime is `on_sale`, server time is
+Under BR-38, booking is confirmed, showtime is `on_sale`, server time is
 before scheduled start, and none of its tickets has been checked in.
 
-**Main success scenario (proposed cancellation policy):**
+**Main success scenario:**
 
 1. User opens the authorized booking through UC-14 and requests cancellation.
 2. The system presents cancellation terms and the full-booking scope; user confirms.
@@ -599,13 +599,13 @@ before scheduled start, and none of its tickets has been checked in.
    Payment Service without duplicating the refund.
 
 **Success postconditions:** Booking is cancelled, tickets cannot be used, seats
-are released, and the confirming payment has been refunded once.
+are released, and one full refund obligation exists for the confirming payment.
+Payment completion is reported separately after verification.
 **Alternatives and exceptions:** User declines confirmation: no change. Ineligible,
 checked-in, unauthorized, or already-cancelled booking: no new cancellation/refund.
 If check-in wins the race, cancellation fails; if cancellation wins, check-in fails.
-Partial cancellation is outside the proposed policy. Refund failure/timeout must
-not be reported as a completed refund; recovery and interim-state design remain
-unspecified upstream (section 8).
+The policy covers the entire booking. On a refund failure or timeout, show an
+outstanding refund and follow the recovery contract in System Architecture §5.4.
 
 ### UC-16 — Manage cinema clusters, rooms, and seat maps
 
@@ -696,28 +696,17 @@ at scheduled start even if Manager has not yet changed the status.
 
 ### UC-20 — View and administer bookings
 
-**Primary actors:** Admin; Manager for viewing only. **Secondary actors:** None.
-**Collaborator:** Core; Payment when an approved operation affects payment.
-**References:** FR-15; BR-75–BR-76; Actor Analysis, Booking management.
-**Preconditions:** Actor is authenticated with the required scope.
+**Primary actors:** Admin and Manager. **Collaborators:** Core and Payment.
+**References:** FR-15, BR-38–BR-42, BR-75–BR-76, BR-93.
+**Preconditions:** Actor is authenticated. Manager is assigned to the booking's cluster for viewing.
 
-**Main success scenario (specified viewing capability):**
+1. Actor opens the paginated booking list. Core limits Manager results to the assigned cluster and allows Admin system-wide scope.
+2. Actor opens a booking. Core rechecks scope and returns authorized details. Admin receives the current cancellation eligibility.
+3. For an eligible booking, Admin opens the whole-booking cancellation dialog, supplies a reason, and confirms. Core rechecks the Admin role and G-07 under the same locks as self-service cancellation and check-in.
+4. Core cancels the booking, invalidates tickets, releases the seats, and records the Admin, reason, time and one full refund obligation in one transaction.
+5. Payment processes the refund of the confirming payment. The detail screen shows the cancelled booking immediately and shows refund completion only after verification.
 
-1. Actor opens the paginated operational booking list.
-2. The server restricts Manager's results to their assigned cluster; Admin may
-   view bookings across the system.
-3. Actor selects a booking; the server rechecks scope and returns authorized details.
-
-**Success postconditions:** Authorized operational information is displayed.
-**Administrative alternative:** Admin may invoke an explicitly defined booking
-management operation once its detailed business policy is established. The server
-must validate that operation and preserve payment, seat, and ticket consistency.
-The upstream documents grant the permission but do not define its command set;
-manual confirmation, reassignment, price editing, or policy-bypassing cancellation
-are not inferred here. This is a specification gap recorded in section 8.
-**Alternatives and exceptions:** Manager modification requests are denied. Staff audience-list
-access does not grant this use case. Cross-cluster individual requests return 404;
-failed authorization or validation cannot alter booking data.
+**Alternatives and exceptions.** Manager and Staff cannot use the Admin command. An out-of-scope Manager detail request returns `404`. A missing reason is rejected. If the scheduled start is reached, the showtime is no longer `on_sale`, the booking is no longer confirmed, or a ticket was checked in, Core rejects the cancellation. Retrying after a cancellation returns the current state or a conflict and creates no new refund. Admin may refresh the detail to check the result.
 
 ### UC-21 — Manage users and assigned roles
 
@@ -769,23 +758,15 @@ time window unless a later policy explicitly adds that restriction.
 
 ### UC-23 — View revenue, ticket sales, and occupancy reports
 
-**Primary actors:** Admin, Manager. **Secondary actors:** None. **Collaborator:** Core.
-**References:** FR-18; BR-89–BR-90.
+**Primary actors:** Admin and Manager. **Collaborator:** Core.
+**References:** FR-18, BR-89–BR-90, BR-94–BR-97.
 **Preconditions:** Actor is authenticated.
 
-**Main success scenario:**
+1. Actor selects movie, cinema and local showtime date filters. Core validates the dates and limits Manager source rows to the assigned cluster before aggregation.
+2. Core calculates gross VND revenue, completed and outstanding cancellation refunds, net VND revenue, net tickets sold, and physical-seat occupancy using BR-94–BR-97.
+3. The report shows the filter period and metric definitions with chart and table equivalents. A later verified refund changes the same showtime cohort's results on refresh.
 
-1. Actor opens reports and selects movie, cinema, and time-period filters.
-2. The server validates filters and restricts Manager's source data to their
-   assigned cluster; Admin may request system-wide results.
-3. The system calculates and displays revenue, ticket sales, and occupancy statistics.
-
-**Success postconditions:** Authorized aggregates match the selected filters
-without including another cluster's data in Manager results.
-**Alternatives and exceptions:** Empty datasets produce an explicit empty/zero
-result rather than fabricated values. Invalid periods are rejected. Filters cannot
-bypass scope. Metric formulas, refund treatment, time basis, and Couple-seat
-occupancy counting remain open in section 8 and must be consistent with approved rules.
+**Alternatives and exceptions.** Invalid ranges produce field errors. A Manager's explicitly requested cinema outside the assigned cluster is out of scope. With no qualifying showtimes, display an empty result and unavailable occupancy. With nonzero capacity and no paid seats, occupancy is `0%`.
 
 ### UC-24 — Query LLM virtual assistant (`EXT-03`)
 
@@ -828,10 +809,10 @@ server configuration.
 | FR-12 | UC-17; UC-01 | Admin genre entry and movie management |
 | FR-13 | UC-18, UC-11; UC-01 | Admin pricing/combos and configured-price checkout |
 | FR-14 | UC-19; UC-01/05 | Scope, room assignment, opening sales, start, completion |
-| FR-15 | UC-20 | Admin system-wide management permission; Manager scoped viewing; command details open |
+| FR-15 | UC-20 | Admin system-wide viewing and eligible full cancellation with audit; Manager scoped viewing only |
 | FR-16 | UC-21 | Admin user/role management, Staff/Manager cluster assignment |
 | FR-17 | UC-22; UC-05 | Scoped audience lists, validated single check-in |
-| FR-18 | UC-23 | Revenue, ticket sales, occupancy by movie/cinema/time with scope |
+| FR-18 | UC-23 | Scoped reporting by movie, cinema and local showtime date using BR-94–BR-97 |
 | EXT-01–EXT-05 | UC-08, UC-10, UC-12, UC-24 | WebSocket seat sync, real payment gateway, LLM virtual assistant, Google OAuth, `autocannon` load testing |
 
 | Mandatory workflow from Requirements section 4 | Expansion here | E2E/demo completion evidence |
@@ -854,14 +835,13 @@ reported so downstream specifications do not silently invent policies.
 | Topic | Upstream evidence | Treatment in this analysis |
 | --- | --- | --- |
 | Approved business policies | Business Rules classification and final decision table | Business policies (10-min hold, isolated-seat rules, pre-payment lock, cancellation/refund, showtime lifecycle, concurrency, `404` scope) are confirmed baseline. |
-| Administrative booking actions | Actor Analysis, Booking management; BR-76 | UC-20 records the required permission and concrete viewing flow; the allowed mutation commands and their policies remain unspecified. Full behavioral acceptance for Admin mutations needs that decision. |
 | Refund/reversal failure recovery | BR-40, BR-78–BR-80 define successful refund/reversal effects, but not service-failure recovery | No invented interim booking/payment states, retry schedule, or manual recovery action. Define those during payment/process design; never claim a refund succeeded on timeout. |
 | Account policy | Actor Analysis notes unspecified Staff/Manager provisioning; FR-10 and SEC-02 do not define all account flows | Verification expiry/resend, editable profile fields, email changes, account provisioning, role-change session behavior, and Google OAuth (`EXT-04`) same-email account-linking rules need specification. SEC-02 revocation requirements remain binding. Forgot-password rate limiting is required where that endpoint exists; a complete reset journey is not established here. |
 | Booking-code protection | FR-06/09, SEC-03/08, BR-30/37/67/91 | Code access must preserve ownership/data protection; exact additional verification, if any, remains a security design choice. No extra OTP step is assumed. |
 | Configuration changes/deletion | FR-11–FR-13 and Actor Analysis specify management without detailed destructive-operation policies | Define effects on existing showtimes, bookings, and historical data before adding delete/layout-change actions. No cascading deletion or unrestricted movie/genre removal is inferred. |
 | Genre scope wording | FR-12 says manage genres and movies; Actor Analysis explicitly says setup requires genre entry and does not explicitly require a separate full genre CRUD module | UC-17 follows the existing actor analysis. Confirm the expected extent of genre editing/deletion before expanding it. |
 | Couple ticket cardinality | Domain Model relationship table (`Seat Selection — Ticket = 1 : 0..1`) and Business Rules (`BR-29`) | Confirmed as **1 Ticket (1 QR code) per Couple Seat Selection pair**; UC-10 treats the Couple pair as a complete unit and UC-13 issues 1 Ticket per selected unit. |
-| Roles, reports, and extensions | Domain Model assumes one role; BR-89/90 omit metric definitions; `EXT-01`–`EXT-05` opted in | UC-21 follows the current single-role assumption; report formulas, refunds/time basis, Couple occupancy counting, plus exact `EXT-02` gateway and `EXT-03` LLM provider choices need confirmation. |
+| Roles and extension providers | Domain Model assumes one role; `EXT-01`–`EXT-05` opted in | UC-21 follows the single-role assumption. The exact `EXT-02` payment gateway and `EXT-03` LLM provider remain open. |
 
 These open details do not remove any FR from scope. They distinguish documented
 required capabilities from policies the upstream documents have not finalized.

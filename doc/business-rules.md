@@ -9,7 +9,7 @@ Related document: [Actor Analysis](actor-analysis.md).
 - **[Required]**: Explicitly specified or directly required by the original assignment.
 - **[Approved]**: A team-approved business policy or implementation rule established where the original assignment did not specify exact details.
 
-All rules below are active baseline business rules. Areas still awaiting team definition (such as Admin booking mutations and report metric formulas) are noted explicitly at the end of this document.
+All rules below form the active business baseline.
 
 ## 1. Seat selection and reservation
 
@@ -190,7 +190,9 @@ Manager has booking-viewing permission, not general booking-management permissio
 
 - **BR-42 [Approved]:** A cancelled booking shall not be cancelled again or receive a duplicate refund. Concurrent cancellation requests shall produce only one successful cancellation.
 
-The original assignment requires cancellation according to a policy but does not specify cancellation eligibility, refund amounts, or partial-cancellation behavior.
+- **BR-93 [Approved] (FR-15, DEC-02).** An authenticated Admin may view bookings system-wide and cancel an entire eligible booking for any cinema cluster. The Admin must confirm the cancellation and supply a reason. Core records the Admin account, reason and cancellation time as part of the same transaction as `BR-41` and the single refund obligation. The same eligibility, refund and concurrency rules in `BR-38`–`BR-42` apply.
+
+Admin's booking mutation permission is limited to that cancellation command. Booking edits, partial cancellation, forced confirmation, restoration and independent refunds are outside this scope. Manager remains read-only within the assigned cluster. Guest and Customer self-service follows `BR-37`.
 
 ## 7. Ticket check-in
 
@@ -242,7 +244,12 @@ Admin check-in and dedicated audience-list permissions are not explicitly specif
 
 - **BR-90 [Required]:** Admin shall be able to view system-wide revenue, ticket sales, and occupancy reports by movie, cinema, and time period.
 
-Report filters and aggregations shall not bypass cinema-level access restrictions.
+Report filters and aggregations shall enforce cinema-level access restrictions before reading the source data.
+
+- **BR-94 [Approved] (FR-18, DEC-08).** Reports group and filter by movie, cinema and scheduled showtime start in `Asia/Ho_Chi_Minh`. The cinema dimension uses the `Cinema Cluster` of the showtime's `Screening Room`. A date range includes both selected calendar dates. Core uses a half-open interval from local midnight on the first date to local midnight after the last date. Include `on_sale`, `started` and `completed` showtimes. Results reflect the current data for those showtimes, including later settlements.
+- **BR-95 [Approved].** Gross revenue is the sum of locked totals in VND, including tickets and concessions, for bookings ever confirmed in the selected showtimes. A later cancellation keeps the booking in gross revenue. Net revenue is gross revenue minus verified completed cancellation refunds for those bookings. Show the VND amount still awaiting a cancellation refund separately. Attribute each refund to its original showtime and count it once. Reversals of unused payments are outside gross revenue, refunds and net revenue.
+- **BR-96 [Approved].** Net tickets sold is the count of issued Tickets in `valid` or `checked_in` state for the selected showtimes. Each Couple Seat Selection counts as one Ticket. Cancelled Tickets count as zero.
+- **BR-97 [Approved].** Occupancy is `100 × total booked physical seats ÷ total sellable physical seats`. Count `booked` showtime-seat rows in the numerator and all sellable seat rows instantiated for the included showtimes in the denominator. A sold Couple pair counts as two seats. Held seats count only toward capacity. A cancelled sale leaves the numerator when the seats are released. Aggregate seat counts before dividing across showtimes. Round the displayed percentage to at most two decimal places after calculating the ratio. With zero capacity, occupancy is unavailable. With positive capacity and no bookings, occupancy is `0%`.
 
 ## 9. Exceptional business scenarios
 
@@ -332,12 +339,12 @@ The HTTP 404 policy in BR-92 is a team-approved decision consistent with the Act
 | FR-10: Customer booking-related account capabilities   | BR-27, BR-37, BR-74                                                             |
 | FR-13: Ticket prices and concession combos             | BR-18–BR-24, BR-81–BR-84                                                        |
 | FR-14: Showtime management                             | BR-51–BR-60, BR-72                                                              |
-| FR-15: Booking management                              | BR-75–BR-76                                                                     |
+| FR-15: Booking management | BR-38–BR-42, BR-75–BR-76, BR-93 |
 | FR-17: Ticket check-in and audience lists              | BR-43–BR-50, BR-68                                                              |
-| FR-18: Statistics and reporting                        | BR-89–BR-90                                                                     |
+| FR-18: Statistics and reporting | BR-89–BR-90, BR-94–BR-97 |
 | ARC-04: Service data ownership                         | BR-78–BR-80, Section 9.1                                                        |
 | ARC-07: Currency display                               | BR-19                                                                           |
-| SEC-03: Authorization and IDOR                         | BR-37, BR-45, BR-52, BR-58, BR-67, BR-69–BR-70, BR-75–BR-76, BR-89–BR-90, BR-92 |
+| SEC-03: Authorization and IDOR                         | BR-37, BR-45, BR-52, BR-58, BR-67, BR-69–BR-70, BR-75–BR-76, BR-89–BR-90, BR-92–BR-93 |
 | SEC-06: DoS and rate limiting                          | BR-03, BR-71                                                                    |
 | SEC-08: Personal information protection                | BR-30, BR-67, BR-70, BR-91                                                      |
 | QA-01: Unit testing of isolated-seat rules and pricing | BR-13–BR-17, BR-20–BR-24, BR-81–BR-88                                           |
@@ -357,10 +364,11 @@ The team has confirmed and approved the following baseline policies:
 | Pricing                  | Price calculation formula, price-table selection criteria, conflict handling, and price-lock point                                                                                                                                        |
 | Booking and payment      | Booking states, locking booking contents before payment, prohibiting modifications after payment initiation, payment-to-booking association, payment retries, unique payment identification, idempotency, and additional payment handling |
 | Couple ticket cardinality| 1 `Ticket` (1 QR identifier) issued per Couple Seat Selection (covering the complete two-seat pair)                                                                                                                                       |
-| Cancellation and refunds | Cancellation eligibility, full-booking cancellation, full simulated refund, and ticket invalidation                                                                                                                                       |
+| Cancellation and refunds | Full cancellation, full refund of the confirming payment, ticket invalidation, and Admin eligibility and audit under BR-93 |
 | Ticket check-in          | QR validation, duplicate check-in prevention, and the permitted check-in time window                                                                                                                                                      |
 | Showtime operations      | The `draft` state, scheduling conflicts, modification restrictions, and scheduled-start cutoff                                                                                                                                            |
 | Exceptional scenarios    | Concurrent state changes, late payment reversal, notification retry, and duplicate-effect prevention                                                                                                                                      |
 | Access response policy   | HTTP 404 for individual resources outside the assigned cinema cluster                                                                                                                                                                     |
+| Reporting | Showtime-date basis, gross and net revenue, pending refunds, net ticket count, and physical-seat occupancy under BR-94–BR-97 |
 
-**Remaining open items (not yet finalized):** Admin booking mutation commands under `FR-15` (beyond read-only viewing) and exact report metric formulas under `FR-18`.
+See [System Architecture §12.2](system-architecture.md#122-unresolved-decisions-and-consistency-findings) for pending implementation and policy decisions.

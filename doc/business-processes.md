@@ -50,7 +50,7 @@ respective scope. No upstream document is modified by this analysis.
 | BP-04 | Book as Guest | Guest; Core, Payment, Notification | Showtime, selected seats/combos, entered contact information | Confirmed booking without an account association, emailed QR tickets, authorized code lookup |
 | BP-05 | Operate a showtime | Manager; Guest/Customer and Staff/Manager; Core and booking services | Configured movie/room, scoped operational accounts | Completed showtime with booking and check-in records |
 | BP-06 | Pay, confirm, and issue tickets | Guest/Customer initiates; Core, Payment, Notification | Locked pending booking, identified payment attempt, verified result | One confirming payment, booked seats, issued/delivered QR tickets |
-| BP-07 | Cancel an eligible booking | Guest/Customer; Core and Payment | Authorized booking, cancellation confirmation | Cancelled booking, invalid tickets, released seats, full simulated refund |
+| BP-07 | Cancel an eligible booking | Guest, Customer or Admin; Core and Payment | Authorized booking, confirmation, Admin reason where applicable | Cancelled booking, invalid tickets, released seats, full refund obligation |
 | BP-08 | View audience and check in | Staff/Manager; Core | Scoped showtime and QR ticket | Authorized audience list and one attributable successful Check-in |
 | BP-09 | Query virtual assistant (`EXT-03`) | All roles; Core and external LLM service | Natural-language movie/showtime question | Sanitized guidance grounded in public catalog/showtime data without PII or secrets |
 
@@ -395,30 +395,30 @@ mechanisms are not prescribed by this analysis.
 
 ## 9. BP-07 — Booking lookup, cancellation, and refund
 
-**Trigger:** Guest/Customer wants to cancel an existing booking.
-**Preconditions:** Valid booking-code authorization, or authenticated Customer
-ownership through account access. Under the proposed policy, booking is confirmed,
-showtime is `on_sale`, server time is strictly before scheduled start, and none
-of its tickets has been checked in.
-**References:** UC-14–UC-15; FR-09; BR-30, BR-36–BR-42,
-BR-67, BR-70, BR-91; Business Rules section 9.2.
+**Trigger:** Guest/Customer requests self-service cancellation or Admin requests
+operational cancellation.
+**Preconditions:** Valid booking-code access, Customer ownership, or authenticated
+Admin under BR-93. Booking is confirmed, the showtime is `on_sale`, server time
+is strictly before scheduled start and no ticket has been checked in.
+**References:** UC-14–UC-15, UC-20, FR-09, FR-15, BR-30, BR-36–BR-42, BR-67,
+BR-70, BR-91 and BR-93.
 
 | Step | Responsibility | Activity and handoff |
 | --- | --- | --- |
-| 1 | Guest/Customer → Core | Provide a booking code or select an owned booking from Customer history. |
+| 1 | Caller → Core | Open a booking via code access, owned booking history or the Admin Operations detail. |
 | 2 | Core → user | Authorize lookup and show protected booking details with cancellation eligibility. |
-| 3 | User → Core | Request cancellation, review terms/full-booking scope, and explicitly confirm. |
+| 3 | Caller → Core | Review whole-booking scope and confirm. Admin supplies a cancellation reason. |
 | 4 | Core | Recheck authorization and eligibility while serializing against check-in and other cancellation requests. |
-| 5 | Core | Cancel the whole booking including concessions, invalidate all its tickets, release booked seats, and establish the refund obligation for the confirming payment. |
-| 6 | Core → Payment | Request one full simulated refund for that payment. |
+| 5 | Core | Cancel the whole booking, invalidate tickets, release seats, and establish one refund obligation. Record the actor, reason and time for Admin in the same transaction. |
+| 6 | Core → Payment | Request one full refund for the confirming payment. The baseline uses simulated payment. |
 | 7 | Payment → Core → user | Verify refund completion and report it; otherwise preserve the unresolved obligation without claiming success. |
 
 ```mermaid
 flowchart TD
-    S(["User requests booking lookup"]) --> A{"Core: code access or account ownership authorized?"}
+    S(["Caller opens booking"]) --> A{"Core: booking code, ownership or Admin role authorized?"}
     A -->|No| R(["Reject without disclosing private booking data"])
     A -->|Yes| B["Core: show authorized details and terms"]
-    B --> C{"User confirms full-booking cancellation?"}
+    B --> C{"Caller confirms whole cancellation and Admin supplies reason?"}
     C -->|No| N(["No cancellation change"])
     C -->|Yes| D{"Core: cancellation guards pass at serialized update?"}
     D -->|No| X(["Reject ineligible or duplicate cancellation; no new refund"])
@@ -426,24 +426,21 @@ flowchart TD
     E --> P["Payment: refund confirming payment once"]
     P --> Q{"Refund completion verified?"}
     Q -->|Yes| F(["Cancelled booking with full simulated refund"])
-    Q -->|No| U(["Outstanding refund obligation; recovery design unresolved"])
+    Q -->|No| U(["Refund remains pending until verified"])
 ```
 
-**Decisions and exceptions:** Lookup must not leak another customer's private
-data; code access is validated separately from account ownership. Partial
-cancellation is outside the proposed policy. Cancellation at/after scheduled
-start, after `started`, or after any check-in is denied. If check-in wins a race,
-cancellation fails; if cancellation wins, check-in fails. Duplicate cancellation
-cannot create a second refund. A repeat may report the original result and its
-outstanding refund status without establishing another cancellation or obligation.
-Manager's scoped viewing permission is not a cancellation override; exact Admin
-booking mutation commands remain unspecified upstream.
+**Decisions and exceptions.** Booking-code and ownership paths protect private
+details separately. Manager remains read-only in Operations. The Admin command
+uses the same eligibility guard and concurrency rules as self-service.
+Cancellation at or after scheduled start, outside `on_sale`, or after any
+check-in fails. The winning transition blocks the conflicting check-in or
+cancellation. Repeats leave the existing cancellation and refund obligation intact.
 
 **Outcome and state handoff:** BK-04, TK-03, and SS-05 record business cancellation;
 PC-02 establishes refund obligation and PC-04 records verified completion.
 The consumed reservation is not reactivated. `cancelled` alone does not prove
-refund completion. This successful process does not settle the unresolved
-cross-service partial-failure/ordering contract.
+refund completion. Payment recovery follows System Architecture §5.4. Retry
+budgets and manual recovery permissions remain implementation decisions.
 
 ## 10. BP-08 — Audience lists and ticket check-in
 
@@ -508,7 +505,7 @@ table rows in State Analysis; they do not introduce another numbering scheme.
 | BP-04 | UC-04, UC-06, UC-10–UC-14 | Same reservation/booking transitions as BP-03; lookup is read-only | No account association or authentication requirement is added to Guest checkout; protected code lookup follows ticket delivery in the mandatory success flow. |
 | BP-05 | UC-05, UC-19, UC-22; UC-03/04 participation | SH-01–SH-04; BK-03, SR-03, SS-04 on cutoff | Lifecycle and server-time guards agree; Staff/Manager duty boundaries and Admin check-in exclusion are preserved. |
 | BP-06 | UC-12–UC-13 | PA-01–PA-03, BK-02/03, SR-02/03, SS-03/04, TK-01, PC-03/04 | Payment result, booking state, compensation, and email delivery remain distinct; repeated confirming callback cannot reverse payment A. |
-| BP-07 | UC-14–UC-15 | BK-04, TK-03, SS-05, PC-02/04 | Full-booking policy and check-in exclusion preserved; cancelled booking is distinct from completed refund. |
+| BP-07 | UC-14–UC-15, UC-20 | BK-04, TK-03, SS-05, PC-02/04 | Whole cancellation and check-in exclusion apply to self-service and Admin; audit Admin and track refund separately. |
 | BP-08 | UC-22 | TK-02 | Single successful Check-in; no booking transition or seat release; audience-list access has no invented admission-time restriction. |
 
 ### 11.1 Cross-process exception review
@@ -539,20 +536,18 @@ workflows and the demo sequence from Requirements section 4.
 | UC-03 — Customer booking | BP-03 and BP-06 | FR-01–FR-05, FR-07–FR-08, FR-10 |
 | UC-04 — Guest booking | BP-04 and BP-06 | FR-01–FR-09 |
 | UC-05 — Showtime operation | BP-05 with BP-03/BP-04 and BP-08 | FR-03–FR-08, FR-14, FR-17 |
-| Additional cancellation workflow | BP-07 | FR-09 |
+| Additional cancellation workflow | BP-07 | FR-09 and Admin cancellation in FR-15 |
 
 This deliverable focuses on the end-to-end processes requested by SA-03. Other
 required actor goals remain covered by SA-01: account profile/history management
 (UC-09), operational booking viewing/Admin management (UC-20), user/role management
-(UC-21), and reports (UC-23). They remain in project scope. This document does
-not invent Admin mutation commands or metric formulas that the sources leave
-undefined. FR-15/16/18 coverage is not claimed through the five mandatory flows.
+(UC-21), and reports (UC-23). Admin cancellation is specified in BP-07 and
+UC-20. Report definitions follow BR-94–BR-97. These supporting capabilities
+extend beyond the five mandatory flows.
 
 ## 13. Unresolved policies and consistency findings
 
-No change to the upstream permissions, booking states, or showtime transitions
-was needed. The existing documents leave the following process details unresolved;
-they are carried forward explicitly rather than silently finalized here.
+The following items track open process details and the approved policies they build on.
 
 | Topic | Upstream reference | Consequence for process design |
 | --- | --- | --- |
@@ -564,7 +559,7 @@ they are carried forward explicitly rather than silently finalized here.
 | Couple ticket count | Domain Model (`1 : 0..1`) and Business Rules (`BR-29`) | Confirmed as **1 Ticket (1 QR code) per Couple Seat Selection pair** across booking, delivery, cancellation, and check-in. |
 | Configuration changes/removal and genre scope | UC-16–UC-18 and Use Case Analysis section 8 | Confirm destructive-operation rules for referenced data and the intended extent of genre management; do not infer unrestricted CRUD from setup steps. |
 | Lifecycle command timing | State Analysis section 8/11 | Confirm stricter open/start/end command guards if needed; scheduled-time cutoff is independent of manual lifecycle progression. |
-| Administrative mutations, reports & extension providers | UC-20/UC-23/UC-24; State Analysis section 11 | Define approved Admin booking commands and report formulas separately; confirm exact `EXT-02` payment gateway and `EXT-03` LLM provider configuration. |
+| Extension providers | UC-24 and System Architecture §12.2 | Confirm exact `EXT-02` gateway and `EXT-03` LLM provider configuration. |
 
 The five mandatory success processes, their responsible participants, and their
 decision/exception paths are documented and cross-reviewed. Open policy details
