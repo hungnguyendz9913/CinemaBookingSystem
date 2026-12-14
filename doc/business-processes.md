@@ -108,8 +108,11 @@ Each save at steps 2–6 is validated independently; the diagram's validation
 decision summarizes those checks and does not defer them until the final step.
 The correction loop returns to the affected configuration item without requiring
 recreation of saved items. Overlapping schedules are rejected under proposed
-BR-57. Invalid input does not roll back earlier valid saves. Destructive changes
-to referenced movies/rooms/layouts require a policy not provided upstream.
+BR-57. Invalid input does not roll back earlier valid saves. Genre actions follow
+BR-105. Admin can archive or restore clusters, rooms, movies and combos under
+BR-106. Scheduling requires active resources, and seat-map revisions apply to
+new showtimes under BR-107. Pending combo selections and locked bookings follow
+BR-108 when a combo is archived.
 
 **Outcome and state handoff:** Core stores the setup and creates a `draft`
 Showtime (SH-01) with per-showtime availability (SS-01), following the proposed
@@ -559,7 +562,7 @@ The following items track open process details and the approved policies they bu
 | Account recovery and credential changes | BR-98–BR-101, Use Cases §8 | Email/password changes and recovery remain separate. Google linking follows BR-104. |
 | Booking-code protection | BR-102–BR-103 | Code summary is limited. Verify a booking-scoped email OTP for QR or cancellation. |
 | Couple ticket count | Domain Model (`1 : 0..1`) and Business Rules (`BR-29`) | Confirmed as **1 Ticket (1 QR code) per Couple Seat Selection pair** across booking, delivery, cancellation, and check-in. |
-| Configuration changes/removal and genre scope | UC-16–UC-18 and Use Case Analysis section 8 | Confirm destructive-operation rules for referenced data and the intended extent of genre management; do not infer unrestricted CRUD from setup steps. |
+| Configuration changes/removal and genre scope | UC-16–UC-19; BR-105–BR-108 | DEC-01 and DEC-06 define genre entry/listing, archive/restore, seat-map revisions and checkout behavior for archived combos. |
 | Lifecycle command timing | State Analysis section 8/11 | Confirm stricter open/start/end command guards if needed; scheduled-time cutoff is independent of manual lifecycle progression. |
 | Extension configuration | System Architecture §6.6 and §12.2 | Configure VNPAY Sandbox, the Gemini API and Google OAuth in the demo and exercise provider acceptance tests. |
 

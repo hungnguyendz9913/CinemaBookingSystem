@@ -32,7 +32,7 @@ system architecture into physical PostgreSQL 17 database designs for `core_db`,
 | --- | --- | --- |
 | **`[Required]`** | Directly mandated by [Software Requirements](requirement.md) (`ARC-04`, `SEC-*`, `PERF-*`, `OPS-04`). | Binding baseline |
 | **`[Approved]`** | Derived from Phase 0 approved policies in [Business Rules](business-rules.md) (`10-min hold`, isolated-seat rules, `BR-84` lock, `BR-38`–`42`, `BR-55`–`60`, `BR-92`), confirmed `1 Ticket (1 QR) / Couple Seat Selection` (`DEC-07`), and opted-in extensions (`EXT-01`–`EXT-05`). | Confirmed baseline |
-| **`[Proposed — Pending Team Review]`** | Physical schema choices within the accepted architecture or open upstream details (`DEC-01`, `DEC-06`, and `system-architecture.md §12.2`). | **Requires team review before freezing Knex migrations** |
+| **`[Proposed — Pending Team Review]`** | Physical schema choices within the accepted architecture or open upstream details (`system-architecture.md §12.2`). | **Requires team review before freezing Knex migrations** |
 
 ### 1.3 Global database conventions
 
@@ -595,23 +595,23 @@ Index `(user_id, token_type, created_at)` for resend windows. Serialize issuance
 
 ### 2.3 Table specifications — Venue & Catalog (`core_db`)
 
-#### `cinema_clusters` (`[Required]` `FR-11`, `[Proposed — DEC-06]`)
+#### `cinema_clusters` (`[Required]` `FR-11`, `[Approved]` archive policy `BR-106`)
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
 | `name` | `VARCHAR(150)` | `NOT NULL` | Cluster name |
 | `location` | `VARCHAR(255)` | `NOT NULL` | Cluster address/location (`domain-model.md`) |
-| `is_active` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | `[Proposed — Pending Team Review (DEC-06)]` soft-archive option |
+| `is_active` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | `FALSE` means archived. Scheduling also checks cluster status when using a room. |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
-#### `screening_rooms` (`[Required]` `FR-11`, `[Proposed — DEC-06]`)
+#### `screening_rooms` (`[Required]` `FR-11`, `[Approved]` archive policy `BR-106`)
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
-| `cinema_cluster_id` | `UUID` | `NOT NULL REFERENCES cinema_clusters(id) ON DELETE RESTRICT` | Parent cluster |
+| `cinema_cluster_id` | `UUID` | `NOT NULL REFERENCES cinema_clusters(id) ON DELETE RESTRICT` | Parent cluster stays fixed after creation (`BR-107`). |
 | `name` | `VARCHAR(100)` | `NOT NULL` | Room name (`UNIQUE (cinema_cluster_id, name)`) |
-| `is_active` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | `[Proposed — Pending Team Review (DEC-06)]` |
+| `is_active` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | Own archive status. Scheduling requires an active room and active parent. |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
@@ -633,7 +633,7 @@ Index `(user_id, token_type, created_at)` for resend windows. Serialize issuance
 | `created_by` | `UUID` | `NULL REFERENCES users(id) ON DELETE RESTRICT` | Admin who published the revision |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
-- **Layout immutability (`[Proposed — DB-REV-02]`):** Once any `showtimes` row references `seat_map_version_id`, that `seat_map_versions` row and its `seats` are treated as immutable. Admin edits allocate `version_number + 1`, insert the revised `seats` set, and flip `is_current = TRUE` inside one transaction so existing `showtime_seats` and Couple pairings (`BR-87`) are never corrupted.
+- **Layout immutability (`BR-107`; physical mechanism `[Proposed — DB-REV-02]`):** Publishing inserts the next version and its seat set and switches the current marker in one transaction. Published version contents stay fixed. New showtimes pin the current version at creation, and publication leaves existing `showtimes`, `showtime_seats` and Couple pairings unchanged (`BR-87`).
 
 #### `seats` (`[Required]` `FR-03`/`FR-11`, `[Approved]` `BR-15`/`BR-87`/`BR-88`)
 | Column | Type | Constraints | Notes |
@@ -649,19 +649,19 @@ Index `(user_id, token_type, created_at)` for resend windows. Serialize issuance
 | `grid_y` | `INTEGER` | `NOT NULL CHECK (grid_y >= 0)` | Visual row index |
 | `seat_type` | `VARCHAR(20)` | `NOT NULL CHECK (seat_type IN ('regular','vip','couple'))` | `BR-01` |
 | `couple_group_key` | `VARCHAR(30)` | `NULL` | Shared key for both physical seats in one Couple unit (`BR-07`/`BR-87`) |
-| `is_active` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | `[Proposed — DEC-06]` soft-disabled seat slot within a draft version |
+| `is_active` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | `[Proposed — DB-REV-02]` marks included slots at publication. Never toggle a slot in a published version. |
 
 - **Table `CHECK` & partial `UNIQUE` constraints:**
   - `chk_seats_couple_key`: `(seat_type = 'couple' AND couple_group_key IS NOT NULL) OR (seat_type IN ('regular', 'vip') AND couple_group_key IS NULL)`.
-  - Partial unique indexes: `uq_seats_version_label (seat_map_version_id, seat_label) WHERE is_active = TRUE` and `uq_seats_version_grid (seat_map_version_id, row_label, grid_x) WHERE is_active = TRUE` (prevents soft-deactivated draft seats from blocking label/coordinate reuse).
+  - Partial unique indexes: `uq_seats_version_label (seat_map_version_id, seat_label) WHERE is_active = TRUE` and `uq_seats_version_grid (seat_map_version_id, row_label, grid_x) WHERE is_active = TRUE` enforce distinct labels and coordinates among included slots.
 - **Application / deferred DB invariant:** Each `(seat_map_version_id, couple_group_key)` among `is_active = TRUE` seats must contain **exactly 2** adjacent physical seats in the same `row_label` and `segment_index`.
 
-#### `genres`, `movies`, `movie_genres` (`[Required]` `FR-12`, `[Proposed — DEC-01/06]`)
+#### `genres`, `movies`, `movie_genres` (`[Required]` `FR-12`, `[Approved]` policies `BR-105`–`BR-107`)
 | Table | Columns & Types | Constraints / Notes |
 | --- | --- | --- |
-| **`genres`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `name` `VARCHAR(100) NOT NULL UNIQUE`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `DEC-01` open on edit/delete; `ON DELETE RESTRICT` blocks orphan removal |
-| **`movies`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `title` `VARCHAR(255) NOT NULL`, `description` `TEXT NOT NULL`, `duration_minutes` `INTEGER NOT NULL CHECK (duration_minutes > 0)` **`[Proposed]`**, `poster_url` `VARCHAR(500) NULL`, `is_active` `BOOLEAN NOT NULL DEFAULT TRUE` **`[Proposed — DEC-06]`**, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `duration_minutes` (`[Proposed]`) enables computing `scheduled_end` for `BR-57` overlap checks; `poster_url` references a versioned HTTPS delivery URL for the team's Cloudinary account. A null value uses the SPA placeholder (`PERF-04`, Architecture §9.2). |
-| **`movie_genres`** | `movie_id` `UUID NOT NULL REFERENCES movies(id) ON DELETE CASCADE`, `genre_id` `UUID NOT NULL REFERENCES genres(id) ON DELETE RESTRICT` | `PRIMARY KEY (movie_id, genre_id)` (`domain-model.md` `0..* : 0..*`) |
+| **`genres`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `name` `VARCHAR(100) NOT NULL UNIQUE`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | Admin lists and adds genres (`BR-105`). |
+| **`movies`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `title` `VARCHAR(255) NOT NULL`, `description` `TEXT NOT NULL`, `duration_minutes` `INTEGER NOT NULL CHECK (duration_minutes > 0)` **`[Proposed]`**, `poster_url` `VARCHAR(500) NULL`, `is_active` `BOOLEAN NOT NULL DEFAULT TRUE`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `is_active` supports archive/restore. `duration_minutes` enables computing `scheduled_end` without changing existing intervals on a catalog edit (`BR-57`, `BR-107`). `poster_url` references a versioned Cloudinary HTTPS URL. A null value uses the SPA placeholder (`PERF-04`, Architecture §9.2). |
+| **`movie_genres`** | `movie_id` `UUID NOT NULL REFERENCES movies(id) ON DELETE RESTRICT`, `genre_id` `UUID NOT NULL REFERENCES genres(id) ON DELETE RESTRICT` | `PRIMARY KEY (movie_id, genre_id)` (`domain-model.md` `0..* : 0..*`). Changing a movie's genre assignments updates these associations without modifying genre rows. |
 
 ---
 
@@ -700,14 +700,14 @@ Index `(user_id, token_type, created_at)` for resend windows. Serialize issuance
 | `created_by` | `UUID` | `NULL REFERENCES users(id) ON DELETE RESTRICT` | Admin or seed maintainer |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
-#### `concession_combos` (`[Required]` `FR-13`, `[Proposed — DEC-06]`)
+#### `concession_combos` (`[Required]` `FR-13`, `[Approved]` archive policy `BR-106`, `BR-108`)
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
 | `name` | `VARCHAR(150)` | `NOT NULL` | Combo display name |
 | `description` | `TEXT` | `NULL` | `[Proposed]` optional combo contents description |
 | `unit_price_vnd` | `INTEGER` | `NOT NULL CHECK (unit_price_vnd >= 0)` | Configured VND price |
-| `is_active` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | `[Proposed — DEC-06]` |
+| `is_active` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | Active status is checked for new selections and the first booking lock. Preserve archived rows for existing booking references. |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
 
@@ -1171,8 +1171,8 @@ These database questions remain for migration review within the accepted `AD-01`
 | Review ID | Linked Reference | Database Design Question to Confirm | Current Proposed Baseline in This Document |
 | --- | --- | --- | --- |
 | `DB-REV-01` | `BR-81`–`BR-83`, `§12.2` | Exact pricing criteria columns on `price_tables`, holiday calendar, and time-slot cutoffs | `cinema_cluster_id`, `format`, `day_type`, `time_slot`, `priority`, `valid_from/to` + `holiday_dates` table and `Asia/Ho_Chi_Minh` windows (`morning` `[05:00,12:00)`, `afternoon` `[12:00,17:00)`, `evening` `[17:00,22:00)`, `late` `[22:00,05:00)`) |
-| `DB-REV-02` | `BR-57`, `domain-model.md §6` | Room layout versioning, catalog/showtime columns for overlap & UI (`seat_map_versions`, `movies.duration_minutes`, `showtimes.scheduled_end`) | Immutable `seat_map_versions` (`is_current` partial unique) + `showtimes.seat_map_version_id` pinning + `EXCLUDE USING gist` |
-| `DB-REV-03` | `DEC-01`, `DEC-06`, `domain-model.md §6` | Delete vs. soft-archive policy (`is_active` vs `ON DELETE RESTRICT`) and retention of historical `expired`/`released` `seat_reservations` | `ON DELETE RESTRICT` + `is_active` flags (plus partial unique active constraints on `seats`) + historical reservations retained |
+| `DB-REV-02` | `BR-57`, `BR-107`, `domain-model.md §6` | Verify the physical layout-pinning design, publication transaction, and overlap constraints in migrations | Immutable published `seat_map_versions`, current version marker, `showtimes.seat_map_version_id` and `EXCLUDE USING gist` |
+| `DB-REV-03` | `BR-105`–`BR-108`, `domain-model.md §6` | Verify archive/reference constraints and concurrent guards. Decide retention for historical `expired`/`released` `seat_reservations`. | `ON DELETE RESTRICT` and `is_active` flags for archived records. Historical reservation retention remains a proposal. |
 | `DB-REV-04` | `BR-98`–`BR-103`, `DEC-03`–`DEC-05` | Verify proof expiry, session invalidation, OTP budgets under concurrency and cleanup of expired records | `account_tokens`, `users.session_version`, booking-grant hashes and durable issuance/attempt history |
 | `DB-REV-05` | `BR-93`–`BR-97`, `DEC-02`, `DEC-08` | Verify the migration constraints and report query plan for the approved policies | Admin audit columns and reporting from scoped showtimes, booking/payment snapshots, Tickets and physical seat rows |
 | `DB-REV-06` | `EXT-02`, `EXT-04`, System Architecture §6.6 | Verify VNPAY reference/evidence constraints, refund reconciliation, and one-use Google flows in migrations and integration tests | VNPAY merchant reference/date, gateway transaction/refund references, and unique Google identity and Customer/provider constraints |

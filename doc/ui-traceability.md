@@ -51,8 +51,8 @@ classified into three explicit statuses:
 | `FR-08` | QR e-ticket delivery via email after confirmation | `UC-13`; `UC-03`, `UC-04` | `UF-06` | `SCR-BKG-05`, `SCR-BKG-07` | `BOOKING-04/05` | Covered (`DEC-07`: 1 QR/Couple pair confirmed) |
 | `FR-09` | Summary by code, scoped OTP for QR/cancellation, owner access | `UC-14`, `UC-15` | `UF-07` | `SCR-BKG-06/07/08` | `BOOKING-01/02/06`–`13`, `PAYMENT-09/10/11`, `COMMON-11/12` | Covered by `BR-38`–`BR-42` and `BR-102`–`BR-103`. |
 | `FR-10` | Registration, email verification, session, profile and history | `UC-07/08/09`, `UC-02` | `UF-01`, `UF-02` | `SCR-AUTH-01`–`03`, `SCR-ACC-01/02` | `AUTH-01`–`10`, `COMMON-06/07/08/11` | Verification and editable fields follow `BR-98`–`BR-99`. Credential changes and account recovery remain separate. |
-| `FR-11` | Admin manages cinema clusters, rooms & seat maps | `UC-16`; `UC-01` | `UF-08` | `SCR-ADM-01`–`SCR-ADM-05` | `OPERATIONS-01/02/04`, `COMMON-04/06/09` | Covered (destructive rules `Escalated`) |
-| `FR-12` | Admin manages genres and movies | `UC-17`; `UC-01` | `UF-08` | `SCR-ADM-06`, `SCR-ADM-07`, `SCR-ADM-08` | `OPERATIONS-01/02/04` | **Partial** — entry + movie CRUD covered; genre edit/delete scope `Escalated` |
+| `FR-11` | Admin manages cinema clusters, rooms & seat maps | `UC-16`; `UC-01` | `UF-08` | `SCR-ADM-01`–`SCR-ADM-05` | `OPERATIONS-01/02/03/04`, `COMMON-04/06/09` | Covered in screen specification; archive/restore and version notices are visual updates (`DEC-06`) |
+| `FR-12` | Admin manages genres and movies | `UC-17`; `UC-01` | `UF-08` | `SCR-ADM-06`, `SCR-ADM-07`, `SCR-ADM-08` | `OPERATIONS-01/02/03/04` | Covered for approved genre entry/listing and movie management (`DEC-01`, `DEC-06`); movie archive controls are a visual update |
 | `FR-13` | Admin configures price tables and concession combos | `UC-18`, `UC-11`; `UC-01` | `UF-08` | `SCR-ADM-09`–`SCR-ADM-12` | `OPERATIONS-01/02/03/04`, `CHECKOUT-04` | Covered (criteria/priority `Accommodated`) |
 | `FR-14` | Admin/Manager manage showtimes, rooms & `on_sale`/`started`/`completed` | `UC-19`; `UC-01`, `UC-05` | `UF-08`, `UF-09` | `SCR-OPS-01`, `SCR-OPS-02`, `SCR-OPS-03` | `OPERATIONS-01`–`06`, `COMMON-12` | Covered (`[Approved]` lifecycle) |
 | `FR-15` | Admin system-wide viewing and eligible cancellation; Manager views only within assigned cluster | `UC-20` | `UF-08`, `UF-09` | `SCR-OPS-05`, `SCR-OPS-06` | `OPERATIONS-01`, `BOOKING-06`–`09`, `PAYMENT-*`, `COMMON-12` | Covered in the screen specification. Prototype delta tracked in §6. |
@@ -161,26 +161,26 @@ classified into three explicit statuses:
 | Pre-payment hold revision strategy (`SR-04`) | Upstream ambiguity | `Accommodated` | `CHECKOUT-08` re-reads authoritative hold ownership without promising old-hold retention |
 | Failed refund user-facing interim UX (`state-models.md §6.2`) | Upstream gap | `Accommodated` | `PAYMENT-09/11` show separate unverified refund status; backend retry/recovery remains escalated |
 | Admin cancellation (`FR-15`, `UC-20`) | Approved policy; asset delta | `Resolved` in policy | `SCR-OPS-06` specifies Admin-only whole cancellation with a required reason. Apply the control/dialog to the older mockups. |
-| Genre management scope: `FR-12` ("manage") vs `actor-analysis.md` ("enter") | Upstream inconsistency (affects `FR-12`) | `Escalated` | `SCR-ADM-06` provides list + entry form only; edit/delete awaits decision |
+| Genre management scope: `FR-12` ("manage") vs `actor-analysis.md` ("enter") | Upstream wording difference (affects `FR-12`) | `Resolved` in project scope | `DEC-01` and `BR-105` confirm the existing list and entry form in `SCR-ADM-06`. Genre assignment is part of the movie editor. |
 | Account verification and provisioning | Approved policy; visual delta | `Resolved` in policy | Update SCR-AUTH-02/03, SCR-ACC-01 and SCR-ADM-13/14 mockups to match BR-98–BR-101. Credential changes and recovery remain open. Google linking follows BR-104. |
 | Booking-code proof (`UC-14`) | Approved policy; visual delta | `Resolved` in policy | Apply code summary, OTP request/verification, and proof-expiry feedback to SCR-BKG-06/07 mockups. |
-| Destructive edits/deletions for referenced clusters, rooms, layouts, movies, combos | Missing policy | `Escalated` | Admin screens omit Delete buttons and cascading warnings |
+| Removing referenced clusters, rooms, layouts, movies or combos | Approved policy; visual delta | `Resolved` in policy | `DEC-06` and `BR-106`–`BR-108` specify archive/restore, guarded scheduling, versioned layouts and combo review. Apply updated controls and feedback to the older mockups. |
 | Approved business rules and architecture decisions | Decision status | `Resolved` | `business-rules.md` records the approved business baseline. [System Architecture §11](system-architecture.md#11-architecture-decision-records-adrs) records accepted `AD-01`–`AD-11`. |
 
 ## 7. Team decisions needed (in-repo sign-off)
 
-Team members can review the open decisions below and record the agreed choice
-directly in this table (or during PR review) **without creating additional GitHub issues**:
+This table records the approved choices for team review. Open follow-ups appear
+with the corresponding screen and architecture contracts.
 
-| ID | Topic & affected scope | Options to decide | Status / Decision |
+| ID | Topic & affected scope | Chosen behavior | Status / Decision |
 | --- | --- | --- | --- |
-| `DEC-01` | **Genre management (`FR-12` vs `actor-analysis.md`, `SCR-ADM-06`):** `requirement.md` says "manage", while `actor-analysis.md` specifies entry-only | **A:** Entry + list only (current wireframe) / **B:** Add edit & delete | `Pending` |
+| `DEC-01` | **Genre management (`FR-12`, `SCR-ADM-06`)** | Admin lists and adds genres. Movie edits can change genre assignments. | `Approved` — `BR-105` |
 | `DEC-02` | **Admin booking mutations (`FR-15`, `UC-20`, `SCR-OPS-06`)** | Admin may cancel an eligible whole booking system-wide with a required reason and recorded actor/time. Manager remains read-only. | `Approved` — `BR-93` |
 | `DEC-03` | **Customer email verification and profile** | Pending registration, set password with a single-use 24-hour link, resend cooldown and limits. Edit name and optional phone. | `Approved` — `BR-98`–`BR-99`. Recovery and credential changes are separate decisions. |
 | `DEC-04` | **Initial Admin, Staff/Manager invitation and role changes** | Deployment bootstrap, Admin invitation with one cluster, and session invalidation on role/cluster change. | `Approved` — `BR-100`–`BR-101` |
 | `DEC-05` | **Booking-code lookup** | Code shows a limited summary. Email OTP grants 10 minutes of scoped access for QR or cancellation. Customer ownership path stays available. | `Approved` — `BR-102`–`BR-103` |
-| `DEC-06` | **Destructive configuration changes (`FR-11`–`FR-13`, `SCR-ADM-*`):** Deleting/editing clusters, rooms, seat maps, movies, or combos already referenced by showtimes/bookings | **A:** Block when referenced / **B:** Soft-archive only | `Pending` |
-| `DEC-07` | **Couple ticket QR cardinality (`domain-model.md §6`, `SCR-BKG-07`, `SCR-OPS-04`):** Number of QR tickets issued per Couple Seat Selection | **A:** 1 QR ticket per pair / **B:** 2 QR tickets (1 per physical seat) | `Approved` — **Option A** (1 QR ticket per Couple pair) |
+| `DEC-06` | **Catalog and cinema configuration (`FR-11`–`FR-13`, `SCR-ADM-*`)** | Archive/restore venues, rooms, movies and combos. Preserve historical references and published layouts. Block venue/room/movie archive while a showtime is `on_sale` or `started`. | `Approved` — `BR-106`–`BR-108` |
+| `DEC-07` | **Couple ticket QR cardinality (`domain-model.md §6`, `SCR-BKG-07`, `SCR-OPS-04`):** Number of QR tickets issued per Couple Seat Selection | 1 QR ticket per pair | `Approved` |
 | `DEC-08` | **Report formulas (`FR-18`, `SCR-OPS-07`)** | Group by local showtime dates. Use locked confirmed totals, subtract completed cancellation refunds, and distinguish Ticket count from physical-seat occupancy. | `Approved` — `BR-94`–`BR-97`; business baseline approved and `AD-01`–`AD-11` accepted. |
 
 ## 8. Design coverage checklist (for `#13` Wireframes & Figma review)

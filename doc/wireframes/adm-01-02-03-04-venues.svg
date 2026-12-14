@@ -36,7 +36,7 @@
   <text x="192.0" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Cụm rạp Cầu Giấy</text>
   <text x="361.33333333333337" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Hà Nội</text>
   <text x="530.6666666666667" y="221" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Sửa | Phòng chiếu</text>
-  <text x="184" y="260" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="start">Không có nút Xóa khi chưa có chính sách hủy/xóa dây chuyền.</text>
+  <text x="184" y="260" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="start">Lưu trữ cụm rạp không làm mất lịch sử suất chiếu và đặt vé.</text>
   <text x="736" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">SCR-ADM-02: Tạo / Sửa cụm rạp (1280px)</text>
   <text x="1412" y="90" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="400" fill="#475569" text-anchor="end">/admin/cinemas/new</text>
   <rect x="736" y="100" width="676" height="340" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>

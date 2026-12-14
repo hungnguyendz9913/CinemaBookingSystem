@@ -353,8 +353,8 @@ restrictions below are **Approved upstream** under BR-55–BR-60.
 
 | ID | From → To | Trigger and guards | Effects / source |
 | --- | --- | --- | --- |
-| SH-01 | New → `draft` | Authorized Admin/Manager schedules a movie in an existing room; correct cluster and no room overlap | Save schedule; establish per-showtime seat availability; BR-51–BR-53, BR-55/57/58 |
-| SH-02 | `draft` → `on_sale` | Authorized Admin/Manager opens sales | Enable reservations/payment only while G-02 holds; BR-54–BR-56 |
+| SH-01 | New → `draft` | Authorized Admin/Manager schedules an active movie in an active room and cluster, within scope and without room overlap | Save schedule and pin the current room layout for per-showtime seats; BR-51–BR-53, BR-55/57/58/106/107 |
+| SH-02 | `draft` → `on_sale` | Authorized Admin/Manager opens sales with an active movie, room and cluster | Enable reservations/payment only while G-02 holds; a draft with an archived reference stays in `draft`; BR-54–BR-56, BR-106 |
 | SH-03 | `on_sale` → `started` | Authorized Admin/Manager starts screening | Reject new booking/confirmation/check-in; expire pending bookings and release their held seats; BR-54/55/72/80 |
 | SH-04 | `started` → `completed` | Authorized Admin/Manager ends screening | Preserve historical booking/ticket/check-in data; prevent reopening; BR-54/55/60 |
 

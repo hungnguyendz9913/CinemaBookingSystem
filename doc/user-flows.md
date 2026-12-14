@@ -22,9 +22,9 @@ No upstream document is modified by this deliverable.
 - UI feedback and recovery states reference the composable families in
   [UI State Analysis](ui-states.md) (`COMMON`, `AUTH`, `SEAT`, `CHECKOUT`, `PAYMENT`,
   `BOOKING`, `ADMISSION`, `OPERATIONS`, `REPORT`).
-- **Open policies:** Account recovery, credential changes and destructive
-  configuration cascades are tracked separately. Email verification, invitations
-  and booking lookup follow BR-98–BR-103.
+- **Open policies:** Account recovery and credential changes are tracked separately.
+  Email verification, invitations and booking lookup follow BR-98–BR-103. Admin
+  configuration and archive behavior follow BR-105–BR-108.
 
 ### 1.1 Issue dependencies and their application
 
@@ -172,7 +172,7 @@ flowchart TD
 5. User continues to `SCR-BKG-03` (`/checkout/:bookingId/review`):
    - **`UF-04` (Customer):** Account contact information is prefilled for review (`BR-27`, `BR-74`).
    - **`UF-05` (Guest):** User enters required contact information without registration or authentication (`BR-26`, `BR-73`).
-6. Core validates contact data (`CHECKOUT-02`), resolves exactly one price table (`CHECKOUT-04` if missing/ambiguous), calculates VND subtotals/total (`BR-23`), locks booking contents and price snapshot (`[Proposed] BR-84`, `CHECKOUT-05`), and advances to `SCR-BKG-04`.
+6. Core validates contact data (`CHECKOUT-02`), resolves exactly one price table (`CHECKOUT-04` if missing/ambiguous) and checks active status for the selected combos (`CHECKOUT-10`, `BR-108`). If a combo was archived, return to `SCR-BKG-02` to remove or replace it and then review the recalculated total. On successful validation, Core calculates VND subtotals/total (`BR-23`), locks booking contents and price snapshot (`BR-84`, `CHECKOUT-05`), and advances to `SCR-BKG-04`.
 
 ```mermaid
 flowchart TD
@@ -183,15 +183,18 @@ flowchart TD
     E2 --> S
     V -->|"Sync / network error"| E3["SEAT-09: Stale banner, revalidate before hold"]
     E3 --> S
-    V -->|Accepted| H["SEAT-04: Accepted Hold + Server Expiry -> SCR-BKG-02"]
-    H -->|"Optional combos / skip"| REV["SCR-BKG-03: Review & Contact"]
+    V -->|Accepted| H["SEAT-04: Accepted Hold + Server Expiry"]
+    H --> C["SCR-BKG-02: Optional Concessions"]
+    C -->|"Select or skip"| REV["SCR-BKG-03: Review & Contact"]
     REV -->|"Edit seats before lock"| S
     REV -->|"Check deadline & G-02"| EXP{"Hold expired or showtime cutoff?"}
     EXP -->|Yes| EX["CHECKOUT-06 / CHECKOUT-07: Disable continue -> New selection SCR-BKG-01"]
-    EXP -->|No| PR{"Contact & Pricing valid?"}
+    EXP -->|No| PR{"Contact, pricing and combos valid?"}
     PR -->|"Missing/invalid contact"| E4["CHECKOUT-02: Adjacent field errors"]
     E4 --> REV
     PR -->|"Missing or conflicting price table"| E5["CHECKOUT-04: Block payment, show error"]
+    PR -->|"Selected combo archived before lock"| EC["CHECKOUT-10: Return to concessions"]
+    EC --> C
     PR -->|Yes| LK["CHECKOUT-05: Lock contents & price snapshot -> SCR-BKG-04"]
 ```
 
@@ -266,6 +269,10 @@ flowchart TD
    - **Venues & Seat Maps (`FR-11`):** `SCR-ADM-01` (cluster list) → `SCR-ADM-02` (cluster editor) → `SCR-ADM-03` (room list) → `SCR-ADM-04` (room editor) → `SCR-ADM-05` (visual seat-map editor with aisles/segments and complete Couple pairing).
    - **Genres & Movies (`FR-12`):** `SCR-ADM-06` (genre list & entry form) and `SCR-ADM-07` → `SCR-ADM-08` (movie list & editor).
    - **Pricing & Combos (`FR-13`):** `SCR-ADM-09` → `SCR-ADM-10` (price tables, displaying missing/ambiguous matching conflicts under `OPERATIONS-03`) and `SCR-ADM-11` → `SCR-ADM-12` (concession combos).
+
+   Admin can archive or restore saved clusters, rooms, movies and combos. A live
+   showtime conflict blocks cluster, room or movie archive (`OPERATIONS-03`,
+   `BR-106`). Saving a revised seat map affects only new showtimes (`BR-107`).
    - **Users & Roles (`FR-16`):** `SCR-ADM-13` → `SCR-ADM-14`. Admin invites new Staff/Manager with one Cinema Cluster. The invitee activates at `SCR-AUTH-03` and sets a password. Updating an existing role or cluster ends current sessions (`OPERATIONS-07`, BR-100–BR-101).
 2. **System-wide Operational Screens.** Admin opens `SCR-OPS-05/06` for booking details and can confirm a whole-booking cancellation with a reason when eligible. The detail shows booking and refund outcomes separately. Admin can manage showtimes in `SCR-OPS-01/02/03` and read system-wide `SCR-OPS-07` reports by local showtime date. Ticket check-in remains a Staff/Manager action.
 
@@ -292,7 +299,7 @@ flowchart TD
 **Primary actor:** Manager (assigned to one cinema cluster). **Related:** `UC-05`, `UC-19`, `UC-20` (read-only), `UC-23`, `BP-05`, `FR-14`, `FR-15`, `FR-18`.
 
 1. Manager opens `SCR-OPS-01` (`/operations/showtimes`) scoped to their assigned cluster.
-2. Manager creates or edits a showtime in `SCR-OPS-02`, assigning a room from the same cluster (`BR-58`). Core rejects cross-cluster rooms, overlapping room schedules (`BR-57`), or movie/room/start-time edits when active reservations/confirmed bookings exist (`BR-59`, `OPERATIONS-03`).
+2. Manager creates or edits a showtime in `SCR-OPS-02`, selecting an active movie and active room in their assigned active cluster (`BR-58`, `BR-106`). Core rejects archived configuration, cross-cluster rooms, overlapping room schedules (`BR-57`), or movie/room/start-time edits when active reservations/confirmed bookings exist (`BR-59`, `OPERATIONS-03`). Archived configuration also blocks opening sales from an existing draft.
 3. Manager opens `SCR-OPS-03` (`/operations/showtimes/:showtimeId`) to execute confirmed lifecycle transitions (`OPERATIONS-05`): `draft` → `on_sale` → `started` (expires pending bookings & releases holds) → `completed` (cannot reopen under `BR-60`).
 4. Manager inspects cluster bookings in read-only mode (`SCR-OPS-05` → `SCR-OPS-06`) and cluster reports in `SCR-OPS-07` (`REPORT-01..04`).
 5. Manager may also enter `SCR-OPS-04` for audience lists and check-in (`UF-10`).

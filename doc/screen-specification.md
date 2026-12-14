@@ -122,7 +122,8 @@ date/time, format, and availability summary when supplied. Image dimensions rema
 and offscreen posters are lazy-loaded (PERF-04).
 
 **Inputs and validation:** Search with autocomplete; cinema, date, 2D/3D/IMAX,
-time-window filters; pagination. Invalid filter/date values are rejected safely.
+time-window filters; pagination. Discovery and autocomplete exclude archived
+movies and venues (`BR-106`). Invalid filter/date values are rejected safely.
 
 **Actions and navigation:** Select a suggestion/card -> SCR-PUB-02; an eligible showtime
 -> SCR-BKG-01 for G/C. Filters can be cleared and result pages navigated. Operational users can
@@ -144,7 +145,8 @@ suggestions; COMMON.
 **Purpose:** Inspect a movie and choose a showing; all visitors.
 
 **Displayed information:** Movie descriptive metadata and genres, poster, available
-cinema, date/time, format, and showtime choices; internal scheduling drafts are not shown.
+cinema, date/time, format, and showtime choices. An archived movie has no public
+detail, and only publicly visible showtimes are listed (`BR-106`).
 
 **Inputs and validation:** Cinema/date/format/time filters within that movie's
 showtimes, with server-validated values and paginated lists when needed.
@@ -290,17 +292,18 @@ arrow-key/Enter/Space interaction; COMMON + SEAT + CHECKOUT.
 
 **References:** FR-05;
 [UC-11](use-cases.md#uc-11--select-concessions-and-review-booking-information); BR-21,
-BR-22, BR-23, BR-84.
+BR-22, BR-23, BR-84, BR-108.
 
 **Purpose:** Add optional popcorn/drink combos to an authorized attempt; G/C.
 
-**Displayed information and inputs:** Available combos, configured unit prices,
+**Displayed information and inputs:** Active combos, configured unit prices,
 non-negative integer quantities, concession subtotal, seats, booking total, and hold
 deadline.
 
 **Actions and validation:** Adjust quantities or continue with no concessions. Core
-validates availability, quantities, pricing, hold eligibility, and editability. No-combo
-availability is a valid state; loading failure is not the same state.
+validates availability, quantities, pricing, hold eligibility, and editability. If a
+selected combo was archived before locking, identify it and let the customer remove
+or replace it. An empty active catalog is a valid state distinct from a load error.
 
 **Navigation:** Continue -> SCR-BKG-03; Back -> SCR-BKG-01 only while editable. Locked
 contents are read-only; expired attempts offer reselection, not editing.
@@ -315,7 +318,7 @@ contents are read-only; expired attempts offer reselection, not editing.
 
 **References:** FR-05, FR-06;
 [UC-11](use-cases.md#uc-11--select-concessions-and-review-booking-information); BR-20
-through BR-27, BR-73, BR-74, BR-81 through BR-84; G-05.
+through BR-27, BR-73, BR-74, BR-81 through BR-84, BR-108; G-05.
 
 **Purpose:** Verify the final selection/contact information before payment; G enters
 required contacts, C reviews available prefilled account information.
@@ -328,7 +331,9 @@ BR-73/74.
 
 **Actions and validation:** Review/confirm contacts and totals; Core validates the
 required fields and exactly resolvable pricing. The content/price lock is explained before
-the first payment attempt. Missing/ambiguous pricing blocks payment.
+the first payment attempt. Missing/ambiguous pricing blocks payment. If Core finds
+an archived combo before the first lock, link back to SCR-BKG-02 and require review
+of the recalculated total before initiating payment.
 
 **Navigation:** Continue -> SCR-BKG-04 after authoritative readiness checks; Back ->
 SCR-BKG-02 while editable. A form error preserves non-secret input.
@@ -504,14 +509,16 @@ display field errors; stale lifecycle values require refetch before action.
 **Route:** `/operations/showtimes/new`, `/operations/showtimes/:showtimeId/edit`.
 
 **References:** FR-14;
-[UC-19](use-cases.md#uc-19--manage-showtimes-and-their-lifecycle); BR-51 through BR-59.
+[UC-19](use-cases.md#uc-19--manage-showtimes-and-their-lifecycle); BR-51 through BR-59,
+BR-106–BR-107.
 
 **Purpose:** Schedule or update a showtime; M assigned-cluster only, A system-wide.
 
 **Displayed information and inputs:** Movie, screening room and its cinema cluster,
 scheduled start time, format, and current lifecycle status when editing. These are the
-scheduling inputs and context described in UC-19. The selected room and movie must
-exist.
+scheduling inputs and context described in UC-19. Offer active movies and rooms in
+active clusters. When an existing draft references an archived record, show the
+reference and let the actor choose an eligible replacement.
 
 **Actions and validation:** Save or cancel; validate permitted room/cluster, time
 consistency, non-overlap under proposed BR-57, and change restrictions for active
@@ -541,7 +548,8 @@ management context and mutation eligibility. Booking details are never exposed t
 through this screen.
 
 **Actions and validation:** M/A edit -> SCR-OPS-02; eligible open-sales/start/complete
-actions have specific confirmation dialogs and server rechecks. S/M audience ->
+actions have specific confirmation dialogs and server rechecks. Show the archive
+conflict when the assigned movie, room or cluster prevents opening sales (`BR-106`). S/M audience ->
 SCR-OPS-04. No check-in action is offered to A.
 
 **Navigation and business constraints:** Back -> SCR-OPS-01. Reaching scheduled start
@@ -658,9 +666,12 @@ and cross-cluster Manager comparisons are outside the specified scope.
 ## 8. Admin configuration screens
 
 The SCR-ADM-* screens in this section require Admin authentication and server
-authorization. They use the shared COMMON and OPERATIONS state families. Create/edit labels below
-are proposed UX arrangements for required management capabilities; none grants
-unrestricted deletion or modification of historical/occupied resources.
+authorization. They use the shared COMMON and OPERATIONS state families. Cluster,
+room, movie and combo lists display archive status and let Admin find archived
+records. Their editors expose `Lưu trữ` and `Khôi phục` for saved records. Confirm
+archiving and explain its effect on future use. Show the authoritative conflict if
+an `on_sale` or `started` showtime blocks archiving a cinema cluster, room or movie
+(`OPERATIONS-03`, BR-106). Archive controls do not delete records.
 
 ### SCR-ADM-01 - Cinema cluster list
 
@@ -696,9 +707,9 @@ offers creation. Return from editors preserves list context.
 location, the information identified by the Domain Model. Editing displays the existing
 record and its related room context.
 
-**Inputs and available actions:** Save the permitted cluster configuration or cancel
-unsaved edits. Additional contact fields and destructive-change policies are not
-specified by UC-16.
+**Inputs and available actions:** Save/cancel and archive/restore an existing cluster.
+Explain that archiving also makes its rooms unavailable for scheduling while
+preserving their individual archive states.
 
 **Validation and navigation:** Invalid fields are rejected without discarding edits, and
 unsaved navigation triggers a warning; save/cancel -> SCR-ADM-01; existing rooms -> SCR-ADM-03.
@@ -740,10 +751,11 @@ and parent cinema cluster. The room layout is maintained through SCR-ADM-05, con
 with the Domain Model relationships.
 
 **Inputs and available actions:** Save/cancel; open the persisted room's seat-map
-editor.
+editor; archive/restore a saved room. Show when its parent cluster prevents
+scheduling.
 
 **Validation and navigation:** Room/cluster relationships and approved attributes are
-validated; room reassignment or deletion is not assumed to be safe for existing shows.
+validated. The cluster is read-only after room creation (`BR-107`).
 Save/cancel -> SCR-ADM-03; layout -> SCR-ADM-05.
 
 **Presentation:** OperationsForm
@@ -769,8 +781,9 @@ not prescribed.
 
 **Validation:** Seat identities and positions must form a coherent room layout, with
 complete Couple grouping under the source policy. The layout reflects the room and
-seating-segment relationships in the Domain Model and BR-07/15/87/88. Effects of
-changing a layout already used by showtimes remain unspecified upstream.
+seating-segment relationships in the Domain Model and BR-07/15/87/88. Explain before
+saving that this publishes a new layout for new showtimes and existing showtimes
+keep their layouts (`BR-107`).
 
 **Navigation and presentation:** Back -> SCR-ADM-03; OperationsMap.
 
@@ -791,9 +804,9 @@ paginated genre list. Invalid or duplicate entries receive feedback from the
 authoritative validation result. The name corresponds to the Genre entity in the Domain
 Model.
 
-**Validation and navigation:** Genre edit/delete operations remain dependent on the
-difference between FR-12 and the actor analysis, recorded in section 10. Movie
-configuration is reachable through the Admin sidebar.
+**Validation and navigation:** Genre actions are limited to entry and listing
+(`BR-105`). Movie configuration and genre assignment are reachable through the
+Admin sidebar.
 
 **Presentation:** OperationsList with accessible contextual form
 
@@ -835,6 +848,8 @@ poster reference follows the storage and delivery decision in
 and optionally paste a Cloudinary poster URL from the team account. Upload the
 poster through the Media Library. The form saves a poster URL and can preview
 it in a fixed `2:3` slot with a placeholder when the URL is missing or fails.
+Admin can archive or restore a saved movie under BR-106. Duration edits preserve
+existing scheduled intervals (BR-107).
 
 **Validation and navigation.** Invalid movie fields, genre references, or a poster
 URL outside the configured HTTPS Cloudinary account prevent saving. Preserve
@@ -920,8 +935,9 @@ BR-24, BR-84.
 **Purpose and displayed information:** Configure a concession combo using its name and
 configured VND price, as identified by the Domain Model and UC-18.
 
-**Inputs and available actions:** Save/cancel; no unsupported inventory-management
-module or destructive cascade is introduced.
+**Inputs and available actions:** Save/cancel and archive/restore a saved combo.
+Explain that an archived combo is unavailable for new selections while locked
+bookings keep it under BR-108.
 
 **Validation and navigation:** Validate configured price and required fields; protect
 locked/confirmed snapshots and referenced historical records. Return -> SCR-ADM-11.
@@ -944,15 +960,16 @@ Staff/Manager through SCR-ADM-14. Never display credential hashes or proof.
 
 **Access:** Authenticated Admin. **Routes:** `/admin/users/new` and `/admin/users/:userId`.
 
-**References:** FR-16, UC-21, BR-100–BR-101, SEC-02/03/08.
+**References:** FR-16, UC-21, BR-100–BR-101, BR-106, SEC-02/03/08.
 
-**Invite.** Enter name and email, choose Staff or Manager, and select one Cinema
-Cluster. Core validates uniqueness and role/scope. Show a pending invitation
+**Invite.** Enter name and email, choose Staff or Manager, and select one active
+Cinema Cluster. Core validates uniqueness and role/scope. Show a pending invitation
 and allow resend on the existing pending account under BR-100. The invitee sets
 their password through SCR-AUTH-03.
 
 **Edit.** Assign one allowed role and enforce one Cinema Cluster for Staff or
-Manager. Customer and Admin carry no cluster. On role/scope change, show that
+Manager. New assignments offer active clusters only. Customer and Admin carry
+no cluster. On role/scope change, show that
 existing sessions end and invalidate any pending invitation. Admin may issue a
 new invitation for the current assignment.
 
@@ -1034,7 +1051,7 @@ retain their source classification throughout the three UX documents.
 | Source limitation | Source evidence | Affected screens and treatment |
 | --- | --- | --- |
 | Account credential changes and recovery | BR-99 and System Architecture §12.2 | Email/password changes and password recovery await policy. Registration verification, profile fields and invitation rules are defined in BR-98–BR-101. |
-| Configuration-change/deletion effects are unspecified; genre-management wording differs between requirements and actor analysis | [Use Cases, section 8](use-cases.md#8-upstream-gaps-and-decisions-requiring-confirmation); [Actor administration matrix](actor-analysis.md#system-administration) | SCR-ADM-01 through SCR-ADM-12 retain the specified setup/edit responsibilities; SCR-ADM-06 covers genre entry. Unspecified destructive operations and broader genre mutations are not added |
+| Genre-management wording differs between the requirement and actor analysis. Configuration archive behavior is approved. | [Use Cases, section 8](use-cases.md#8-upstream-gaps-and-decisions-requiring-confirmation); BR-105–BR-108 | SCR-ADM-06 covers entry and listing. Configuration editors use archive/restore and publish seat-map revisions under DEC-06. |
 | Price-table criteria and precedence are not fully defined | [Business Rules, pricing](business-rules.md#4-ticket-and-concession-pricing); BR-81 through BR-84 | SCR-ADM-09/10 and SCR-BKG-03 describe configured pricing and unresolved-price feedback without choosing new pricing dimensions or a matching algorithm |
 | Couple ticket cardinality is confirmed (`DEC-07`) | [Domain Model, section 6](domain-model.md#6-modeling-assumptions); [Ticket lifecycle](state-models.md#7-ticket-lifecycle) | `SCR-BKG-07` and `SCR-OPS-04` treat each Couple Seat Selection as issuing **1 Ticket (1 QR code)** for the complete pair |
 | Hold replacement behavior, booking creation/retention, and compensation recovery have open details | [State Analysis, section 11](state-models.md#11-upstream-gaps-and-proposed-decisions); [Process consistency findings](business-processes.md#13-unresolved-policies-and-consistency-findings) | SCR-BKG-01 through SCR-BKG-08 distinguish current eligibility and verified outcomes without guaranteeing old-hold retention, choosing a history policy, or introducing manual recovery actions |

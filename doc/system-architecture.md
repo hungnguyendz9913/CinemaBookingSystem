@@ -652,6 +652,17 @@ domain validation inside its own database transaction. Proposed implementation:
    required. Perform network calls after commit; never hold cinema locks while
    waiting for SMTP or another service.
 
+Core applies `BR-105`–`BR-108` to Admin configuration. Archive and restore
+are status updates. Scheduling and opening sales serialize with archive on
+the affected catalog rows. Lock those rows before showtime rows in a consistent
+order and validate the active status and showtime references inside the same
+transaction. Publication and new showtime creation also serialize on the room
+so each showtime pins one complete layout. Checkout serializes the first
+booking lock with combo archive and rechecks the selected combos before
+writing the snapshot. A retry of an already locked booking uses that snapshot.
+Historical lookups and reports retain their authorization checks and include
+archived references.
+
 The exact isolation level, lock SQL, schema constraints, and deadlock retry limits
 belong to database implementation. A showtime-level lock is a simple proposed
 starting point but may serialize too much traffic; refine only while preserving
@@ -2514,6 +2525,12 @@ session invalidation and code-based booking authorization follow BR-98–BR-103.
 
 **DEC-02 and DEC-08:** Admin cancellation and report formulas follow the
 approved `BR-93`–`BR-97` policies in [Business Rules](business-rules.md).
+
+**DEC-01 and DEC-06.** Genre entry/listing and catalog archive/restore
+follow `BR-105`–`BR-108`. Validate archive versus sales opening, seat-map
+publication versus showtime creation, and combo archive versus first payment
+lock in database integration tests. The upstream wording difference in FR-12
+is recorded in [UI Traceability §6](ui-traceability.md#6-missing-coverage-inconsistencies-and-resolution-register).
 
 **Deployment and coverage decisions.** §9.2 records the cloud topology, domains, poster delivery and SMTP transport. §10.3 records how QA-06 maps to the three service workspaces.
 

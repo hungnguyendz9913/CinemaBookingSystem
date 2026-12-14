@@ -92,10 +92,13 @@ items retain their status from [Requirements Traceability Matrix](ui-traceabilit
 
 ### 3.5 Admin configuration (`SCR-ADM-01`–`14`)
 - **`SCR-ADM-01`–`04` ([adm-01-02-03-04-venues.svg](wireframes/adm-01-02-03-04-venues.svg)):** Cluster & room lists/editors with parent-child breadcrumbs and no unapproved Delete buttons.
-- **`SCR-ADM-05` ([adm-05-seat-map-editor.svg](wireframes/adm-05-seat-map-editor.svg)):** Keyboard-operable seat grid with segments/aisles, inspector panel for Regular/VIP/Couple pairing (`OPERATIONS-02` on incomplete pair), and limitation notice for active showtimes.
-- **`SCR-ADM-06` ([adm-06-genres.svg](wireframes/adm-06-genres.svg)):** Contextual genre entry form + paginated list (no edit/delete buttons while `FR-12` scope is escalated).
+- **`SCR-ADM-05` ([adm-05-seat-map-editor.svg](wireframes/adm-05-seat-map-editor.svg)):** Keyboard-operable seat grid with segments/aisles, inspector panel for Regular/VIP/Couple pairing (`OPERATIONS-02` on incomplete pair), and publication notice for new showtimes (`BR-107`).
+- **`SCR-ADM-06` ([adm-06-genres.svg](wireframes/adm-06-genres.svg)):** Contextual genre entry form and paginated list under `BR-105`.
 - **`SCR-ADM-07`–`08` ([adm-07-08-movies.svg](wireframes/adm-07-08-movies.svg)):** Movie table with `2:3` poster slots and form with title, description, and existing-genre multi-select.
 - **`SCR-ADM-09`–`12` ([adm-09-10-11-12-pricing-combos.svg](wireframes/adm-09-10-11-12-pricing-combos.svg)):** Price tables with `OPERATIONS-03` conflict warnings (`BR-83`), VND combo list/editor, and snapshot-preservation notice (`BR-24/84`).
+
+The cluster, room, movie and combo mockups still need the archive status,
+archive/restore controls and conflict feedback in the [screen specification](screen-specification.md#8-admin-configuration-screens).
 - **`SCR-ADM-13`–`14` ([adm-13-14-users.svg](wireframes/adm-13-14-users.svg)).** Current user list and role editor. Pending visual updates add invitation/resend controls and role/cluster session-revocation feedback under `BR-100`–`BR-101`.
 
 ### 3.6 Shared shells and system feedback (`SCR-SYS-01`)

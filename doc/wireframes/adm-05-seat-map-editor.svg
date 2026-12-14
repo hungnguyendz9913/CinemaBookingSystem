@@ -78,9 +78,9 @@
   <text x="1008" y="410" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="700" fill="#0F172A" text-anchor="start">Panel thuộc tính xếp ngay dưới sơ đồ</text>
   <rect x="1008" y="506" width="180" height="32" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
   <text x="1098.0" y="526.0" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">Lưu sơ đồ</text>
-  <text x="28" y="606" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">Upstream Limitation Note (SCR-ADM-05)</text>
+  <text x="28" y="606" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#1E293B" text-anchor="start">Phạm vi áp dụng sơ đồ ghế (SCR-ADM-05)</text>
   <rect x="28" y="616" width="1384" height="160" rx="8" fill="#FFFFFF" stroke="#334155" stroke-width="1.8"/>
   <rect x="48" y="650" width="1344" height="44" rx="6" fill="#E2E8F0" stroke="#334155" stroke-width="1.2"/>
   <text x="58" y="669" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Escalated: Sửa sơ đồ phòng đang có suất chiếu / đặt chỗ</text>
-  <text x="58" y="685" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Ảnh hưởng tới suất chiếu đã tồn tại chưa được đặc tả upstream; giữ xác nhận cẩn trọng và không xóa dây chuyền.</text>
+  <text x="58" y="685" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Bản đồ ghế mới áp dụng cho suất chiếu tạo sau khi lưu. Các suất đã tạo giữ bản đồ ghế hiện tại.</text>
 </svg>

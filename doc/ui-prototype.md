@@ -156,7 +156,7 @@ Every functional requirement (`FR-01`–`FR-18`) in [Requirements Traceability M
 | Batch 5 | `SCR-ADM-03` | `/admin/cinemas/:cinemaId/rooms` | `FR-11` | Admin | `1280 / 768` | `OPERATIONS-01`, cluster breadcrumbs, no Delete |
 | Batch 5 | `SCR-ADM-04` | `/admin/cinemas/:cinemaId/rooms/new`, `/:id/edit` | `FR-11` | Admin | `1280 / 768` | `OPERATIONS-02/04`, link to `SCR-ADM-05` |
 | Batch 5 | `SCR-ADM-05` | `/admin/rooms/:roomId/seat-map` | `FR-03`, `FR-11` | Admin | `1280 / 768` | `OPERATIONS-02` (incomplete Couple pair error), segments/aisles, keyboard cues (`UI-04`) |
-| Batch 5 | `SCR-ADM-06` | `/admin/genres` | `FR-12` *(partial)* | Admin | `1280 / 768` | `OPERATIONS-01/02/04`, entry form + list only (`DEC-01`) |
+| Batch 5 | `SCR-ADM-06` | `/admin/genres` | `FR-12` | Admin | `1280 / 768` | `OPERATIONS-01/02/04`, approved entry form and list (`DEC-01`) |
 | Batch 5 | `SCR-ADM-07` | `/admin/movies` | `FR-12` | Admin | `1280 / 768` | `OPERATIONS-01`, `2:3` poster thumbnails, no Delete |
 | Batch 5 | `SCR-ADM-08` | `/admin/movies/new`, `/:id/edit` | `FR-12` | Admin | `1280 / 768` | `OPERATIONS-02/04`, existing-genre multi-select, no media-upload module |
 | Batch 5 | `SCR-ADM-09` | `/admin/prices` | `FR-13` | Admin | `1280 / 768` | `OPERATIONS-01/03` (`BR-83` conflict warning badge) |
@@ -213,12 +213,12 @@ Aligned with [ui-traceability.md §8](ui-traceability.md#8-design-coverage-check
 
 | ID | Topic & Affected Screens | Upstream Status | Current Safe Representation in Figma Prototype | Handoff Impact When Team Decides |
 | --- | --- | --- | --- | --- |
-| `DEC-01` | Genre management scope ([`FR-12`](requirement.md#3-yêu-cầu-chức-năng-bắt-buộc) vs [Actor Analysis](actor-analysis.md#system-administration), `SCR-ADM-06`) | `Pending` (`Escalated`) | Entry form + paginated genre list only; no Edit/Delete row buttons | If Option B is chosen, add Edit/Delete actions and `DEC-06` guardrails |
+| `DEC-01` | Genre entry and listing ([`FR-12`](requirement.md#3-yêu-cầu-chức-năng-bắt-buộc), `SCR-ADM-06`) | `Approved` (`BR-105`) | Entry form and paginated genre list | Existing genre frame matches the approved behavior. Genre assignment stays in the movie editor. |
 | `DEC-02` | Admin booking cancellation (`FR-15`, `UC-20`, `SCR-OPS-06`) | `Approved` (`BR-93`) | Existing prototype shows detail inspection. | Add Admin-only whole cancellation with required `Lý do hủy`, confirmation, and separate refund status. Manager view remains read-only. |
 | `DEC-03` | Email verification and profile (`SCR-AUTH-02/03`, `SCR-ACC-01`) | `Approved` (`BR-98`–`BR-99`) | Existing registration/result and profile frames predate the policy. | Move password setup to verification, add resend and expose approved name/phone edits. |
 | `DEC-04` | Account invitations and scope changes (`SCR-ADM-13/14`) | `Approved` (`BR-100`–`BR-101`) | Existing frames show user list and assignment. | Add invite/resend for Staff/Manager and warn that role/cluster changes end current sessions. |
 | `DEC-05` | Booking lookup (`SCR-BKG-06/07/08`) | `Approved` (`BR-102`–`BR-103`) | Existing frames show code input and QR detail. | Add limited summary and email OTP step, and hide QR/cancel when authorization expires. |
-| `DEC-06` | Destructive config edits/deletions ([`FR-11`–`FR-13`](requirement.md#3-yêu-cầu-chức-năng-bắt-buộc), `SCR-ADM-01..12`) | `Pending` (`Escalated`) | All Admin list/editor screens omit Delete buttons and cascading delete modals | Add block-when-referenced alert or soft-archive status toggle once decided |
+| `DEC-06` | Configuration archive and layout publication ([`FR-11`–`FR-13`](requirement.md#3-yêu-cầu-chức-năng-bắt-buộc), `SCR-ADM-01`–`05`, `07/08`, `11/12`) | `Approved` (`BR-106`–`BR-108`) | Existing lists and editors predate archive/restore. | Add status/filter, archive confirmation, restore and showtime-conflict feedback. Show the new-showtimes-only layout notice and the archived combo review path in `SCR-BKG-02/03`. |
 | `DEC-07` | Couple ticket QR cardinality ([Domain Model §6](domain-model.md#6-modeling-assumptions), `SCR-BKG-07`, `SCR-OPS-04`) | **`Approved`** (`DEC-07` Option A) | Flexible QR ticket card list (`SCR-BKG-07`) and audience seat rows (`SCR-OPS-04`) already accommodate 1 QR per pair | Confirm **1 QR ticket per Couple pair** during Frontend/Core binding |
 | `DEC-08` | Report formulas (`FR-18`, `SCR-OPS-07`) | `Approved` (`BR-94`–`BR-97`) | Existing metric banner and chart/table regions provide space for definitions. | Apply local showtime-date labels, gross/net VND, completed/pending refunds, net tickets, and physical-seat occupancy. |
 

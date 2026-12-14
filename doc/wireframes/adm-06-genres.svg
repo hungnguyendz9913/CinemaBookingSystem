@@ -43,5 +43,5 @@
   <text x="906" y="150" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">768px: Form nhập xếp trên bảng danh sách phân trang</text>
   <rect x="892" y="326" width="504" height="44" rx="6" fill="#E2E8F0" stroke="#334155" stroke-width="1.2"/>
   <text x="902" y="345" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#0F172A" text-anchor="start">Escalated (FR-12 vs actor-analysis.md)</text>
-  <text x="902" y="361" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Không vẽ nút Sửa/Xóa thể loại khi chưa chốt phạm vi CRUD đầy đủ.</text>
+  <text x="902" y="361" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="10" font-weight="400" fill="#334155" text-anchor="start">Thêm thể loại tại đây. Chọn thể loại cho từng phim trong màn hình sửa phim.</text>
 </svg>

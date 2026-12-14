@@ -255,9 +255,9 @@ User flows (#10), the requirements traceability matrix (#11), and wireframes
 ## 8. Upstream scope limitations
 
 The [screen limitations](screen-specification.md#10-upstream-limitations-affecting-screens)
-track pending account recovery, credential changes and configuration changes
-affecting existing records. Verification, invitations and booking-code access
-follow BR-98–BR-103 and use the destinations above.
+track pending account recovery and credential changes. Verification, invitations
+and booking-code access follow BR-98–BR-103. The existing Admin editors carry
+the BR-106 archive/restore actions for clusters, rooms, movies and combos.
 
 ## 9. In-scope extension routes & navigation additions (`EXT-01`–`EXT-04`)
 

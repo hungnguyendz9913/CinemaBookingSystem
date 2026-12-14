@@ -345,23 +345,56 @@ The HTTP 404 policy in BR-92 is a team-approved decision consistent with the Act
   authoritative for the verified address (Gmail or a managed Google Workspace
   account). Other addresses go through `BR-98` first and can be linked afterwards.
 
+## 11. Catalog and cinema configuration
+
+- **BR-105 [Approved] (FR-12, DEC-01).** Admin can list and add genres. Core
+  offers no genre rename, archive or delete operation. Admin can change a
+  movie's genre assignments using existing genres. This is the project scope
+  for the broader “manage genres” wording in FR-12.
+- **BR-106 [Approved] (FR-11–FR-13, DEC-06).** Admin can archive and restore
+  cinema clusters, rooms, movies and concession combos. Archiving retains the
+  row, its references and the existing scope of historical reads. The Admin
+  API exposes no hard-delete operation for these records or published seat
+  maps. Core rejects archiving a cluster, room or movie referenced by an
+  `on_sale` or `started` showtime, regardless of scheduled start time. A
+  `draft` showtime retains its references; new scheduling, schedule changes and
+  opening sales require an active movie, room and parent cluster. Archiving a
+  cluster makes its rooms unavailable for scheduling without changing their
+  individual status. Public discovery excludes archived movies and venues.
+  New Staff/Manager assignments require an active cluster;
+  existing assignments and report access retain their current scope.
+- **BR-107 [Approved] (FR-11, FR-14, DEC-06).** A room keeps its parent cluster.
+  Publishing a seat-map change creates a new layout version for new showtimes
+  in that room. Existing showtimes, including drafts, keep their layout when a
+  new version is published. A published layout's seats, labels and Couple
+  pairings cannot be changed in place. A movie duration edit does not change
+  existing scheduled intervals.
+- **BR-108 [Approved] (FR-05, FR-13, DEC-06).** Only active concession combos
+  can be added to or included in a first-time booking lock. If a combo becomes
+  inactive before the lock, Core asks the customer to remove or replace it and
+  recalculates the review total before payment. A locked booking can continue
+  under BR-84 with its original contents and prices. Configuration changes
+  preserve confirmed bookings, tickets, refunds and reporting evidence.
+
 ## Requirement traceability
 
 | Requirement                                            | Related business rules                                                          |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------- |
 | FR-03: Seat map and seat types                         | BR-01, BR-07                                                                    |
 | FR-04: Seat synchronization and reservation control    | BR-02–BR-12, BR-61–BR-63                                                        |
-| FR-05: Booking workflow                                | BR-01, BR-21–BR-23, BR-25, BR-32, BR-73–BR-74, BR-84                            |
+| FR-05: Booking workflow                                | BR-01, BR-21–BR-23, BR-25, BR-32, BR-73–BR-74, BR-84, BR-108                    |
 | FR-06: Guest checkout | BR-25–BR-26, BR-30, BR-73, BR-99, BR-102–BR-103 |
 | FR-07: Simulated payment                               | BR-28, BR-32, BR-35, BR-63–BR-65, BR-77–BR-80, BR-84                            |
 | FR-08: QR electronic tickets                           | BR-29, BR-46, BR-66                                                             |
 | FR-09: Booking lookup and cancellation | BR-30, BR-34, BR-36–BR-42, BR-67, BR-70, BR-91, BR-102–BR-103 |
 | FR-10: Customer account and profile | BR-27, BR-37, BR-74, BR-98–BR-99, BR-101 |
-| FR-13: Ticket prices and concession combos             | BR-18–BR-24, BR-81–BR-84                                                        |
-| FR-14: Showtime management                             | BR-51–BR-60, BR-72                                                              |
+| FR-11: Cinema configuration | BR-01, BR-106–BR-107 |
+| FR-12: Genre entry and movie management | BR-105–BR-107 |
+| FR-13: Ticket prices and concession combos             | BR-18–BR-24, BR-81–BR-84, BR-106, BR-108 |
+| FR-14: Showtime management                             | BR-51–BR-60, BR-72, BR-106–BR-107                                                |
 | FR-15: Booking management | BR-38–BR-42, BR-75–BR-76, BR-93 |
 | FR-17: Ticket check-in and audience lists              | BR-43–BR-50, BR-68                                                              |
-| FR-16: Operational account management | BR-100–BR-101 |
+| FR-16: Operational account management | BR-100–BR-101, BR-106 |
 | FR-18: Statistics and reporting | BR-89–BR-90, BR-94–BR-97 |
 | EXT-04: Google account sign-in and linking | BR-98, BR-101, BR-104 |
 | ARC-04: Service data ownership                         | BR-78–BR-80, Section 9.1                                                        |

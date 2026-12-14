@@ -178,6 +178,7 @@ acceptance decision.
 | CHECKOUT-07 Showtime cutoff | Server reaches scheduled start or lifecycle no longer accepts booking | Showing no longer bookable; dependent actions disabled | Check outstanding result; choose another showing; stale `on_sale` does not override time; G-02, BR-56/72 |
 | CHECKOUT-08 Revision rejected/uncertain | Pre-payment replacement selection fails or result is unknown | Do not claim either old or new seats are safely held | Read current reservation ownership before continuing; retention policy remains open; State Analysis SR-04 |
 | CHECKOUT-09 Context unavailable | Direct link/reload lacks valid attempt authorization or prerequisites | Safe lookup/sign-in/start-over guidance without private data | Restore via approved proof/session; else SCR-BKG-06 or discovery; opaque IDs alone grant nothing |
+| CHECKOUT-10 Combo unavailable before lock | Core rejects a selected combo that was archived before the first booking lock | Identify the unavailable combo and block payment | Remove or replace on SCR-BKG-02, then confirm the recalculated total in SCR-BKG-03; BR-108 |
 
 The interface displays the server deadline; a countdown is advisory and is reconciled
 after tab suspension/reload. Under proposed BR-08 it starts at successful hold creation
@@ -304,7 +305,7 @@ selected showtime and focus.
 | --- | --- | --- | --- |
 | OPERATIONS-01 List ready/empty | Authorized filtered page loaded | Appropriate scope heading, filters, records or empty-state guidance | Read/page; permitted create/edit only; no scope expansion through filters |
 | OPERATIONS-02 Editor invalid | Invalid fields, parent relation, role/cluster combination, or seat layout | Specific adjacent errors and retained edits | Correct and save; M may select only its own rooms; [UC-16](use-cases.md#uc-16--manage-cinema-clusters-rooms-and-seat-maps)-21, BR-58 |
-| OPERATIONS-03 Configuration conflict | Overlapping showtime, protected live-show changes, or unresolved pricing | Explain rejected change and current authoritative data | Refetch and choose a permitted update; no destructive bypass; BR-57/59/81-84 |
+| OPERATIONS-03 Configuration conflict | Overlapping showtime, protected live-show changes, unresolved pricing, a showtime blocking archive, or archived configuration blocking scheduling or sales opening | Explain rejected change and current authoritative data | Refetch and choose a permitted update. For a blocked archive, keep the resource active; BR-57/59/81-84/106 |
 | OPERATIONS-04 Unsaved/saving/saved | Dirty editor, pending save, verified saved result | Unsaved warning, busy action, then server-confirmed result | Cancel safely, wait, or return to list; unknown save uses COMMON-13 |
 | OPERATIONS-05 Lifecycle action available | Authorized M/A, server permits next transition | Current status and explicit open-sales/start/complete action | Confirm exact showing/consequence; submit once; SH-02/03/04 |
 | OPERATIONS-06 Lifecycle action rejected | Stale lifecycle, time/dependency guard, unauthorized caller | Safe conflict/denial; current status after refetch | Refresh and review; no backwards transition or reopening completed show; BR-55-60 |
@@ -371,8 +372,8 @@ primary specialization and meaningful recovery destination.
 | SCR-ACC-01 | COMMON form/conflict; AUTH session end | Correct permitted fields or SCR-AUTH-01 |
 | SCR-ACC-02 | COMMON empty/filter/read; BOOKING status labels | SCR-PUB-01 or SCR-BKG-07 |
 | SCR-BKG-01 | SEAT-01 through SEAT-10; CHECKOUT-01/06/07/08/09 | Revalidate/reselect or SCR-PUB-02 |
-| SCR-BKG-02 | CHECKOUT-01/03/04/05/06/07/08/09; COMMON form | SCR-BKG-01/03 or authoritative result |
-| SCR-BKG-03 | CHECKOUT-01/02/04/05/06/07/09; COMMON form | Correct review, SCR-BKG-02, or result/reselection |
+| SCR-BKG-02 | CHECKOUT-01/03/04/05/06/07/08/09/10; COMMON form | SCR-BKG-01/03 or authoritative result |
+| SCR-BKG-03 | CHECKOUT-01/02/04/05/06/07/09/10; COMMON form | Correct review, SCR-BKG-02, or result/reselection |
 | SCR-BKG-04 | PAYMENT-01 through PAYMENT-06/12; CHECKOUT locked/expiry | SCR-BKG-05 for the result; a new identified attempt requires Core-verified eligibility after definitive failure or verified unusable success |
 | SCR-BKG-05 | PAYMENT-02 through PAYMENT-12; BOOKING-03/04/05/08/10; CHECKOUT-06/07/09 | Check outcome; SCR-BKG-04 for a Core-authorized new attempt; SCR-BKG-07 for booking details; SCR-BKG-01 for new seat selection or SCR-PUB-01 for another showtime when ineligible |
 | SCR-BKG-06 | BOOKING-01/02; COMMON validation/rate limit | Correct code or SCR-ACC-02 if signed-in Customer |

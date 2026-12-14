@@ -463,28 +463,31 @@ Continuous synchronization is mandatory and uses WebSocket real-time updates
 ### UC-11 — Select concessions and review booking information
 
 **Primary actors:** Guest, Customer. **Secondary actors:** None. **Collaborator:** Core.
-**References:** FR-05–FR-06, FR-10, FR-13; BR-18–BR-27, BR-73–BR-74, BR-81–BR-84.
+**References:** FR-05–FR-06, FR-10, FR-13; BR-18–BR-27, BR-73–BR-74, BR-81–BR-84, BR-108.
 **Preconditions:** Seats are reserved for an eligible showtime; payment has not
 yet been initiated for this booking.
 
 **Main success scenario:**
 
-1. User selects available concession combos and quantities, or chooses no concessions.
+1. User selects active concession combos and quantities, or chooses no concessions.
 2. Guest enters required contact/booking information; for Customer, the system
    prefills available account information for review.
 3. The server validates quantities/contact data and selects the applicable price
    table; it calculates ticket and concession subtotals and the booking total in VND.
 4. The system displays the showtime, seats, concessions, contact information,
    total, and remaining reservation time; user confirms the information.
-5. Before the first payment attempt, the server locks the booking contents and
-   price snapshot under proposed BR-84, then continues to UC-12.
+5. Before the first payment attempt, the server rechecks the selected combos
+   and locks the booking contents and price snapshot under BR-84 and BR-108,
+   then continues to UC-12.
 
 **Success postconditions:** Reviewed contact information and a server-calculated
 locked booking are ready for payment; Customer bookings are associated with the
 authenticated Customer and Guest bookings have no account association.
 **Alternatives and exceptions:** Invalid data is corrected before payment. Under
-proposed BR-81–BR-83, missing pricing or unresolved multiple matching tables blocks
+BR-81–BR-83, missing pricing or unresolved multiple matching tables blocks
 payment. User may revise choices before locking, subject to UC-10 and repricing.
+If a combo was archived before the lock, the user removes or replaces it and
+reviews the recalculated total before proceeding.
 After payment initiation, content edits are rejected; retries retain the same
 snapshot. Expiry or showtime ineligibility blocks checkout without extending the hold.
 
@@ -604,7 +607,7 @@ outstanding refund and follow the recovery contract in System Architecture §5.4
 ### UC-16 — Manage cinema clusters, rooms, and seat maps
 
 **Primary actor:** Admin. **Secondary actors:** None. **Collaborator:** Core.
-**References:** FR-11; BR-01; Domain Model entity relationships and constraints.
+**References:** FR-11; BR-01, BR-106–BR-107; Domain Model entity relationships and constraints.
 **Preconditions:** Admin is authenticated.
 
 **Main success scenario:**
@@ -613,38 +616,41 @@ outstanding refund and follow the recovery contract in System Architecture §5.4
 2. Admin creates or edits a screening room belonging to that cluster.
 3. Admin configures the room's visual seat map with Regular, VIP, and Couple seats.
 4. The server validates associations and seat configuration, saves the configuration,
-   and displays the resulting room layout.
+   and displays the resulting room layout. Publishing a revision gives new
+   showtimes the new layout while existing showtimes keep theirs.
 
 **Success postconditions:** Valid cluster/room/seat-map configuration is stored
 and available for scheduling; physical seats are distinct from availability per showtime.
 **Alternatives and exceptions:** Invalid associations or incomplete Couple units
-are rejected. Manager's permission to assign an existing room to a showtime does
-not permit room or seat-map configuration. Deletion and changes to layouts already
-used by bookings require a policy in section 8; no cascading deletion is assumed.
+are rejected. Manager can assign an eligible room to a showtime within scope.
+Room and layout configuration is Admin-only. Admin can archive or restore rooms
+and clusters under BR-106. A blocked archive keeps the resource active and
+shows the conflict. Room updates preserve their parent cluster under BR-107.
 
 ### UC-17 — Enter genres and manage movies
 
 **Primary actor:** Admin. **Secondary actors:** None. **Collaborator:** Core.
-**References:** FR-12; Requirements UC-01; Actor Analysis, System administration.
+**References:** FR-12; BR-105–BR-107; Requirements UC-01; Actor Analysis, System administration.
 **Preconditions:** Admin is authenticated.
 
 **Main success scenario:**
 
-1. Admin views the movie catalog and enters the genres needed for setup.
+1. Admin views the genre list and adds the genres needed for setup.
 2. Admin creates or edits a movie and its relevant genre information.
 3. The server validates the data and saves it.
 4. Admin reviews the saved movie, now available for showtime scheduling.
 
 **Success postconditions:** Valid movie/genre information is stored.
 **Alternatives and exceptions:** Invalid data is rejected without applying the
-change. Content is escaped when displayed. Removal of movies with showtimes and
-a separate full genre CRUD module are not specified by the upstream analysis;
-their policies require clarification before adding destructive operations.
+change. Content is escaped when displayed. Genre actions are limited to listing
+and entry; movie edits can change genre assignments. Admin can archive or
+restore a movie subject to BR-106. Duration edits preserve existing scheduled
+intervals (BR-107).
 
 ### UC-18 — Configure prices and concession combos
 
 **Primary actor:** Admin. **Secondary actors:** None. **Collaborator:** Core.
-**References:** FR-13; BR-18–BR-24, BR-81–BR-84.
+**References:** FR-13; BR-18–BR-24, BR-81–BR-84, BR-106, BR-108.
 **Preconditions:** Admin is authenticated.
 
 **Main success scenario:**
@@ -655,19 +661,23 @@ their policies require clarification before adding destructive operations.
 3. The server validates and saves the configuration.
 4. The system uses the configured data to calculate subsequent eligible bookings.
 
-**Success postconditions:** Pricing/combos are available to checkout. Under proposed
-BR-24/84, existing locked and confirmed bookings retain their snapshots.
+**Success postconditions:** Pricing and active combos are available to checkout.
+Existing locked and confirmed bookings retain their snapshots under BR-24/84.
 **Alternatives and exceptions:** Invalid price/configuration is rejected. Missing
-or ambiguous applicable pricing blocks checkout under BR-82/83 rather than using
-an invented fallback price. Exact criteria/priority and combo removal policy require
-confirmation; no extra discounts or fees are introduced here.
+or ambiguous applicable pricing blocks checkout under BR-82/83. Exact pricing
+criteria and priority require confirmation. Admin can archive or restore a combo.
+For a previously selected combo that was archived before the lock, Core returns
+the customer to review to remove or replace it and confirm the recalculated total
+before payment. Already locked selections continue under BR-84 and BR-108.
 
 ### UC-19 — Manage showtimes and their lifecycle
 
 **Primary actors:** Admin, Manager. **Secondary actors:** None. **Collaborator:** Core.
-**References:** FR-14; BR-51–BR-60, BR-69, BR-72, BR-80, BR-92.
+**References:** FR-14; BR-51–BR-60, BR-69, BR-72, BR-80, BR-92, BR-106–BR-107.
 **Preconditions:** Actor is authenticated. Manager's target cluster/room is within
-their assigned scope. Movie and screening room exist.
+their assigned scope. Scheduling and opening sales require an active movie, room
+and parent cluster. Completed showtime and booking history remains accessible
+within the existing scope.
 
 **Main success scenario:**
 
@@ -686,7 +696,10 @@ cannot assign another cluster's room. Under BR-59, active reservations or confir
 bookings prevent movie/room/start-time changes. Illegal transitions or reopening a
 completed showtime are rejected. Starting expires pending bookings and releases
 their holds; successful unused payments follow UC-12. Booking and check-in stop
-at scheduled start even if Manager has not yet changed the status.
+at scheduled start even if Manager has not yet changed the status. A draft
+referencing archived configuration stays in `draft` until the actor restores
+the resource if authorized or selects an eligible replacement under the existing
+showtime-edit rules.
 
 ### UC-20 — View and administer bookings
 
@@ -705,7 +718,7 @@ at scheduled start even if Manager has not yet changed the status.
 ### UC-21 — Manage users and assigned roles
 
 **Primary actor:** Admin. **Secondary actors:** None. **Collaborator:** Core.
-**References:** FR-16, SEC-02–SEC-03, BR-100–BR-101, Actor Analysis.
+**References:** FR-16, SEC-02–SEC-03, BR-100–BR-101, BR-106, Actor Analysis.
 **Preconditions:** Admin is authenticated.
 
 **Main success scenario:**
@@ -714,6 +727,7 @@ at scheduled start even if Manager has not yet changed the status.
 2. Admin reviews/updates permitted user information and assigns a specified role
    (Customer, Staff, Manager, or Admin).
 3. For Staff/Manager, Admin supplies the required single cinema-cluster assignment.
+   New assignments require an active cluster (`BR-106`).
 4. Core validates the role and scope combination and saves the change. On a role or cluster change it invalidates old access tokens and every refresh family in the same transaction.
 5. For a new Staff/Manager, Admin provides name, email, role and cluster. Core creates the pending account and invitation. The recipient opens the 24-hour link and sets their own password before sign-in.
 
@@ -826,8 +840,8 @@ reported so downstream specifications do not silently invent policies.
 | Approved business policies | Business Rules classification and final decision table | Business policies (10-min hold, isolated-seat rules, pre-payment lock, cancellation/refund, showtime lifecycle, concurrency, `404` scope) are confirmed baseline. |
 | Refund/reversal failure recovery | BR-40, BR-78–BR-80 define successful refund/reversal effects, but not service-failure recovery | No invented interim booking/payment states, retry schedule, or manual recovery action. Define those during payment/process design; never claim a refund succeeded on timeout. |
 | Account recovery and credential changes | BR-98–BR-101, FR-10 and SEC-02 | Password/email change and password recovery remain separate. Google linking follows BR-104. |
-| Configuration changes/deletion | FR-11–FR-13 and Actor Analysis specify management without detailed destructive-operation policies | Define effects on existing showtimes, bookings, and historical data before adding delete/layout-change actions. No cascading deletion or unrestricted movie/genre removal is inferred. |
-| Genre scope wording | FR-12 says manage genres and movies; Actor Analysis explicitly says setup requires genre entry and does not explicitly require a separate full genre CRUD module | UC-17 follows the existing actor analysis. Confirm the expected extent of genre editing/deletion before expanding it. |
+| Configuration changes and removal | FR-11–FR-13 and Actor Analysis leave removal behavior open | Resolved by DEC-06 and BR-106–BR-108. Archive/restore preserves historical references; publishing layouts affects new showtimes. |
+| Genre scope wording | FR-12 says manage genres and movies; Actor Analysis explicitly calls for genre entry | The upstream wording difference is recorded here. DEC-01 and BR-105 define the project scope as entry and listing plus movie-side genre assignment. |
 | Couple ticket cardinality | Domain Model relationship table (`Seat Selection — Ticket = 1 : 0..1`) and Business Rules (`BR-29`) | Confirmed as **1 Ticket (1 QR code) per Couple Seat Selection pair**; UC-10 treats the Couple pair as a complete unit and UC-13 issues 1 Ticket per selected unit. |
 | Extension integration readiness | System Architecture §6.6 | VNPAY Sandbox, Gemini 3.1 Flash-Lite and Google linking are chosen. Establish demo credentials and run provider acceptance checks. |
 
