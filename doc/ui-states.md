@@ -23,9 +23,9 @@ The tables specify composable state families, not one global application enum.
 
 All UI behavior proposed here is **Proposed UX**. A source rule marked Proposed
 remains **Proposed upstream**. State names introduced by State Analysis retain
-that document's **Proposed here** status. The 10-minute hold, cancellation guard,
-and other detailed policies are source-level proposals rather than lecturer-defined
-requirements. Screen Specification section 10 records the relevant source limitations.
+that document's **Proposed here** status. The 10-minute hold (BR-08) and
+cancellation conditions (BR-38) are **Approved upstream**. Screen Specification
+section 10 records the remaining source limitations.
 
 ### 1.1 Issue dependencies and their application
 
@@ -52,13 +52,13 @@ requirements. Screen Specification section 10 records the relevant source limita
 
 | Dimension / source | Values in the current source model | UI interpretation and limits |
 | --- | --- | --- |
-| Showtime Seat; BR-04, State Analysis section 4 | `available`, `held`, `booked` (Proposed upstream) | Seat type, local selection, and hold ownership are separate display dimensions |
+| Showtime Seat; BR-04, State Analysis section 4 | `available`, `held`, `booked` (Approved upstream) | Seat type, local selection, and hold ownership are separate display dimensions |
 | Seat Reservation; State Analysis section 3 | `active`, `consumed`, `expired`, `released` (Proposed here conceptual names) | A local selection is not an active hold; released/replacement handling remains an unresolved source policy |
-| Booking; BR-31, State Analysis section 5 | `pending`, `confirmed`, `expired`, `cancelled` (Proposed upstream) | Booking statuses do not include `paid`, `failed`, `checked_in`, or `refunded` |
+| Booking; BR-31, State Analysis section 5 | `pending`, `confirmed`, `expired`, `cancelled` (Approved upstream) | Booking statuses do not include `paid`, `failed`, `checked_in`, or `refunded` |
 | Payment attempt; State Analysis section 6.1 | `pending`, `succeeded`, `failed` (Proposed here) | Timeout is unknown outcome, not authoritative failure; success alone does not confirm booking |
 | Compensation; State Analysis section 6.2 | `none`, `required`, `completed` (Proposed here) | Refund/reversal is distinct from payment-attempt success; timeout cannot mark it completed |
 | Ticket; State Analysis section 7 | `valid`, `checked_in`, `cancelled` (Proposed here) | Invalid QR is an input error; showtime cutoff changes admission eligibility without adding a Ticket status |
-| Showtime; State Analysis section 8 | `on_sale`, `started`, `completed` Required; `draft` and linear transition policy Proposed upstream | Scheduled start is a separate time guard, not an automatic status transition |
+| Showtime; BR-54/55, State Analysis section 8 | `on_sale`, `started`, `completed` Required; `draft` → `on_sale` → `started` → `completed` Approved upstream | Scheduled start is a separate time guard, not an automatic status transition |
 
 Core supplies authorized booking, hold, ticket, and admission results; Payment
 is authoritative for its attempt/compensation results through the service contract.
@@ -144,8 +144,8 @@ Verification, profile edits and role/scope invalidation follow BR-98–BR-101.
 ## 6. SEAT: seat availability and selection states
 
 Primary screen: SCR-BKG-01. Seat type (Regular/VIP/Couple) and availability must be
-independently labelled. The current proposed Couple policy treats a pair as one
-selectable unit; both physical seats become unavailable together (BR-07/87).
+independently labelled. A Couple pair is one selectable unit. Holding or booking
+the pair makes both physical seats unavailable together (BR-07/87).
 
 | ID / state | Trigger / authoritative condition | Feedback | Actions / recovery / source |
 | --- | --- | --- | --- |
@@ -160,8 +160,8 @@ selectable unit; both physical seats become unavailable together (BR-07/87).
 | SEAT-09 Synchronization uncertain | Availability read fails or data is stale | Stale/offline banner; availability unverified until refreshed | Reconnect/reload and revalidate before a hold or continuation; BR-02 |
 | SEAT-10 No eligible selection | No available units, no valid map, or showing not eligible | Distinguish sold-out/unavailable from missing-map error | Other showtime -> SCR-PUB-02/01, or safe read retry; no checkout bypass; G-02 |
 
-Under proposed isolated-seat rules, an already isolated unit may be selected if
-no new isolated available unit is created. Validation compares the seating state before
+An already isolated unit may be selected if the selection creates no new
+isolated available unit. Validation compares the seating state before
 and after the final selection; aisles, gaps, and row boundaries separate segments
 (BR-14 through BR-17, BR-85 through BR-88). Single-seat bookings and pre-existing
 isolated seats are not broadly prohibited. Local hints are provisional; Core makes the
@@ -183,9 +183,9 @@ acceptance decision.
 | CHECKOUT-10 Combo unavailable before lock | Core rejects a selected combo that was archived before the first booking lock | Identify the unavailable combo and block payment | Remove or replace on SCR-BKG-02, then confirm the recalculated total in SCR-BKG-03; BR-108 |
 
 The interface displays the server deadline; a countdown is advisory and is reconciled
-after tab suspension/reload. Under proposed BR-08 it starts at successful hold creation
-plus 10 minutes; refresh/retry does not reset it (BR-10). At the exact deadline the
-hold is invalid because server time must be strictly earlier (BR-12). Browser
+after tab suspension/reload. The hold expires 10 minutes after successful creation
+(BR-08). Refreshing or retrying payment does not extend it (BR-10). The hold is
+valid only while server time is strictly before the deadline (BR-12). Browser
 closure is not assumed to release a hold. Expiry processing must not free another
 attempt's seats or a confirmed booking's seats; the UI reflects the current owner.
 
@@ -378,9 +378,9 @@ primary specialization and meaningful recovery destination.
 | SCR-BKG-03 | CHECKOUT-01/02/04/05/06/07/09/10; COMMON form | Correct review, SCR-BKG-02, or result/reselection |
 | SCR-BKG-04 | PAYMENT-01 through PAYMENT-06/12; CHECKOUT locked/expiry | SCR-BKG-05 for the result; a new identified attempt requires Core-verified eligibility after definitive failure or verified unusable success |
 | SCR-BKG-05 | PAYMENT-02 through PAYMENT-12; BOOKING-03/04/05/08/10; CHECKOUT-06/07/09 | Check outcome; SCR-BKG-04 for a Core-authorized new attempt; SCR-BKG-07 for booking details; SCR-BKG-01 for new seat selection or SCR-PUB-01 for another showtime when ineligible |
-| SCR-BKG-06 | BOOKING-01/02; COMMON validation/rate limit | Correct code or SCR-ACC-02 if signed-in Customer |
-| SCR-BKG-07 | BOOKING-03 through BOOKING-11; PAYMENT compensation | Check detail, SCR-BKG-08 if eligible, originating list |
-| SCR-BKG-08 | BOOKING-06/07/08/09; PAYMENT-09/10/11 | SCR-BKG-07 after rechecking result |
+| SCR-BKG-06 | BOOKING-01/02/12; COMMON validation/rate limit | Correct the booking code, verify the email OTP to open SCR-BKG-07, or resend after cooldown. Signed-in Customers can use SCR-ACC-02. |
+| SCR-BKG-07 | BOOKING-03 through BOOKING-11; BOOKING-13; PAYMENT compensation | Review details, open SCR-BKG-08 if eligible, or return to the originating list. If code-based authorization expires or is lost, hide the QR code, disable cancellation and return to SCR-BKG-06 for verification. |
+| SCR-BKG-08 | BOOKING-06/07/08/09/13; PAYMENT-09/10/11 | Return to SCR-BKG-07 after rechecking the result. If code-based authorization expires or is lost, disable cancellation and verify again at SCR-BKG-06. Recheck any pending cancellation before retrying. |
 | SCR-OPS-01 | OPERATIONS-01; COMMON filter/empty/access | Correct filters or authorized operational home |
 | SCR-OPS-02 | OPERATIONS-02/03/04; COMMON form | Correct schedule or SCR-OPS-01/03 |
 | SCR-OPS-03 | OPERATIONS-05/06; Staff read-only; showtime eligibility follows BR-56/72 | Refetch detail or SCR-OPS-01 |
@@ -424,7 +424,7 @@ compared with the `doc/user-flows.md` deliverable of issue #10 in
 [User Flow Design section 14](user-flows.md#14-cross-check-against-screen-specification-and-ui-states),
 and all six recovery scenarios below align without requiring state-model changes.
 
-The pending comparison covers user actions and authorized recovery destinations,
+The completed comparison covered user actions and authorized recovery destinations,
 including Guest authorization restoration, direct payment links, expired holds
 with unresolved payments, a valid new attempt after an unusable successful payment,
 outstanding compensation, and check-in recovery after a lost response. The screen

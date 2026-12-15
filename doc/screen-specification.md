@@ -471,7 +471,8 @@ through BR-42; G-07; concurrent cancellation/check-in in State Analysis.
 authorization. This contextual dialog has no independent route.
 
 **Displayed information:** Exact booking/showtime, all seats and combos affected, ticket
-invalidation, and full simulated-refund consequence under the proposed policy.
+invalidation, and the full simulated refund of the payment that confirmed the
+booking (BR-40).
 
 **Actions and validation:** Explicit confirmation or keeping the booking. Core rechecks
 the booking authorization, confirmed booking, `on_sale`, server time before scheduled start, and no ticket already
@@ -529,9 +530,10 @@ scheduling inputs and context described in UC-19. Offer active movies and rooms 
 active clusters. When an existing draft references an archived record, show the
 reference and let the actor choose an eligible replacement.
 
-**Actions and validation:** Save or cancel; validate permitted room/cluster, time
-consistency, non-overlap under proposed BR-57, and change restrictions for active
-reservations/confirmed bookings under BR-59. No lifecycle dropdown bypasses guards.
+**Actions and validation:** Save or cancel. Validate room and cluster access,
+time consistency, and restrictions on changes with active reservations or
+confirmed bookings (BR-59). Reject overlaps with other showtimes in the same
+room (BR-57). No lifecycle dropdown bypasses guards.
 
 **Navigation:** Save -> SCR-OPS-03; cancel -> originating list/detail. Invalid or
 conflicting fields are explained while preserving safe unsaved input.
@@ -862,9 +864,10 @@ existing scheduled intervals (BR-107).
 
 **Validation and navigation.** Invalid movie fields, genre references, or a poster
 URL outside the configured HTTPS Cloudinary account prevent saving. Preserve
-input for correction. The effects of changing or deleting
-movies associated with existing showtimes/history remain unspecified upstream. Return ->
-SCR-ADM-07.
+input for correction. If an `on_sale` or `started` showtime references the movie,
+show the archive conflict and keep the movie active. Archiving preserves draft
+and historical references. A draft requires an active movie before schedule
+changes or opening sales (BR-106). Return -> SCR-ADM-07.
 
 **Presentation:** OperationsForm
 
@@ -905,9 +908,11 @@ model.
 **Inputs and available actions:** Save/cancel with labelled amounts and supported
 criteria; inspect server-returned missing/ambiguous matching conflicts.
 
-**Validation and navigation:** Validate amounts/criteria and exactly resolvable matching
-under proposed rules. Changes cannot retroactively rewrite locked or confirmed booking
-snapshots. Return -> SCR-ADM-09.
+**Validation and navigation:** Validate amounts and configured criteria. Show a
+pricing conflict if no table applies or if multiple tables match and configured
+priority cannot select exactly one. Checkout cannot proceed to payment until
+pricing resolves (BR-81 through BR-83). Price edits preserve the snapshot locked
+before the first payment attempt (BR-84). Return -> SCR-ADM-09.
 
 **Presentation:** OperationsForm
 
