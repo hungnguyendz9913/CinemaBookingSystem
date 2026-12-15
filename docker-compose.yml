@@ -1,0 +1,3 @@
+# Full-system Docker Compose entry point for the Cinema Booking System.
+# Intended scope: frontend, Core, Payment, Notification, and required infrastructure.
+# This documentation-only skeleton leaves container configuration to component owners.

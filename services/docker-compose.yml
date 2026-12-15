@@ -1,0 +1,3 @@
+# Standalone Docker Compose entry point for backend services and shared infrastructure.
+# Intended scope: Core, Payment, Notification, and one PostgreSQL instance hosting three logically independent databases.
+# Service definitions, database configuration, ports, environment, networks, and volumes are intentionally unspecified.

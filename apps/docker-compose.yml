@@ -1,0 +1,3 @@
+# Standalone Docker Compose entry point for running the frontend independently.
+# Intended scope: the frontend application; backend dependencies are managed separately.
+# Service definitions, builds, ports, environment, networks, and volumes are intentionally unspecified.

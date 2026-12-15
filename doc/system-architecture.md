@@ -1373,7 +1373,7 @@ the configured Sandbox merchant, Gemini project and Google OAuth client.
 
 ### 7.1 Monorepo structure and package dependencies
 
-Following `AD-10`, the codebase uses a single JavaScript (`ES2023`, ESM `"type": "module"`) monorepo separating the browser client, the three independent Express 5 services, and a strictly pure shared package. Workspace tooling (such as `pnpm` or `npm` workspaces) is a team implementation choice outside the prompt's prescribed stack and must be paired with consistent CI enforcement.
+Following `AD-10`, the codebase uses a single JavaScript (`ES2023`, ESM `"type": "module"`) monorepo separating the browser client, the three independent Express 5 services, and a strictly pure shared package. This repository selects a pnpm Workspace, pinned in the root package manifest; workspace tooling is outside the prompt's prescribed stack and must be paired with consistent CI enforcement.
 
 #### Proposed monorepo directory layout
 
