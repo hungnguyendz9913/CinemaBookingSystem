@@ -1,3 +1,22 @@
-# Full-system Docker Compose entry point for the Cinema Booking System.
-# Intended scope: frontend, Core, Payment, Notification, and required infrastructure.
-# This documentation-only skeleton leaves container configuration to component owners.
+include:
+  - services/docker-compose.yml
+
+services:
+  web:
+    extends: {file: apps/docker-compose.yml, service: web}
+    networks: [cinema_net]
+    depends_on:
+      core: {condition: service_healthy}
+
+  e2e:
+    profiles: [e2e]
+    build:
+      context: .
+      dockerfile: e2e/Dockerfile
+    networks: [cinema_net]
+    environment:
+      BASE_URL: http://web:3000
+      MAILPIT_URL: http://mailpit:8025
+    depends_on:
+      web: {condition: service_healthy}
+      notification: {condition: service_healthy}

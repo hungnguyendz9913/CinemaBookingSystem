@@ -1,3 +1,96 @@
-# Standalone Docker Compose entry point for backend services and shared infrastructure.
-# Intended scope: Core, Payment, Notification, and one PostgreSQL instance hosting three logically independent databases.
-# Service definitions, database configuration, ports, environment, networks, and volumes are intentionally unspecified.
+x-api: &api
+  init: true
+  networks: [cinema_net]
+  depends_on:
+    postgres: {condition: service_healthy}
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/health').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]
+    interval: 5s
+    timeout: 4s
+    start_period: 15s
+    retries: 12
+
+services:
+  postgres:
+    build: ./db
+    networks: [cinema_net]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Required}
+      CORE_DB_PASSWORD: ${CORE_DB_PASSWORD:?Required}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?Required}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?Required}
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -h 127.0.0.1 -U postgres -d core_db &&
+          psql -U postgres -d core_db -Atqc
+          "SELECT EXISTS (SELECT FROM pg_extension WHERE extname='btree_gist')
+          AND count(*)=3 FROM pg_database WHERE datname IN ('core_db','payment_db','notification_db')"
+          | grep -qx t
+      interval: 3s
+      timeout: 4s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    networks: [cinema_net]
+    ports: ["127.0.0.1:${MAILPIT_PORT:-8025}:8025"]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 3s
+      retries: 15
+
+  core:
+    <<: *api
+    build:
+      context: ..
+      dockerfile: services/core/Dockerfile
+    ports: ["127.0.0.1:${CORE_PORT:-4000}:4000"]
+    environment:
+      PORT: "4000"
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: core_role
+      PGDATABASE: core_db
+      PGPASSWORD: ${CORE_DB_PASSWORD:?Required}
+      PAYMENT_URL: http://payment:4001
+      NOTIFICATION_URL: http://notification:4002
+
+  payment:
+    <<: *api
+    build:
+      context: ..
+      dockerfile: services/payment/Dockerfile
+    environment:
+      PORT: "4001"
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: payment_role
+      PGDATABASE: payment_db
+      PGPASSWORD: ${PAYMENT_DB_PASSWORD:?Required}
+      CORE_URL: http://core:4000
+
+  notification:
+    <<: *api
+    build:
+      context: ..
+      dockerfile: services/notification/Dockerfile
+    depends_on:
+      postgres: {condition: service_healthy}
+      mailpit: {condition: service_healthy}
+    environment:
+      PORT: "4002"
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: notification_role
+      PGDATABASE: notification_db
+      PGPASSWORD: ${NOTIFICATION_DB_PASSWORD:?Required}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+
+networks:
+  cinema_net:
+volumes:
+  pgdata:

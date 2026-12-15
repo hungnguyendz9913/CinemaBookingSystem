@@ -1,5 +1,0 @@
-packages:
-  - apps/*
-  - services/*
-  - packages/*
-  - e2e

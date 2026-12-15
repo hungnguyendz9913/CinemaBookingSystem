@@ -1,3 +1,10 @@
-# Standalone Docker Compose entry point for running the frontend independently.
-# Intended scope: the frontend application; backend dependencies are managed separately.
-# Service definitions, builds, ports, environment, networks, and volumes are intentionally unspecified.
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 5s
+      retries: 12

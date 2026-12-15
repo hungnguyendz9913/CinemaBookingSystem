@@ -1,0 +1,15 @@
+**/node_modules
+**/.env*
+**/.npmrc
+**/.git
+**/coverage
+**/*.log
+**/*.key
+**/*.pem
+**/dist
+**/playwright-report
+**/test-results
+.github
+.agents
+doc
+openspec

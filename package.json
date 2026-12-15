@@ -2,16 +2,34 @@
   "name": "cinema-booking-system",
   "version": "1.0.0",
   "private": true,
+  "scripts": {
+    "lint": "eslint scripts && npm run lint --workspaces --if-present",
+    "typecheck": "tsc -p tsconfig.infra.json && npm run typecheck --workspaces --if-present",
+    "test:infra": "node scripts/isolated.mjs infra",
+    "test": "npm run test:tooling && npm run test:unit --workspaces --if-present",
+    "test:unit": "node scripts/workspaces.mjs test:unit && npm run test:unit --workspaces --if-present",
+    "test:integration": "node scripts/isolated.mjs integration",
+    "test:e2e": "node scripts/isolated.mjs e2e",
+    "build": "node scripts/workspaces.mjs build && npm run build --workspaces --if-present",
+    "test:tooling": "vitest run scripts"
+  },
   "type": "module",
   "engines": {
     "node": ">=22"
   },
-  "devEngines": {
-    "packageManager": {
-      "name": "pnpm",
-      "version": "12.29.0",
-      "onFail": "download"
-    }
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@types/node": "22.20.8",
+    "eslint": "9.39.5",
+    "globals": "16.5.0",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
   },
-  "packageManager": "pnpm@12.29.0"
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "services/*",
+    "e2e"
+  ]
 }

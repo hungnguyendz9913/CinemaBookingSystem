@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { backend as services, plan } from "./workspace-plan.mjs";
+
+const [mode, service] = process.argv.slice(2);
+const stack = mode === "e2e" ? plan() : null;
+if (stack && (!stack.e2e || process.exitCode)) {
+  console.error(
+    "Cannot start E2E until the required workspaces and scripts are ready.",
+  );
+  process.exit(1);
+}
+const token = () => randomBytes(16).toString("hex");
+const project = "cinema-test-" + token();
+const env = {
+  ...process.env,
+  POSTGRES_PASSWORD: token(),
+  WEB_PORT: "0",
+  CORE_PORT: "0",
+  MAILPIT_PORT: "0",
+};
+for (const name of services) env[name.toUpperCase() + "_DB_PASSWORD"] = token();
+
+function compose(...args) {
+  execFileSync(
+    "docker",
+    ["compose", "-p", project, "-f", "docker-compose.yml", ...args],
+    { env, stdio: "inherit" },
+  );
+}
+
+function sql(
+  owner,
+  db,
+  query,
+  password = env[owner.toUpperCase() + "_DB_PASSWORD"],
+) {
+  return execFileSync(
+    "docker",
+    [
+      "run",
+      "--rm",
+      "--network",
+      project + "_cinema_net",
+      "-e",
+      "PGPASSWORD",
+      "postgres:17-alpine",
+      "psql",
+      "-h",
+      "postgres",
+      "-U",
+      owner + "_role",
+      "-d",
+      db + "_db",
+      "-v",
+      "ON_ERROR_STOP=1",
+      "-Atqc",
+      query,
+    ],
+    { env: { ...env, PGPASSWORD: password }, encoding: "utf8", stdio: "pipe" },
+  ).trim();
+}
+
+function verify() {
+  compose(
+    "up",
+    "--build",
+    "--wait",
+    "--wait-timeout",
+    "90",
+    "postgres",
+    "mailpit",
+  );
+  compose(
+    "exec",
+    "-T",
+    "postgres",
+    "sh",
+    "-ec",
+    "wget -qO- http://mailpit:8025/readyz",
+  );
+  assert.equal(
+    sql(
+      "core",
+      "core",
+      "SELECT extname FROM pg_extension WHERE extname='btree_gist'",
+    ),
+    "btree_gist",
+  );
+  // Exercise the actual Compose probe against a disposable, pre-upgrade database.
+  const config = JSON.parse(
+    execFileSync(
+      "docker",
+      [
+        "compose",
+        "-p",
+        project,
+        "-f",
+        "docker-compose.yml",
+        "config",
+        "--format",
+        "json",
+      ],
+      { env, encoding: "utf8" },
+    ),
+  );
+  const [, probe] = config.services.postgres.healthcheck.test;
+  const health = () => compose("exec", "-T", "postgres", "sh", "-ec", probe);
+  const admin = (sql) =>
+    compose(
+      "exec",
+      "-T",
+      "postgres",
+      "psql",
+      "-U",
+      "postgres",
+      "-d",
+      "core_db",
+      "-v",
+      "ON_ERROR_STOP=1",
+      "-c",
+      sql,
+    );
+  health();
+  admin("DROP EXTENSION btree_gist");
+  assert.throws(
+    health,
+    /Command failed/,
+    "Missing extension must fail readiness",
+  );
+  admin("CREATE EXTENSION btree_gist");
+  health();
+  for (const owner of services) {
+    sql(
+      owner,
+      owner,
+      "CREATE TABLE probe(id int); INSERT INTO probe VALUES (21)",
+    );
+    assert.throws(
+      () => sql(owner, owner, "SELECT 1", token()),
+      /password authentication failed/,
+    );
+    for (const db of services.filter((name) => name !== owner)) {
+      assert.throws(
+        () => sql(owner, db, "SELECT 1"),
+        /permission denied for database/,
+      );
+    }
+    console.log(
+      owner + ": DDL, credentials and cross-database isolation verified",
+    );
+  }
+  compose("up", "--force-recreate", "--wait", "postgres");
+  for (const owner of services)
+    assert.equal(sql(owner, owner, "SELECT id FROM probe"), "21");
+  console.log("Data survived PostgreSQL container replacement");
+}
+
+try {
+  if (mode === "infra") {
+    verify();
+  } else if (stack) {
+    compose(
+      "up",
+      "--build",
+      "--wait",
+      "postgres",
+      "mailpit",
+      ...stack.services,
+      "web",
+    );
+    compose("run", "--build", "--rm", "--no-deps", "e2e");
+  } else if (
+    ["integration", "coverage"].includes(mode) &&
+    services.includes(service)
+  ) {
+    compose("up", "--build", "--wait", "postgres", "mailpit");
+    execFileSync(
+      "docker",
+      [
+        "compose",
+        "-p",
+        project,
+        "-f",
+        "services/docker-compose.yml",
+        "-f",
+        "services/compose.test.yml",
+        "run",
+        "--build",
+        "--no-deps",
+        "--rm",
+        "-e",
+        "NODE_ENV=test",
+        "-v",
+        process.cwd() +
+          "/services/" +
+          service +
+          "/coverage:/repo/services/" +
+          service +
+          "/coverage",
+        service,
+        "sh",
+        "-ec",
+        "npm run db:migrate && npm run test:" + mode,
+      ],
+      { env, stdio: "inherit" },
+    );
+  } else {
+    throw new Error(
+      "Expected infra, e2e, integration <service> or coverage <service>",
+    );
+  }
+} finally {
+  compose(
+    "--profile",
+    "e2e",
+    "down",
+    "--volumes",
+    "--remove-orphans",
+    "--rmi",
+    "local",
+  );
+}
