@@ -3,33 +3,51 @@ githubCopilot:
   cloudAgent: false
 skillsScope: project
 
-# Project context (optional)
-# Add only constraints that should guide OpenSpec artifacts and workflows.
-# Include constraints an agent cannot infer by reading the code.
-# Keep general project documentation and discoverable codebase facts out.
-# Example:
-#   context: |
-#     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
+context: |
+  Before drafting each artifact or implementing a change, read the relevant
+  sections under doc/ and cite the governing file and section or ID.
+  - Start with requirement.md, business-rules.md (Required and Approved),
+    actor-analysis.md and domain-model.md for scope, policy and permissions.
+  - Follow system-architecture.md (§1.1, accepted decisions in §11, findings
+    in §12.2) and database-design.md for engineering and storage constraints.
+  - Check behavior against use-cases.md, business-processes.md and state-models.md.
+  - For UI work consult ui-traceability.md, sitemap.md, screen-specification.md,
+    user-flows.md, ui-states.md, design-system.md, wireframes.md and ui-prototype.md.
+  Preserve upstream decisions, terminology and conventions. Respect decision
+  status and recorded resolutions. Report unresolved conflicts with references
+  and pause affected work without rewriting upstream documents.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+  Follow requirement.md §§5–7 and system-architecture.md §§7.1, 9.4 and 10.3.
+  Require all applicable layers for changed behavior, retaining project QA gates:
+  Vitest unit tests for logic, React Testing Library for UI components,
+  Vitest + Supertest integration tests for APIs with isolated service test DBs
+  and stubbed peers, and Playwright end-to-end tests on Compose for user journeys.
 
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+  Use Test-Driven Development (TDD) for every behavior change, including fixes.
+  RED — Write or extend tests first. Run them before production edits and
+  confirm each fails for the intended missing behavior. Setup errors do not count.
+  GREEN — Implement the minimum change and rerun the same tests to passing.
+  REFACTOR — Clean up as needed and rerun the affected suites to confirm they pass.
+  Record test names, exact commands and actual failure summaries before
+  implementation, then passing results and regression outcomes in tasks.md
+  beside the relevant steps or in the work report outside OpenSpec.
+  If blocked, report the blocker and leave unverified steps open. Never infer results.
+
+rules:
+  proposal:
+    - Trace the problem and scope to upstream IDs and identify affected capabilities, service boundaries and user journeys.
+  specs:
+    - Link requirements to upstream IDs or sections and express observable success, error and boundary scenarios as applicable.
+  design:
+    - Cite applicable architecture decisions and engineering conventions. Explain how the design preserves them.
+    - Map scenarios to required test layers, isolation and QA gates. Explain any omitted layers.
+  tasks:
+    - For each behavior, create three numbered checkboxes in order (RED → GREEN → REFACTOR), one per phase. Name the scenario, applicable tests and verification in each step.
+    - Require recording RED failure evidence before GREEN begins, matching GREEN pass evidence and post-refactor suite results. Keep tests with their behavior.
+    - For purely non-behavioral tasks specify a direct verification check.
+
+operations:
+  apply:
+    guidance:
+      - Check pending behavioral tasks against the TDD sequence before coding. Flag missing steps and restore the sequence first.
+      - Verify and record each phase before checking it off. Include test evidence and any blocked checks in the completion report.
