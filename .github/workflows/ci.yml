@@ -1,0 +1,84 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      services: ${{ steps.plan.outputs.services }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm audit
+      - name: Verify CI tooling
+        run: npm run test:tooling
+      - id: plan
+        run: node scripts/workspaces.mjs plan
+      - run: npm run lint
+      - run: npm run typecheck
+      - name: Validate Compose and Nginx
+        run: |
+          for key in POSTGRES CORE_DB PAYMENT_DB NOTIFICATION_DB; do
+            export "${key}_PASSWORD=$(openssl rand -hex 24)"
+          done
+          docker compose --profile e2e config -q
+          docker compose -f apps/docker-compose.yml config -q
+          docker compose -f services/docker-compose.yml config -q
+          docker compose -f services/docker-compose.yml -f services/compose.test.yml config -q
+          docker run --rm -v "$PWD/apps/web/nginx.conf:/etc/nginx/conf.d/default.conf:ro" nginx:alpine nginx -t
+      - run: npm run test:infra
+      - name: Build dependency stages
+        run: |
+          for path in apps/web services/core services/payment services/notification e2e; do
+            docker build --target workspace -f "$path/Dockerfile" .
+          done
+      - if: steps.plan.outputs.unit == 'true'
+        run: npm run test:unit
+      - if: steps.plan.outputs.web == 'true' || steps.plan.outputs.services != '[]'
+        run: npm run build
+      - if: steps.plan.outputs.web == 'true'
+        run: |
+          npm run check:bundle --workspace apps/web
+          docker build -f apps/web/Dockerfile .
+      - if: steps.plan.outputs.services != '[]'
+        run: npm run check:openapi --workspaces --if-present
+      - if: steps.plan.outputs.e2e == 'true'
+        run: npm run test:e2e
+
+  service:
+    needs: verify
+    if: needs.verify.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.verify.outputs.services) }}
+    env:
+      SERVICE: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: docker build -f "services/$SERVICE/Dockerfile" .
+      - run: node scripts/isolated.mjs integration "$SERVICE"
+      - id: coverage
+        run: |
+          node scripts/isolated.mjs coverage "$SERVICE"
+          node scripts/workspaces.mjs coverage "$SERVICE"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.coverage.outcome != 'skipped'
+        with:
+          name: coverage-${{ matrix.service }}
+          path: services/${{ matrix.service }}/coverage/
+          if-no-files-found: error
