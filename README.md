@@ -5,16 +5,17 @@
 ### Prerequisites
 
 - Node.js 22 or later.
-- npm 10 or later with npm workspaces.
+- pnpm 12.29.0 via Corepack.
 
 ### Install and inspect the workspace
 
 From the repository root:
 
 ```sh
-npm ci
-npm ls --workspaces --depth=0
-npm audit
+corepack enable
+pnpm install --frozen-lockfile
+pnpm -r list --depth 0
+pnpm run audit:ci
 ```
 
 The workspace includes `apps/web`, `services/core`, `services/payment`,
@@ -22,7 +23,8 @@ The workspace includes `apps/web`, `services/core`, `services/payment`,
 
 ### Docker and CI
 
-Use Docker with Linux containers and Compose 2.20.3 or later. Copy
+Use Docker with Linux containers and Compose 2.20.3 or later. All Compose
+configurations use the same root environment file. Copy
 [`.env.example`](.env.example) to a new local `.env` and set four distinct
 random passwords before first startup. Never commit that file.
 
@@ -34,7 +36,7 @@ run the following commands from the repository root.
 docker compose --profile e2e config -q
 docker compose up -d --build --wait postgres mailpit
 docker compose ps
-npm run test:infra
+pnpm run test:infra
 ```
 
 Both containers should report `healthy`. Open [Mailpit](http://localhost:8025)
@@ -73,37 +75,50 @@ captures local email. See [Architecture §9.1](doc/system-architecture.md) and
 
 | Command | Scope |
 | --- | --- |
-| `npm audit` | Check the root dependency lockfile for known vulnerabilities |
-| `npm run test:infra` | Verify the database, private network and Mailpit without starting the application |
-| `npm test` | Tooling tests plus available workspace unit and component suites |
-| `npm run test:tooling` | CI scheduling, missing scripts and coverage thresholds |
-| `npm run lint`, `npm run typecheck` | ESLint and JavaScript type checks |
+| `pnpm run audit:ci` | Check the pnpm lockfile for known vulnerabilities |
+| `pnpm run test:infra` | Verify the database, private network and Mailpit without starting the application |
+| `pnpm test` | Tooling tests plus available workspace unit and component suites |
+| `pnpm run test:tooling` | CI scheduling, missing scripts and coverage thresholds |
+| `pnpm run lint`, `pnpm run typecheck` | ESLint and JavaScript type checks |
 | `node scripts/workspaces.mjs plan` | Report pending integrations and missing required scripts |
 
 [CI](.github/workflows/ci.yml) runs on pull requests and pushes to main. It uses
-`npm ci` and `npm audit` with the root lockfile. Add packages with
-`npm install <package> --workspace <path>` and include the updated lockfile.
+`pnpm install --frozen-lockfile` with the committed `pnpm-lock.yaml`. Add dependencies
+with `pnpm --filter ./apps/web add <package>` (adjust the path for other workspaces).
+Commit the updated lockfile with the manifest.
 
-**Package manager:** [Issue #21](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/21)
-and [Architecture §7.1](doc/system-architecture.md) specify pnpm. The switch
-to npm workspaces is pending team approval.
+The course requires `npm audit` (SEC-09, QA-05). The audit script reads all
+locked package versions, including multiple versions of the same dependency,
+and writes a temporary dependency inventory outside the repository. It runs the audit
+without reinstalling dependencies, propagates failures and removes the inventory.
+The inventory represents package versions, not dependency paths.
 
-The verify job builds the dependency stages even when application code is
-absent. An empty backend matrix skips the service job. A passing tooling run
-does not establish application readiness. Service jobs publish coverage
-reports when those suites run. Required checks need administrator approval.
+The `verify` job builds the Docker dependency stages even when application
+code is absent. It runs `pnpm run build` whenever any workspace declares a
+nonempty `build` script, including a shared package on its own. Each active
+backend gets a `service` job for its image, integration tests and coverage.
+
+The aggregate job **Required checks** runs after both jobs, including on
+failure. It requires `verify` to succeed. With active backends the service
+matrix must succeed. With an empty matrix the service job must be skipped.
+A passing run covers only the active workspaces. After the first PR run,
+a repository administrator can require **Required checks** on `main`.
 
 #### Workspace checks
 
-CI discovers workspaces from the patterns in the root `package.json`.
-Empty directories, Vite or Knex configuration and lint setup alone leave
-application checks pending. Source files, tests or application scripts
-activate the checks below. Missing required scripts fail the CI plan.
+CI discovers workspaces from the patterns in the root `pnpm-workspace.yaml`.
+Empty directories and recognized tool configuration files at the workspace
+root leave application checks pending. Runtime files such as
+`src/payment.config.js`, tests or any nonempty application script in the
+table activate the workspace. This includes migrations, seeds, coverage,
+OpenAPI and bundle checks even before source files exist. Declaring only
+`lint` and `typecheck` leaves a workspace pending. Missing required scripts
+in an active workspace fail the CI plan.
 
 | Workspace | Required scripts |
 | --- | --- |
 | All active workspaces | `lint`, `typecheck` |
-| Each shared package | `test:unit` |
+| Each shared package | `test:unit`. The `build` script is optional and runs when present. |
 | Web | `test:unit` (including components), `build`, `check:bundle` |
 | Each backend service | `test:unit`, `build`, `start`, `db:migrate`, `test:integration`, `test:coverage`, `check:openapi` |
 | Core only | Also `db:seed` |
@@ -112,34 +127,36 @@ activate the checks below. Missing required scripts fail the CI plan.
 The Playwright suite requires Web, Core and Notification. The isolated E2E
 stack includes PostgreSQL and Mailpit. Payment joins when its workspace is
 active. CI fails if the browser suite is active but a prerequisite is missing.
-Without a browser suite, CI reports pending integration and `npm run test:e2e`
+Without a browser suite, CI reports pending integration and `pnpm run test:e2e`
 exits with an error. Explicit build and unit test commands also fail when
 no workspace provides the corresponding script.
 
 #### Application commands (pending integration)
 
-The following commands require application builds and test suites that are
-not yet available.
+Application builds, service health checks and business tests require the
+corresponding workspace implementations. The infrastructure checks above
+can run independently.
 
 | Command | Purpose |
 | --- | --- |
 | `docker compose up --build` | Start the full application |
 | `docker compose up --build core` | Start Core with dependencies. Substitute payment, notification or web |
-| `docker compose -f apps/docker-compose.yml up --build` | Serve the standalone SPA. Proxying requires reachable Core |
+| `docker compose --env-file .env -f apps/docker-compose.yml up --build` | Serve the standalone SPA. Use the root stack for the Core proxy |
 | `docker compose --env-file .env -f services/docker-compose.yml up --build` | Start the backend stack |
-| `npm run build`, `docker compose --profile e2e build` | Build packages and images |
-| `docker compose run --rm core npm run db:migrate` | Migrate one service after building its image |
-| `npm run test:unit` | Run workspace unit and component suites |
-| `npm run test:integration -- core` | Run one service's integration suite with a fresh database |
-| `npm run test:e2e` | Run Playwright against the isolated stack with `BASE_URL=http://web:3000` and `MAILPIT_URL=http://mailpit:8025` |
+| `pnpm run build`, `docker compose --profile e2e build` | Build packages and images |
+| `docker compose run --rm core pnpm run db:migrate` | Migrate one service after building its image |
+| `pnpm run test:unit` | Run workspace unit and component suites |
+| `pnpm run test:integration core` | Run one service's integration suite with a fresh database |
+| `pnpm run test:e2e` | Run Playwright against the isolated stack with `BASE_URL=http://web:3000` and `MAILPIT_URL=http://mailpit:8025` |
 
-Use the same Compose file options with `down` for standalone stacks. Replace
+Stop one service with `docker compose stop core`. Use the same Compose file
+and environment options with `down` for standalone stacks. Replace
 `core` with `payment` or `notification` for migrations and integration tests.
 
-Each backend container runs `npm run db:migrate` before starting its service.
-Core also runs `npm run db:seed` after migration on every startup, so the seed
+Each backend container runs `pnpm run db:migrate` before starting its service.
+Core also runs `pnpm run db:seed` after migration on every startup, so the seed
 must be safe to repeat. Compose checks for HTTP 200 at `/health` on each service.
-To rerun the seed manually, use `docker compose exec core npm run db:seed`.
+To rerun the seed manually, use `docker compose exec core pnpm run db:seed`.
 
 With the full stack running, use [Web](http://localhost:3000) and
 [Core health](http://localhost:4000/health) at the default ports. The backend
@@ -151,7 +168,9 @@ Under [Architecture §§9–10](doc/system-architecture.md), web builds `dist` a
 Services expose `check:openapi` for Redocly drift checks. Each `test:coverage`
 combines unit and integration suites, writes text, HTML, LCOV and
 `coverage/coverage-summary.json`, and must reach 60% separately for lines,
-branches, functions and statements. See [remaining checks](openspec/changes/docker-ci/tasks.md).
+branches, functions and statements. Reports must include at least one measured
+line and one statement. A module can have no branches or functions.
+See [remaining checks](openspec/changes/docker-ci/tasks.md).
 
 ## Project layout
 

@@ -4,7 +4,7 @@ The course PDF §3.1–3.2 requires npm audit and PR checks. OPS-04 requires
 a single local entry point for the SPA and three isolated services.
 
 ## What Changes
-- Propose npm workspaces and a single package-lock.json for npm ci and npm audit.
+- Keep pnpm workspaces and use the frozen pnpm lockfile for local, Docker and CI installs.
 - Define independent and combined Docker builds, database provisioning and isolated CI tests.
 
 ## Capabilities

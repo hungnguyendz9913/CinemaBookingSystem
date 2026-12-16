@@ -1,6 +1,8 @@
 **/node_modules
+**/.pnpm-store
+**/pnpm-debug.log*
 **/.env*
-**/.npmrc
+**/.*pmrc
 **/.git
 **/coverage
 **/*.log

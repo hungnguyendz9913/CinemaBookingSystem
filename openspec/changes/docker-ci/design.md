@@ -7,14 +7,22 @@ Verify Docker infrastructure even while application packages are empty.
 Application implementation, production hosting and CD remain outside #21.
 
 ## Decisions
-Use one npm workspace lockfile for local installs, Docker and CI. Run npm audit
-directly at the root. This proposed change supersedes the previous audit adapter
-and conflicts with the pnpm requirement in #21 until the team approves it.
+Use pnpm 12.29.0 and the committed pnpm lockfile for reproducible installs.
+The course audit uses a temporary dependency inventory of locked package versions.
+It preserves version coverage, including duplicates across workspaces, but
+does not reconstruct transitive dependency paths. Audit failures fail CI.
 Use a separate Compose project with fresh secrets and volumes per test run.
 CI and local E2E use the same workspace plan. The authentication suite needs
 Web, Core, Notification, PostgreSQL and Mailpit. Payment joins when active.
-Empty directories do not trigger application checks. The first implementation
-must include the scripts listed in the root README.
+The workspace plan derives activation and validation from the same script
+lists. Lint and type checking alone leave an empty workspace pending.
+Build scheduling depends on the presence of a build script in any workspace,
+including shared packages. The root README lists the required scripts.
+
+The aggregate job `Required checks` provides one stable check name for branch
+protection. It requires successful verification and accepts a skipped service
+job only for an explicitly empty matrix. Enabling the rule on main requires
+repository administrator approval.
 Vitest checks CI decisions. Docker integration covers database and mail readiness.
 API, component and Playwright verification require the upstream workspaces.
 

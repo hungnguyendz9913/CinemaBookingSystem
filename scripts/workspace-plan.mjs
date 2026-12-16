@@ -1,3 +1,4 @@
+import { parse } from "yaml";
 import { globSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -5,11 +6,39 @@ const backend = ["core", "payment", "notification"];
 export const read = (file) => JSON.parse(readFileSync(file, "utf8"));
 export const packages = () =>
   globSync(
-    read("package.json").workspaces.map((pattern) => pattern + "/package.json"),
+    parse(readFileSync("pnpm-workspace.yaml", "utf8")).packages.map(
+      (pattern) => pattern + "/package.json",
+    ),
   ).map((file) => dirname(file).replaceAll("\\", "/"));
 
-function ready(path) {
-  const commands = read(path + "/package.json").scripts ?? {};
+// Only root tooling files can precede the workspace implementation.
+const toolingFile =
+  /^(?:knexfile|(?:vite|vitest|playwright|eslint|prettier|postcss|tailwind)\.config)\.[cm]?[jt]s$/;
+
+const sharedScripts = ["test:unit"];
+const serviceScripts = [
+  ...sharedScripts,
+  "build",
+  "start",
+  "db:migrate",
+  "test:integration",
+  "test:coverage",
+  "check:openapi",
+];
+const scriptsByPath = new Map([
+  ["apps/web", [...sharedScripts, "build", "check:bundle"]],
+  ["e2e", ["test:e2e"]],
+]);
+for (const name of backend) {
+  scriptsByPath.set(
+    "services/" + name,
+    name === "core" ? [...serviceScripts, "db:seed"] : serviceScripts,
+  );
+}
+const applicationScripts = new Set([...scriptsByPath.values()].flat());
+
+function ready({ path, commands }) {
+  const required = scriptsByPath.get(path) ?? sharedScripts;
   const source = globSync("**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}", {
     cwd: path,
     exclude: [
@@ -19,33 +48,15 @@ function ready(path) {
       "**/playwright-report/**",
       "**/test-results/**",
     ],
-  }).some((name) => !/(?:\.config|^knexfile)\.[cm]?[jt]s$/.test(name));
-  if (
-    !source &&
-    !["start", "build", "test:unit", "test:e2e", "test:integration"].some(
-      (key) => commands[key]?.trim(),
-    )
-  ) {
+  }).some((name) => !toolingFile.test(name));
+  const hasScript = Object.keys(commands).some(
+    (key) => applicationScripts.has(key) && commands[key]?.trim(),
+  );
+  if (!source && !hasScript) {
     console.log("::warning::Pending integration: " + path);
     return false;
   }
-  const required = [
-    "lint",
-    "typecheck",
-    path === "e2e" ? "test:e2e" : "test:unit",
-  ];
-  if (path === "apps/web") required.push("build", "check:bundle");
-  if (path.startsWith("services/"))
-    required.push(
-      "build",
-      "start",
-      "db:migrate",
-      "test:integration",
-      "test:coverage",
-      "check:openapi",
-    );
-  if (path === "services/core") required.push("db:seed");
-  for (const key of required)
+  for (const key of ["lint", "typecheck", ...required])
     if (!commands[key]?.trim()) {
       console.error(path + " missing " + key);
       process.exitCode = 1;
@@ -54,7 +65,12 @@ function ready(path) {
 }
 
 export function plan() {
-  const active = packages().filter(ready);
+  const workspaces = packages().map((path) => ({
+    path,
+    commands: read(path + "/package.json").scripts ?? {},
+  }));
+  const active = workspaces.filter(ready).map(({ path }) => path);
+  const build = workspaces.some(({ commands }) => commands.build?.trim());
   const services = backend.filter((name) =>
     active.includes("services/" + name),
   );
@@ -69,6 +85,12 @@ export function plan() {
     console.error("E2E requires web, core and notification");
     process.exitCode = 1;
   }
-  return { services, web, unit: active.some((path) => path !== "e2e"), e2e };
+  return {
+    services,
+    web,
+    build,
+    unit: active.some((path) => path !== "e2e"),
+    e2e,
+  };
 }
 export { backend };

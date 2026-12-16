@@ -6,10 +6,15 @@ function coverage(service) {
     "services/" + service + "/coverage/coverage-summary.json",
   );
   for (const metric of ["lines", "branches", "functions", "statements"]) {
-    const value = total?.[metric]?.pct;
-    if (!Number.isFinite(value) || value < 60)
+    const { pct, total: count } = total?.[metric] ?? {};
+    const minimum = metric === "lines" || metric === "statements" ? 1 : 0;
+    if (!Number.isSafeInteger(count) || count < minimum)
       throw new Error(
-        service + " " + metric + " coverage missing or below 60%",
+        service + " " + metric + " coverage has no valid item count",
+      );
+    if (!Number.isFinite(pct) || pct < 60 || pct > 100)
+      throw new Error(
+        service + " " + metric + " coverage must be between 60% and 100%",
       );
   }
 }

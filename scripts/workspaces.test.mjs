@@ -7,9 +7,17 @@ import {
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { parse } from "yaml";
 
+function checkPackageCommands(source) {
+  const commands =
+    /(?:^\s*(?:(?:- )?run: |RUN |CMD \[")?|&& (?:exec )?)(?:CI=true )?(\w+)(?:", "| +)(?:install|ci|run|test|start|exec)\b/gm;
+  for (const [, tool] of source.matchAll(commands)) {
+    expect(["pnpm", "docker"]).toContain(tool);
+  }
+}
 const dirs = [
   "apps/web",
   "services/core",
@@ -23,42 +31,52 @@ test.each(dirs.filter((dir) => dir !== "packages/shared"))(
   "%s image includes shared workspaces before install",
   (dir) => {
     const dockerfile = readFileSync(join(dir, "Dockerfile"), "utf8");
-    expect(dockerfile.split("npm ci")[0]).toContain("COPY packages/ packages/");
+    checkPackageCommands(dockerfile);
+    expect(dockerfile).toContain("pnpm install --frozen-lockfile");
+    expect(dockerfile.split("pnpm install")[0]).toContain(
+      "COPY packages/ packages/",
+    );
     if (dir.startsWith("services/"))
       expect(dockerfile).toContain(
         "COPY --from=build --chown=node:node /repo/packages/ packages/",
       );
   },
 );
-test.each([59, 60])(
-  "coverage enforces the per-service boundary at %i",
-  (branches) => {
-    const cwd = mkdtempSync(join(tmpdir(), "cinema-coverage-"));
-    roots.add(cwd);
-    for (const dir of dirs) {
-      mkdirSync(join(cwd, dir), { recursive: true });
-      writeFileSync(join(cwd, dir, "package.json"), "{}");
-    }
-    mkdirSync(join(cwd, "services/core/coverage"), { recursive: true });
-    const total = {
-      lines: { pct: 90 },
-      statements: { pct: 90 },
-      functions: { pct: 90 },
-      branches: { pct: branches },
-    };
-    writeFileSync(
-      join(cwd, "services/core/coverage/coverage-summary.json"),
-      JSON.stringify({ total }),
-    );
-    const result = spawnSync(
-      process.execPath,
-      [resolve("scripts/workspaces.mjs"), "coverage", "core"],
-      { cwd, encoding: "utf8" },
-    );
-    expect(result.status).toBe(branches < 60 ? 1 : 0);
-    if (branches < 60) expect(result.stderr).toContain("core branches");
-  },
-);
+test.each([
+  ["below threshold", { branches: { total: 100, pct: 59 } }, "branches"],
+  ["at threshold", { branches: { total: 100, pct: 60 } }, ""],
+  ["zero lines", { lines: { total: 0, pct: 100 } }, "lines"],
+  ["zero statements", { statements: { total: 0, pct: 100 } }, "statements"],
+  ["missing line count", { lines: { pct: 100 } }, "lines"],
+  ["no branch sites", { branches: { total: 0, pct: 100 } }, ""],
+  ["invalid percentage", { functions: { total: 1, pct: 101 } }, "functions"],
+])("coverage checks %s", (_, overrides, failedMetric) => {
+  const cwd = mkdtempSync(join(tmpdir(), "cinema-coverage-"));
+  roots.add(cwd);
+  for (const dir of dirs) {
+    mkdirSync(join(cwd, dir), { recursive: true });
+    writeFileSync(join(cwd, dir, "package.json"), "{}");
+  }
+  mkdirSync(join(cwd, "services/core/coverage"), { recursive: true });
+  const total = {
+    lines: { total: 10, pct: 90 },
+    statements: { total: 10, pct: 90 },
+    functions: { total: 10, pct: 90 },
+    branches: { total: 10, pct: 90 },
+    ...overrides,
+  };
+  writeFileSync(
+    join(cwd, "services/core/coverage/coverage-summary.json"),
+    JSON.stringify({ total }),
+  );
+  const result = spawnSync(
+    process.execPath,
+    [resolve("scripts/workspaces.mjs"), "coverage", "core"],
+    { cwd, encoding: "utf8" },
+  );
+  expect(result.status).toBe(failedMetric ? 1 : 0);
+  if (failedMetric) expect(result.stderr).toContain("core " + failedMetric);
+});
 afterEach(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
   roots.clear();
@@ -68,11 +86,12 @@ afterEach(() => {
 function inspect(active = "", commands = [], file = "", action = "plan") {
   const cwd = mkdtempSync(join(tmpdir(), "cinema-ci-"));
   roots.add(cwd);
+  writeFileSync(join(cwd, "package.json"), "{}");
   const targets = Array.isArray(active) ? active : [active];
   writeFileSync(
-    join(cwd, "package.json"),
+    join(cwd, "pnpm-workspace.yaml"),
     JSON.stringify({
-      workspaces: ["apps/*", "services/*", "packages/*", "e2e"],
+      packages: ["apps/*", "services/*", "packages/*", "e2e"],
     }),
   );
   for (const dir of [...dirs, "packages/contracts"]) {
@@ -80,8 +99,10 @@ function inspect(active = "", commands = [], file = "", action = "plan") {
     mkdirSync(folder, { recursive: true });
     const scripts = {};
     if (targets.includes(dir)) {
-      if (file) writeFileSync(join(folder, file), "");
-      else {
+      if (file) {
+        mkdirSync(dirname(join(folder, file)), { recursive: true });
+        writeFileSync(join(folder, file), "");
+      } else {
         mkdirSync(join(folder, "src"));
         if (file !== null) writeFileSync(join(folder, "src/index.js"), "");
       }
@@ -100,8 +121,18 @@ function inspect(active = "", commands = [], file = "", action = "plan") {
   );
 }
 
+test.each(["src/payment.config.js", "src/db/knexfile.js", "payment.config.js"])(
+  "runtime file %s activates workspace checks",
+  (file) => {
+    const result = inspect("services/core", [], file);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("services/core missing test:unit");
+  },
+);
 test.each([
   ["apps/web", "vite.config.js"],
+  ["e2e", "playwright.config.ts"],
+  ["packages/shared", "vitest.config.mjs"],
   ["services/core", "knexfile.js"],
 ])("%s with only %s does not require application checks", (path, file) => {
   const result = inspect(path, ["lint"], file);
@@ -198,4 +229,87 @@ test("shared tests can run before application workspaces exist", () => {
   const result = inspect("packages/shared", ["lint", "typecheck", "test:unit"]);
   expect(result.status).toBe(0);
   expect(result.stdout).toContain("unit=true");
+  expect(result.stdout).toContain("build=false");
+});
+test("a shared-only build is scheduled without web or services", () => {
+  const result = inspect(
+    "packages/contracts",
+    ["lint", "typecheck", "test:unit", "build"],
+    null,
+  );
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain("build=true");
+  expect(result.stdout).toContain("web=false");
+  expect(result.stdout).toContain("services=[]");
+});
+test.each([
+  ["services/payment", "db:migrate"],
+  ["services/core", "db:seed"],
+  ["services/core", "test:coverage"],
+  ["services/notification", "check:openapi"],
+  ["apps/web", "check:bundle"],
+])("%s activates on %s alone", (path, key) => {
+  const result = inspect(path, [key], null);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(path + " missing test:unit");
+});
+test("lint and typecheck alone leave the workspace pending", () => {
+  const result = inspect("services/core", ["lint", "typecheck"], null);
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain("services=[]");
+});
+const jobs = parse(readFileSync(".github/workflows/ci.yml", "utf8")).jobs;
+test("the build step follows the workspace build flag", () => {
+  const build = jobs.verify.steps.find((step) => step.run === "pnpm run build");
+  expect(build.if).toBe("steps.plan.outputs.build == 'true'");
+});
+test("the required check runs after both jobs even on failure or skip", () => {
+  expect(jobs.required).toMatchObject({
+    name: "Required checks",
+    needs: ["verify", "service"],
+    if: "always()",
+    env: {
+      VERIFY: "${{ needs.verify.result }}",
+      SERVICES: "${{ needs.verify.outputs.services }}",
+      SERVICE: "${{ needs.service.result }}",
+    },
+  });
+});
+test.each([
+  ["success", "[]", "skipped", 0],
+  ["success", '["core"]', "success", 0],
+  ["success", '["core","payment"]', "failure", 1],
+  ["success", '["core"]', "cancelled", 1],
+  ["success", '["core"]', "skipped", 1],
+  ["failure", "[]", "skipped", 1],
+  ["cancelled", "[]", "skipped", 1],
+  ["skipped", "[]", "skipped", 1],
+  ["success", "", "skipped", 1],
+  ["success", "[]", "failure", 1],
+])(
+  "required check: verify=%s services=%s service=%s",
+  (VERIFY, SERVICES, SERVICE, expected) => {
+    const step = jobs.required?.steps.at(-1);
+    expect(step?.shell).toBe("node {0}");
+    const result = spawnSync(process.execPath, ["-e", step.run], {
+      env: { ...process.env, VERIFY, SERVICES, SERVICE },
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(expected);
+  },
+);
+test("CI installs from the pnpm lock and runs the course audit", () => {
+  const ci = readFileSync(".github/workflows/ci.yml", "utf8");
+  expect(ci.match(/pnpm install --frozen-lockfile/g)).toHaveLength(2);
+  expect(ci).toContain("pnpm run audit:ci");
+  checkPackageCommands(ci);
+});
+test("audit inventory preserves multiple versions and scopes", async () => {
+  const { inventory } = await import("./audit.mjs");
+  const result = inventory(["@scope/a@1.0.0", "@scope/a@2.0.0", "b@1.2.3"]);
+  expect(Object.values(result)).toEqual([
+    { name: "@scope/a", version: "1.0.0" },
+    { name: "@scope/a", version: "2.0.0" },
+    { name: "b", version: "1.2.3" },
+  ]);
 });

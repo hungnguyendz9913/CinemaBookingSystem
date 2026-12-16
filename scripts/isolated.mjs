@@ -202,7 +202,7 @@ try {
         service,
         "sh",
         "-ec",
-        "npm run db:migrate && npm run test:" + mode,
+        "pnpm run db:migrate && pnpm run test:" + mode,
       ],
       { env, stdio: "inherit" },
     );
