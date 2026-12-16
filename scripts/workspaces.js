@@ -1,5 +1,5 @@
 import { appendFileSync } from "node:fs";
-import { backend, packages, plan, read } from "./workspace-plan.mjs";
+import { backend, packages, plan, read } from "./workspace-plan.js";
 function coverage(service) {
   if (!backend.includes(service)) throw new Error("Unknown service");
   const { total } = read(

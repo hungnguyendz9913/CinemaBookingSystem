@@ -12,7 +12,7 @@ x-api: &api
 
 services:
   postgres:
-    build: ./db
+    build: ../docker/postgres
     networks: [cinema_net]
     volumes: [pgdata:/var/lib/postgresql/data]
     environment:
@@ -50,13 +50,9 @@ services:
     ports: ["127.0.0.1:${CORE_PORT:-4000}:4000"]
     environment:
       PORT: "4000"
-      PGHOST: postgres
-      PGPORT: "5432"
-      PGUSER: core_role
-      PGDATABASE: core_db
-      PGPASSWORD: ${CORE_DB_PASSWORD:?Required}
-      PAYMENT_URL: http://payment:4001
-      NOTIFICATION_URL: http://notification:4002
+      CORE_DATABASE_URL: "postgresql://core_role:${CORE_DB_PASSWORD:?Required}@postgres:5432/core_db"
+      PAYMENT_SERVICE_URL: http://payment:4001
+      NOTIFICATION_SERVICE_URL: http://notification:4002
 
   payment:
     <<: *api
@@ -65,12 +61,8 @@ services:
       dockerfile: services/payment/Dockerfile
     environment:
       PORT: "4001"
-      PGHOST: postgres
-      PGPORT: "5432"
-      PGUSER: payment_role
-      PGDATABASE: payment_db
-      PGPASSWORD: ${PAYMENT_DB_PASSWORD:?Required}
-      CORE_URL: http://core:4000
+      PAYMENT_DATABASE_URL: "postgresql://payment_role:${PAYMENT_DB_PASSWORD:?Required}@postgres:5432/payment_db"
+      CORE_WEBHOOK_URL: http://core:4000
 
   notification:
     <<: *api
@@ -82,11 +74,7 @@ services:
       mailpit: {condition: service_healthy}
     environment:
       PORT: "4002"
-      PGHOST: postgres
-      PGPORT: "5432"
-      PGUSER: notification_role
-      PGDATABASE: notification_db
-      PGPASSWORD: ${NOTIFICATION_DB_PASSWORD:?Required}
+      NOTIFICATION_DATABASE_URL: "postgresql://notification_role:${NOTIFICATION_DB_PASSWORD:?Required}@postgres:5432/notification_db"
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
 

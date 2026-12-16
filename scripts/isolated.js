@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { backend as services, plan } from "./workspace-plan.mjs";
+import { backend as services, plan } from "./workspace-plan.js";
 
 const [mode, service] = process.argv.slice(2);
 const stack = mode === "e2e" ? plan() : null;
@@ -185,7 +185,7 @@ try {
         "-f",
         "services/docker-compose.yml",
         "-f",
-        "services/compose.test.yml",
+        "services/docker-compose.test.yml",
         "run",
         "--build",
         "--no-deps",

@@ -5,14 +5,14 @@
   "scripts": {
     "lint": "eslint scripts && pnpm -r --if-present run lint",
     "typecheck": "tsc -p tsconfig.infra.json && pnpm -r --if-present run typecheck",
-    "test:infra": "node scripts/isolated.mjs infra",
+    "test:infra": "node scripts/isolated.js infra",
     "test": "pnpm run test:tooling && pnpm -r --if-present run test:unit",
-    "test:unit": "node scripts/workspaces.mjs test:unit && pnpm -r --if-present run test:unit",
-    "test:integration": "node scripts/isolated.mjs integration",
-    "test:e2e": "node scripts/isolated.mjs e2e",
-    "build": "node scripts/workspaces.mjs build && pnpm -r --if-present run build",
+    "test:unit": "node scripts/workspaces.js test:unit && pnpm -r --if-present run test:unit",
+    "test:integration": "node scripts/isolated.js integration",
+    "test:e2e": "node scripts/isolated.js e2e",
+    "build": "node scripts/workspaces.js build && pnpm -r --if-present run build",
     "test:tooling": "vitest run scripts",
-    "audit:ci": "node scripts/audit.mjs"
+    "audit:ci": "node scripts/audit.js"
   },
   "type": "module",
   "engines": {

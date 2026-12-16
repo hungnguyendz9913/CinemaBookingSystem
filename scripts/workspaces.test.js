@@ -71,7 +71,7 @@ test.each([
   );
   const result = spawnSync(
     process.execPath,
-    [resolve("scripts/workspaces.mjs"), "coverage", "core"],
+    [resolve("scripts/workspaces.js"), "coverage", "core"],
     { cwd, encoding: "utf8" },
   );
   expect(result.status).toBe(failedMetric ? 1 : 0);
@@ -112,7 +112,7 @@ function inspect(active = "", commands = [], file = "", action = "plan") {
   }
   return spawnSync(
     process.execPath,
-    [resolve("scripts/workspaces.mjs"), action],
+    [resolve("scripts/workspaces.js"), action],
     {
       cwd,
       encoding: "utf8",
@@ -305,7 +305,7 @@ test("CI installs from the pnpm lock and runs the course audit", () => {
   checkPackageCommands(ci);
 });
 test("audit inventory preserves multiple versions and scopes", async () => {
-  const { inventory } = await import("./audit.mjs");
+  const { inventory } = await import("./audit.js");
   const result = inventory(["@scope/a@1.0.0", "@scope/a@2.0.0", "b@1.2.3"]);
   expect(Object.values(result)).toEqual([
     { name: "@scope/a", version: "1.0.0" },

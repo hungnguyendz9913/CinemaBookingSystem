@@ -23,7 +23,7 @@ jobs:
       - name: Verify CI tooling
         run: pnpm run test:tooling
       - id: plan
-        run: node scripts/workspaces.mjs plan
+        run: node scripts/workspaces.js plan
       - run: pnpm run lint
       - run: pnpm run typecheck
       - name: Validate Compose and Nginx
@@ -34,7 +34,7 @@ jobs:
           docker compose --profile e2e config -q
           docker compose -f apps/docker-compose.yml config -q
           docker compose -f services/docker-compose.yml config -q
-          docker compose -f services/docker-compose.yml -f services/compose.test.yml config -q
+          docker compose -f services/docker-compose.yml -f services/docker-compose.test.yml config -q
           docker run --rm -v "$PWD/apps/web/nginx.conf:/etc/nginx/conf.d/default.conf:ro" nginx:alpine nginx -t
       - run: pnpm run test:infra
       - name: Build dependency stages
@@ -75,11 +75,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: docker build -f "services/$SERVICE/Dockerfile" .
-      - run: node scripts/isolated.mjs integration "$SERVICE"
+      - run: node scripts/isolated.js integration "$SERVICE"
       - id: coverage
         run: |
-          node scripts/isolated.mjs coverage "$SERVICE"
-          node scripts/workspaces.mjs coverage "$SERVICE"
+          node scripts/isolated.js coverage "$SERVICE"
+          node scripts/workspaces.js coverage "$SERVICE"
       - uses: actions/upload-artifact@v4
         if: always() && steps.coverage.outcome != 'skipped'
         with:

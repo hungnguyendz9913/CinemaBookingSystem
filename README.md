@@ -58,14 +58,15 @@ readiness and Mailpit connectivity. Local development data survives `down`.
 | `NOTIFICATION_DB_PASSWORD` | `notification_role` on `notification_db` |
 | `WEB_PORT`, `CORE_PORT`, `MAILPIT_PORT` | Loopback ports 3000, 4000 and 8025 |
 
-[First-boot SQL](services/db/init.sql) runs only on an empty volume. Changing
+[First-boot SQL](docker/postgres/init.sql) runs only on an empty volume. Changing
 passwords in `.env` does not update existing roles. Readiness requires all three
 databases and `btree_gist` in Core. For an older volume missing the extension, run
 `docker compose exec postgres psql -U postgres -d core_db -c "CREATE EXTENSION IF NOT EXISTS btree_gist;"`.
 
-Compose injects `PORT`, `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and `PGPASSWORD`
-per service. Core (4000) uses `PAYMENT_URL` and `NOTIFICATION_URL`. Payment (4001)
-uses `CORE_URL`. Notification (4002) uses `SMTP_HOST=mailpit` and `SMTP_PORT=1025`.
+Compose injects `PORT` and `CORE_DATABASE_URL`, `PAYMENT_DATABASE_URL` or
+`NOTIFICATION_DATABASE_URL` per service. Core (4000) uses `PAYMENT_SERVICE_URL`
+and `NOTIFICATION_SERVICE_URL`. Payment (4001) uses `CORE_WEBHOOK_URL`.
+Notification (4002) uses `SMTP_HOST=mailpit` and `SMTP_PORT=1025`.
 PostgreSQL (5432), SMTP and both auxiliary services stay on the private network.
 Nginx forwards `/api`, `/ws` and `/share` to Core. [Mailpit](http://localhost:8025)
 captures local email. See [Architecture §9.1](doc/system-architecture.md) and
@@ -80,7 +81,7 @@ captures local email. See [Architecture §9.1](doc/system-architecture.md) and
 | `pnpm test` | Tooling tests plus available workspace unit and component suites |
 | `pnpm run test:tooling` | CI scheduling, missing scripts and coverage thresholds |
 | `pnpm run lint`, `pnpm run typecheck` | ESLint and JavaScript type checks |
-| `node scripts/workspaces.mjs plan` | Report pending integrations and missing required scripts |
+| `node scripts/workspaces.js plan` | Report pending integrations and missing required scripts |
 
 [CI](.github/workflows/ci.yml) runs on pull requests and pushes to main. It uses
 `pnpm install --frozen-lockfile` with the committed `pnpm-lock.yaml`. Add dependencies
