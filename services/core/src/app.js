@@ -5,7 +5,9 @@ import express from "express";
 import helmet from "helmet";
 import { pinoHttp } from "pino-http";
 import { errorHandler, notFoundHandler } from "./middlewares/error-handler.js";
+import { createCoreRateLimiters } from "./middlewares/rate-limit.js";
 import { requestIdMiddleware } from "./middlewares/request-id.js";
+import { createAuthRouter } from "./routes/auth.js";
 import { createHealthRouter } from "./routes/health.js";
 
 /**
@@ -20,6 +22,7 @@ import { createHealthRouter } from "./routes/health.js";
 export function createApp({ config, db, logger, extraRoutes }) {
   const app = express();
   const allowedOrigins = new Set(config.CORS_ALLOWED_ORIGINS);
+  const rateLimiters = createCoreRateLimiters(config);
 
   app.disable("x-powered-by");
   app.set("trust proxy", config.TRUST_PROXY_HOPS);
@@ -50,6 +53,8 @@ export function createApp({ config, db, logger, extraRoutes }) {
   app.use(express.json({ limit: config.JSON_BODY_LIMIT }));
 
   app.use(createHealthRouter(db));
+  app.use(rateLimiters.globalIpLimiter);
+  app.use(createAuthRouter({ db, config, rateLimiters }));
 
   if (typeof extraRoutes === "function") {
     extraRoutes(app);
