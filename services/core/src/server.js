@@ -1,0 +1,41 @@
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createApp } from "./app.js";
+import { parseEnv } from "./config/env.js";
+import { createLogger } from "./config/logger.js";
+import { createDb } from "./db/knex.js";
+
+/**
+ * Boot the Core HTTP service with fail-fast environment validation and graceful shutdown.
+ * @param {Record<string, string | undefined>} [rawEnv]
+ */
+export function startServer(rawEnv = process.env) {
+  const config = parseEnv(rawEnv);
+  const logger = createLogger({ level: config.LOG_LEVEL });
+  const db = createDb(config.CORE_DATABASE_URL);
+  const app = createApp({ config, db, logger });
+
+  const server = app.listen(config.PORT, () => {
+    logger.info({ port: config.PORT, env: config.NODE_ENV }, "Core service listening");
+  });
+
+  const shutdown = async (signal) => {
+    logger.info({ signal }, "Shutting down Core service");
+    server.close(async () => {
+      await db.destroy();
+      process.exit(0);
+    });
+  };
+
+  process.once("SIGTERM", () => void shutdown("SIGTERM"));
+  process.once("SIGINT", () => void shutdown("SIGINT"));
+
+  return { server, app, db, config, logger };
+}
+
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  startServer();
+}
