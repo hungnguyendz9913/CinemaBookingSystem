@@ -6,6 +6,7 @@ export default defineConfig({
     fileParallelism: false,
     coverage: {
       provider: "v8",
+      clean: false,
       reporter: ["text", "html", "lcov", "json-summary"],
       reportsDirectory: "./coverage",
       include: ["src/**/*.js"],

@@ -12,6 +12,7 @@
     "build": "node -e \"console.log('Notification ESM workspace ready')\"",
     "start": "node src/server.js",
     "db:migrate": "knex --knexfile knexfile.js migrate:latest",
+    "openapi:generate": "node src/openapi/generate.js",
     "check:openapi": "redocly lint openapi.yaml"
   },
   "dependencies": {
