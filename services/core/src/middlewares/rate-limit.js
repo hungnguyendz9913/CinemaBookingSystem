@@ -1,0 +1,107 @@
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
+import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
+import { AppError } from "../errors/app-error.js";
+import { hmacSha256Hex } from "../services/payload-crypto.js";
+
+/**
+ * Compute Retry-After seconds from express-rate-limit metadata.
+ * @param {any} req
+ * @param {number} windowMs
+ * @returns {number}
+ */
+function computeRetryAfterSeconds(req, windowMs) {
+  const resetTime = req?.rateLimit?.resetTime;
+  if (resetTime instanceof Date) {
+    return Math.max(1, Math.ceil((resetTime.getTime() - Date.now()) / 1000));
+  }
+  return Math.max(1, Math.ceil(windowMs / 1000));
+}
+
+/**
+ * Build a standardized express-rate-limit middleware emitting 429 RATE_LIMIT_EXCEEDED + Retry-After.
+ * @param {{
+ *   windowMs: number,
+ *   limit: number,
+ *   keyGenerator: (req: import("express").Request) => string,
+ *   skip?: (req: import("express").Request) => boolean,
+ * }} options
+ */
+function buildRateLimiter({ windowMs, limit, keyGenerator, skip }) {
+  return rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: false,
+    legacyHeaders: false,
+    passOnStoreError: false,
+    validate: {
+      trustProxy: false,
+      xForwardedForHeader: false,
+      keyGeneratorIpFallback: false,
+    },
+    keyGenerator,
+    skip,
+    handler(req, _res, next) {
+      const retryAfterSeconds = computeRetryAfterSeconds(req, windowMs);
+      next(
+        new AppError({
+          statusCode: 429,
+          code: ERROR_CODES.RATE_LIMIT_EXCEEDED,
+          message: "Too many requests. Please try again later.",
+          headers: {
+            "Retry-After": String(retryAfterSeconds),
+          },
+        }),
+      );
+    },
+  });
+}
+
+/**
+ * Create Core IP and shared HMAC-email rate-limiters per design.md §2 & BR-98.
+ * @param {ReturnType<import("../config/env.js").parseEnv>} config
+ */
+export function createCoreRateLimiters(config) {
+  const ipKey = (req) => ipKeyGenerator(req.ip || "127.0.0.1");
+  const emailKey = (req) => {
+    const email =
+      typeof req.body?.email === "string"
+        ? req.body.email.trim().toLowerCase()
+        : "";
+    return `email:${hmacSha256Hex(config.RATE_LIMIT_HMAC_KEY, email)}`;
+  };
+
+  return {
+    globalIpLimiter: buildRateLimiter({
+      windowMs: 60 * 1000,
+      limit: config.RATE_LIMIT_GLOBAL_MAX,
+      keyGenerator: ipKey,
+      skip: (req) => req.path === "/health",
+    }),
+    registerIpLimiter: buildRateLimiter({
+      windowMs: 60 * 60 * 1000,
+      limit: config.RATE_LIMIT_REGISTER_IP_MAX,
+      keyGenerator: ipKey,
+    }),
+    resendIpLimiter: buildRateLimiter({
+      windowMs: 60 * 60 * 1000,
+      limit: config.RATE_LIMIT_RESEND_IP_MAX,
+      keyGenerator: ipKey,
+    }),
+    verifyIpLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_VERIFY_IP_MAX,
+      keyGenerator: ipKey,
+    }),
+    // Shared across BOTH POST /auth/register and POST /auth/resend-verification
+    sharedEmailCooldownLimiter: buildRateLimiter({
+      windowMs: config.RATE_LIMIT_EMAIL_COOLDOWN_SECONDS * 1000,
+      limit: 1,
+      keyGenerator: emailKey,
+    }),
+    sharedEmailHourlyLimiter: buildRateLimiter({
+      windowMs: 60 * 60 * 1000,
+      limit: config.RATE_LIMIT_EMAIL_HOURLY_MAX,
+      keyGenerator: emailKey,
+    }),
+  };
+}
