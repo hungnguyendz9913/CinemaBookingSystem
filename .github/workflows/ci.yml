@@ -1,0 +1,110 @@
+name: CI
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      services: ${{ steps.plan.outputs.services }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run audit:ci
+      - name: Verify CI tooling
+        run: pnpm run test:tooling
+      - id: plan
+        run: node scripts/workspaces.js plan
+      - run: pnpm run lint
+      - run: pnpm run typecheck
+      - name: Validate Compose and Nginx
+        run: |
+          for key in POSTGRES CORE_DB PAYMENT_DB NOTIFICATION_DB; do
+            export "${key}_PASSWORD=$(openssl rand -hex 24)"
+          done
+          docker compose --profile e2e config -q
+          docker compose -f apps/docker-compose.yml config -q
+          docker compose -f services/docker-compose.yml config -q
+          docker compose -f services/docker-compose.yml -f services/docker-compose.test.yml config -q
+          docker run --rm -v "$PWD/apps/web/nginx.conf:/etc/nginx/conf.d/default.conf:ro" nginx:alpine nginx -t
+      - run: pnpm run test:infra
+      - name: Build dependency stages
+        run: |
+          for path in apps/web services/core services/payment services/notification e2e; do
+            docker build --target workspace -f "$path/Dockerfile" .
+          done
+      - if: steps.plan.outputs.unit == 'true'
+        run: pnpm run test:unit
+      - if: steps.plan.outputs.build == 'true'
+        run: pnpm run build
+      - if: steps.plan.outputs.web == 'true'
+        run: |
+          pnpm --filter ./apps/web run check:bundle
+          docker build -f apps/web/Dockerfile .
+      - if: steps.plan.outputs.services != '[]'
+        run: pnpm -r --if-present run check:openapi
+      - if: steps.plan.outputs.e2e == 'true'
+        run: pnpm run test:e2e
+
+  service:
+    needs: verify
+    if: needs.verify.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.verify.outputs.services) }}
+    env:
+      SERVICE: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: docker build -f "services/$SERVICE/Dockerfile" .
+      - run: node scripts/isolated.js integration "$SERVICE"
+      - id: coverage
+        run: |
+          node scripts/isolated.js coverage "$SERVICE"
+          node scripts/workspaces.js coverage "$SERVICE"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.coverage.outcome != 'skipped'
+        with:
+          name: coverage-${{ matrix.service }}
+          path: services/${{ matrix.service }}/coverage/
+          if-no-files-found: error
+
+  required:
+    name: Required checks
+    needs: [verify, service]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VERIFY: ${{ needs.verify.result }}
+      SERVICES: ${{ needs.verify.outputs.services }}
+      SERVICE: ${{ needs.service.result }}
+    steps:
+      - name: Check verification and backend results
+        shell: node {0}
+        run: |
+          const { VERIFY, SERVICES, SERVICE } = process.env;
+          if (VERIFY !== "success") throw new Error("verify: " + VERIFY);
+          const services = JSON.parse(SERVICES);
+          if (!Array.isArray(services)) throw new Error("Missing service matrix");
+          const expected = services.length ? "success" : "skipped";
+          if (SERVICE !== expected) {
+            throw new Error("service: " + SERVICE + ", expected " + expected);
+          }

@@ -1,0 +1,7 @@
+services:
+  core:
+    build: {target: workspace}
+  payment:
+    build: {target: workspace}
+  notification:
+    build: {target: workspace}

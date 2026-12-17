@@ -1,0 +1,17 @@
+**/node_modules
+**/.pnpm-store
+**/pnpm-debug.log*
+**/.env*
+**/.*pmrc
+**/.git
+**/coverage
+**/*.log
+**/*.key
+**/*.pem
+**/dist
+**/playwright-report
+**/test-results
+.github
+.agents
+doc
+openspec
