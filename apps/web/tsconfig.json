@@ -15,6 +15,7 @@
     "src/**/*.jsx",
     "tests/**/*.js",
     "tests/**/*.jsx",
+    "scripts/**/*.js",
     "eslint.config.js",
     "vite.config.js",
     "vitest.config.js"
