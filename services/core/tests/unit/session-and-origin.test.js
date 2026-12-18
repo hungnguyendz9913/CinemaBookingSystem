@@ -287,6 +287,111 @@ describe("Core Origin/Referer check, session helpers & OpenAPI unit tests", () =
     expect(fakeRepo.insertRefreshToken).not.toHaveBeenCalled();
   });
 
+  it("serializes refresh rotation and logout revocation using family-level locking before mutating tokens", async () => {
+    /** @type {string[]} */
+    const callOrder = [];
+    const familyId = "ffff1111-1111-4111-8111-111111111111";
+    const tokenId = "tttt1111-1111-4111-8111-111111111111";
+
+    const fakeTrx = { isTrx: true };
+    const fakeDb = /** @type {any} */ ({
+      transaction: vi.fn(async (cb) => cb(fakeTrx)),
+    });
+
+    const fakeRepo = /** @type {any} */ ({
+      findRefreshTokenByHash: vi.fn(async () => {
+        callOrder.push("findRefreshTokenByHash");
+        return {
+          id: tokenId,
+          user_id: "aaaa1111-1111-4111-8111-111111111111",
+          family_id: familyId,
+        };
+      }),
+      lockRefreshFamily: vi.fn(async (_trx, fid) => {
+        callOrder.push(`lockRefreshFamily:${fid}`);
+      }),
+      hasRevokedTokenInFamily: vi.fn(async () => {
+        callOrder.push("hasRevokedTokenInFamily");
+        return false;
+      }),
+      consumeRefreshTokenAtomically: vi.fn(async () => {
+        callOrder.push("consumeRefreshTokenAtomically");
+        return {
+          id: tokenId,
+          user_id: "aaaa1111-1111-4111-8111-111111111111",
+          family_id: familyId,
+        };
+      }),
+      findUserById: vi.fn(async () => ({
+        id: "aaaa1111-1111-4111-8111-111111111111",
+        email: "customer@cinema.local",
+        full_name: "Nguyễn Khách Hàng",
+        role_code: ROLES.CUSTOMER,
+        cinema_cluster_id: null,
+        email_verified_at: new Date(),
+        session_version: 1,
+        is_locked: false,
+      })),
+      insertRefreshToken: vi.fn(async () => {
+        callOrder.push("insertRefreshToken");
+        return { id: "tttt2222-2222-4222-8222-222222222222" };
+      }),
+      revokeRefreshFamily: vi.fn(async (_conn, fid, reason) => {
+        callOrder.push(`revokeRefreshFamily:${fid}:${reason}`);
+      }),
+    });
+
+    const service = createSessionService({
+      db: fakeDb,
+      config: /** @type {any} */ ({
+        NODE_ENV: "test",
+        JWT_ACCESS_SECRET: "1".repeat(48),
+        JWT_ISSUER: "cinema-core",
+        JWT_AUDIENCE: "cinema-web",
+        JWT_ACCESS_TTL_SECONDS: 900,
+        REFRESH_TOKEN_PEPPER: "2".repeat(48),
+      }),
+      repository: fakeRepo,
+    });
+
+    await service.refresh({ rawRefreshToken: "valid-raw-token-12345" });
+    expect(callOrder).toEqual([
+      "findRefreshTokenByHash",
+      `lockRefreshFamily:${familyId}`,
+      "hasRevokedTokenInFamily",
+      "consumeRefreshTokenAtomically",
+      "insertRefreshToken",
+    ]);
+
+    callOrder.length = 0;
+    await service.logout({ rawRefreshToken: "valid-raw-token-12345" });
+    expect(fakeDb.transaction).toHaveBeenCalledTimes(2);
+    expect(callOrder).toEqual([
+      "findRefreshTokenByHash",
+      `lockRefreshFamily:${familyId}`,
+      `revokeRefreshFamily:${familyId}:logout`,
+    ]);
+
+    // If family already has a revoked token under the lock, refresh refuses rotation without inserting
+    callOrder.length = 0;
+    fakeRepo.hasRevokedTokenInFamily.mockImplementationOnce(async () => {
+      callOrder.push("hasRevokedTokenInFamily");
+      return true;
+    });
+    await expect(
+      service.refresh({ rawRefreshToken: "valid-raw-token-12345" }),
+    ).rejects.toMatchObject({
+      statusCode: 401,
+      code: ERROR_CODES.AUTH_TOKEN_REUSED,
+    });
+    expect(callOrder).toEqual([
+      "findRefreshTokenByHash",
+      `lockRefreshFamily:${familyId}`,
+      "hasRevokedTokenInFamily",
+      `revokeRefreshFamily:${familyId}:reuse_detected`,
+    ]);
+  });
+
   it("builds a complete Core OpenAPI 3.1.0 document and deterministic YAML covering all Auth endpoints", () => {
     const doc = buildCoreOpenApiDocument();
     expect(doc.openapi).toBe("3.1.0");

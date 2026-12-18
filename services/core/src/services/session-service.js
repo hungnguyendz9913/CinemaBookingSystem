@@ -249,6 +249,18 @@ export function createSessionService({
           return { status: /** @type {const} */ ("invalid") };
         }
 
+        // Serialize rotation and family revocation across concurrent transactions on this family.
+        await repo.lockRefreshFamily(trx, existing.family_id);
+
+        if (await repo.hasRevokedTokenInFamily(trx, existing.family_id)) {
+          await repo.revokeRefreshFamily(
+            trx,
+            existing.family_id,
+            "reuse_detected",
+          );
+          return { status: /** @type {const} */ ("reused") };
+        }
+
         const consumed = await repo.consumeRefreshTokenAtomically(
           trx,
           existing.id,
@@ -257,6 +269,11 @@ export function createSessionService({
         if (consumed) {
           const user = await repo.findUserById(trx, consumed.user_id);
           if (!user || !user.email_verified_at) {
+            await repo.revokeRefreshFamily(
+              trx,
+              consumed.family_id,
+              "role_or_scope_changed",
+            );
             return { status: /** @type {const} */ ("session_revoked") };
           }
           if (user.is_locked) {
@@ -331,12 +348,16 @@ export function createSessionService({
         config.REFRESH_TOKEN_PEPPER,
         rawRefreshToken,
       );
-      const existing = await repo.findRefreshTokenByHash(db, tokenHash);
-      if (!existing) {
-        return;
-      }
 
-      await repo.revokeRefreshFamily(db, existing.family_id, "logout");
+      await db.transaction(async (trx) => {
+        const existing = await repo.findRefreshTokenByHash(trx, tokenHash);
+        if (!existing) {
+          return;
+        }
+
+        await repo.lockRefreshFamily(trx, existing.family_id);
+        await repo.revokeRefreshFamily(trx, existing.family_id, "logout");
+      });
     },
   };
 }

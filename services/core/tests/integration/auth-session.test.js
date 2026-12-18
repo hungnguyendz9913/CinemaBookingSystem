@@ -18,9 +18,11 @@ import { createLogger } from "../../src/config/logger.js";
 import { createDb } from "../../src/db/knex.js";
 import { seed } from "../../src/db/seeds/01_roles_and_demo_users.js";
 import { createAuthenticate } from "../../src/middlewares/auth.js";
+import { createSessionRepository } from "../../src/repositories/session-repository.js";
 import { createUserAuthRepository } from "../../src/repositories/user-auth-repository.js";
 import { verifyAccessToken } from "../../src/services/access-token.js";
 import { hmacSha256Hex } from "../../src/services/payload-crypto.js";
+import { createSessionService } from "../../src/services/session-service.js";
 
 const { privateKey: TEST_S2S_PRIVATE_KEY } = generateKeyPairSync("ed25519");
 const TEST_ED25519_PRIVATE_KEY = TEST_S2S_PRIVATE_KEY.export({
@@ -649,6 +651,160 @@ describe("Core session authentication, single-use refresh rotation, logout & Ope
       .post("/api/v1/auth/logout")
       .set("Origin", TRUSTED_ORIGIN);
     expect(noCookieLogout.status).toBe(204);
+  });
+
+  it("Concurrent /refresh and /logout on the same family never leaves a newly issued token active", async () => {
+    const login = await loginAs("customer@cinema.local");
+    const token1 = String(login.cookie?.value);
+    const hash1 = hmacSha256Hex(config.REFRESH_TOKEN_PEPPER, token1);
+    const initialRow = await db("refresh_tokens")
+      .where({ token_hash: hash1 })
+      .first();
+    expect(initialRow).toBeTruthy();
+
+    const baseRepo = createSessionRepository(db);
+    /** @type {() => void} */
+    let signalConsumed = () => {};
+    const consumedReached = new Promise((resolve) => {
+      signalConsumed = () => resolve(undefined);
+    });
+    /** @type {() => void} */
+    let releaseInsert = () => {};
+    const allowInsert = new Promise((resolve) => {
+      releaseInsert = () => resolve(undefined);
+    });
+
+    let pausedOnce = false;
+    const coordinatedRepo = {
+      ...baseRepo,
+      async findUserById(conn, userId) {
+        if (!pausedOnce) {
+          pausedOnce = true;
+          signalConsumed();
+          await allowInsert;
+        }
+        return baseRepo.findUserById(conn, userId);
+      },
+    };
+
+    const sessionService = createSessionService({
+      db,
+      config,
+      repository: coordinatedRepo,
+    });
+
+    const refreshPromise = sessionService.refresh({ rawRefreshToken: token1 });
+    await consumedReached;
+
+    // Trigger concurrent logout while refresh holds T1 consumed and has not yet inserted T2
+    const logoutPromise = sessionService.logout({ rawRefreshToken: token1 });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    releaseInsert();
+
+    const [refreshOutcome, logoutOutcome] = await Promise.allSettled([
+      refreshPromise,
+      logoutPromise,
+    ]);
+    expect(logoutOutcome.status).toBe("fulfilled");
+
+    const familyRows = await db("refresh_tokens")
+      .where({ family_id: initialRow.family_id })
+      .select("*");
+    const unrevokedRows = familyRows.filter((row) => row.revoked_at === null);
+    expect(unrevokedRows).toHaveLength(0);
+
+    if (refreshOutcome.status === "fulfilled") {
+      const replayNewToken = await request(app)
+        .post("/api/v1/auth/refresh")
+        .set("Origin", TRUSTED_ORIGIN)
+        .set("Cookie", `refresh_token=${refreshOutcome.value.refreshToken}`);
+      expect(replayNewToken.status).toBe(401);
+      expect(replayNewToken.body.code).toBe(ERROR_CODES.AUTH_TOKEN_REUSED);
+    }
+  });
+
+  it("Concurrent /refresh and older-token reuse detection on the same family leaves zero active tokens", async () => {
+    const login = await loginAs("customer@cinema.local");
+    const token0 = String(login.cookie?.value);
+
+    const refresh1 = await request(app)
+      .post("/api/v1/auth/refresh")
+      .set("Origin", TRUSTED_ORIGIN)
+      .set("Cookie", `refresh_token=${token0}`);
+    expect(refresh1.status).toBe(200);
+    const token1 = String(parseRefreshCookie(refresh1)?.value);
+    const hash1 = hmacSha256Hex(config.REFRESH_TOKEN_PEPPER, token1);
+    const row1 = await db("refresh_tokens")
+      .where({ token_hash: hash1 })
+      .first();
+    expect(row1).toBeTruthy();
+
+    const baseRepo = createSessionRepository(db);
+    /** @type {() => void} */
+    let signalConsumed = () => {};
+    const consumedReached = new Promise((resolve) => {
+      signalConsumed = () => resolve(undefined);
+    });
+    /** @type {() => void} */
+    let releaseInsert = () => {};
+    const allowInsert = new Promise((resolve) => {
+      releaseInsert = () => resolve(undefined);
+    });
+
+    let pausedOnce = false;
+    const coordinatedRepo = {
+      ...baseRepo,
+      async findUserById(conn, userId) {
+        if (!pausedOnce) {
+          pausedOnce = true;
+          signalConsumed();
+          await allowInsert;
+        }
+        return baseRepo.findUserById(conn, userId);
+      },
+    };
+
+    const sessionService = createSessionService({
+      db,
+      config,
+      repository: coordinatedRepo,
+    });
+
+    // Start valid refresh(T1) and pause right before inserting T2
+    const refreshT1Promise = sessionService.refresh({ rawRefreshToken: token1 });
+    await consumedReached;
+
+    // Concurrently replay rotated token0 -> triggers family reuse revocation
+    const replayT0Promise = sessionService.refresh({ rawRefreshToken: token0 });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    releaseInsert();
+
+    const [refreshOutcome, replayOutcome] = await Promise.allSettled([
+      refreshT1Promise,
+      replayT0Promise,
+    ]);
+    expect(replayOutcome.status).toBe("rejected");
+    if (replayOutcome.status === "rejected") {
+      expect(replayOutcome.reason).toMatchObject({
+        statusCode: 401,
+        code: ERROR_CODES.AUTH_TOKEN_REUSED,
+      });
+    }
+
+    const familyRows = await db("refresh_tokens")
+      .where({ family_id: row1.family_id })
+      .select("*");
+    const unrevokedRows = familyRows.filter((row) => row.revoked_at === null);
+    expect(unrevokedRows).toHaveLength(0);
+
+    if (refreshOutcome.status === "fulfilled") {
+      const replayT2 = await request(app)
+        .post("/api/v1/auth/refresh")
+        .set("Origin", TRUSTED_ORIGIN)
+        .set("Cookie", `refresh_token=${refreshOutcome.value.refreshToken}`);
+      expect(replayT2.status).toBe(401);
+      expect(replayT2.body.code).toBe(ERROR_CODES.AUTH_TOKEN_REUSED);
+    }
   });
 
   it("Exposes live Core OpenAPI 3.1 contract at /openapi.json and Swagger UI at /docs while preserving Helmet CSP on API routes", async () => {

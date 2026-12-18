@@ -90,6 +90,35 @@ export function createSessionRepository(db) {
     },
 
     /**
+     * Acquire a transaction-scoped PostgreSQL advisory lock keyed by refresh token `family_id`
+     * so token rotation and family-wide revocation serialize without leaving active tokens in a revoked family.
+     * @param {import("knex").Knex.Transaction} trx
+     * @param {string} familyId
+     */
+    async lockRefreshFamily(trx, familyId) {
+      await trx.raw(
+        "SELECT pg_advisory_xact_lock(hashtextextended('refresh_family:' || ?::text, 0))",
+        [familyId],
+      );
+    },
+
+    /**
+     * Check whether any refresh token in the family has already been revoked.
+     * Call while holding `lockRefreshFamily(trx, familyId)`.
+     * @param {import("knex").Knex.Transaction} trx
+     * @param {string} familyId
+     * @returns {Promise<boolean>}
+     */
+    async hasRevokedTokenInFamily(trx, familyId) {
+      const row = await trx("refresh_tokens")
+        .select("id")
+        .where({ family_id: familyId })
+        .whereNotNull("revoked_at")
+        .first();
+      return Boolean(row);
+    },
+
+    /**
      * Atomically mark an active, unused, unrevoked, non-expired refresh token as used (no grace window).
      * Returns the updated row when this caller wins, or `null` when already used, revoked, or expired.
      * @param {import("knex").Knex.Transaction} trx
