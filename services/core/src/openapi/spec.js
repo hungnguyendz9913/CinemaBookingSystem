@@ -1,0 +1,353 @@
+import {
+  OpenAPIRegistry,
+  OpenApiGeneratorV31,
+  extendZodWithOpenApi,
+} from "@asteasolutions/zod-to-openapi";
+import { z } from "zod";
+import {
+  authMessageResponseSchema,
+  authSessionResponseSchema,
+  errorEnvelopeSchema,
+  healthResponseSchema,
+  loginRequestSchema,
+  registerRequestSchema,
+  resendVerificationRequestSchema,
+  verifyEmailRequestSchema,
+} from "@cinema-booking-system/shared/schemas";
+
+let zodExtended = false;
+
+/**
+ * Register a pure Zod 4 schema imported from @cinema-booking-system/shared (AD-10)
+ * regardless of whether it was instantiated before extendZodWithOpenApi(z).
+ * @param {OpenAPIRegistry} registry
+ * @param {string} refId
+ * @param {any} schema
+ */
+function registerSharedSchema(registry, refId, schema) {
+  const extended =
+    typeof schema.openapi === "function"
+      ? schema.openapi(refId)
+      : /** @type {any} */ (z.ZodType.prototype).openapi.call(schema, refId);
+  return registry.register(refId, extended);
+}
+
+/**
+ * Build the Core Service OpenAPI 3.1.0 specification from shared Zod 4 schemas.
+ */
+export function buildCoreOpenApiDocument() {
+  if (!zodExtended) {
+    extendZodWithOpenApi(z);
+    zodExtended = true;
+  }
+
+  const registry = new OpenAPIRegistry();
+
+  const refreshCookieAuth = registry.registerComponent(
+    "securitySchemes",
+    "RefreshCookieAuth",
+    {
+      type: "apiKey",
+      in: "cookie",
+      name: "refresh_token",
+      description:
+        "Single-use opaque refresh token in HttpOnly, SameSite=Strict, Path=/api/v1/auth cookie (SEC-02).",
+    },
+  );
+
+  const HealthResponse = registerSharedSchema(
+    registry,
+    "HealthResponse",
+    healthResponseSchema,
+  );
+  const ErrorEnvelope = registerSharedSchema(
+    registry,
+    "ErrorEnvelope",
+    errorEnvelopeSchema,
+  );
+  const RegisterRequest = registerSharedSchema(
+    registry,
+    "RegisterRequest",
+    registerRequestSchema,
+  );
+  const ResendVerificationRequest = registerSharedSchema(
+    registry,
+    "ResendVerificationRequest",
+    resendVerificationRequestSchema,
+  );
+  const VerifyEmailRequest = registerSharedSchema(
+    registry,
+    "VerifyEmailRequest",
+    verifyEmailRequestSchema,
+  );
+  const LoginRequest = registerSharedSchema(
+    registry,
+    "LoginRequest",
+    loginRequestSchema,
+  );
+  const AuthMessageResponse = registerSharedSchema(
+    registry,
+    "AuthMessageResponse",
+    authMessageResponseSchema,
+  );
+  const AuthSessionResponse = registerSharedSchema(
+    registry,
+    "AuthSessionResponse",
+    authSessionResponseSchema,
+  );
+
+  const originHeadersSchema = z.object({
+    Origin: z.url().optional(),
+    Referer: z.url().optional(),
+  });
+
+  const jsonError = (description) => ({
+    description,
+    content: {
+      "application/json": { schema: ErrorEnvelope },
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/health",
+    operationId: "getCoreHealth",
+    tags: ["Operations"],
+    summary: "Check Core service and database readiness",
+    description:
+      "Runs a lightweight PostgreSQL connectivity probe and returns 200 when ready or 503 when degraded.",
+    security: [],
+    responses: {
+      200: {
+        description: "Core service and PostgreSQL database are healthy.",
+        content: {
+          "application/json": { schema: HealthResponse },
+        },
+      },
+      400: jsonError("Malformed request."),
+      503: {
+        description: "Core database connectivity check failed.",
+        content: {
+          "application/json": { schema: HealthResponse },
+        },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/auth/register",
+    operationId: "registerCustomer",
+    tags: ["Authentication"],
+    summary: "Register a Guest as an unverified Customer (DEC-03, BR-98)",
+    description:
+      "Accepts fullName and email without a password field, creates or refreshes an unverified Customer verification proof, enqueues an encrypted outbox verification email, and always returns non-enumerating 202 guidance.",
+    security: [],
+    request: {
+      body: {
+        required: true,
+        description: "Customer registration request.",
+        content: {
+          "application/json": { schema: RegisterRequest },
+        },
+      },
+    },
+    responses: {
+      202: {
+        description: "Registration request accepted with non-enumerating verification guidance.",
+        content: {
+          "application/json": { schema: AuthMessageResponse },
+        },
+      },
+      400: jsonError("Invalid Content-Type or malformed JSON."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Request body failed schema validation."),
+      429: jsonError("IP or shared email rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/auth/resend-verification",
+    operationId: "resendVerificationEmail",
+    tags: ["Authentication"],
+    summary: "Resend verification email for an unverified Customer (BR-98)",
+    description:
+      "Reissues a single-use 24-hour verification proof, supersedes prior pending outbox jobs, shares cooldown/hourly rate limits with /register, and returns uniform non-enumerating 202 guidance.",
+    security: [],
+    request: {
+      body: {
+        required: true,
+        description: "Verification email resend request.",
+        content: {
+          "application/json": { schema: ResendVerificationRequest },
+        },
+      },
+    },
+    responses: {
+      202: {
+        description: "Resend request accepted with non-enumerating guidance.",
+        content: {
+          "application/json": { schema: AuthMessageResponse },
+        },
+      },
+      400: jsonError("Invalid Content-Type or malformed JSON."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Request body failed schema validation."),
+      429: jsonError("IP or shared email rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/auth/verify-email",
+    operationId: "verifyEmailAndSetPassword",
+    tags: ["Authentication"],
+    summary: "Verify Customer email proof and set initial password (DEC-03, BR-98)",
+    description:
+      "Atomically validates and consumes the 24-hour verification token, enforces 8–72 UTF-8 byte password rules without matching email/fullName, activates the account, and does not auto-login.",
+    security: [],
+    request: {
+      body: {
+        required: true,
+        description: "Verification token and initial password setup payload.",
+        content: {
+          "application/json": { schema: VerifyEmailRequest },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "Email verified and initial password set.",
+        content: {
+          "application/json": { schema: AuthMessageResponse },
+        },
+      },
+      400: jsonError("Invalid Content-Type, malformed JSON, or invalid/expired/used verification token."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Password failed length or identity-match validation (token left unconsumed)."),
+      429: jsonError("Verification attempt rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/auth/login",
+    operationId: "loginWithCredentials",
+    tags: ["Authentication"],
+    summary: "Sign in with email and password (FR-10, UC-08, SEC-01, SEC-02)",
+    description:
+      "Authenticates a verified, unlocked user via timing-consistent bcrypt verification, issues a 15-minute HS256 access token plus allowlisted user DTO, and sets a single-use HttpOnly SameSite=Strict refresh_token cookie.",
+    security: [],
+    request: {
+      body: {
+        required: true,
+        description: "Email and non-empty password credentials (1–72 UTF-8 bytes).",
+        content: {
+          "application/json": { schema: LoginRequest },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "Authenticated session issued with Cache-Control: no-store and refresh_token cookie.",
+        content: {
+          "application/json": { schema: AuthSessionResponse },
+        },
+      },
+      400: jsonError("Invalid Content-Type or malformed JSON."),
+      401: jsonError("Invalid credentials or unverified account (uniform AUTH_INVALID_CREDENTIALS)."),
+      403: jsonError("Account is locked (AUTH_ACCOUNT_LOCKED, disclosed only after password match)."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Email or password bounds validation failed."),
+      429: jsonError("IP or (IP, email) login rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/auth/refresh",
+    operationId: "refreshSession",
+    tags: ["Authentication"],
+    summary: "Rotate single-use refresh cookie and renew access token (SEC-02, SEC-05)",
+    description:
+      "Validates Origin (or Referer if Origin is absent), checks live account state, and atomically rotates the single-use refresh_token cookie without any server-side grace window. Replaying a rotated or revoked token revokes the entire session family.",
+    security: [{ [refreshCookieAuth.name]: [] }],
+    request: {
+      headers: originHeadersSchema,
+    },
+    responses: {
+      200: {
+        description: "Refresh cookie rotated and new 15-minute access token issued.",
+        content: {
+          "application/json": { schema: AuthSessionResponse },
+        },
+      },
+      401: jsonError("Missing/invalid/expired refresh token, revoked session, or refresh token reuse detected."),
+      403: jsonError("Untrusted or missing Origin/Referer header (AUTH_ORIGIN_FORBIDDEN)."),
+      429: jsonError("Refresh IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/auth/logout",
+    operationId: "logoutSession",
+    tags: ["Authentication"],
+    summary: "Revoke active refresh token family and clear cookie (UC-08, SEC-02, SEC-05)",
+    description:
+      "Validates Origin (or Referer if Origin is absent), revokes all active tokens in the cookie's family_id with revoked_reason='logout' when present, clears refresh_token (Max-Age=0), and returns 204 No Content.",
+    security: [{ [refreshCookieAuth.name]: [] }],
+    request: {
+      headers: originHeadersSchema,
+    },
+    responses: {
+      204: {
+        description: "Session family revoked (if present) and refresh_token cookie cleared.",
+      },
+      403: jsonError("Untrusted or missing Origin/Referer header (AUTH_ORIGIN_FORBIDDEN)."),
+      429: jsonError("Logout IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  const generator = new OpenApiGeneratorV31(registry.definitions);
+  return generator.generateDocument({
+    openapi: "3.1.0",
+    info: {
+      title: "Cinema Booking System — Core Service API",
+      version: "1.0.0",
+      description:
+        "Public authentication, session lifecycle, and operational readiness REST API for the Cinema Booking System Core Service.",
+      license: {
+        name: "MIT",
+        identifier: "MIT",
+      },
+    },
+    servers: [
+      {
+        url: "/",
+        description: "Same-origin API proxy",
+      },
+      {
+        url: "http://core:4000",
+        description: "Internal Docker Compose Core Service",
+      },
+    ],
+    tags: [
+      {
+        name: "Operations",
+        description: "Service health and readiness endpoints.",
+      },
+      {
+        name: "Authentication",
+        description: "Customer registration, email verification, credential sign-in, single-use refresh rotation, and logout.",
+      },
+    ],
+  });
+}

@@ -13,6 +13,7 @@
     "start": "node src/server.js",
     "db:migrate": "knex --knexfile knexfile.js migrate:latest",
     "db:seed": "knex --knexfile knexfile.js seed:run",
+    "openapi:generate": "node src/openapi/generate.js",
     "check:openapi": "redocly lint openapi.yaml"
   },
   "dependencies": {

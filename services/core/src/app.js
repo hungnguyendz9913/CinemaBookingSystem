@@ -4,14 +4,16 @@ import cors from "cors";
 import express from "express";
 import helmet from "helmet";
 import { pinoHttp } from "pino-http";
+import swaggerUi from "swagger-ui-express";
 import { errorHandler, notFoundHandler } from "./middlewares/error-handler.js";
 import { createCoreRateLimiters } from "./middlewares/rate-limit.js";
 import { requestIdMiddleware } from "./middlewares/request-id.js";
+import { buildCoreOpenApiDocument } from "./openapi/spec.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createHealthRouter } from "./routes/health.js";
 
 /**
- * Assemble the Core Express 5 application with security perimeter and middleware pipeline.
+ * Assemble the Core Express 5 application with security perimeter, OpenAPI docs, and middleware pipeline.
  * @param {{
  *   config: ReturnType<import("./config/env.js").parseEnv>,
  *   db: import("knex").Knex,
@@ -23,6 +25,9 @@ export function createApp({ config, db, logger, extraRoutes }) {
   const app = express();
   const allowedOrigins = new Set(config.CORS_ALLOWED_ORIGINS);
   const rateLimiters = createCoreRateLimiters(config);
+  const openApiDocument = buildCoreOpenApiDocument();
+  const defaultHelmet = helmet();
+  const docsHelmet = helmet({ contentSecurityPolicy: false });
 
   app.disable("x-powered-by");
   app.set("trust proxy", config.TRUST_PROXY_HOPS);
@@ -35,7 +40,12 @@ export function createApp({ config, db, logger, extraRoutes }) {
         /** @type {any} */ (req).requestId ?? String(req.headers["x-request-id"] ?? ""),
     }),
   );
-  app.use(helmet());
+  app.use((req, res, next) => {
+    const middleware = req.path.startsWith("/docs")
+      ? docsHelmet
+      : defaultHelmet;
+    middleware(req, res, next);
+  });
   app.use(compression());
   app.use(
     cors({
@@ -53,6 +63,10 @@ export function createApp({ config, db, logger, extraRoutes }) {
   app.use(express.json({ limit: config.JSON_BODY_LIMIT }));
 
   app.use(createHealthRouter(db));
+  app.get("/openapi.json", (_req, res) => {
+    res.status(200).json(openApiDocument);
+  });
+  app.use("/docs", swaggerUi.serve, swaggerUi.setup(openApiDocument));
   app.use(rateLimiters.globalIpLimiter);
   app.use(createAuthRouter({ db, config, rateLimiters }));
 
