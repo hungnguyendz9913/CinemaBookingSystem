@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import process from "node:process";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -181,6 +184,40 @@ describe("SCR-AUTH-01 (/sign-in)", () => {
     const rateAlert = await screen.findByRole("alert");
     expect(rateAlert).toHaveTextContent(/45/);
     expect(rateAlert).toHaveTextContent(/quá nhiều lần/i);
+  });
+
+  it("toggles password visibility via a single custom button and suppresses browser-native reveal icons in CSS", async () => {
+    const user = userEvent.setup();
+    renderAuthRoute({
+      initialEntries: ["/sign-in"],
+    });
+
+    const passwordInput = await screen.findByLabelText(/^mật khẩu/i);
+    expect(passwordInput).toHaveAttribute("type", "password");
+
+    const toggleButtons = screen.getAllByRole("button", {
+      name: /hiện mật khẩu|ẩn mật khẩu/i,
+    });
+    expect(toggleButtons).toHaveLength(1);
+
+    await user.click(toggleButtons[0]);
+    expect(passwordInput).toHaveAttribute("type", "text");
+    expect(
+      screen.getByRole("button", { name: /ẩn mật khẩu/i }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /ẩn mật khẩu/i }));
+    expect(passwordInput).toHaveAttribute("type", "password");
+
+    const globalsCss = readFileSync(
+      path.resolve(process.cwd(), "src/styles/globals.css"),
+      "utf8",
+    );
+    expect(globalsCss).toMatch(/input\[type="password"\]::-ms-reveal/);
+    expect(globalsCss).toMatch(/input\[type="password"\]::-ms-clear/);
+    expect(globalsCss).toMatch(
+      /::-ms-reveal[\s\S]*?display:\s*none;/,
+    );
   });
 });
 

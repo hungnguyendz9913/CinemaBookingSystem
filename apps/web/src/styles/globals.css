@@ -68,6 +68,12 @@ body {
   outline-offset: 2px;
 }
 
+/* Hide browser-native password reveal/clear controls (e.g. Microsoft Edge) so custom toggle buttons are not duplicated. */
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none;
+}
+
 .skip-link {
   position: absolute;
   left: -9999px;
