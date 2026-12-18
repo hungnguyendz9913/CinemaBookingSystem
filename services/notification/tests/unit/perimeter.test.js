@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash, createPublicKey, generateKeyPairSync } from "node:crypto";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { parseEnv } from "../../src/config/env.js";
@@ -11,6 +11,23 @@ const VALID_ED25519_PUBLIC_KEY = publicKey
 const VALID_API_KEY_HASH = createHash("sha256")
   .update("test-s2s-api-key")
   .digest("hex");
+
+const KNOWN_DEV_DEFAULTS = Object.freeze({
+  NOTIFICATION_PAYLOAD_ENCRYPTION_KEY:
+    "k1:2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+  CORE_S2S_ED25519_PUBLIC_KEY:
+    "MCowBQYDK2VwAyEALBgF0ERJvjbTImAz9z4GlfraOGwX+Euf1OgvFij/55k=",
+  CORE_S2S_API_KEY_HASH:
+    "77c3090eb18e4d4d8ef905ca26f82c25f504c767c82a07d28e23a7f18a862993",
+});
+
+const KNOWN_DEV_PUBLIC_PEM = createPublicKey({
+  key: Buffer.from(KNOWN_DEV_DEFAULTS.CORE_S2S_ED25519_PUBLIC_KEY, "base64"),
+  format: "der",
+  type: "spki",
+})
+  .export({ type: "spki", format: "pem" })
+  .toString();
 
 function makeValidNotificationEnv(overrides = {}) {
   return {
@@ -99,6 +116,65 @@ describe("Notification perimeter config validation & pino redaction", () => {
     expect(() =>
       parseEnv(makeValidNotificationEnv({ SMTP_PORT: "70000" })),
     ).toThrow(/SMTP_PORT/);
+  });
+
+  it("rejects known development default credentials in production without leaking secret values", () => {
+    /** @type {Array<[string, string]>} */
+    const cases = [
+      [
+        "NOTIFICATION_PAYLOAD_ENCRYPTION_KEY",
+        KNOWN_DEV_DEFAULTS.NOTIFICATION_PAYLOAD_ENCRYPTION_KEY,
+      ],
+      [
+        "NOTIFICATION_PAYLOAD_ENCRYPTION_KEY",
+        "k9:2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+      ],
+      [
+        "CORE_S2S_ED25519_PUBLIC_KEY",
+        KNOWN_DEV_DEFAULTS.CORE_S2S_ED25519_PUBLIC_KEY,
+      ],
+      ["CORE_S2S_ED25519_PUBLIC_KEY", KNOWN_DEV_PUBLIC_PEM],
+      ["CORE_S2S_API_KEY_HASH", KNOWN_DEV_DEFAULTS.CORE_S2S_API_KEY_HASH],
+      [
+        "CORE_S2S_API_KEY_HASH",
+        KNOWN_DEV_DEFAULTS.CORE_S2S_API_KEY_HASH.toUpperCase(),
+      ],
+    ];
+
+    for (const [key, value] of cases) {
+      let thrown;
+      try {
+        parseEnv(
+          makeValidNotificationEnv({ NODE_ENV: "production", [key]: value }),
+        );
+      } catch (err) {
+        thrown = err;
+      }
+      expect(
+        thrown,
+        `expected ${key} dev default to fail in production`,
+      ).toBeInstanceOf(Error);
+      expect(thrown.message).toContain(key);
+      expect(thrown.message).not.toContain(value);
+    }
+  });
+
+  it("rejects missing credentials in production and still accepts dev defaults in development", () => {
+    for (const key of Object.keys(KNOWN_DEV_DEFAULTS)) {
+      expect(() =>
+        parseEnv(
+          makeValidNotificationEnv({ NODE_ENV: "production", [key]: undefined }),
+        ),
+      ).toThrow(new RegExp(key));
+    }
+
+    const devConfig = parseEnv(
+      makeValidNotificationEnv({
+        NODE_ENV: "development",
+        ...KNOWN_DEV_DEFAULTS,
+      }),
+    );
+    expect(devConfig.NODE_ENV).toBe("development");
   });
 
   it("redacts verificationUrl, recipientEmail, email, token, password, authorization, and x-api-key in pino logs", () => {

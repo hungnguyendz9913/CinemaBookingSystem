@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto";
+import { createPrivateKey, generateKeyPairSync } from "node:crypto";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { parseEnv } from "../../src/config/env.js";
@@ -8,6 +8,25 @@ const { privateKey } = generateKeyPairSync("ed25519");
 const VALID_ED25519_PRIVATE_KEY = privateKey
   .export({ type: "pkcs8", format: "der" })
   .toString("base64");
+
+const KNOWN_DEV_DEFAULTS = Object.freeze({
+  JWT_ACCESS_SECRET: "local-dev-jwt-access-secret-do-not-use-in-prod-01",
+  REFRESH_TOKEN_PEPPER: "local-dev-refresh-token-pepper-do-not-use-in-prod-02",
+  RATE_LIMIT_HMAC_KEY: "local-dev-rate-limit-hmac-key-do-not-use-in-prod-03",
+  OUTBOX_ENCRYPTION_KEY:
+    "k1:0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  S2S_ED25519_PRIVATE_KEY:
+    "MC4CAQAwBQYDK2VwBCIEIOs7CkREfcTGfQsGyPWjq14nyS3kBJbTL/thakjIPmuW",
+  NOTIFICATION_S2S_API_KEY: "local-dev-notification-s2s-api-key-04",
+});
+
+const KNOWN_DEV_ED25519_PEM = createPrivateKey({
+  key: Buffer.from(KNOWN_DEV_DEFAULTS.S2S_ED25519_PRIVATE_KEY, "base64"),
+  format: "der",
+  type: "pkcs8",
+})
+  .export({ type: "pkcs8", format: "pem" })
+  .toString();
 
 function makeValidCoreEnv(overrides = {}) {
   return {
@@ -122,6 +141,64 @@ describe("Core perimeter config validation & pino redaction", () => {
         }),
       ),
     ).toThrow(/distinct|separate|unique/i);
+  });
+
+  it("rejects known development default credentials in production without leaking secret values", () => {
+    const prodBase = {
+      NODE_ENV: "production",
+      COOKIE_SECURE: "true",
+      DEMO_SEED_ENABLED: "false",
+    };
+
+    /** @type {Array<[string, string]>} */
+    const cases = [
+      ["JWT_ACCESS_SECRET", KNOWN_DEV_DEFAULTS.JWT_ACCESS_SECRET],
+      ["REFRESH_TOKEN_PEPPER", KNOWN_DEV_DEFAULTS.REFRESH_TOKEN_PEPPER],
+      ["RATE_LIMIT_HMAC_KEY", KNOWN_DEV_DEFAULTS.RATE_LIMIT_HMAC_KEY],
+      ["OUTBOX_ENCRYPTION_KEY", KNOWN_DEV_DEFAULTS.OUTBOX_ENCRYPTION_KEY],
+      [
+        "OUTBOX_ENCRYPTION_KEY",
+        "k9:0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      ],
+      ["S2S_ED25519_PRIVATE_KEY", KNOWN_DEV_DEFAULTS.S2S_ED25519_PRIVATE_KEY],
+      ["S2S_ED25519_PRIVATE_KEY", KNOWN_DEV_ED25519_PEM],
+      ["NOTIFICATION_S2S_API_KEY", KNOWN_DEV_DEFAULTS.NOTIFICATION_S2S_API_KEY],
+    ];
+
+    for (const [key, value] of cases) {
+      let thrown;
+      try {
+        parseEnv(makeValidCoreEnv({ ...prodBase, [key]: value }));
+      } catch (err) {
+        thrown = err;
+      }
+      expect(thrown, `expected ${key} dev default to fail in production`).toBeInstanceOf(
+        Error,
+      );
+      expect(thrown.message).toContain(key);
+      expect(thrown.message).not.toContain(value);
+    }
+  });
+
+  it("rejects missing credentials in production and still accepts dev defaults in development", () => {
+    const prodBase = {
+      NODE_ENV: "production",
+      COOKIE_SECURE: "true",
+      DEMO_SEED_ENABLED: "false",
+    };
+    for (const key of Object.keys(KNOWN_DEV_DEFAULTS)) {
+      expect(() =>
+        parseEnv(makeValidCoreEnv({ ...prodBase, [key]: undefined })),
+      ).toThrow(new RegExp(key));
+    }
+
+    const devConfig = parseEnv(
+      makeValidCoreEnv({
+        NODE_ENV: "development",
+        ...KNOWN_DEV_DEFAULTS,
+      }),
+    );
+    expect(devConfig.NODE_ENV).toBe("development");
   });
 
   it("redacts verificationUrl, recipientEmail, email, token, password, authorization, and x-api-key in pino logs", () => {

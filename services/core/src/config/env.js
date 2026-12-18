@@ -3,6 +3,44 @@ import { z } from "zod";
 
 const ENCRYPTION_KEY_PATTERN = /^(?:[A-Za-z0-9_-]+:)?[0-9a-fA-F]{64}$/;
 
+const DEV_DEFAULT_TEXT_PATTERNS = Object.freeze([
+  "local-dev-",
+  "do-not-use-in-prod",
+]);
+
+const CORE_DEV_DEFAULT_CREDENTIALS = Object.freeze({
+  JWT_ACCESS_SECRET: "local-dev-jwt-access-secret-do-not-use-in-prod-01",
+  REFRESH_TOKEN_PEPPER: "local-dev-refresh-token-pepper-do-not-use-in-prod-02",
+  RATE_LIMIT_HMAC_KEY: "local-dev-rate-limit-hmac-key-do-not-use-in-prod-03",
+  OUTBOX_ENCRYPTION_KEY_HEX:
+    "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  S2S_ED25519_PRIVATE_KEY_DER_B64:
+    "MC4CAQAwBQYDK2VwBCIEIOs7CkREfcTGfQsGyPWjq14nyS3kBJbTL/thakjIPmuW",
+  NOTIFICATION_S2S_API_KEY: "local-dev-notification-s2s-api-key-04",
+});
+
+/**
+ * Extract normalized lowercase 64-hex key material from an optional `<keyId>:<hex>` string.
+ * @param {string} raw
+ * @returns {string}
+ */
+function extractHexKeyMaterial(raw) {
+  const separatorIndex = raw.lastIndexOf(":");
+  return (separatorIndex >= 0 ? raw.slice(separatorIndex + 1) : raw).toLowerCase();
+}
+
+/**
+ * Check whether a text secret matches a known development default or placeholder marker.
+ * @param {string} value
+ * @param {string} knownDefault
+ * @returns {boolean}
+ */
+function isKnownDevTextSecret(value, knownDefault) {
+  if (value === knownDefault) return true;
+  const lowered = value.toLowerCase();
+  return DEV_DEFAULT_TEXT_PATTERNS.some((pattern) => lowered.includes(pattern));
+}
+
 const RATE_LIMIT_DEFAULTS = Object.freeze({
   RATE_LIMIT_GLOBAL_MAX: 120,
   RATE_LIMIT_LOGIN_IP_MAX: 20,
@@ -36,11 +74,11 @@ function booleanEnvSchema(defaultValue) {
 }
 
 /**
- * Validate Ed25519 private key in PEM or base64-encoded PKCS#8 DER format.
+ * Normalize an Ed25519 private key (PEM or base64 PKCS#8 DER) to canonical base64 PKCS#8 DER.
  * @param {string} raw
- * @returns {boolean}
+ * @returns {string | null}
  */
-export function isValidEd25519PrivateKey(raw) {
+function normalizeEd25519PrivateKeyDerBase64(raw) {
   try {
     const trimmed = raw.trim();
     const key = trimmed.includes("BEGIN PRIVATE KEY")
@@ -50,10 +88,20 @@ export function isValidEd25519PrivateKey(raw) {
           format: "der",
           type: "pkcs8",
         });
-    return key.asymmetricKeyType === "ed25519";
+    if (key.asymmetricKeyType !== "ed25519") return null;
+    return key.export({ type: "pkcs8", format: "der" }).toString("base64");
   } catch {
-    return false;
+    return null;
   }
+}
+
+/**
+ * Validate Ed25519 private key in PEM or base64-encoded PKCS#8 DER format.
+ * @param {string} raw
+ * @returns {boolean}
+ */
+export function isValidEd25519PrivateKey(raw) {
+  return normalizeEd25519PrivateKeyDerBase64(raw) !== null;
 }
 
 /**
@@ -219,6 +267,57 @@ const coreEnvSchema = z
           path: ["DEMO_SEED_ENABLED"],
           message: "DEMO_SEED_ENABLED must be false in production",
         });
+      }
+
+      const prodCredentialChecks = [
+        [
+          "JWT_ACCESS_SECRET",
+          isKnownDevTextSecret(
+            data.JWT_ACCESS_SECRET,
+            CORE_DEV_DEFAULT_CREDENTIALS.JWT_ACCESS_SECRET,
+          ),
+        ],
+        [
+          "REFRESH_TOKEN_PEPPER",
+          isKnownDevTextSecret(
+            data.REFRESH_TOKEN_PEPPER,
+            CORE_DEV_DEFAULT_CREDENTIALS.REFRESH_TOKEN_PEPPER,
+          ),
+        ],
+        [
+          "RATE_LIMIT_HMAC_KEY",
+          isKnownDevTextSecret(
+            data.RATE_LIMIT_HMAC_KEY,
+            CORE_DEV_DEFAULT_CREDENTIALS.RATE_LIMIT_HMAC_KEY,
+          ),
+        ],
+        [
+          "OUTBOX_ENCRYPTION_KEY",
+          extractHexKeyMaterial(data.OUTBOX_ENCRYPTION_KEY) ===
+            CORE_DEV_DEFAULT_CREDENTIALS.OUTBOX_ENCRYPTION_KEY_HEX,
+        ],
+        [
+          "S2S_ED25519_PRIVATE_KEY",
+          normalizeEd25519PrivateKeyDerBase64(data.S2S_ED25519_PRIVATE_KEY) ===
+            CORE_DEV_DEFAULT_CREDENTIALS.S2S_ED25519_PRIVATE_KEY_DER_B64,
+        ],
+        [
+          "NOTIFICATION_S2S_API_KEY",
+          isKnownDevTextSecret(
+            data.NOTIFICATION_S2S_API_KEY,
+            CORE_DEV_DEFAULT_CREDENTIALS.NOTIFICATION_S2S_API_KEY,
+          ),
+        ],
+      ];
+      for (const [key, isDevDefault] of prodCredentialChecks) {
+        if (isDevDefault) {
+          ctx.addIssue({
+            code: "custom",
+            path: [/** @type {string} */ (key)],
+            message:
+              "Must not use a known development default credential in production",
+          });
+        }
       }
       for (const [key, maxAllowed] of Object.entries(RATE_LIMIT_DEFAULTS)) {
         if (key === "RATE_LIMIT_EMAIL_COOLDOWN_SECONDS") {

@@ -1,0 +1,19 @@
+# Local development ONLY — automatically merged by plain `docker compose up`.
+# NEVER use this file in production; deploy production with explicit `-f` files
+# (e.g., `docker compose -f services/docker-compose.yml -f services/docker-compose.prod.yml`).
+services:
+  core:
+    environment:
+      DEMO_SEED_ENABLED: ${DEMO_SEED_ENABLED:-true}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-dev-jwt-access-secret-do-not-use-in-prod-01}
+      REFRESH_TOKEN_PEPPER: ${REFRESH_TOKEN_PEPPER:-local-dev-refresh-token-pepper-do-not-use-in-prod-02}
+      RATE_LIMIT_HMAC_KEY: ${RATE_LIMIT_HMAC_KEY:-local-dev-rate-limit-hmac-key-do-not-use-in-prod-03}
+      OUTBOX_ENCRYPTION_KEY: ${OUTBOX_ENCRYPTION_KEY:-k1:0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20}
+      S2S_ED25519_PRIVATE_KEY: ${S2S_ED25519_PRIVATE_KEY:-MC4CAQAwBQYDK2VwBCIEIOs7CkREfcTGfQsGyPWjq14nyS3kBJbTL/thakjIPmuW}
+      NOTIFICATION_S2S_API_KEY: ${NOTIFICATION_S2S_API_KEY:-local-dev-notification-s2s-api-key-04}
+
+  notification:
+    environment:
+      NOTIFICATION_PAYLOAD_ENCRYPTION_KEY: ${NOTIFICATION_PAYLOAD_ENCRYPTION_KEY:-k1:2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40}
+      CORE_S2S_ED25519_PUBLIC_KEY: ${CORE_S2S_ED25519_PUBLIC_KEY:-MCowBQYDK2VwAyEALBgF0ERJvjbTImAz9z4GlfraOGwX+Euf1OgvFij/55k=}
+      CORE_S2S_API_KEY_HASH: ${CORE_S2S_API_KEY_HASH:-77c3090eb18e4d4d8ef905ca26f82c25f504c767c82a07d28e23a7f18a862993}
