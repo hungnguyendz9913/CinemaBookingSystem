@@ -1,0 +1,2229 @@
+# API Contracts for Discovery, Configuration, and Checkout
+
+**Status** Design decisions confirmed by the team · **Issue** [DESIGN-API-01 (#22)](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/22)
+
+## 1. Scope and sources
+
+This document covers the 24 screens listed in issue #22. Core owns the browser API.
+Payment owns payment attempts, provider evidence and compensation execution.
+Notification owns email submission. The browser reaches Payment outcomes and
+ticket status through Core. Services communicate through authenticated interfaces
+and retain independent databases. [Architecture §§2, 4–6 and 11](system-architecture.md#4-data-ownership-and-transactional-scope)
+
+The six identity endpoints in [issue #20](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/20)
+are inherited. This document uses the [Core OpenAPI](https://github.com/hungnguyendz9913/CinemaBookingSystem/blob/887735df9edc6ecbf18b252909b106d0889f6e78/services/core/openapi.yaml)
+and [Notification OpenAPI](https://github.com/hungnguyendz9913/CinemaBookingSystem/blob/887735df9edc6ecbf18b252909b106d0889f6e78/services/notification/openapi.yaml)
+from [PR #25](https://github.com/hungnguyendz9913/CinemaBookingSystem/pull/25)
+at commit `887735d`. Customer email change is a profile capability in
+`SCR-ACC-01` under `BR-111`. Password change, password recovery, Google sign-in,
+administrative account provisioning, booking-code/OTP lookup, cancellation, check-in,
+reports and the LLM assistant are separate contracts. This document includes the
+interfaces that the scoped screens use to enter or recover from those adjacent
+flows. Configuration of providers and implementation belong to their respective work.
+
+| Source | Application |
+| --- | --- |
+| [Requirements](requirement.md), [business rules](business-rules.md), [actor analysis](actor-analysis.md), [domain model](domain-model.md) | Scope, approved policies, roles and resource ownership |
+| [Architecture](system-architecture.md), [database design](database-design.md) | Interfaces, security, transaction boundaries and data constraints |
+| [Use cases](use-cases.md), [business processes](business-processes.md), [state models](state-models.md) | Success paths, lifecycle rules and failure handling |
+| [Screen specification](screen-specification.md), [sitemap](sitemap.md), [user flows](user-flows.md), [UI states](ui-states.md), [traceability](ui-traceability.md), [prototype](ui-prototype.md) | Screen actions, role variants, routing, responsive coverage and feedback |
+
+The team confirmed the 13 decision groups underlying these contracts.
+Business rules and architecture decisions govern policy. See
+[§10](#10-source-alignment-and-verification) for source differences and integration checks.
+
+## 2. Common contract
+
+- All paths in the endpoint tables are relative to `/api/v1`. Use plural
+  resource names, camelCase JSON, and Vietnamese UI text. Responses contain a
+  resource directly or a `Page<T>` object. Requests with JSON bodies send
+  `Content-Type: application/json`. Reject unknown write fields. Reads have
+  no request body. Sources: `ARC-05`, `ARC-07` and `SEC-04`.
+- `Id` is a UUID string. `Date` is `YYYY-MM-DD`. `Instant` is an RFC 3339
+  timestamp with an explicit offset, emitted in UTC. Calendar filters and
+  local time windows use `Asia/Ho_Chi_Minh`. Date ranges are inclusive and
+  reject reversed bounds. Amounts named `*Vnd` are nonnegative JSON integers
+  within the safe integer range. Unit prices, quantities, line subtotals
+  and duration have an upper bound of 2,147,483,647. Priority is a signed
+  32-bit integer. Overflow returns `422 VALIDATION_ERROR`. Core calculates the amount
+  once per review and again at lock. Payment uses the locked value.
+- `Page<T> = {items: T[], page: integer, pageSize: integer, totalItems: integer}`.
+  Default to page 1, size 20, cap size at 100 and reject invalid inputs. Use a
+  stable ID tie-breaker for sort order. A valid query with no results returns an
+  empty page. Only `PUB-01` accepts `sort`. Other orders are fixed as documented.
+  Reject unsupported filters or sorts with `422 VALIDATION_ERROR`. Page/search
+  adds optional `q` (trimmed, 1–100 characters, case-insensitive substring
+  of the displayed name, title or option label). Use the same length for
+  discovery search except autocomplete. Omitted filters apply no restriction.
+- In schema declarations, `?` means optional, `Nullable<T>` permits JSON
+  `null`, and `enum(a, b)` names accepted values. Other fields are required.
+  PATCH preserves omitted fields. A nullable field accepts explicit `null`
+  to clear its value. Reject an empty PATCH. Examples that use `movieId`,
+  `bookingId` or similar stand-ins assume valid fixture UUIDs. Examples with
+  named request/response objects refer to the schemas in the same section.
+- Core returns the #20 `ErrorEnvelope` with `code`, `message`,
+  `requestId` and optional `details: {field, message}[]`. Carry the
+  correlation ID as `X-Request-Id` across services. Use the existing codes
+  for common errors. Clients use the error code and current resource state
+  to choose the next action.
+  Never include stack traces, private provider data, raw proof, passwords or
+  SQL details. [Architecture §5.2](system-architecture.md#52-rest-api-conventions-and-openapi-31)
+
+| HTTP status | Rule |
+| --- | --- |
+| `200`, `201`, `202`, `204` | Query or applied update, created resource, durable acceptance with further work pending, or empty acknowledgement |
+| `400`, `422` | Malformed request shape or a well-formed request that fails field or domain validation |
+| `401`, `403`, `404` | Missing or invalid credential, wrong role or untrusted Origin, or missing resource including wrong owner or cinema cluster (`BR-70`, `BR-92`) |
+| `409` | Resource or command conflict. Refetch after a stale write or disputed seat. |
+| `413`, `429` | Payload cap or rate limit. Return `Retry-After` when known. |
+| `500`, `502`, `504` | Safe unexpected error or unresolved transport failure. Status reads keep the last verified outcome and preserve uncertainty. |
+
+The following codes extend the #20 error enum without changing the envelope.
+
+| Candidate code | HTTP | Trigger and client action |
+| --- | --- | --- |
+| `SEAT_UNAVAILABLE` | `409` | Another caller owns a requested seat. Refresh availability and the current booking. |
+| `HOLD_EXPIRED`, `SHOWTIME_CLOSED` | `409` | Core time or showtime state blocks the command. Return to seat selection or fetch the current payment result. |
+| `INVALID_SEAT_SELECTION` | `422` | Invalid units, incomplete Couple unit or new isolated seat. Use `details` to identify the applicable selection field. |
+| `CHECKOUT_LOCKED`, `QUOTE_CHANGED` | `409` | A locked checkout rejected an edit, or prices/inputs changed before lock. Render the latest authoritative booking. |
+| `PRICE_TABLE_UNAVAILABLE`, `PRICE_TABLE_CONFLICT`, `COMBO_UNAVAILABLE` | `409` | Review cannot lock while pricing is unresolved or a selected combo has been archived. Refetch the review and use available selections. |
+| `PAYMENT_IN_PROGRESS`, `PAYMENT_MODE_UNAVAILABLE` | `409` | Core refuses another attempt or an unavailable mode. Inspect the existing attempt or re-read allowed modes. |
+| `INVALID_SHOWTIME_TRANSITION`, `SHOWTIME_OVERLAP`, `CATALOG_IN_USE`, `LAYOUT_VERSION_CONFLICT` | `409` | Schedule, archive or publish conflicts with current stored state. Refetch the relevant Admin/Operations record. |
+| `BOOKING_VERSION_CONFLICT` | `409` | A different edit won. Reload the booking and ask the user to review their selection. |
+| `SHOWTIME_SEAT_HISTORY` | `409` | A room change would break historical references. Preserve the original schedule. |
+| `OPERATION_PENDING` | `409` | Wait for `Retry-After` and replay the original key. |
+| `IDEMPOTENCY_CONFLICT` | `409` | An existing operation key was reused with changed input. Reconcile the original operation before issuing a new intent. |
+
+```json
+{
+  "code": "SEAT_UNAVAILABLE",
+  "message": "Ghế vừa được giữ bởi khách khác.",
+  "requestId": "req-demo-23",
+  "details": [{"field": "unitIds", "message": "Tải lại sơ đồ ghế để chọn lại."}]
+}
+```
+
+See [§11](#11-endpoint-request-and-response-examples) for paired HTTP examples,
+request headers and route-specific errors for each operation.
+
+### 2.1 Authorization, privacy and repeat requests
+
+| Access | Requirement |
+| --- | --- |
+| Public | Discovery and public seat snapshot use allowlisted DTOs. Exclude archived catalog and venues, drafts, personal information and hold ownership. |
+| Customer | Send `Authorization: Bearer <access-token>`. Resolve profile and history from the session. Check booking ownership server-side on every booking read and command. |
+| Guest | Use the checkout cookie in §6. An opaque booking ID identifies a resource and Core checks its grant. Lookup by code and its OTP grant follow `BR-102` and `BR-103`. |
+| Admin | Require the Admin role for administrative catalog, venue, layout and pricing routes. |
+| Operations | Require Staff, Manager or Admin for showtime reads. Restrict Staff/Manager to the assigned cluster and Staff to the audience-selection view. Only Manager and Admin may obtain scheduling options or write showtimes. |
+| Services and provider | Authenticate caller, audience and operation scope before processing or deduplicating messages. VNPAY uses the provider signature. See §7. |
+
+Return `Cache-Control: no-store` on private, credential and checkout responses.
+Prevent logging of credentials, booking codes, OTPs, QR values, contact data and
+gateway redirect payloads. Rate-limit discovery autocomplete, holds per
+principal/session and IP, credential proofs, payment initiation and status polling.
+Keep the active-hold limits in addition to request throttles. Reuse verified #20
+middleware. Cookie-authenticated write requests use same-origin JSON and validate
+Origin against the configured frontend. [SEC-03–SEC-09 and AD-06](system-architecture.md#82-security-control-allocation-sec-01sec-09) ·
+[OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
+
+Routes marked **Key** require a case-sensitive `Idempotency-Key` matching
+`^[A-Za-z0-9_-]{16,128}$`. Generate a fresh UUID per intent. After a timeout,
+read current state or replay the same key under the same principal, operation
+and target. Authorization is checked on every replay.
+
+| Request | Result |
+| --- | --- |
+| Same key and input, ignoring JSON object key order and unit ID order | Return the original result or pending ID before checking versions. Preserve the hold deadline and never restore expired access or redirects. |
+| Original request still running | Wait for its result or return `409 OPERATION_PENDING` with `Retry-After` in seconds. |
+| Same key with different input | `409 IDEMPOTENCY_CONFLICT` |
+
+Nonfinancial keys remain valid for 24 hours after completion. Refetch state
+after that window. Financial keys follow [DEC-10](system-architecture.md#54-delivery-guarantees).
+
+### 2.2 Backward compatibility
+
+Keep existing requests, responses and event semantics compatible within
+`/api/v1`. New endpoints and optional request fields may use v1 when
+omitting the new fields preserves existing behavior. Check consumers
+before adding response fields, event variants, enum values or error codes.
+Strict schemas can reject additions. For example, deploy Notification
+support for a new template before Core starts sending it.
+
+Removing or renaming a field, changing its type or meaning, or making
+an optional input required is a breaking change. Introduce a new API
+version for incompatible HTTP changes and a separately versioned contract
+for incompatible events. Document affected consumers, migration steps and
+retirement criteria in OpenSpec. Keep the old contract available during migration.
+
+## 3. Screen-to-API matrix
+
+The IDs below point to operation definitions in §§4–6. Role and responsive
+variants reuse the same operation where the workflow is shared. The display
+layer handles layout, labels and navigation. Links into other screens cross
+the boundary described in §9. [Screen specification](screen-specification.md#9-requirement-and-use-case-coverage) ·
+[UI state applicability](ui-states.md#14-per-screen-state-applicability)
+
+| Screen | Use case / requirement | Operation IDs |
+| --- | --- | --- |
+| `SCR-PUB-01` | `UC-06`, `FR-01/02`, `BR-56/106` | `PUB-01/02/03`, `PUB-05` for the full schedule |
+| `SCR-PUB-02` | `UC-06`, `FR-01/02`, `BR-56/106` | `PUB-03/04/05` |
+| `SCR-ACC-01` | `UC-09`, `FR-10`, `BR-99/111` | `ACC-01/02/04/05` |
+| `SCR-ACC-02` | `UC-09/14`, `FR-10`, `BR-37/70` | `ACC-03`, `BKG-04` at the booking detail boundary |
+| `SCR-ADM-01` | `UC-16`, `FR-11`, `BR-106` | `ADM-01` |
+| `SCR-ADM-02` | `UC-16`, `FR-11`, `BR-106` | `ADM-02/03/04` |
+| `SCR-ADM-03` | `UC-16`, `FR-11`, `BR-106/107` | `ADM-03/05` |
+| `SCR-ADM-04` | `UC-16`, `FR-11`, `BR-106/107` | `ADM-03/06/07/08` |
+| `SCR-ADM-05` | `UC-16/10`, `FR-03/11`, `BR-01/07/15/87/88/107` | `ADM-09/10` |
+| `SCR-ADM-06` | `UC-17`, `FR-12`, `BR-105` | `ADM-11/12` |
+| `SCR-ADM-07` | `UC-17`, `FR-12`, `BR-106` | `ADM-11/13` |
+| `SCR-ADM-08` | `UC-17`, `FR-12`, `BR-105–107` | `ADM-11/14/15/16` |
+| `SCR-ADM-09` | `UC-18`, `FR-13`, `BR-18–20/81–83` | `ADM-17` |
+| `SCR-ADM-10` | `UC-18`, `FR-13`, `BR-18–20/81–84` | `ADM-01/17/18/19/20`, `OPS-01` for preview |
+| `SCR-ADM-11` | `UC-18`, `FR-13`, `BR-21/22/106` | `ADM-21` |
+| `SCR-ADM-12` | `UC-18`, `FR-13`, `BR-24/84/108` | `ADM-22/23/24` |
+| `SCR-OPS-01` | `UC-19/22`, `FR-14/17`, `BR-43–45/51–60` | `OPS-01` |
+| `SCR-OPS-02` | `UC-19`, `FR-14`, `BR-57–59/106/107` | `OPS-02/03/04/05` |
+| `SCR-OPS-03` | `UC-19/22`, `FR-14/17`, `BR-54–60/72` | `OPS-03/06` |
+| `SCR-BKG-01` | `UC-10`, `FR-03–05`, `BR-01–17/56/61/62/85–88` | `BKG-01/02/04`, seat WebSocket |
+| `SCR-BKG-02` | `UC-11`, `FR-05`, `BR-21–24/84/108` | `BKG-03/04/05` |
+| `SCR-BKG-03` | `UC-11`, `FR-05/06`, `BR-23/73/74/81–84/108` | `BKG-04/05/06` |
+| `SCR-BKG-04` | `UC-12`, `FR-07`, `BR-28/32/35/63–65/77–84` | `BKG-04/07/08` |
+| `SCR-BKG-05` | `UC-12/13`, `FR-07/08`, `BR-29/32/33/66/78–80` | `BKG-04/08`, Payment and Notification outcomes |
+
+### 3.1 Internal and provider traceability
+
+| Operation | Screens | Use case / requirement | Rules and decisions |
+| --- | --- | --- | --- |
+| `S2S-01`, `S2S-02` | SCR-BKG-04/05 | UC-12, FR-07 | BR-28/32/35/56/64/84, AD-01 |
+| `S2S-03`, `S2S-04` | SCR-BKG-05 | UC-12, FR-07 | BR-78/79, DEC-10. UC-15 cancellation shares the refund contract outside this scope. |
+| `S2S-05` | SCR-BKG-04/05 | UC-12/13, FR-07/08 | BR-32/65/77–80, AD-08 |
+| `S2S-06`, `S2S-07` | SCR-BKG-05, SCR-ACC-01 | UC-12/13/09, FR-08/10 | BR-29/66/111, DEC-09/10. Status polling is internal. |
+| `GATEWAY-01` | SCR-BKG-04/05 | UC-12, FR-07, EXT-02 | BR-32/35/65/78–80, DEC-10 |
+
+## 4. Core discovery and account
+
+### 4.1 Discovery
+
+All operations in this table are public. List filters accept only the named
+fields. The showtime filter keys are `movieId?: Id`, `cinemaClusterId?: Id`,
+`date?: Date`, `format?: Format`, and `timeSlot?: TimeSlot`. `Format =
+enum(2d, 3d, imax)`. `TimeSlot = enum(morning, afternoon, evening, late)`
+uses §5.3. A browsing date refers to the scheduled start in cinema-local time.
+
+```text
+CinemaOption = {id: Id, name: string}
+Genre = {id: Id, name: string}
+MovieCard = {id: Id, title: string, posterUrl: Nullable<string>, genres: Genre[]}
+DiscoveryMovie = MovieCard + {upcomingShowtimes: ShowtimeCard[]}
+MovieDetail = MovieCard + {description: string, durationMinutes: integer}
+ShowtimeCard = {id: Id, movieId: Id, movieTitle: string, cinema: CinemaOption, roomName: string,
+                scheduledStart: Instant, format: Format, bookable: boolean}
+Suggestion = {kind: enum(movie, showtime), id: Id, movieId: Id, label: string,
+              showtime: Nullable<ShowtimeCard>}
+```
+
+| ID | Operation | Request | Success response | Validation and example |
+| --- | --- | --- | --- | --- |
+| `PUB-01` | `GET /movies` | Page, `q?: string`, showtime filters except `movieId`, `sort?: enum(title, nextShowtime)` | `200 Page<DiscoveryMovie>` | Apply any showtime filter to the same showing. Default to next showtime, then ID. Example `?q=river&format=2d&page=1` → a page of matching movies. |
+| `PUB-02` | `GET /movies/suggestions` | `q: string`, optional filters from `PUB-01` except sort/page, `limit?: integer` (default 8, max 10) | `200 {items: Suggestion[]}` | Trim input. Require 2–100 characters and rate-limit. Example `?q=river&limit=5` → movie and showtime suggestions. |
+| `PUB-03` | `GET /cinema-clusters` | Page, `q?: string` | `200 Page<CinemaOption>` | Sort by name, then ID. Example `?pageSize=20` → active cinema options. |
+| `PUB-04` | `GET /movies/{movieId}` | Path ID | `200 MovieDetail` | `404` for missing or archived movie. Example `/movies/{movieId}` → title, poster, genres, description and duration. |
+| `PUB-05` | `GET /showtimes` | Page and showtime filters | `200 Page<ShowtimeCard>` | Sort by start, then ID. Only publicly visible showtimes appear. An unavailable visible showtime has `bookable: false`. Example `?movieId={movieId}&date=2026-12-20` → showtime cards. |
+
+`PUB-01` embeds up to three upcoming public showtimes
+per movie on the requested page, ordered by start then ID and matching
+all supplied showtime filters. With no filters an active movie may have
+an empty preview and sorts after movies with upcoming shows under
+`nextShowtime`. Use `PUB-05` with that movie ID and the same filters to
+page through the full schedule. Only `on_sale` shows before cutoff are
+bookable (`BR-56`). Never infer availability from a preview.
+
+Search query length is bounded to 100 characters across discovery. The poster
+URL is optional and UI renders its placeholder on null or image load failure.
+Discovery never exposes guest grants or QR data. [FR-01/02 and UC-06](use-cases.md#uc-06--discover-movies-and-showtimes) ·
+[BR-56/106](business-rules.md#11-catalog-and-cinema-configuration)
+
+### 4.2 Customer account
+
+```text
+Profile = {fullName: string, email: string, emailVerified: boolean, phone: Nullable<string>,
+           canChangeEmail: boolean, pendingEmailChange: Nullable<EmailChangeProgress>}
+ProfilePatch = {fullName?: string, phone?: Nullable<string>}
+BookingHistoryItem = {id: Id, movieTitle: string, cinemaName: string, scheduledStart: Instant,
+                      seatLabels: string[], totalVnd: Nullable<integer>, status: BookingStatus}
+EmailChangeRequest = {newEmail: string, currentPassword: string}
+EmailChangeProgress = {status: enum(pending, completed), expiresAt: Instant,
+                       confirmed: {current: boolean, proposed: boolean}}
+```
+
+All five operations require an authenticated Customer and return private
+responses. Verify the Customer and live session version before applying either
+mailbox proof. Password and proof fields follow the same redaction rules as #20.
+
+| ID | Operation | Request | Success response | Validation and example |
+| --- | --- | --- | --- | --- |
+| `ACC-01` | `GET /account/profile` | Session only | `200 Profile` | Return current account fields. Example `GET /account/profile` → `{fullName:"An Nguyen",email:"an@example.test",emailVerified:true,phone:null,canChangeEmail:true,pendingEmailChange:null}`. |
+| `ACC-02` | `PATCH /account/profile` | `ProfilePatch` | `200 Profile` | Trim and require a nonempty name, max 150 characters. Optional phone max 30 characters under the shared contact rules below. Example `{phone:null}` clears the phone. |
+| `ACC-03` | `GET /account/bookings` | Page, `status?: BookingStatus`, `dateFrom?: Date`, `dateTo?: Date` | `200 Page<BookingHistoryItem>` | Sort by showtime descending with a stable tie-breaker. Scope to owned bookings. Example `?status=confirmed` → owned confirmed rows. |
+| `ACC-04` | `POST /account/email-changes` | `EmailChangeRequest` | `202 EmailChangeProgress` | Verify the current local password, normalize the proposed address and require an unused value. Send independent 30-minute proofs to both mailboxes. Enforce one pending request, 60-second replacement cooldown and five requests per hour. Example `{newEmail:"new@example.test",currentPassword:"<user input>"}` → both confirmations pending. |
+| `ACC-05` | `POST /account/email-changes/confirm` | `{proof: string}` | `200 EmailChangeProgress` | Accept each proof once and in either order. A replaced or invalid proof returns safe `422`. On second valid proof recheck uniqueness (`409` on conflict), commit the new email and revoke sessions/proofs atomically. Example `{proof:"<one-time proof>"}` → completed when both mailboxes are confirmed. |
+
+`canChangeEmail` indicates an eligible active Customer
+with a local password. A Google-only account receives `false`. Return only
+live pending confirmation flags and expiry in `pendingEmailChange`, else
+`null`. Never return proofs. Recheck eligibility, account binding and
+session version for both links. Completion revokes sessions and invalidates
+outstanding proofs under `BR-109/111`. Keep proof in memory through sign-in.
+
+Shared contact validation for `ACC-02/04` and `BKG-05/06` uses trimmed
+nonblank names (1–150 characters), #20 email validation and normalization
+(max 255 characters), and nullable phone (max 30 input characters).
+For phone trim whitespace, remove spaces, parentheses and hyphens, then
+require 7–15 digits with an optional leading plus. Reject blank strings,
+use `null` to clear. Missing optional fields on profile PATCH are preserved.
+Report invalid fields as `422 VALIDATION_ERROR`.
+
+Keep the current address available until completion. The final response tells the
+SPA to clear private state and sign in again. Send completion notices to both
+addresses. Prior booking snapshots and a linked Google subject retain their
+existing identity. Mailbox links carry proof in the URL fragment and redeem it
+by POST after clearing the fragment. [BR-99 and BR-111](business-rules.md#12-password-and-email-changes) ·
+[Checkout and account UI](screen-specification.md#scr-acc-01---customer-profile)
+
+## 5. Core administration and operations
+
+### 5.1 Venues and layout publication
+
+All `ADM` routes require Admin. `CatalogStatus = enum(active, archived)`.
+List queries accept page and `q?: string` (max 100 characters) plus the filters
+shown in their rows. Omitted status includes both archive states in Admin lists.
+Default sort is name ascending, then ID. For rooms, validate the parent on create
+and list, and use the stored parent on update. An archived parent keeps its
+rooms out of scheduling even when a room's own status is active.
+
+```text
+Cluster = {id: Id, name: string, location: string, status: CatalogStatus}
+ClusterCreate = {name: string, location: string}
+ClusterPatch = {name?: string, location?: string, status?: CatalogStatus}
+Room = {id: Id, cinemaClusterId: Id, name: string, status: CatalogStatus,
+        currentLayoutVersion: Nullable<integer>, schedulable: boolean}
+RoomCreate = {name: string}
+RoomPatch = {name?: string, status?: CatalogStatus}
+SeatSlot = {rowLabel: string, seatNumber: integer, label: string,
+            segmentIndex: integer, segmentOrder: integer, gridX: integer, gridY: integer,
+            seatType: enum(regular, vip, couple), coupleGroup: Nullable<string>}
+Layout = {roomId: Id, currentVersion: Nullable<integer>, seats: SeatSlot[]}
+PublishLayout = {expectedVersion: Nullable<integer>, seats: SeatSlot[]}
+```
+
+| ID | Operation | Request | Success response | Validation and example |
+| --- | --- | --- | --- | --- |
+| `ADM-01` | `GET /admin/cinema-clusters` | Page/search, `status?: CatalogStatus` | `200 Page<Cluster>` | Example `?status=archived` shows clusters that can be restored. |
+| `ADM-02` | `POST /admin/cinema-clusters` | `ClusterCreate` | `201 Cluster` | Trim name and location and require both. Example `{name:"Riverside",location:"District 7"}` creates an active cluster. |
+| `ADM-03` | `GET /admin/cinema-clusters/{clusterId}` | Path ID | `200 Cluster` | Missing cluster gives `404`. Example loads a saved cluster for editing or parent context. |
+| `ADM-04` | `PATCH /admin/cinema-clusters/{clusterId}` | Path ID, `ClusterPatch` | `200 Cluster` | Example `{status:"archived"}` retains its rooms and history. Live showtime references give `409`. |
+| `ADM-05` | `GET /admin/cinema-clusters/{clusterId}/rooms` | Path ID, page/search, `status?: CatalogStatus` | `200 Page<Room>` | Show layout readiness via `currentLayoutVersion`. Example `?status=active` lists active rooms of the cluster. |
+| `ADM-06` | `POST /admin/cinema-clusters/{clusterId}/rooms` | Path ID, `RoomCreate` | `201 Room` | Enforce unique room name in the cluster. Example `{name:"Room 1"}` returns `currentLayoutVersion:null` before publication. |
+| `ADM-07` | `GET /admin/rooms/{roomId}` | Path ID | `200 Room` | Returns the stored parent and effective `schedulable` flag. |
+| `ADM-08` | `PATCH /admin/rooms/{roomId}` | Path ID, `RoomPatch` | `200 Room` | Example `{status:"active"}` restores the room. Reparenting is excluded by `BR-107`. Archive gives `409` on live showtime references. |
+| `ADM-09` | `GET /admin/rooms/{roomId}/seat-map` | Path ID | `200 Layout` | For a room with no published layout return `currentVersion:null` and empty seats. A missing room gives `404`. |
+| `ADM-10` | `POST /admin/rooms/{roomId}/seat-map/versions` | Path ID, `PublishLayout`, **Key** | `201 Layout` | Example `{expectedVersion:2,seats:[...]}` publishes version 3. Stale expected version gives `409`; invalid geometry or Couple pairing gives `422`. |
+
+Use DB length limits for cluster name/location and the room name (150/255/100
+characters). Seat slots require unique labels and coordinates in the version,
+nonnegative coordinates and ordered segments. A Couple group contains exactly
+two adjacent slots of the same row and segment. Require nonblank
+`rowLabel` (≤10), `label` (≤20) and a nonblank `coupleGroup` (≤30) only
+for Couple slots. Other slots require `null`. Segment indices are
+nonnegative. Within each row segment require consecutive zero-based
+`segmentOrder` in physical order, splitting at aisles and gaps. Reject
+duplicate row/gridX combinations and empty layouts with `422`. Publication
+affects new showtimes only. Archiving a cluster, room or movie referenced
+by an `on_sale` or `started` showtime returns `409 CATALOG_IN_USE`.
+[UC-16](use-cases.md#uc-16--manage-cinema-clusters-rooms-and-seat-maps) ·
+[BR-106/107](business-rules.md#11-catalog-and-cinema-configuration) ·
+[Venue and catalog data](database-design.md#23-table-specifications--venue--catalog-core_db)
+
+### 5.2 Genre and movie catalog
+
+```text
+AdminMovie = MovieDetail + {status: CatalogStatus}
+MovieCreate = {title: string, description: string, durationMinutes: integer,
+               genreIds: Id[], posterUrl?: Nullable<string>}
+MoviePatch = optional fields from MovieCreate + {status?: CatalogStatus}
+```
+
+| ID | Operation | Request | Success response | Validation and example |
+| --- | --- | --- | --- | --- |
+| `ADM-11` | `GET /admin/genres` | Page/search | `200 Page<Genre>` | Also supplies options for movie editing. Example `?q=drama` finds matching names. |
+| `ADM-12` | `POST /admin/genres` | `{name: string}` | `201 Genre` | Nonempty trimmed name, max 100. Duplicate name gives `409`. Example `{name:"Drama"}`. |
+| `ADM-13` | `GET /admin/movies` | Page/search, `genreId?: Id`, `status?: CatalogStatus` | `200 Page<AdminMovie>` | Sort by title, then ID. Example `?genreId={genreId}&status=archived`. |
+| `ADM-14` | `POST /admin/movies` | `MovieCreate` | `201 AdminMovie` | Example `{title:"River",description:"A journey",durationMinutes:105,genreIds:[]}`. |
+| `ADM-15` | `GET /admin/movies/{movieId}` | Path ID | `200 AdminMovie` | Include the archive state and assigned genre IDs. |
+| `ADM-16` | `PATCH /admin/movies/{movieId}` | Path ID, `MoviePatch` | `200 AdminMovie` | Example `{posterUrl:null}` clears the poster. `{status:"archived"}` returns `409` when live showtimes exist. |
+
+Genres permit listing and creation under `BR-105`. Validate positive integer
+duration, title length up to 255 and existing unique genre IDs. A non-null
+poster URL must use the configured Cloudinary HTTPS host, account and
+image delivery path, include a version segment (`v` followed by digits)
+and an image public ID, and fit 500 characters. Reject other origins,
+accounts and unversioned paths with `422`. The poster upload remains in Cloudinary's Media Library.
+Editing duration applies to new scheduling and preserves existing intervals.
+Archiving keeps historical records and prevents selection for public discovery
+and new scheduling. [UC-17](use-cases.md#uc-17--enter-genres-and-manage-movies) ·
+[BR-105–107](business-rules.md#11-catalog-and-cinema-configuration)
+
+### 5.3 Pricing and concession configuration
+
+```text
+DayType = enum(weekday, weekend, holiday)
+PriceCriteria = {cinemaClusterId: Nullable<Id>, format: Nullable<Format>,
+                 dayType: Nullable<DayType>, timeSlot: Nullable<TimeSlot>,
+                 validFrom: Nullable<Date>, validTo: Nullable<Date>}
+PriceTableWrite = {name: string, criteria: PriceCriteria, priority: integer,
+                   regularPriceVnd: integer, vipPriceVnd: integer,
+                   couplePriceVnd: integer, active: boolean}
+PriceTable = PriceTableWrite + {id: Id, conflictingTableIds: Id[]}
+PriceResolution = {status: enum(resolved, no_match, ambiguous), tableIds: Id[]}
+PricePage = Page<PriceTable> + {resolution: Nullable<PriceResolution>}
+ComboCreate = {name: string, description?: Nullable<string>, unitPriceVnd: integer}
+Combo = {id: Id, name: string, description: Nullable<string>,
+         unitPriceVnd: integer, status: CatalogStatus}
+ComboPatch = optional fields from ComboCreate + {status?: CatalogStatus}
+```
+
+| ID | Operation | Request | Success response | Validation and example |
+| --- | --- | --- | --- | --- |
+| `ADM-17` | `GET /admin/price-tables` | Page/search, `active?: boolean`, `cinemaClusterId?: Id`, `format?: Format`, `dayType?: DayType`, `timeSlot?: TimeSlot`, `previewShowtimeId?: Id` | `200 PricePage` | Sort by priority descending, name, then ID. Example `?active=true&dayType=holiday`. |
+| `ADM-18` | `POST /admin/price-tables` | `PriceTableWrite` | `201 PriceTable` | Example table `Weekend evenings` uses priority 10 and prices 90000/120000/170000. Return any equal-priority overlap warnings. |
+| `ADM-19` | `GET /admin/price-tables/{priceTableId}` | Path ID | `200 PriceTable` | Example opens the saved table with its criteria and warning IDs. |
+| `ADM-20` | `PATCH /admin/price-tables/{priceTableId}` | Path ID, optional fields from `PriceTableWrite` | `200 PriceTable` | If provided, replace `criteria` as a whole. Example `{priority:20}` resolves an overlap when no other highest-priority tie remains. |
+| `ADM-21` | `GET /admin/concession-combos` | Page/search, `status?: CatalogStatus` | `200 Page<Combo>` | Example `?status=archived` returns restorable combos. |
+| `ADM-22` | `POST /admin/concession-combos` | `ComboCreate` | `201 Combo` | Example `{name:"Popcorn",unitPriceVnd:50000}` creates an active combo. |
+| `ADM-23` | `GET /admin/concession-combos/{comboId}` | Path ID | `200 Combo` | Example opens the saved combo with its current VND price and status. |
+| `ADM-24` | `PATCH /admin/concession-combos/{comboId}` | Path ID, `ComboPatch` | `200 Combo` | Example `{status:"archived"}` prevents fresh selection. Existing locked bookings retain the combo and price. |
+
+`ADM-17` returns `resolution:null` unless an Admin
+supplies `previewShowtimeId`. Resolve against all persisted active tables
+for the specified showing independently of list filters and pagination.
+Return the highest-priority table IDs in stable order. Zero IDs means
+`no_match`, one means `resolved`, and multiple mean `ambiguous`. A
+missing showtime gives `404 RESOURCE_NOT_FOUND`. The editor may use
+`OPS-01` to choose a showing and refresh the preview after saving.
+Warnings on a table describe potential overlaps only.
+
+Preview and checkout use the same `DB-REV-01` criteria. Null means any
+value. Validity dates are inclusive. Configured holidays take precedence.
+Local start times map to morning, afternoon, evening and late at 05:00,
+12:00, 17:00 and 22:00 respectively. Late continues until 05:00, using
+the actual calendar date after midnight. Only a unique highest-priority
+match permits checkout (`BR-82/83`). Equal-priority overlaps appear in
+`conflictingTableIds`.
+Validate nonnegative integer VND amounts, a nonempty name up to 150 characters,
+ordered validity bounds, and existing cluster references. Couple pricing is
+per selectable pair. [BR-18–24 and BR-81–84](business-rules.md#4-ticket-and-concession-pricing) ·
+[DB-REV-01](database-design.md#7-open-database-decisions-for-joint-team-review-proposed--pending-team-review)
+
+### 5.4 Showtime operations
+
+```text
+ShowtimeStatus = enum(draft, on_sale, started, completed)
+LifecycleAction = enum(open_sales, start, complete)
+OpsShowtime = {id: Id, movie: {id: Id, title: string}, cinema: CinemaOption,
+               room: {id: Id, name: string}, scheduledStart: Instant, scheduledEnd: Instant,
+               format: Format, status: ShowtimeStatus}
+EditField = enum(movieId, roomId, scheduledStart, format)
+Block = {target: enum(edit, open_sales, start, complete),
+         reason: enum(archived_reference, protected_booking, seat_history,
+                      invalid_state, too_early, cutoff, invalid_layout)}
+OpsShowtimeDetail = OpsShowtime + {canEdit: boolean, allowedActions: LifecycleAction[],
+                                  editableFields?: EditField[], blocks?: Block[]}
+ShowtimeWrite = {movieId: Id, roomId: Id, scheduledStart: Instant, format: Format}
+SchedulingOption = {id: Id, label: string, cinemaClusterId: Nullable<Id>}
+```
+
+| ID | Operation | Access and request | Success response | Validation and example |
+| --- | --- | --- | --- | --- |
+| `OPS-01` | `GET /operations/showtimes` | Staff/Manager/Admin. Page, optional `dateFrom: Date`, `dateTo: Date`, `movieId: Id`, `roomId: Id`, `status: ShowtimeStatus`, plus `cinemaClusterId: Id` for Admin | `200 Page<OpsShowtime>` | Filter by local start date. Sort by start then ID. Staff receive audience-selection information within their cluster. Example `?dateFrom=2026-12-20&status=on_sale`. |
+| `OPS-02` | `POST /operations/showtimes` | Manager/Admin. `ShowtimeWrite` | `201 OpsShowtimeDetail` | Example creates a draft at `2026-12-20T12:00:00Z` with `format:"2d"`. Derive the cinema from room and pin the layout. |
+| `OPS-03` | `GET /operations/showtimes/{showtimeId}` | Staff/Manager/Admin. Path ID | `200 OpsShowtimeDetail` | Staff receive `canEdit:false` and empty actions. Cross-cluster individual requests get `404`. |
+| `OPS-04` | `PATCH /operations/showtimes/{showtimeId}` | Manager/Admin. Path ID and optional fields from `ShowtimeWrite` | `200 OpsShowtimeDetail` | Example `{scheduledStart:"2026-12-20T13:00:00Z"}`. Reject restricted edits under `BR-59`, overlaps or invalid lifecycle with `409`. |
+| `OPS-05` | `GET /operations/showtime-options` | Manager/Admin. Page/search, `type: enum(movie, room)`, optional `cinemaClusterId: Id` for Admin room options | `200 Page<SchedulingOption>` | Sort by label, then ID. Example `?type=room` returns rooms with active parent and usable layout. Movie options include active schedulable movies even when they have no public listings. |
+| `OPS-06` | `POST /operations/showtimes/{showtimeId}/transitions` | Manager/Admin. Path ID, `{action: LifecycleAction}`, **Key** | `200 OpsShowtimeDetail` | Example `{action:"open_sales"}` moves an eligible draft to `on_sale`. Invalid status or timing gives `409`. |
+
+Manager/Admin detail responses require `editableFields`
+and `blocks`. An empty field list implies `canEdit:false`. Staff receive
+neither management field. Report blockers for unavailable actions and
+restricted edits, including archived references on a draft. Only accept
+edits in `draft` or `on_sale`. With active holds or confirmed bookings
+protect movie, start and room under `BR-59` and also freeze format to
+preserve reviewed pricing. Recheck the final configuration under `BR-106`.
+
+`OPS-04` requires access to both rooms (`404` outside scope). Reject
+moves that would break historical seat references with `409 SHOWTIME_SEAT_HISTORY`.
+A successful room change applies the destination's current layout and
+advances the seat version atomically. Subscribers must fetch a new snapshot.
+Other edits preserve the assigned layout. A failed move leaves the original
+schedule and seats intact. [Layout integrity](database-design.md#23-table-specifications--venue--catalog-core_db)
+
+Open sales only before scheduled start from `draft` and
+with active configuration. Start manually at or after scheduled start from
+`on_sale`. Complete manually from `started` when the screening ends. Core
+independently applies the scheduled-start cutoff to booking, payment,
+cancellation and check-in. A missed draft must be rescheduled before opening
+sales. Replaying one transition cannot repeat hold expiry or compensation.
+Core rechecks eligibility on submission. Overlap checks use
+`[scheduledStart, scheduledEnd)`. The end equals the start plus movie
+duration without a turnover buffer. Later duration edits preserve existing
+intervals. [UC-19](use-cases.md#uc-19--manage-showtimes-and-their-lifecycle) ·
+[Showtime state and boundaries](state-models.md#8-showtime-lifecycle) ·
+[Cinema scope](actor-analysis.md#cinema-level-access-restrictions)
+
+## 6. Core reservation, checkout and booking result
+
+### 6.1 Data shapes
+
+```text
+BookingStatus = enum(pending, confirmed, expired, cancelled)
+SeatStatus = enum(available, held, booked)
+CheckoutMode = enum(simulated, vnpay_sandbox)
+PaymentStatus = enum(pending, succeeded, failed)
+CompensationStatus = enum(none, required, completed)
+PublicSeatUnit = {unitId: Id, seatType: enum(regular, vip, couple),
+                  slots: SeatSlot[], status: SeatStatus}
+SeatPrices = {regularPriceVnd: integer, vipPriceVnd: integer, couplePriceVnd: integer}
+SeatSnapshot = {showtime: ShowtimeCard, serverTime: Instant, seatVersion: string,
+                screenSide: enum(top), units: PublicSeatUnit[],
+                pricingStatus: enum(resolved, no_match, ambiguous), prices: Nullable<SeatPrices>}
+HoldRequest = {unitIds: Id[], bookingId?: Id, expectedVersion?: string}
+Hold = {bookingId: Id, bookingVersion: string, holdId: Id, showtimeId: Id, unitIds: Id[],
+        expiresAt: Instant, serverTime: Instant, seatVersion: string}
+ConcessionOption = {id: Id, name: string, description: Nullable<string>, unitPriceVnd: integer}
+CheckoutContact = {fullName: string, email: string, phone: Nullable<string>}
+ComboQuantity = {comboId: Id, quantity: integer}
+CheckoutPatch = {expectedVersion: string, concessions?: ComboQuantity[], contact?: CheckoutContact}
+SeatPrice = {unitId: Id, seatLabels: string[], unitPriceVnd: integer}
+ComboPrice = {comboId: Id, name: string, quantity: integer, unitPriceVnd: integer}
+Quote = {reviewVersion: string, seats: SeatPrice[], concessions: ComboPrice[],
+         seatSubtotalVnd: integer, concessionSubtotalVnd: integer, totalVnd: integer}
+ReviewStatus = enum(ready, contact_required, pricing_unavailable, pricing_conflict,
+                    combo_unavailable, locked, ineligible)
+TicketSummary = {available: boolean, count: integer,
+                 emailStatus: enum(not_queued, queued, submitted, failed, unknown)}
+AttemptSummary = {id: Id, mode: CheckoutMode, status: PaymentStatus, amountVnd: integer,
+                  amountCollectedVnd: Nullable<integer>,
+                  confirmation: enum(pending, accepted, unusable, not_applicable),
+                  compensation: CompensationStatus}
+Attempt = AttemptSummary + {bookingId: Id, expiresAt: Instant,
+                            redirectUrl: Nullable<string>, canStartNewAttempt: boolean}
+CompensationSummary = {attemptId: Id, kind: enum(refund, reversal), amountVnd: integer,
+                       status: enum(required, completed), completedAt: Nullable<Instant>}
+Booking = {id: Id, bookingVersion: string, status: BookingStatus, showtime: ShowtimeCard, serverTime: Instant,
+           holdExpiresAt: Instant, heldUnitIds: Id[], seatLabels: string[],
+           checkoutLocked: boolean, contact: Nullable<CheckoutContact>,
+           concessions: ComboQuantity[], reviewStatus: ReviewStatus, quote: Nullable<Quote>,
+           unavailableComboIds: Id[], allowedPaymentModes: CheckoutMode[],
+           latestAttempt: Nullable<AttemptSummary>, canStartNewAttempt: boolean,
+           compensations: CompensationSummary[], tickets: TicketSummary}
+```
+
+`BKG-01` includes indicative prices for one unit
+of each type only when `pricingStatus=resolved`. Otherwise return `prices:null`
+and show a configuration warning. The current quote determines checkout
+eligibility. `ShowtimeCard.movieTitle` supports direct entry and reload.
+
+On reload or Back with an authorized booking ID, read `BKG-04`,
+verify that the showtime matches the current selection,
+then overlay eligible `heldUnitIds` on the public snapshot. Never infer
+ownership from a public `held` flag. Without context, show public availability
+only and follow §9 for recovery. Losing access never creates a hold.
+
+`bookingVersion` is an opaque concurrency token scoped to one booking.
+Creation omits both `bookingId` and `expectedVersion`. Replacement requires
+both. Require at least one unique unit and reject duplicates. `BKG-05`
+requires `expectedVersion` and at least one editable field. `BKG-06` checks
+both the booking version and the quote's `reviewVersion`.
+The booking token advances on every accepted
+change. Return `409 BOOKING_VERSION_CONFLICT` on a stale token without
+changing the hold or contents. Reload `BKG-04` before a new user decision.
+Never automatically overwrite the competing edit. Invalid combinations
+give `422 VALIDATION_ERROR`. `seatVersion` tracks public availability
+independently of these two tokens.
+
+`seatVersion` is an unsigned decimal string. Compare it numerically and
+avoid JSON number precision loss. `screenSide` defaults to the top of the
+layout as presented in `SCR-BKG-01`. A quote contains Core-calculated prices.
+Its opaque `reviewVersion` binds the selection, contact and priced inputs to
+the reviewed booking. If a booking already has multiple attempts, the
+latest summary points to the newest attempt. Always include
+`compensations` for all attempts, including completed obligations, sorted
+by attempt creation time then ID. Use the verified collected amount and
+set `completedAt` only on verified completion. An empty array means no
+obligations. A later success leaves prior reversals visible after reload. Each identified attempt remains
+independently readable through `BKG-08`, including outstanding compensation
+from an earlier attempt. `tickets.emailStatus=submitted` means the SMTP server
+accepted the submission. Ticket validity follows the booking state.
+
+### 6.2 Browser-facing operations
+
+| ID | Operation | Access and request | Success response | Validation and example |
+| --- | --- | --- | --- | --- |
+| `BKG-01` | `GET /showtimes/{showtimeId}/seats` | Public snapshot. `checkout?: boolean` requests Guest browser bootstrap if the viewer is a Guest. | `200 SeatSnapshot` | The snapshot is advisory and never creates a hold. Example `?checkout=true` returns seats plus a Guest cookie if needed. |
+| `BKG-02` | `POST /showtimes/{showtimeId}/holds` | Guest checkout session or Customer. `HoldRequest`, **Key** | `201 Hold` for creation, `200 Hold` for successful replacement | Example `{unitIds:["<unit-id>"]}` creates a booking/hold. Supplying the owned `bookingId` changes its requested final selection. Return `409` for conflict or expiry, `422` for invalid units or isolation, `429` at the hold limit. |
+| `BKG-03` | `GET /bookings/{bookingId}/concession-options` | Customer owner or matching checkout grant. Page/search. | `200 Page<ConcessionOption>` | Return active combos sorted by name. Example `?pageSize=20` returns an empty page when concessions are unavailable. |
+| `BKG-04` | `GET /bookings/{bookingId}` | Customer owner or matching checkout grant | `200 Booking` | Read-only view of current eligibility, totals and result. When a selected combo becomes inactive, include its ID in `unavailableComboIds` while the checkout is editable. A stale or foreign grant never reveals data. |
+| `BKG-05` | `PATCH /bookings/{bookingId}/checkout` | Customer owner or matching checkout grant. `CheckoutPatch` | `200 Booking` | Example `{expectedVersion:"b2",concessions:[]}` removes all optional combos. When concessions are supplied, they replace the previous selection. Reprice on accepted edits. Reject an archived combo, expiry or a locked booking. |
+| `BKG-06` | `POST /bookings/{bookingId}/checkout-confirmation` | Customer owner or matching checkout grant. `{expectedVersion: string, reviewVersion: string}`, **Key** | `200 Booking` with `checkoutLocked:true` | Example `{expectedVersion:"b3",reviewVersion:"<from-quote>"}`. Recheck eligibility, contact, active combos and prices in the lock transaction. A changed review requires the customer to refetch and confirm again. |
+| `BKG-07` | `POST /bookings/{bookingId}/payment-attempts` | Customer owner or matching checkout grant. `{mode: CheckoutMode}`, **Key** | `202 Attempt` with a durable attempt ID | Example `{mode:"simulated"}` → pending attempt. A new key cannot start a second unresolved attempt. A VNPAY redirect can become available during status polling. |
+| `BKG-08` | `GET /bookings/{bookingId}/payment-attempts/{attemptId}` | Customer owner or matching checkout grant. Both path IDs. | `200 Attempt` | Require attempt/booking association. Example returns a previously created attempt, its verified outcome and compensation status. Scope failure gives `404`. |
+
+Invalid identifiers and malformed bodies follow §2. `BKG-05` accepts unique
+combo IDs with nonnegative integer quantities and treats zero quantity as
+removal. Core alone supplies price totals and verifies amounts. Changes to
+price tables or combos leave already locked snapshots unchanged.
+Guest contact requires name and email, with optional phone. Customer contact
+is prefilled when available and reviewed before lock. An approved booking-specific
+contact update affects the booking snapshot, with account email changes handled
+by `ACC-04/05`. Use the shared contact rules in §4.2 and validate email before lock.
+Tickets and notices use the stored checkout email. [UC-10–13](use-cases.md#uc-10--select-and-reserve-seats) ·
+[State guards](state-models.md#2-shared-guards-and-invariants) ·
+[Checkout data](database-design.md#25-table-specifications--bookings-holds-tickets-check-in--outboxinbox-core_db)
+
+### 6.3 Guest session and hold rules
+
+For Guests and Customers, a seat hold expires exactly **10 minutes**
+after Core first accepts it. `BKG-02` returns this deadline as `expiresAt`
+and `BKG-04` returns the same instant as `holdExpiresAt`. The hold is
+valid only while Core server time is strictly earlier than the deadline.
+Reloading, replacing seats and retrying payment never extend it.
+Guest authorization may outlast the hold so the Guest can read the result.
+It cannot renew the hold or override the showtime cutoff.
+[BR-08–12 and BR-56](business-rules.md)
+
+For a Guest without a live session, `BKG-01?checkout=true` sets the
+host-only opaque `guest_checkout` cookie before the first hold so a lost
+response can be replayed. Use `HttpOnly`, `Secure`, `SameSite=Strict` and
+`Path=/api/v1`. Keep credentials out of payloads and URLs. The bootstrap session
+expires after 10 minutes if unused. An accepted hold adds an authorization
+for that booking until 30 minutes after hold creation. Other grants under the
+cookie remain independently scoped. Set the cookie's remaining lifetime
+to the latest live grant deadline after creation or replay, without
+extending any grant. Never replace a live session during bootstrap.
+A supplied bearer token takes precedence. Reject invalid credentials
+or operational roles on checkout writes without falling back to Guest. A page reload on the same browser can
+read checkout state. When the grant is lost, the Guest can retrieve the
+allowlisted summary and then use the separate booking-code/OTP flow
+(`BR-102/103`). That flow grants only its existing disclosure and
+cancellation rights. [Guest reload and recovery](user-flows.md#14-cross-check-against-screen-specification-and-ui-states) ·
+[OWASP browser session controls](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#cookies)
+
+To replace a hold, send its `bookingId`, `expectedVersion` and the full
+final selection to `BKG-02`. Core rechecks ownership, availability, sale
+eligibility and server time. The change is atomic. A failed replacement
+keeps the old hold while eligible. Neither success nor failure extends
+the original deadline. At expiry the hold is invalid. On conflict, read
+`BKG-04` and `BKG-01` for current ownership and availability.
+[BR-05–17 and BR-85–88](business-rules.md) ·
+[SR-04 and transaction guidance](database-design.md#52-transaction--concurrency-control-protocol-in-core_db-proposed--ad-02-43)
+
+### 6.4 Checkout boundaries and payment handling
+
+| Situation | Contract behavior |
+| --- | --- |
+| Concurrent seat claim, insufficient hold, expired hold or sale cutoff | Return `409` at the mutation. The client re-reads the seat snapshot and authorized booking. At equality with expiry or scheduled start, reject the operation. |
+| Half a Couple or newly isolated seat | Return `422` with safe field details. Couple units hold two physical seats atomically and issue one QR when confirmed. |
+| Missing or ambiguous price tables | Block the checkout confirmation with `409`. Return `pricing_unavailable` or `pricing_conflict` in the authorized booking view. |
+| Combo archived before lock | Return `409` on the stale write or lock, identify the unavailable selection in `BKG-04`, and return the customer to concessions. Recalculate the quote and require confirmation. A completed lock keeps its original contents. |
+| Quote changed since review | Return `409`. Fetch the new quote and confirm its new `reviewVersion`. |
+| Payment attempt still unknown | Replay the same request key or inspect its identified attempt. Core verifies outcome and sets `canStartNewAttempt:false` until the uncertainty resolves. |
+| Verified definitive failure or verified unusable success | Core can allow a new identified attempt if booking is pending and the original hold/showtime are still eligible. A separate reversal stays outstanding until verified. |
+| Confirming success | Core atomically consumes the hold, books selected seats, confirms the booking, issues tickets once and queues ticket email. Show payment, booking and email status separately. |
+| Unusable success | Preserve the current valid booking state. Create one compensation obligation for this attempt and reverse the verified amount. A late or wrong-amount capture issues zero additional tickets. |
+
+See [§11.5](#115-seat-reservation-and-checkout) for creation and replacement examples.
+
+### 6.5 Seat updates over WebSocket
+
+Core exposes `/ws` for the scoped public seat feed and validates the Origin.
+Client → Core message `{type:"subscribe",showtimeId:Id}` selects one
+showtime. Core → Client sends `{type:"seatAvailabilityChanged",showtimeId:Id,
+seatVersion:string,changes:{unitId:Id,status:SeatStatus}[]}` after a commit.
+The client can send `{type:"unsubscribe",showtimeId:Id}` to leave that feed.
+The channel contains availability and version data. Use `BKG-01` for
+snapshot and server time. Buffer during initial sync and reconnect, drop
+duplicate versions, resnapshot on gaps and use bounded non-overlapping REST
+polling during outages. Acknowledge registration
+with `{type:"subscribed",showtimeId:Id}` before the initial REST read.
+Return `{type:"error",code:"INVALID_MESSAGE"}` for malformed messages,
+`SHOWTIME_UNAVAILABLE` for private or missing targets and `RESYNC_REQUIRED`
+on layout invalidation. On invalidation discard the old map and rejoin.
+Target push within 1 second and fallback reads at most 5 seconds apart
+while visible. Pause background polling. Refresh on focus and periodically
+while visible to recover a missed final delta. Throttle feed connections and close subscriptions to
+showtimes that leave public visibility. [AD-05 and §6.4](system-architecture.md#64-seat-synchronization-and-isolated-seat--couple-seat-concurrency)
+
+## 7. Service-to-service and external contracts
+
+Payment owns execution outcomes, Core owns booking state and Notification
+owns delivery status. A failed lookup preserves the last verified outcome.
+[Service ownership](system-architecture.md#41-service-database-ownership-and-permitted-references) ·
+[SEC-07 and DEC-10](system-architecture.md#53-server-to-server-security-contract-sec-07)
+
+### 7.1 Private HTTP inventory
+
+Private calls carry `X-Request-Id`, `X-API-Key`, and a short-lived
+`Authorization: Bearer <service JWT>` signed with Ed25519 for the receiving
+service audience. The JWT is valid for at most 60 seconds and carries the
+least-privilege scope listed below. Result events also carry `X-Event-Id`, `X-Timestamp` (Unix
+seconds) and `X-Signature` over the canonical timestamp, event ID and body.
+Reject invalid authentication or event timestamps outside the five-minute
+window before deduplication. Use fresh transport credentials on retry and
+preserve the original operation or event ID.
+
+```text
+CreateAttempt = {operationId: Id, bookingId: Id,
+                 amountVnd: integer, mode: CheckoutMode, expiresAt: Instant}
+PaymentExecution = {paymentId: Id, operationId: Id, bookingId: Id, mode: CheckoutMode,
+                    amountCollectedVnd: Nullable<integer>,
+                    status: PaymentStatus, amountVnd: integer, expiresAt: Instant,
+                    redirectUrl: Nullable<string>, evidenceSource: Nullable<EvidenceSource>}
+EvidenceSource = enum(simulated, verified_ipn, verified_reconciliation)
+CompensationReason = enum(late_payment, amount_mismatch, duplicate_payment, user_cancellation)
+CreateCompensation = {operationId: Id, paymentId: Id, bookingId: Id,
+                      kind: enum(reversal, refund), reason: CompensationReason,
+                      amountVnd: integer}
+Compensation = CreateCompensation + {status: enum(required, completed),
+                                     completedAt: Nullable<Instant>}
+NotificationJob = {deliveryId: Id, status: enum(queued, processing, retrying, sent, failed_terminal),
+                   sentAt: Nullable<Instant>}
+```
+
+| ID | Method and path | Caller → owner / scope | Request and success response | Validation and example |
+| --- | --- | --- | --- | --- |
+| `S2S-01` | `POST /internal/payment-attempts` | Core → Payment · `payment:write` | `CreateAttempt` → `202 PaymentExecution` | Example sends a locked 90000 VND amount and stable IDs. Repeated command returns the existing execution view. Conflicting digest gives `409`. |
+| `S2S-02` | `GET /internal/payment-attempts/by-operation/{operationId}` | Core → Payment · `payment:read` | Initiation operation ID → `200 PaymentExecution` | Example recovers an attempt after a lost reply. Unknown ID gives `404`. |
+| `S2S-03` | `POST /internal/payment-compensations` | Core → Payment · `payment:write` | `CreateCompensation` → `202 Compensation` | Example enqueues `reversal` of a verified unused capture. Payment checks the association and verified amount against its ledger. A repeated operation returns the same obligation. |
+| `S2S-04` | `GET /internal/payment-compensations/{operationId}` | Core → Payment · `payment:read` | Path ID → `200 Compensation` | Example returns `required` until verified completion. An unknown operation gives `404`. |
+| `S2S-05` | `POST /internal/payment-events` | Payment → Core · `payment-events:write` plus HMAC | `PaymentEvent` in §7.2 → `204` after durable handling | Example duplicate valid outcome returns `204` with the first result preserved. Invalid proof gives `401`, invalid schema `422` and differing digest under the same event ID `409`. |
+| `S2S-06` | `POST /internal/notifications/jobs` | Core → Notification · `notification:write` | Existing #20 envelope, with added templates in §7.2 → `202 {deliveryId:Id,status:"queued"}` | Example queues the issued-tickets snapshot. A matching replay returns the existing acknowledgement. Conflicting digest gives `409`. |
+| `S2S-07` | `GET /internal/notifications/jobs/{deliveryId}` | Core → Notification · `notification:read` | Path ID → `200 NotificationJob` | Example reports `sent` after SMTP acceptance. Return `404` outside the sender's job scope. Omit recipient, proof, QR and SMTP detail. |
+
+Core exposes `attemptId` to the browser and sends a distinct `operationId`
+to Payment. Payment returns a single `paymentId` per sender and operation.
+Acknowledgements, lookups and events must agree on the booking, operation
+and payment IDs, even when the event arrives first. After a lost response,
+query `S2S-02` by operation ID. A `404` leaves the outcome unknown. Retry
+the original command with the same ID within the delivery budget.
+
+`amountVnd` on an execution or browser attempt summary is the locked request. `amountCollectedVnd`
+is required exactly on success and null otherwise. A success requires
+a matching evidence source. Reconciliation via `S2S-02` follows
+the same confirmation guards as the event path. A gateway inquiry alone
+never authorizes confirmation. In `S2S-03/04` use a separate stable
+compensation `operationId` and the original `paymentId`. Map Core's
+`user_cancellation` to `refund` and the other three reasons to `reversal`.
+Return the original reason on reads. Reject inconsistent pairs or
+an amount different from the verified charge with `409 CONFLICT`.
+A repeated command cannot create another obligation for the charge.
+
+A queue acknowledgement confirms intake only. Retry with the same
+`operationId` for Payment or `deliveryId` for Notification. Every delivery
+requires valid credentials and payload. S2S failures use the common error
+envelope. [DEC-10](system-architecture.md#54-delivery-guarantees) defines
+timeouts, retry limits, retention and escalation for unresolved outcomes.
+
+### 7.2 Events and notifications
+
+```text
+EventBase = {eventId: Id, occurredAt: Instant, bookingId: Id, paymentId: Id,
+             operationId: Id}
+AttemptResult = EventBase + {type: "payment_attempt_result", outcome: enum(succeeded, failed),
+                            amountCollectedVnd: Nullable<integer>, evidenceSource: EvidenceSource}
+CompensationResult = EventBase + {type: "payment_compensation_result",
+                                 kind: enum(refund, reversal), status: enum(required, completed),
+                                 completedAt: Nullable<Instant>}
+PaymentEvent = one of AttemptResult or CompensationResult
+NotificationEnvelope<T> = {deliveryId: Id, templateType: string, recipientEmail: string,
+                           userId?: Nullable<Id>, sendBefore: Instant, data: T}
+TicketEmail = {bookingId: Id, bookingCode: string, movieTitle: string,
+               cinemaName: string, roomName: string, scheduledStart: Instant,
+               tickets: {ticketId: Id, seatLabels: string[], qrPayload: string}[]}
+EmailChangeConfirmation = {confirmationUrl: string, mailbox: enum(current, proposed)}
+CredentialChangeNotice = {change: "email_changed", changedAt: Instant}
+```
+
+| Message | Producer → consumer | Idempotency and effects |
+| --- | --- | --- |
+| `payment_attempt_result` | Payment → Core through `S2S-05` | Header event ID matches the payload. On success require a verified collected amount and check it against the locked total. Reconciliation evidence can trigger compensation for an unused charge. Only a simulated success or verified VNPAY IPN can enter the confirmation path. `succeeded` describes Payment execution, independent of booking confirmation. |
+| `payment_compensation_result` | Payment → Core through `S2S-05` | Associate it with the original `operationId`. Only verified completion sets `completed`. A pending outcome preserves the outstanding refund or reversal; repetition preserves the verified completed result. |
+| `ticket_e_tickets` | Core → Notification through `S2S-06` | Send `NotificationEnvelope<TicketEmail>` with `sendBefore` set to scheduled start. SMTP retry reuses `deliveryId`, Message-ID and ticket identities. |
+| `email_change_confirmation` | Core → Notification through `S2S-06` | Create distinct deliveries for the current and proposed mailbox. Set `sendBefore` to proof expiry and validate the confirmation link's configured origin. |
+| `credential_change_notice` | Core → Notification through `S2S-06` | Send one notice to each address after the committed change. The notice contains no credential proof and expires after 24 hours. |
+
+#### Result ordering, replay and signatures
+
+For `S2S-05`, `operationId` identifies the initiation for an attempt
+result and the compensation for a compensation result. Verify the
+association even if the result arrives before the command acknowledgement.
+Core applies each outcome atomically (`BR-32/35/65/78–80`, `AD-08`).
+
+| Authenticated result | Durable action |
+| --- | --- |
+| Same sender and event ID, identical body | Return the recorded `204` without repeating effects. A changed body gives `409 CONFLICT`. |
+| New event ID for an already applied payment success | Record receipt and acknowledge. Preserve the original confirmation or reversal even if the hold has since expired. |
+| Different successful payment after confirmation | Keep the booking and tickets. Queue one reversal for the other payment. |
+| Verified capture after cutoff or for a wrong amount | Recheck ownership, hold and time after locking. Expire ineligible pending bookings. Reverse only the verified unused charge once. |
+| Stale pending acknowledgement or stale incomplete compensation | Preserve verified terminal state. Never regress a completed compensation. |
+| Contradictory terminal evidence or mismatched association | Quarantine for reconciliation, return `409 CONFLICT` and prevent a new charge while unresolved. Investigate any newly evidenced capture under BR-78. |
+
+Use HMAC-SHA256 for `X-Signature`. Sign the ASCII
+Unix-seconds header, one LF, the lowercase canonical event UUID, one LF,
+then the exact UTF-8 JSON body bytes without reserialization or an added
+newline. Send `sha256=` followed by lowercase hex. Check the five-minute
+window and header/body event ID match before deduplication. On retry keep
+the same body bytes and event ID, updating the timestamp and signature.
+The reproducible fixture in §11.6 uses a test-only key.
+
+#### Notification compatibility
+
+Keep the #20 `email_verification` variant and acknowledgement shape.
+An SMTP timeout may cause a second copy of the email with the same tickets.
+See [§11.6](#116-private-service-operations) for the signed event and
+delivery examples. [Payment state model](state-models.md#6-payment-lifecycle) ·
+[Architecture §6.2](system-architecture.md#62-reservation-payment-and-ticket-delivery)
+
+### 7.3 VNPAY Sandbox boundary
+
+| ID | Operation | Request | Response |
+| --- | --- | --- | --- |
+| `GATEWAY-01` | `GET /gateways/vnpay/ipn`, owned by Payment | VNPAY-signed query as defined by the provider. Validate `vnp_TmnCode` and `vnp_TxnRef` as merchant references, `vnp_Amount` as a decimal integer in provider units, `vnp_TransactionNo` as the provider transaction reference, `vnp_ResponseCode` and `vnp_TransactionStatus` as two-character codes, and `vnp_SecureHash` as the signature. Preserve applicable signed provider metadata for verification. The request has no body. | `200` provider acknowledgement `{RspCode:string,Message:string}`. An accepted update uses `RspCode:"00"`. See §11.7 for the separate acknowledgement codes. |
+
+Core offers `vnpay_sandbox` in `allowedPaymentModes` only when configured
+and the total is at least 5,000 VND. Enforce this on `BKG-07` with
+`409 PAYMENT_MODE_UNAVAILABLE` and validate again at `S2S-01` (`422`
+before execution). Payment generates a single stable `vnp_TxnRef` per
+payment and saves the original `vnp_CreateDate` for inquiry and refund.
+Compute `vnp_Amount` as integer VND × 100. Verify the inverse conversion
+exactly. Core sets `CreateAttempt.expiresAt` to
+`min(booking.holdExpiresAt, booking.showtime.scheduledStart)`.
+Payment formats that instant in GMT+7 as `vnp_ExpireDate`. For example,
+a hold expiring at 19:10 for a 19:05 show has a payment deadline of 19:05.
+At or after that instant Core rejects initiation and confirmation.
+Handle late captures under [§6.4](#64-checkout-boundaries-and-payment-handling).
+
+Verify the signature, terminal, merchant reference and amount. Success
+requires both provider result codes to equal `00`. Acknowledge only after
+durable classification. Repeated verified provider fields return the
+duplicate acknowledgement and reuse the original event. Distinct outcomes
+receive new event IDs. For amount mismatch return `04`, retain
+evidence for inquiry and reverse the verified unused charge. QueryDr may
+establish compensation evidence only. For full refunds and reversals use
+`vnp_TransactionType=02`. Acceptance and processing codes `05/06` leave
+the obligation `required` until completion is verified.
+
+Simulation is the default for local development and CI. The IPN endpoint
+applies only to configured Sandbox environments. The browser redirect
+returns to the Core-backed result screen and cannot confirm payment.
+IPN uses provider acknowledgements. Browser endpoints use `ErrorEnvelope`.
+[Architecture EXT-02](system-architecture.md#ext-02--vnpay-sandbox) ·
+[VNPAY payment and IPN](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html) ·
+[VNPAY QueryDr and refund](https://sandbox.vnpayment.vn/apis/docs/truy-van-hoan-tien/querydr%26refund.html)
+
+## 8. Endpoint count
+
+Count each method/path pair once even when several screens or roles reuse it.
+
+| Interface | Count |
+| --- | ---: |
+| Core browser API — Discovery | 5 |
+| Core browser API — Customer account | 5 |
+| Core browser API — Admin | 24 |
+| Core browser API — Showtime operations | 6 |
+| Core browser API — Reservations, checkout and result | 8 |
+| **Core browser API subtotal** | **48** |
+| Private HTTP — Payment (4), Core (1), Notification (2) | 7 |
+| External HTTP inbound — Payment VNPAY IPN | 1 |
+| **HTTP inventory total** | **56** |
+
+The Core seat feed adds one WebSocket interface. The inherited Notification job
+intake is counted once because this contract extends it. The six reused #20
+authentication operations, health probes and outbound provider APIs are outside
+the count.
+
+## 9. Dependencies and failure coverage
+
+| Dependency | Contract boundary |
+| --- | --- |
+| #20 authentication and authorization | Use the authenticated Customer or operational role from Core. Preserve protected routes, live cluster checks, the existing token contract and the common error envelope. |
+| `SCR-BKG-06/07/08` and `UC-14/15` | History/result link to authorized booking detail. Use the separately scoped code/OTP route when the Guest checkout grant is unavailable. QR disclosure and cancellation keep their own grants and eligibility checks. |
+| `SCR-OPS-04` and `UC-22` | The Staff showtime list/detail supplies a scoped showtime ID. Audience and check-in APIs remain separate. |
+| Posters and email | Admin supplies a configured Cloudinary URL. Notification controls SMTP submission, while Core owns booking and ticket state. |
+| Storefront assistant (`EXT-03`) | The discovery screens consume the public catalog contracts in §4.1. The assistant extension has its own conversation API and review scope. |
+| `EXT-01`, `EXT-02` and #21 | The seat feed has REST fallback. Sandbox payment is optional. Compose and CI are verification dependencies and keep the approved isolation and coverage gates. |
+
+Review contract scenarios for malformed and oversize requests, cross-cluster
+lookups, private booking disclosure, duplicate mutation keys, expired guest
+authority, quote drift, and complete/partial Couple selections. For seat races,
+verify exactly one winner and preserve the old valid hold on unsuccessful
+replacement. For payment and email, cover unknown, duplicate, wrong-amount
+and late outcomes, concurrent result delivery, and SMTP failure after ticket
+creation. Review that each UI state can distinguish an unresolved payment from
+a verified failure and a verified but unusable capture. [Architecture verification](system-architecture.md#12-verification-traceability-unresolved-findings-and-appendix) ·
+[Process exceptions](business-processes.md#111-cross-process-exception-review)
+
+## 10. Source alignment and verification
+
+| Area | Contract and remaining checks |
+| --- | --- |
+| Seat revisions | §6.3 resolves `SR-04`. [State Models §4](state-models.md#4-showtime-seat-lifecycle) still lists the choice as open. |
+| Seat transitions | Follow State Models. `SS-03` confirms seats and `SS-04` releases them. The Couple-seat paragraph in [Architecture §6.4](system-architecture.md#64-seat-synchronization-and-isolated-seat--couple-seat-concurrency) reverses those labels. |
+| Pricing and Guest access | §5.3 uses `DB-REV-01` despite its pending label in [Database Design §7](database-design.md#7-open-database-decisions-for-joint-team-review-proposed--pending-team-review). The HTTP cookie is `guest_checkout`. Database Design §2.5 calls it `guest_checkout_token`. |
+| #20 compatibility | Compare the merged OpenAPI against §2 error codes and §7 notifications. The pinned PR #25 intake supports only `email_verification`. Three additional templates and scoped job lookup are required. |
+| External checks | Verify VNPAY Sandbox callbacks and the role and responsive variants in [issue #22](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/22). The UI baseline here is the repository's screen specifications and prototype records. |
+
+
+## 11. Endpoint request and response examples
+
+Each example pairs an operation definition and schema in §§4–7 with its
+request headers, a concrete success payload and applicable errors. The
+definitions specify the purpose, service owner, roles, input types and
+business rules. The matrix in §3 supplies the screen, use-case, feature and
+business-rule references. For S2S operations, §7 identifies the callers and
+receivers and their role in the workflow.
+
+Examples use independent fixture states. Replace placeholder credentials and
+signatures with test-fixture values. UUIDs are fixture IDs. Bodies are JSON
+and read requests have no body. Header profiles apply as follows.
+
+| Request header profile | Requirements and shared errors |
+| --- | --- |
+| Public | `Accept: application/json` is optional. Apply `400 BAD_REQUEST` for malformed input, `429 RATE_LIMIT_EXCEEDED` for global throttling and `500 INTERNAL_ERROR` for unexpected server failure. |
+| Customer, Admin, Staff or Manager | Public profile plus the #20 bearer access token. Check the route's role and scope. Missing or invalid session gives `401`, role mismatch gives `403 AUTH_FORBIDDEN`, and a foreign individual resource uses the same `404` as a missing resource. |
+| Customer or Guest | Send the bearer header for Customer or the host-only `guest_checkout` cookie for Guest. Verify ownership or the booking grant. Guest writes also send `Origin` and JSON. An untrusted Origin gives `403 AUTH_ORIGIN_FORBIDDEN`. |
+| JSON write | Add `Content-Type: application/json`. Exceeding the body cap gives `413 PAYLOAD_TOO_LARGE`. |
+| Key | Add `Idempotency-Key` to the route's profile. Missing or malformed keys give `400 BAD_REQUEST`. A different payload under the same scoped key gives `409 IDEMPOTENCY_CONFLICT`. An in-flight duplicate may return `409 OPERATION_PENDING` under §2.1. |
+| Service | Send `X-API-Key`, service bearer JWT with the receiving audience and §7.1 operation scope, and `X-Request-Id`. Apply the receiving service's authentication contract to missing credentials and insufficient scope. Bodies use the JSON write profile. |
+| Signed payment event | Service profile plus `X-Event-Id`, `X-Timestamp` and `X-Signature`. Signature or timestamp failure gives `401` before deduplication. |
+| Provider-signed query | VNPAY IPN uses the signed query and acknowledgement in §7.3. |
+
+### 11.1 Discovery
+
+#### PUB-01 — `GET /movies`
+
+**Headers** Public. **Applicable errors** `422 VALIDATION_ERROR` for an unsupported filter, sort value or page limit.
+
+```http
+GET /api/v1/movies?q=River&format=2d HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"items":[{"id":"00000000-0000-4000-8000-000000000001","title":"River","posterUrl":null,"genres":[{"id":"00000000-0000-4000-8000-000000000003","name":"Drama"}],"upcomingShowtimes":[{"id":"00000000-0000-4000-8000-000000000005","movieId":"00000000-0000-4000-8000-000000000001","cinema":{"id":"00000000-0000-4000-8000-000000000002","name":"Riverside"},"roomName":"Room 1","scheduledStart":"2026-12-20T12:00:00Z","format":"2d","bookable":true,"movieTitle":"River"}]}],"page":1,"pageSize":20,"totalItems":1}
+```
+
+#### PUB-02 — `GET /movies/suggestions`
+
+**Headers** Public. **Applicable errors** `422 VALIDATION_ERROR` for a query shorter than 2 characters or a limit outside 1–10. `429 RATE_LIMIT_EXCEEDED` at the autocomplete limit.
+
+```http
+GET /api/v1/movies/suggestions?q=River&limit=5 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"items":[{"kind":"movie","id":"00000000-0000-4000-8000-000000000001","movieId":"00000000-0000-4000-8000-000000000001","label":"River","showtime":null}]}
+```
+
+#### PUB-03 — `GET /cinema-clusters`
+
+**Headers** Public. **Applicable errors** `422 VALIDATION_ERROR` for an unsupported filter, sort value or page limit.
+
+```http
+GET /api/v1/cinema-clusters?q=Riverside HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"items":[{"id":"00000000-0000-4000-8000-000000000002","name":"Riverside"}],"page":1,"pageSize":20,"totalItems":1}
+```
+
+#### PUB-04 — `GET /movies/{movieId}`
+
+**Headers** Public. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing, archived or otherwise unpublished movie.
+
+```http
+GET /api/v1/movies/00000000-0000-4000-8000-000000000001 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"id":"00000000-0000-4000-8000-000000000001","title":"River","posterUrl":null,"genres":[{"id":"00000000-0000-4000-8000-000000000003","name":"Drama"}],"description":"A return to the river","durationMinutes":105}
+```
+
+#### PUB-05 — `GET /showtimes`
+
+**Headers** Public. **Applicable errors** `422 VALIDATION_ERROR` for an unsupported filter, sort value or page limit.
+
+```http
+GET /api/v1/showtimes?movieId=00000000-0000-4000-8000-000000000001&date=2026-12-20 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"items":[{"id":"00000000-0000-4000-8000-000000000005","movieId":"00000000-0000-4000-8000-000000000001","cinema":{"id":"00000000-0000-4000-8000-000000000002","name":"Riverside"},"roomName":"Room 1","scheduledStart":"2026-12-20T12:00:00Z","format":"2d","bookable":true,"movieTitle":"River"}],"page":1,"pageSize":20,"totalItems":1}
+```
+
+### 11.2 Customer account
+
+#### ACC-01 — `GET /account/profile`
+
+**Headers** Customer. **Applicable errors** `401` when the Customer session expires or is revoked. `403 AUTH_FORBIDDEN` for another role.
+
+```http
+GET /api/v1/account/profile HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <customer access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"fullName":"An Nguyen","email":"an@example.test","emailVerified":true,"phone":null,"canChangeEmail":true,"pendingEmailChange":null}
+```
+
+#### ACC-02 — `PATCH /account/profile`
+
+**Headers** Customer. **Applicable errors** `422 VALIDATION_ERROR` for invalid or missing fields.
+
+```http
+PATCH /api/v1/account/profile HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <customer access token>
+
+{"phone":null}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"fullName":"An Nguyen","email":"an@example.test","emailVerified":true,"phone":null,"canChangeEmail":true,"pendingEmailChange":null}
+```
+
+#### ACC-03 — `GET /account/bookings`
+
+**Headers** Customer. **Applicable errors** `422 VALIDATION_ERROR` for an unsupported filter, sort value or page limit.
+
+```http
+GET /api/v1/account/bookings?status=confirmed HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <customer access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"items":[{"id":"00000000-0000-4000-8000-000000000006","movieTitle":"River","cinemaName":"Riverside","scheduledStart":"2026-12-20T12:00:00Z","seatLabels":["A5"],"totalVnd":90000,"status":"confirmed"}],"page":1,"pageSize":20,"totalItems":1}
+```
+
+#### ACC-04 — `POST /account/email-changes`
+
+**Headers** Customer. **Applicable errors** `422 VALIDATION_ERROR` for an invalid address or invalid current-password proof. `403 AUTH_FORBIDDEN` when the account cannot use local password reauthentication. `409 CONFLICT` when the address is unavailable. `429 RATE_LIMIT_EXCEEDED` for the replacement cooldown or hourly budget.
+
+```http
+POST /api/v1/account/email-changes HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <customer access token>
+
+{"newEmail":"new@example.test","currentPassword":"<current password>"}
+
+HTTP/1.1 202 Accepted
+Content-Type: application/json
+Cache-Control: no-store
+
+{"status":"pending","expiresAt":"2026-12-20T11:30:00Z","confirmed":{"current":false,"proposed":false}}
+```
+
+#### ACC-05 — `POST /account/email-changes/confirm`
+
+**Headers** Customer. **Applicable errors** `422 AUTH_VERIFICATION_INVALID` for an expired, used, replaced or mismatched proof. `409 CONFLICT` if the proposed address became unavailable before final commit. `429 RATE_LIMIT_EXCEEDED` on proof submissions.
+
+```http
+POST /api/v1/account/email-changes/confirm HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <customer access token>
+
+{"proof":"<one-time email proof>"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"status":"completed","expiresAt":"2026-12-20T11:30:00Z","confirmed":{"current":true,"proposed":true}}
+```
+
+### 11.3 Admin configuration
+
+#### ADM-01 — `GET /admin/cinema-clusters`
+
+**Headers** Admin. **Applicable errors** `422 VALIDATION_ERROR` for an unsupported filter, sort value or page limit.
+
+```http
+GET /api/v1/admin/cinema-clusters?status=archived HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <admin access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"items":[{"id":"00000000-0000-4000-8000-000000000002","name":"Riverside","location":"District 7","status":"archived"}],"page":1,"pageSize":20,"totalItems":1}
+```
+
+#### ADM-02 — `POST /admin/cinema-clusters`
+
+**Headers** Admin. **Applicable errors** `422 VALIDATION_ERROR` for invalid or missing fields.
+
+```http
+POST /api/v1/admin/cinema-clusters HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <admin access token>
+
+{"name":"Riverside","location":"District 7"}
+
+HTTP/1.1 201 Created
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000002","name":"Riverside","location":"District 7","status":"active"}
+```
+
+#### ADM-03 — `GET /admin/cinema-clusters/{clusterId}`
+
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing record.
+
+```http
+GET /api/v1/admin/cinema-clusters/00000000-0000-4000-8000-000000000002 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <admin access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000002","name":"Riverside","location":"District 7","status":"active"}
+```
+
+#### ADM-04 — `PATCH /admin/cinema-clusters/{clusterId}`
+
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing record. `422 VALIDATION_ERROR` for invalid or missing fields. `409 CATALOG_IN_USE` when archiving would affect an `on_sale` or `started` showtime.
+
+```http
+PATCH /api/v1/admin/cinema-clusters/00000000-0000-4000-8000-000000000002 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <admin access token>
+
+{"status":"archived"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000002","name":"Riverside","location":"District 7","status":"archived"}
+```
+
+#### ADM-05 — `GET /admin/cinema-clusters/{clusterId}/rooms`
+
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing record. `422 VALIDATION_ERROR` for an unsupported filter, sort value or page limit.
+
+```http
+GET /api/v1/admin/cinema-clusters/00000000-0000-4000-8000-000000000002/rooms?status=active HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <admin access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"items":[{"id":"00000000-0000-4000-8000-000000000004","cinemaClusterId":"00000000-0000-4000-8000-000000000002","name":"Room 1","status":"active","currentLayoutVersion":2,"schedulable":true}],"page":1,"pageSize":20,"totalItems":1}
+```
+
+#### ADM-06 — `POST /admin/cinema-clusters/{clusterId}/rooms`
+
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing record. `422 VALIDATION_ERROR` for invalid or missing fields. `409 CONFLICT` for a duplicate room name in the same cluster.
+
+```http
+POST /api/v1/admin/cinema-clusters/00000000-0000-4000-8000-000000000002/rooms HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <admin access token>
+
+{"name":"Room 1"}
+
+HTTP/1.1 201 Created
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000004","cinemaClusterId":"00000000-0000-4000-8000-000000000002","name":"Room 1","status":"active","currentLayoutVersion":null,"schedulable":false}
+```
+
+#### ADM-07 — `GET /admin/rooms/{roomId}`
+
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing record.
+
+```http
+GET /api/v1/admin/rooms/00000000-0000-4000-8000-000000000004 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <admin access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000004","cinemaClusterId":"00000000-0000-4000-8000-000000000002","name":"Room 1","status":"active","currentLayoutVersion":2,"schedulable":true}
+```
+
+#### ADM-08 — `PATCH /admin/rooms/{roomId}`
+
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing record. `422 VALIDATION_ERROR` for invalid attributes or an attempted parent change. `409 CONFLICT` for a duplicate room name. `409 CATALOG_IN_USE` when archiving would affect an `on_sale` or `started` showtime.
+
+```http
+PATCH /api/v1/admin/rooms/00000000-0000-4000-8000-000000000004 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <admin access token>
+
+{"status":"active"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000004","cinemaClusterId":"00000000-0000-4000-8000-000000000002","name":"Room 1","status":"active","currentLayoutVersion":2,"schedulable":true}
+```
+
+#### ADM-09 — `GET /admin/rooms/{roomId}/seat-map`
+
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing room. A room without a layout returns `200` with a null version.
+
+```http
+GET /api/v1/admin/rooms/00000000-0000-4000-8000-000000000004/seat-map HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <admin access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"roomId":"00000000-0000-4000-8000-000000000004","currentVersion":2,"seats":[{"rowLabel":"A","seatNumber":5,"label":"A5","segmentIndex":0,"segmentOrder":0,"gridX":0,"gridY":0,"seatType":"regular","coupleGroup":null}]}
+```
+
+#### ADM-10 — `POST /admin/rooms/{roomId}/seat-map/versions`
+
+**Headers** Admin + key. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing room. `422 VALIDATION_ERROR` for invalid position, segment or Couple pairing. `409 LAYOUT_VERSION_CONFLICT` for a stale expected version. `409 IDEMPOTENCY_CONFLICT` for a changed replay.
+
+```http
+POST /api/v1/admin/rooms/00000000-0000-4000-8000-000000000004/seat-map/versions HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <admin access token>
+Idempotency-Key: demo-intent-adm-10-1
+
+{"expectedVersion":2,"seats":[{"rowLabel":"A","seatNumber":5,"label":"A5","segmentIndex":0,"segmentOrder":0,"gridX":0,"gridY":0,"seatType":"regular","coupleGroup":null}]}
+
+HTTP/1.1 201 Created
+Content-Type: application/json
+Cache-Control: no-store
+
+{"roomId":"00000000-0000-4000-8000-000000000004","currentVersion":3,"seats":[{"rowLabel":"A","seatNumber":5,"label":"A5","segmentIndex":0,"segmentOrder":0,"gridX":0,"gridY":0,"seatType":"regular","coupleGroup":null}]}
+```
+
+#### ADM-11 — `GET /admin/genres`
+
+**Headers** Admin. **Applicable errors** `422 VALIDATION_ERROR` for an unsupported filter, sort value or page limit.
+
+```http
+GET /api/v1/admin/genres?q=Drama HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <admin access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"items":[{"id":"00000000-0000-4000-8000-000000000003","name":"Drama"}],"page":1,"pageSize":20,"totalItems":1}
+```
+
+#### ADM-12 — `POST /admin/genres`
+
+**Headers** Admin. **Applicable errors** `422 VALIDATION_ERROR` for invalid or missing fields. `409 CONFLICT` for a duplicate genre name.
+
+```http
+POST /api/v1/admin/genres HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <admin access token>
+
+{"name":"Drama"}
+
+HTTP/1.1 201 Created
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000003","name":"Drama"}
+```
+
+#### ADM-13 — `GET /admin/movies`
+
+**Headers** Admin. **Applicable errors** `422 VALIDATION_ERROR` for an unsupported filter, sort value or page limit.
+
+```http
+GET /api/v1/admin/movies?genreId=00000000-0000-4000-8000-000000000003&status=archived HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <admin access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"items":[{"id":"00000000-0000-4000-8000-000000000001","title":"River","posterUrl":null,"genres":[{"id":"00000000-0000-4000-8000-000000000003","name":"Drama"}],"description":"A return to the river","durationMinutes":105,"status":"archived"}],"page":1,"pageSize":20,"totalItems":1}
+```
+
+#### ADM-14 — `POST /admin/movies`
+
+**Headers** Admin. **Applicable errors** `422 VALIDATION_ERROR` for an invalid title, duration, poster URL or nonexistent genre reference.
+
+```http
+POST /api/v1/admin/movies HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <admin access token>
+
+{"title":"River","description":"A return to the river","durationMinutes":105,"genreIds":["00000000-0000-4000-8000-000000000003"]}
+
+HTTP/1.1 201 Created
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000001","title":"River","posterUrl":null,"genres":[{"id":"00000000-0000-4000-8000-000000000003","name":"Drama"}],"description":"A return to the river","durationMinutes":105,"status":"active"}
+```
+
+#### ADM-15 — `GET /admin/movies/{movieId}`
+
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing record.
+
+```http
+GET /api/v1/admin/movies/00000000-0000-4000-8000-000000000001 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <admin access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{
+  "id": "00000000-0000-4000-8000-000000000001",
+  "title": "River",
+  "posterUrl": null,
+  "genres": [
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "Drama"
+    }
+  ],
+  "description": "A return to the river",
+  "durationMinutes": 105,
+  "status": "active"
+}
+```
+
+#### ADM-16 — `PATCH /admin/movies/{movieId}`
+
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing record. `422 VALIDATION_ERROR` for invalid fields or genre references. `409 CATALOG_IN_USE` when archiving would affect an `on_sale` or `started` showtime.
+
+```http
+PATCH /api/v1/admin/movies/00000000-0000-4000-8000-000000000001 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <admin access token>
+
+{"status":"archived"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000001","title":"River","posterUrl":null,"genres":[{"id":"00000000-0000-4000-8000-000000000003","name":"Drama"}],"description":"A return to the river","durationMinutes":105,"status":"archived"}
+```
+
+#### ADM-17 — `GET /admin/price-tables`
+
+**Headers** Admin. **Applicable errors** `422 VALIDATION_ERROR` for an unsupported filter, sort value or page limit. `404 RESOURCE_NOT_FOUND` for a missing preview showtime.
+
+```http
+GET /api/v1/admin/price-tables?active=true&dayType=weekend&previewShowtimeId=00000000-0000-4000-8000-000000000005 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <admin access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"items":[{"name":"Weekend evenings","criteria":{"cinemaClusterId":null,"format":null,"dayType":"weekend","timeSlot":"evening","validFrom":null,"validTo":null},"priority":10,"regularPriceVnd":90000,"vipPriceVnd":120000,"couplePriceVnd":170000,"active":true,"id":"00000000-0000-4000-8000-000000000010","conflictingTableIds":[]}],"page":1,"pageSize":20,"totalItems":1,"resolution":{"status":"resolved","tableIds":["00000000-0000-4000-8000-000000000010"]}}
+```
+
+#### ADM-18 — `POST /admin/price-tables`
+
+**Headers** Admin. **Applicable errors** `422 VALIDATION_ERROR` for invalid criteria, cluster references, priority or VND amounts. Equal-priority overlap warnings are included in `201`.
+
+```http
+POST /api/v1/admin/price-tables HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <admin access token>
+
+{"name":"Weekend evenings","criteria":{"cinemaClusterId":null,"format":null,"dayType":"weekend","timeSlot":"evening","validFrom":null,"validTo":null},"priority":10,"regularPriceVnd":90000,"vipPriceVnd":120000,"couplePriceVnd":170000,"active":true}
+
+HTTP/1.1 201 Created
+Content-Type: application/json
+Cache-Control: no-store
+
+{"name":"Weekend evenings","criteria":{"cinemaClusterId":null,"format":null,"dayType":"weekend","timeSlot":"evening","validFrom":null,"validTo":null},"priority":10,"regularPriceVnd":90000,"vipPriceVnd":120000,"couplePriceVnd":170000,"active":true,"id":"00000000-0000-4000-8000-000000000010","conflictingTableIds":[]}
+```
+
+#### ADM-19 — `GET /admin/price-tables/{priceTableId}`
+
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing record.
+
+```http
+GET /api/v1/admin/price-tables/00000000-0000-4000-8000-000000000010 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <admin access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"name":"Weekend evenings","criteria":{"cinemaClusterId":null,"format":null,"dayType":"weekend","timeSlot":"evening","validFrom":null,"validTo":null},"priority":10,"regularPriceVnd":90000,"vipPriceVnd":120000,"couplePriceVnd":170000,"active":true,"id":"00000000-0000-4000-8000-000000000010","conflictingTableIds":[]}
+```
+
+#### ADM-20 — `PATCH /admin/price-tables/{priceTableId}`
+
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing record. `422 VALIDATION_ERROR` for invalid criteria or amounts. Equal-priority overlap warnings are included in `200`.
+
+```http
+PATCH /api/v1/admin/price-tables/00000000-0000-4000-8000-000000000010 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <admin access token>
+
+{"priority":20}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"name":"Weekend evenings","criteria":{"cinemaClusterId":null,"format":null,"dayType":"weekend","timeSlot":"evening","validFrom":null,"validTo":null},"priority":20,"regularPriceVnd":90000,"vipPriceVnd":120000,"couplePriceVnd":170000,"active":true,"id":"00000000-0000-4000-8000-000000000010","conflictingTableIds":[]}
+```
+
+#### ADM-21 — `GET /admin/concession-combos`
+
+**Headers** Admin. **Applicable errors** `422 VALIDATION_ERROR` for an unsupported filter, sort value or page limit.
+
+```http
+GET /api/v1/admin/concession-combos?status=archived HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <admin access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"items":[{"id":"00000000-0000-4000-8000-000000000009","name":"Popcorn","description":null,"unitPriceVnd":50000,"status":"archived"}],"page":1,"pageSize":20,"totalItems":1}
+```
+
+#### ADM-22 — `POST /admin/concession-combos`
+
+**Headers** Admin. **Applicable errors** `422 VALIDATION_ERROR` for invalid or missing fields.
+
+```http
+POST /api/v1/admin/concession-combos HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <admin access token>
+
+{"name":"Popcorn","unitPriceVnd":50000}
+
+HTTP/1.1 201 Created
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000009","name":"Popcorn","description":null,"unitPriceVnd":50000,"status":"active"}
+```
+
+#### ADM-23 — `GET /admin/concession-combos/{comboId}`
+
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing record.
+
+```http
+GET /api/v1/admin/concession-combos/00000000-0000-4000-8000-000000000009 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <admin access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000009","name":"Popcorn","description":null,"unitPriceVnd":50000,"status":"active"}
+```
+
+#### ADM-24 — `PATCH /admin/concession-combos/{comboId}`
+
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing record. `422 VALIDATION_ERROR` for invalid or missing fields.
+
+```http
+PATCH /api/v1/admin/concession-combos/00000000-0000-4000-8000-000000000009 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <admin access token>
+
+{"status":"archived"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000009","name":"Popcorn","description":null,"unitPriceVnd":50000,"status":"archived"}
+```
+
+### 11.4 Showtime operations
+
+#### OPS-01 — `GET /operations/showtimes`
+
+**Headers** Staff, Manager or Admin. **Applicable errors** `422 VALIDATION_ERROR` for invalid filter values or an invalid date range. `403 AUTH_FORBIDDEN` if Staff/Manager supply an Admin-only cluster filter.
+
+```http
+GET /api/v1/operations/showtimes?dateFrom=2026-12-20&status=on_sale HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <manager access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"items":[{"id":"00000000-0000-4000-8000-000000000005","movie":{"id":"00000000-0000-4000-8000-000000000001","title":"River"},"cinema":{"id":"00000000-0000-4000-8000-000000000002","name":"Riverside"},"room":{"id":"00000000-0000-4000-8000-000000000004","name":"Room 1"},"scheduledStart":"2026-12-20T12:00:00Z","scheduledEnd":"2026-12-20T13:45:00Z","format":"2d","status":"on_sale"}],"page":1,"pageSize":20,"totalItems":1}
+```
+
+#### OPS-02 — `POST /operations/showtimes`
+
+**Headers** Manager or Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope. `422 VALIDATION_ERROR` for invalid or missing fields. `409 SHOWTIME_OVERLAP` for a competing room interval. `409 CONFLICT` for archived references or an unusable layout.
+
+```http
+POST /api/v1/operations/showtimes HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <manager access token>
+
+{"movieId":"00000000-0000-4000-8000-000000000001","roomId":"00000000-0000-4000-8000-000000000004","scheduledStart":"2026-12-20T12:00:00Z","format":"2d"}
+
+HTTP/1.1 201 Created
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000005","movie":{"id":"00000000-0000-4000-8000-000000000001","title":"River"},"cinema":{"id":"00000000-0000-4000-8000-000000000002","name":"Riverside"},"room":{"id":"00000000-0000-4000-8000-000000000004","name":"Room 1"},"scheduledStart":"2026-12-20T12:00:00Z","scheduledEnd":"2026-12-20T13:45:00Z","format":"2d","status":"draft","canEdit":true,"allowedActions":["open_sales"],"editableFields":["movieId","roomId","scheduledStart","format"],"blocks":[]}
+```
+
+#### OPS-03 — `GET /operations/showtimes/{showtimeId}`
+
+**Headers** Staff, Manager or Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope.
+
+```http
+GET /api/v1/operations/showtimes/00000000-0000-4000-8000-000000000005 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <staff access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000005","movie":{"id":"00000000-0000-4000-8000-000000000001","title":"River"},"cinema":{"id":"00000000-0000-4000-8000-000000000002","name":"Riverside"},"room":{"id":"00000000-0000-4000-8000-000000000004","name":"Room 1"},"scheduledStart":"2026-12-20T12:00:00Z","scheduledEnd":"2026-12-20T13:45:00Z","format":"2d","status":"on_sale","canEdit":false,"allowedActions":[]}
+```
+
+#### OPS-04 — `PATCH /operations/showtimes/{showtimeId}`
+
+**Headers** Manager or Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope. `422 VALIDATION_ERROR` for invalid or missing fields. `409 SHOWTIME_OVERLAP` for an overlapping interval. `409 CONFLICT` for a protected or ineligible change. `409 SHOWTIME_SEAT_HISTORY` when a room change would invalidate seat history.
+
+```http
+PATCH /api/v1/operations/showtimes/00000000-0000-4000-8000-000000000005 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <manager access token>
+
+{"scheduledStart":"2026-12-20T13:00:00Z"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000005","movie":{"id":"00000000-0000-4000-8000-000000000001","title":"River"},"cinema":{"id":"00000000-0000-4000-8000-000000000002","name":"Riverside"},"room":{"id":"00000000-0000-4000-8000-000000000004","name":"Room 1"},"scheduledStart":"2026-12-20T13:00:00Z","scheduledEnd":"2026-12-20T14:45:00Z","format":"2d","status":"draft","canEdit":true,"allowedActions":["open_sales"],"editableFields":["movieId","roomId","scheduledStart","format"],"blocks":[]}
+```
+
+#### OPS-05 — `GET /operations/showtime-options`
+
+**Headers** Manager or Admin. **Applicable errors** `422 VALIDATION_ERROR` for invalid filter values or an invalid date range. `403 AUTH_FORBIDDEN` if a Manager supplies an Admin-only cluster filter.
+
+```http
+GET /api/v1/operations/showtime-options?type=room HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <manager access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"items":[{"id":"00000000-0000-4000-8000-000000000004","label":"Room 1","cinemaClusterId":"00000000-0000-4000-8000-000000000002"}],"page":1,"pageSize":20,"totalItems":1}
+```
+
+#### OPS-06 — `POST /operations/showtimes/{showtimeId}/transitions`
+
+**Headers** Manager or Admin + key. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope. `422 VALIDATION_ERROR` for an unknown action. `409 INVALID_SHOWTIME_TRANSITION` for an invalid current state, configuration or time. `409 IDEMPOTENCY_CONFLICT` for a changed replay.
+
+```http
+POST /api/v1/operations/showtimes/00000000-0000-4000-8000-000000000005/transitions HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <manager access token>
+Idempotency-Key: demo-intent-ops-06-1
+
+{"action":"open_sales"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000005","movie":{"id":"00000000-0000-4000-8000-000000000001","title":"River"},"cinema":{"id":"00000000-0000-4000-8000-000000000002","name":"Riverside"},"room":{"id":"00000000-0000-4000-8000-000000000004","name":"Room 1"},"scheduledStart":"2026-12-20T12:00:00Z","scheduledEnd":"2026-12-20T13:45:00Z","format":"2d","status":"on_sale","canEdit":true,"allowedActions":[],"editableFields":["movieId","roomId","scheduledStart","format"],"blocks":[{"target":"start","reason":"too_early"}]}
+```
+
+### 11.5 Seat reservation and checkout
+
+#### BKG-01 — `GET /showtimes/{showtimeId}/seats`
+
+**Headers** Public. **Applicable errors** `404 RESOURCE_NOT_FOUND` when the showtime is missing or unavailable to public discovery. `422 VALIDATION_ERROR` for an invalid checkout flag.
+
+```http
+GET /api/v1/showtimes/00000000-0000-4000-8000-000000000005/seats?checkout=true HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+Set-Cookie: guest_checkout=<opaque guest session>; Max-Age=600; Path=/api/v1; Secure; HttpOnly; SameSite=Strict
+
+{"showtime":{"id":"00000000-0000-4000-8000-000000000005","movieId":"00000000-0000-4000-8000-000000000001","cinema":{"id":"00000000-0000-4000-8000-000000000002","name":"Riverside"},"roomName":"Room 1","scheduledStart":"2026-12-20T12:00:00Z","format":"2d","bookable":true,"movieTitle":"River"},"serverTime":"2026-12-20T11:00:00Z","seatVersion":"14","screenSide":"top","units":[{"unitId":"00000000-0000-4000-8000-000000000008","seatType":"regular","slots":[{"rowLabel":"A","seatNumber":5,"label":"A5","segmentIndex":0,"segmentOrder":0,"gridX":0,"gridY":0,"seatType":"regular","coupleGroup":null}],"status":"available"}],"pricingStatus":"resolved","prices":{"regularPriceVnd":90000,"vipPriceVnd":120000,"couplePriceVnd":170000}}
+```
+
+#### BKG-02 — `POST /showtimes/{showtimeId}/holds`
+
+**Headers** Customer or Guest + key. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope. `409 HOLD_EXPIRED` or `SHOWTIME_CLOSED` when checkout is no longer eligible. `409 SEAT_UNAVAILABLE` for a lost seat claim. `409 CHECKOUT_LOCKED` on post-lock replacement. `422 INVALID_SEAT_SELECTION` for invalid units, incomplete pairs or isolation. `429 RATE_LIMIT_EXCEEDED` for hold quotas. `409 IDEMPOTENCY_CONFLICT` for a changed replay. `422 VALIDATION_ERROR` for missing replacement fields, empty or duplicate units. `409 BOOKING_VERSION_CONFLICT` for a stale booking version.
+
+```http
+POST /api/v1/showtimes/00000000-0000-4000-8000-000000000005/holds HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Cookie: guest_checkout=<opaque guest session>
+Origin: https://cinema.example.test
+Idempotency-Key: demo-intent-bkg-02-1
+
+{"unitIds":["00000000-0000-4000-8000-000000000008"]}
+
+HTTP/1.1 201 Created
+Content-Type: application/json
+Cache-Control: no-store
+Set-Cookie: guest_checkout=<opaque guest session>; Max-Age=1800; Path=/api/v1; Secure; HttpOnly; SameSite=Strict
+
+{"bookingId":"00000000-0000-4000-8000-000000000006","holdId":"00000000-0000-4000-8000-000000000007","showtimeId":"00000000-0000-4000-8000-000000000005","unitIds":["00000000-0000-4000-8000-000000000008"],"expiresAt":"2026-12-20T11:10:00Z","serverTime":"2026-12-20T11:00:00Z","seatVersion":"15","bookingVersion":"b1"}
+```
+
+For a successful replacement, send the existing booking ID with a new intent key.
+The response uses `200 OK` and preserves the original expiry. On an unsuccessful
+replacement, re-read the booking to find the existing eligible hold.
+
+```http
+POST /api/v1/showtimes/00000000-0000-4000-8000-000000000005/holds HTTP/1.1
+Host: cinema.example.test
+Content-Type: application/json
+Origin: https://cinema.example.test
+Cookie: guest_checkout=<opaque guest session>
+Idempotency-Key: demo-hold-replacement-1
+
+{"bookingId":"00000000-0000-4000-8000-000000000006","unitIds":["00000000-0000-4000-8000-000000000018"],"expectedVersion":"b1"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"bookingId":"00000000-0000-4000-8000-000000000006","holdId":"00000000-0000-4000-8000-000000000019","showtimeId":"00000000-0000-4000-8000-000000000005","unitIds":["00000000-0000-4000-8000-000000000018"],"expiresAt":"2026-12-20T11:10:00Z","serverTime":"2026-12-20T11:05:00Z","seatVersion":"16","bookingVersion":"b2"}
+```
+
+#### BKG-03 — `GET /bookings/{bookingId}/concession-options`
+
+**Headers** Customer or Guest. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope. `422 VALIDATION_ERROR` for invalid filter values or an invalid date range. `401 AUTH_UNAUTHORIZED` when access to the checkout session has expired.
+
+```http
+GET /api/v1/bookings/00000000-0000-4000-8000-000000000006/concession-options?pageSize=20 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Cookie: guest_checkout=<opaque guest session>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"items":[{"id":"00000000-0000-4000-8000-000000000009","name":"Popcorn","description":null,"unitPriceVnd":50000}],"page":1,"pageSize":20,"totalItems":1}
+```
+
+#### BKG-04 — `GET /bookings/{bookingId}`
+
+**Headers** Customer or Guest. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope. `401 AUTH_UNAUTHORIZED` when the session or checkout credential is missing or expired. Pending/expired booking status returns `200` while its read authorization is still valid.
+
+```http
+GET /api/v1/bookings/00000000-0000-4000-8000-000000000006 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Cookie: guest_checkout=<opaque guest session>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{
+  "id": "00000000-0000-4000-8000-000000000006",
+  "status": "confirmed",
+  "showtime": {
+    "id": "00000000-0000-4000-8000-000000000005",
+    "movieId": "00000000-0000-4000-8000-000000000001",
+    "cinema": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Riverside"
+    },
+    "roomName": "Room 1",
+    "scheduledStart": "2026-12-20T12:00:00Z",
+    "format": "2d",
+    "bookable": true,
+    "movieTitle": "River"
+  },
+  "serverTime": "2026-12-20T11:06:00Z",
+  "holdExpiresAt": "2026-12-20T11:10:00Z",
+  "heldUnitIds": [],
+  "seatLabels": [
+    "A5"
+  ],
+  "checkoutLocked": true,
+  "contact": {
+    "fullName": "An Nguyen",
+    "email": "an@example.test",
+    "phone": null
+  },
+  "concessions": [],
+  "reviewStatus": "locked",
+  "quote": {
+    "reviewVersion": "review-3",
+    "seats": [
+      {
+        "unitId": "00000000-0000-4000-8000-000000000008",
+        "seatLabels": [
+          "A5"
+        ],
+        "unitPriceVnd": 90000
+      }
+    ],
+    "concessions": [],
+    "seatSubtotalVnd": 90000,
+    "concessionSubtotalVnd": 0,
+    "totalVnd": 90000
+  },
+  "unavailableComboIds": [],
+  "allowedPaymentModes": [
+    "simulated"
+  ],
+  "latestAttempt": {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "mode": "simulated",
+    "status": "succeeded",
+    "amountVnd": 90000,
+    "amountCollectedVnd": 90000,
+    "confirmation": "accepted",
+    "compensation": "none"
+  },
+  "canStartNewAttempt": false,
+  "tickets": {
+    "available": true,
+    "count": 1,
+    "emailStatus": "queued"
+  },
+  "bookingVersion": "b6",
+  "compensations": [
+    {
+      "attemptId": "00000000-0000-4000-8000-000000000021",
+      "kind": "reversal",
+      "amountVnd": 100000,
+      "status": "required",
+      "completedAt": null
+    }
+  ]
+}
+```
+
+#### BKG-05 — `PATCH /bookings/{bookingId}/checkout`
+
+**Headers** Customer or Guest. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope. `422 VALIDATION_ERROR` for invalid or missing fields. `409 HOLD_EXPIRED` or `SHOWTIME_CLOSED` when checkout is no longer eligible. `409 CHECKOUT_LOCKED` or `COMBO_UNAVAILABLE` for a locked checkout or archived selection. `409 BOOKING_VERSION_CONFLICT` for a stale booking version.
+
+```http
+PATCH /api/v1/bookings/00000000-0000-4000-8000-000000000006/checkout HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Cookie: guest_checkout=<opaque guest session>
+Origin: https://cinema.example.test
+
+{"concessions":[],"contact":{"fullName":"An Nguyen","email":"an@example.test","phone":null},"expectedVersion":"b2"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{
+  "id": "00000000-0000-4000-8000-000000000006",
+  "status": "pending",
+  "showtime": {
+    "id": "00000000-0000-4000-8000-000000000005",
+    "movieId": "00000000-0000-4000-8000-000000000001",
+    "cinema": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Riverside"
+    },
+    "roomName": "Room 1",
+    "scheduledStart": "2026-12-20T12:00:00Z",
+    "format": "2d",
+    "bookable": true,
+    "movieTitle": "River"
+  },
+  "serverTime": "2026-12-20T11:05:00Z",
+  "holdExpiresAt": "2026-12-20T11:10:00Z",
+  "heldUnitIds": [
+    "00000000-0000-4000-8000-000000000008"
+  ],
+  "seatLabels": [
+    "A5"
+  ],
+  "checkoutLocked": false,
+  "contact": {
+    "fullName": "An Nguyen",
+    "email": "an@example.test",
+    "phone": null
+  },
+  "concessions": [],
+  "reviewStatus": "ready",
+  "quote": {
+    "reviewVersion": "review-3",
+    "seats": [
+      {
+        "unitId": "00000000-0000-4000-8000-000000000008",
+        "seatLabels": [
+          "A5"
+        ],
+        "unitPriceVnd": 90000
+      }
+    ],
+    "concessions": [],
+    "seatSubtotalVnd": 90000,
+    "concessionSubtotalVnd": 0,
+    "totalVnd": 90000
+  },
+  "unavailableComboIds": [],
+  "allowedPaymentModes": [
+    "simulated"
+  ],
+  "latestAttempt": null,
+  "canStartNewAttempt": false,
+  "tickets": {
+    "available": false,
+    "count": 0,
+    "emailStatus": "not_queued"
+  },
+  "bookingVersion": "b3",
+  "compensations": []
+}
+```
+
+#### BKG-06 — `POST /bookings/{bookingId}/checkout-confirmation`
+
+**Headers** Customer or Guest + key. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope. `409 HOLD_EXPIRED` or `SHOWTIME_CLOSED` when checkout is no longer eligible. `422 VALIDATION_ERROR` for invalid or incomplete contact. `409 QUOTE_CHANGED`, `PRICE_TABLE_UNAVAILABLE`, `PRICE_TABLE_CONFLICT` or `COMBO_UNAVAILABLE` when the quote cannot be locked. `409 IDEMPOTENCY_CONFLICT` for a changed replay. `409 BOOKING_VERSION_CONFLICT` for a stale booking version.
+
+```http
+POST /api/v1/bookings/00000000-0000-4000-8000-000000000006/checkout-confirmation HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Cookie: guest_checkout=<opaque guest session>
+Origin: https://cinema.example.test
+Idempotency-Key: demo-intent-bkg-06-1
+
+{"reviewVersion":"review-3","expectedVersion":"b3"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{
+  "id": "00000000-0000-4000-8000-000000000006",
+  "status": "pending",
+  "showtime": {
+    "id": "00000000-0000-4000-8000-000000000005",
+    "movieId": "00000000-0000-4000-8000-000000000001",
+    "cinema": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Riverside"
+    },
+    "roomName": "Room 1",
+    "scheduledStart": "2026-12-20T12:00:00Z",
+    "format": "2d",
+    "bookable": true,
+    "movieTitle": "River"
+  },
+  "serverTime": "2026-12-20T11:05:00Z",
+  "holdExpiresAt": "2026-12-20T11:10:00Z",
+  "heldUnitIds": [
+    "00000000-0000-4000-8000-000000000008"
+  ],
+  "seatLabels": [
+    "A5"
+  ],
+  "checkoutLocked": true,
+  "contact": {
+    "fullName": "An Nguyen",
+    "email": "an@example.test",
+    "phone": null
+  },
+  "concessions": [],
+  "reviewStatus": "locked",
+  "quote": {
+    "reviewVersion": "review-3",
+    "seats": [
+      {
+        "unitId": "00000000-0000-4000-8000-000000000008",
+        "seatLabels": [
+          "A5"
+        ],
+        "unitPriceVnd": 90000
+      }
+    ],
+    "concessions": [],
+    "seatSubtotalVnd": 90000,
+    "concessionSubtotalVnd": 0,
+    "totalVnd": 90000
+  },
+  "unavailableComboIds": [],
+  "allowedPaymentModes": [
+    "simulated"
+  ],
+  "latestAttempt": null,
+  "canStartNewAttempt": true,
+  "tickets": {
+    "available": false,
+    "count": 0,
+    "emailStatus": "not_queued"
+  },
+  "bookingVersion": "b4",
+  "compensations": []
+}
+```
+
+#### BKG-07 — `POST /bookings/{bookingId}/payment-attempts`
+
+**Headers** Customer or Guest + key. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope. `409 HOLD_EXPIRED` or `SHOWTIME_CLOSED` when checkout is no longer eligible. `422 VALIDATION_ERROR` for an invalid mode. `409 CONFLICT` for an unlocked booking. `409 PAYMENT_IN_PROGRESS` or `PAYMENT_MODE_UNAVAILABLE` when another attempt is unresolved or the selected mode is unavailable. `429 RATE_LIMIT_EXCEEDED` for attempt requests. `409 IDEMPOTENCY_CONFLICT` for a changed replay.
+
+```http
+POST /api/v1/bookings/00000000-0000-4000-8000-000000000006/payment-attempts HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Cookie: guest_checkout=<opaque guest session>
+Origin: https://cinema.example.test
+Idempotency-Key: demo-intent-bkg-07-1
+
+{"mode":"simulated"}
+
+HTTP/1.1 202 Accepted
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000011","mode":"simulated","status":"pending","amountVnd":90000,"amountCollectedVnd":null,"confirmation":"pending","compensation":"none","bookingId":"00000000-0000-4000-8000-000000000006","expiresAt":"2026-12-20T11:10:00Z","redirectUrl":null,"canStartNewAttempt":false}
+```
+
+#### BKG-08 — `GET /bookings/{bookingId}/payment-attempts/{attemptId}`
+
+**Headers** Customer or Guest. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope. `401 AUTH_UNAUTHORIZED` when the session or checkout grant has expired. Retryable upstream uncertainty returns the last verified state rather than authorizing a new attempt.
+
+```http
+GET /api/v1/bookings/00000000-0000-4000-8000-000000000006/payment-attempts/00000000-0000-4000-8000-000000000011 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Cookie: guest_checkout=<opaque guest session>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000011","mode":"simulated","status":"succeeded","amountVnd":90000,"amountCollectedVnd":90000,"confirmation":"accepted","compensation":"none","bookingId":"00000000-0000-4000-8000-000000000006","expiresAt":"2026-12-20T11:10:00Z","redirectUrl":null,"canStartNewAttempt":false}
+```
+
+### 11.6 Private service operations
+
+#### S2S-01 — `POST /internal/payment-attempts`
+
+**Headers** Service. **Applicable errors** `422 VALIDATION_ERROR` for invalid or missing fields. `409 CONFLICT` when an operation ID is already bound to a different payload or attempt association.
+
+```http
+POST /api/v1/internal/payment-attempts HTTP/1.1
+Host: payment.internal.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <signed service JWT>
+X-API-Key: <service API key>
+X-Request-Id: demo-s2s-01
+
+{"operationId":"00000000-0000-4000-8000-000000000012","bookingId":"00000000-0000-4000-8000-000000000006","amountVnd":90000,"mode":"simulated","expiresAt":"2026-12-20T11:10:00Z"}
+
+HTTP/1.1 202 Accepted
+Content-Type: application/json
+Cache-Control: no-store
+
+{"bookingId":"00000000-0000-4000-8000-000000000006","mode":"simulated","status":"pending","amountVnd":90000,"expiresAt":"2026-12-20T11:10:00Z","redirectUrl":null,"evidenceSource":null,"paymentId":"00000000-0000-4000-8000-000000000020","operationId":"00000000-0000-4000-8000-000000000012","amountCollectedVnd":null}
+```
+
+#### S2S-02 — `GET /internal/payment-attempts/by-operation/{operationId}`
+
+**Headers** Service. **Applicable errors** `404 RESOURCE_NOT_FOUND` for an unknown or inaccessible attempt.
+
+```http
+GET /api/v1/internal/payment-attempts/by-operation/00000000-0000-4000-8000-000000000012 HTTP/1.1
+Host: payment.internal.example.test
+Accept: application/json
+Authorization: Bearer <signed service JWT>
+X-API-Key: <service API key>
+X-Request-Id: demo-s2s-02
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"bookingId":"00000000-0000-4000-8000-000000000006","mode":"simulated","status":"pending","amountVnd":90000,"expiresAt":"2026-12-20T11:10:00Z","redirectUrl":null,"evidenceSource":null,"paymentId":"00000000-0000-4000-8000-000000000020","operationId":"00000000-0000-4000-8000-000000000012","amountCollectedVnd":null}
+```
+
+#### S2S-03 — `POST /internal/payment-compensations`
+
+**Headers** Service. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing charge. `422 VALIDATION_ERROR` for invalid parameters. `409 CONFLICT` for inconsistent verified evidence, an invalid association or a changed operation payload.
+
+```http
+POST /api/v1/internal/payment-compensations HTTP/1.1
+Host: payment.internal.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <signed service JWT>
+X-API-Key: <service API key>
+X-Request-Id: demo-s2s-03
+
+{"operationId":"00000000-0000-4000-8000-000000000013","bookingId":"00000000-0000-4000-8000-000000000006","kind":"reversal","reason":"late_payment","amountVnd":90000,"paymentId":"00000000-0000-4000-8000-000000000020"}
+
+HTTP/1.1 202 Accepted
+Content-Type: application/json
+Cache-Control: no-store
+
+{"operationId":"00000000-0000-4000-8000-000000000013","bookingId":"00000000-0000-4000-8000-000000000006","kind":"reversal","reason":"late_payment","amountVnd":90000,"status":"required","completedAt":null,"paymentId":"00000000-0000-4000-8000-000000000020"}
+```
+
+#### S2S-04 — `GET /internal/payment-compensations/{operationId}`
+
+**Headers** Service. **Applicable errors** `404 RESOURCE_NOT_FOUND` for an unknown or inaccessible compensation operation.
+
+```http
+GET /api/v1/internal/payment-compensations/00000000-0000-4000-8000-000000000013 HTTP/1.1
+Host: payment.internal.example.test
+Accept: application/json
+Authorization: Bearer <signed service JWT>
+X-API-Key: <service API key>
+X-Request-Id: demo-s2s-04
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"operationId":"00000000-0000-4000-8000-000000000013","bookingId":"00000000-0000-4000-8000-000000000006","kind":"reversal","reason":"late_payment","amountVnd":90000,"status":"completed","completedAt":"2026-12-20T13:00:00Z","paymentId":"00000000-0000-4000-8000-000000000020"}
+```
+
+#### S2S-05 — `POST /internal/payment-events`
+
+**Headers** Signed payment event. **Applicable errors** `401 AUTH_UNAUTHORIZED` for invalid credentials, timestamp or HMAC. `422 VALIDATION_ERROR` for invalid event fields. `409 CONFLICT` for a changed digest under an existing event ID. `409 CONFLICT` for inconsistent association or contradictory evidence.
+
+For the exact UTF-8 request body below use the ASCII test key `cinema-fixture-only` and the displayed timestamp as the test clock. The resulting signature is shown in the header.
+
+```http
+POST /api/v1/internal/payment-events HTTP/1.1
+Host: core.internal.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <signed service JWT>
+X-API-Key: <service API key>
+X-Request-Id: demo-s2s-05
+X-Event-Id: 00000000-0000-4000-8000-000000000014
+X-Timestamp: 1797764700
+X-Signature: sha256=229e7e0652cdfa7c77216e681b01c20b3a7acd861262a6703e936b675f9ad4ef
+
+{"type":"payment_attempt_result","eventId":"00000000-0000-4000-8000-000000000014","occurredAt":"2026-12-20T11:05:00Z","bookingId":"00000000-0000-4000-8000-000000000006","outcome":"succeeded","amountCollectedVnd":90000,"evidenceSource":"simulated","paymentId":"00000000-0000-4000-8000-000000000020","operationId":"00000000-0000-4000-8000-000000000012"}
+
+HTTP/1.1 204 No Content
+Cache-Control: no-store
+```
+
+#### S2S-06 — `POST /internal/notifications/jobs`
+
+**Headers** Service. **Applicable errors** `422 VALIDATION_ERROR` for schema, proof URL or send-deadline validation. `409 CONFLICT` for a delivery ID already bound to a different digest.
+
+```http
+POST /api/v1/internal/notifications/jobs HTTP/1.1
+Host: notification.internal.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <signed service JWT>
+X-API-Key: <service API key>
+X-Request-Id: demo-s2s-06
+
+{"deliveryId":"00000000-0000-4000-8000-000000000015","templateType":"ticket_e_tickets","recipientEmail":"an@example.test","sendBefore":"2026-12-20T12:00:00Z","data":{"bookingId":"00000000-0000-4000-8000-000000000006","bookingCode":"DEMO-MAIL-CODE","movieTitle":"River","cinemaName":"Riverside","roomName":"Room 1","scheduledStart":"2026-12-20T12:00:00Z","tickets":[{"ticketId":"00000000-0000-4000-8000-000000000016","seatLabels":["A5"],"qrPayload":"<issued ticket QR>"}]}}
+
+HTTP/1.1 202 Accepted
+Content-Type: application/json
+Cache-Control: no-store
+
+{
+  "deliveryId": "00000000-0000-4000-8000-000000000015",
+  "status": "queued"
+}
+```
+
+#### S2S-07 — `GET /internal/notifications/jobs/{deliveryId}`
+
+**Headers** Service. **Applicable errors** `404 RESOURCE_NOT_FOUND` for an unknown delivery or one outside the caller's job scope.
+
+```http
+GET /api/v1/internal/notifications/jobs/00000000-0000-4000-8000-000000000015 HTTP/1.1
+Host: notification.internal.example.test
+Accept: application/json
+Authorization: Bearer <signed service JWT>
+X-API-Key: <service API key>
+X-Request-Id: demo-s2s-07
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"deliveryId":"00000000-0000-4000-8000-000000000015","status":"sent","sentAt":"2026-12-20T11:06:00Z"}
+```
+
+### 11.7 VNPAY IPN
+
+#### GATEWAY-01 — `GET /gateways/vnpay/ipn`
+
+**Headers** Provider-signed query. **Applicable errors** Provider acknowledgement codes are `01` for unknown order, `02` for an already processed transaction, `04` for amount mismatch, `97` for invalid checksum and `99` for recoverable processing failure. The result code in the merchant acknowledgement is independent of the gateway's payment outcome.
+
+```http
+GET /api/v1/gateways/vnpay/ipn?vnp_Amount=9000000&vnp_ResponseCode=00&vnp_TmnCode=DEMO0000&vnp_TransactionNo=12345678&vnp_TransactionStatus=00&vnp_TxnRef=DEMOATTEMPT001&vnp_SecureHash=<fixture-signature> HTTP/1.1
+Host: payment.example.test
+Accept: application/json
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"RspCode":"00","Message":"Confirm Success"}
+```
+
+Compute the signature placeholder with configured Sandbox test credentials.
+See the provider's [IPN acknowledgement examples](https://sandbox.vnpayment.vn/apis/docs/chuyen-doi-thuat-toan/changeTypeHash.html).
+
+### 11.8 Public seat WebSocket
+
+Connect to `wss://core.example.test/ws` from the configured SPA Origin. This
+feed belongs to Core (`SCR-BKG-01`, `UC-10`, `FR-04`, `BR-02`, `AD-05`).
+Reject an untrusted Origin during the upgrade with `403`. Reject invalid
+messages or subscriptions to a private or missing showtime without returning
+its layout or state. On disconnect, stale connection or a sequence gap, the
+SPA fetches `BKG-01` and resumes from the returned version.
+
+Client subscribes after opening the connection.
+
+```json
+{"type":"subscribe","showtimeId":"00000000-0000-4000-8000-000000000005"}
+```
+
+Core acknowledges before the SPA reads version 14 and applies buffered changes.
+
+```json
+{"type":"subscribed","showtimeId":"00000000-0000-4000-8000-000000000005"}
+```
+
+After version 15 commits, Core emits the availability change.
+
+```json
+{"type":"seatAvailabilityChanged","showtimeId":"00000000-0000-4000-8000-000000000005","seatVersion":"15","changes":[{"unitId":"00000000-0000-4000-8000-000000000008","status":"held"}]}
+```
