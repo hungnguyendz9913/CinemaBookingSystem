@@ -13,6 +13,12 @@ context: |
   - Check behavior against use-cases.md, business-processes.md and state-models.md.
   - For UI work consult ui-traceability.md, sitemap.md, screen-specification.md,
     user-flows.md, ui-states.md, design-system.md, wireframes.md and ui-prototype.md.
+  - Use doc/api-design.md as the source of truth for team-approved API contracts.
+    Read the relevant contracts before implementing an API or its consumers.
+    Proposals, designs, feature specifications and implementation tasks must
+    follow those contracts. Cite applicable operation IDs and event names in
+    feature specifications. Document and review contract changes through the
+    OpenSpec workflow, updating doc/api-design.md and affected specs together.
   Preserve upstream decisions, terminology and conventions. Respect decision
   status and recorded resolutions. Report unresolved conflicts with references
   and pause affected work without rewriting upstream documents.
