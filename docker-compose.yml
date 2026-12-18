@@ -4,7 +4,9 @@ include:
 services:
   web:
     extends: {file: apps/docker-compose.yml, service: web}
-    networks: [cinema_net]
+    networks:
+      cinema_net:
+        aliases: [cinema-web]
     depends_on:
       core: {condition: service_healthy}
 
@@ -15,7 +17,7 @@ services:
       dockerfile: e2e/Dockerfile
     networks: [cinema_net]
     environment:
-      BASE_URL: http://web:3000
+      BASE_URL: http://cinema-web:3000
       MAILPIT_URL: http://mailpit:8025
     depends_on:
       web: {condition: service_healthy}

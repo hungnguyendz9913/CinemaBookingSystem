@@ -3,3 +3,11 @@ packages:
   - services/*
   - packages/*
   - e2e
+minimumReleaseAgeExclude:
+  - "@hookform/resolvers@7.0.22"
+  - "@redocly/cli@2.95.0"
+  - lucide-react@1.94.0
+  - react-router@8.5.5
+allowBuilds:
+  "@scarf/scarf": false
+  bcrypt: false

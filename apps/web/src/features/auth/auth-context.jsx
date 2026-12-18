@@ -1,0 +1,290 @@
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+} from "react";
+import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
+import { defaultAuthApi } from "./api.js";
+import {
+  AUTH_ACTIONS,
+  authReducer,
+  hasAuthIdentityChanged,
+  initialAuthState,
+} from "./auth-reducer.js";
+import { createRefreshCoordinator } from "./refresh-coordinator.js";
+
+const AuthSessionContext = createContext(null);
+
+/**
+ * Module-level hook accessor for components needing auth session state/actions.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useAuthSession() {
+  const ctx = useContext(AuthSessionContext);
+  if (!ctx) {
+    throw new Error("useAuthSession must be used within AuthSessionProvider");
+  }
+  return ctx;
+}
+
+/**
+ * Provides RAM-only JWT session state, single-flight/Web Locks refresh coordination,
+ * and automatic TanStack Query private cache clearing on logout/revocation (SEC-01, SEC-02, AUTH-07..10).
+ */
+export function AuthSessionProvider({
+  children,
+  initialState = initialAuthState,
+  authApi = defaultAuthApi,
+  skipBootstrap = false,
+}) {
+  const queryClient = useQueryClient();
+  const [state, dispatch] = useReducer(authReducer, initialState);
+
+  const stateRef = useRef(state);
+  const activeUserRef = useRef(initialState.user ?? null);
+  const sessionGenerationRef = useRef(0);
+  useEffect(() => {
+    stateRef.current = state;
+    activeUserRef.current = state.user ?? null;
+  }, [state]);
+
+  const applyAuthenticatedSession = useCallback(
+    /**
+     * @param {any} session
+     * @param {{ expectedGeneration?: number }} [options]
+     */
+    (session, options = {}) => {
+      const { expectedGeneration } = options;
+      if (
+        expectedGeneration !== undefined &&
+        expectedGeneration !== sessionGenerationRef.current
+      ) {
+        return false;
+      }
+      if (!session?.accessToken) {
+        return false;
+      }
+      const nextUser = session.user ?? null;
+      if (hasAuthIdentityChanged(activeUserRef.current, nextUser)) {
+        sessionGenerationRef.current += 1;
+        queryClient.clear();
+      }
+      activeUserRef.current = nextUser;
+      dispatch({ type: AUTH_ACTIONS.AUTHENTICATED, payload: session });
+      return true;
+    },
+    [queryClient],
+  );
+
+  const clearPrivateState = useCallback(
+    (reason, { bumpGeneration = true } = {}) => {
+      if (bumpGeneration) {
+        sessionGenerationRef.current += 1;
+      }
+      activeUserRef.current = null;
+      queryClient.clear();
+      if (reason === "origin_forbidden") {
+        dispatch({ type: AUTH_ACTIONS.ORIGIN_FORBIDDEN });
+      } else if (reason === "logout") {
+        dispatch({ type: AUTH_ACTIONS.LOGGED_OUT });
+      } else if (reason === "logout_failed") {
+        dispatch({ type: AUTH_ACTIONS.LOGOUT_FAILED });
+      } else {
+        dispatch({
+          type: AUTH_ACTIONS.UNAUTHENTICATED,
+          payload: { reason },
+        });
+      }
+    },
+    [queryClient],
+  );
+
+  const coordinatorRef = useRef(null);
+  const getCoordinator = useCallback(() => {
+    if (coordinatorRef.current === null) {
+      coordinatorRef.current = createRefreshCoordinator({
+        onExternalSession: (session) => {
+          applyAuthenticatedSession(session);
+        },
+        onExternalCleared: (reason) => {
+          clearPrivateState(reason);
+        },
+      });
+    }
+    return coordinatorRef.current;
+  }, [applyAuthenticatedSession, clearPrivateState]);
+
+  useEffect(() => {
+    const coordinator = getCoordinator();
+    return () => {
+      coordinator.dispose();
+      coordinatorRef.current = null;
+    };
+  }, [getCoordinator]);
+
+  const refreshSession = useCallback(async () => {
+    const current = stateRef.current;
+    if (current.refreshBlocked) {
+      return null;
+    }
+
+    const requestGeneration = sessionGenerationRef.current;
+    dispatch({ type: AUTH_ACTIONS.CHECK_START });
+
+    try {
+      const renewed = await getCoordinator().refreshOnce({
+        staleAccessToken: current.accessToken,
+        refreshFn: (params = {}) => authApi.refresh({ signal: params.signal }),
+      });
+      if (!renewed || requestGeneration !== sessionGenerationRef.current) {
+        return null;
+      }
+      applyAuthenticatedSession(renewed, {
+        expectedGeneration: requestGeneration,
+      });
+      return renewed;
+    } catch (err) {
+      if (requestGeneration !== sessionGenerationRef.current) {
+        return null;
+      }
+      const code = err?.code;
+      if (code === ERROR_CODES.AUTH_ORIGIN_FORBIDDEN || err?.status === 403) {
+        clearPrivateState("origin_forbidden");
+        return null;
+      }
+      if (code === ERROR_CODES.AUTH_TOKEN_REUSED) {
+        clearPrivateState("token_reused");
+        return null;
+      }
+      if (code === ERROR_CODES.AUTH_SESSION_REVOKED) {
+        clearPrivateState("session_revoked");
+        return null;
+      }
+      clearPrivateState("refresh_failed");
+      return null;
+    }
+  }, [applyAuthenticatedSession, authApi, clearPrivateState, getCoordinator]);
+
+  // Guard against React 19 StrictMode double-effect on initial mount so only one /refresh runs.
+  const bootstrapStartedRef = useRef(false);
+  useEffect(() => {
+    if (skipBootstrap || bootstrapStartedRef.current) return;
+    if (stateRef.current.status !== "idle") return;
+    bootstrapStartedRef.current = true;
+    void refreshSession();
+  }, [refreshSession, skipBootstrap]);
+
+  const setAuthenticatedSession = applyAuthenticatedSession;
+
+  const login = useCallback(
+    async ({ email, password }) => {
+      const loginGeneration = ++sessionGenerationRef.current;
+      const session = await authApi.login({ email, password });
+      if (loginGeneration !== sessionGenerationRef.current) {
+        return session;
+      }
+      applyAuthenticatedSession(session, {
+        expectedGeneration: loginGeneration,
+      });
+      getCoordinator().broadcastSession(session);
+      return session;
+    },
+    [applyAuthenticatedSession, authApi, getCoordinator],
+  );
+
+  const logout = useCallback(async () => {
+    sessionGenerationRef.current += 1;
+    try {
+      await getCoordinator().coordinateLogout(() => authApi.logout());
+      getCoordinator().broadcastCleared("logout");
+      clearPrivateState("logout", { bumpGeneration: false });
+    } catch (err) {
+      // Fail-closed locally (wipe RAM + cache + block silent refresh), notify sibling tabs,
+      // and propagate server-side failure explicitly instead of reporting a successful logout.
+      getCoordinator().broadcastCleared("logout_failed");
+      clearPrivateState("logout_failed", { bumpGeneration: false });
+      throw err;
+    }
+  }, [authApi, clearPrivateState, getCoordinator]);
+
+  const authorizedRequest = useCallback(
+    async (path, options = {}) => {
+      const requestGeneration = sessionGenerationRef.current;
+      const token = stateRef.current.accessToken;
+      try {
+        return await authApi.requestAuthorized(path, options, token);
+      } catch (err) {
+        if (requestGeneration !== sessionGenerationRef.current) {
+          throw err;
+        }
+        if (err?.status === 401 && err?.code === ERROR_CODES.AUTH_TOKEN_EXPIRED) {
+          const renewed = await refreshSession();
+          if (
+            renewed?.accessToken &&
+            requestGeneration === sessionGenerationRef.current
+          ) {
+            return authApi.requestAuthorized(path, options, renewed.accessToken);
+          }
+          throw err;
+        }
+        if (
+          err?.status === 401 &&
+          (err?.code === ERROR_CODES.AUTH_SESSION_REVOKED ||
+            err?.code === ERROR_CODES.AUTH_UNAUTHORIZED ||
+            err?.code === ERROR_CODES.AUTH_TOKEN_REUSED)
+        ) {
+          const reason = err.code.toLowerCase();
+          if (
+            err.code === ERROR_CODES.AUTH_SESSION_REVOKED ||
+            err.code === ERROR_CODES.AUTH_TOKEN_REUSED
+          ) {
+            getCoordinator().broadcastCleared(reason);
+          }
+          clearPrivateState(reason);
+        }
+        throw err;
+      }
+    },
+    [authApi, clearPrivateState, getCoordinator, refreshSession],
+  );
+
+  const clearLastReason = useCallback(() => {
+    dispatch({ type: AUTH_ACTIONS.CLEAR_REASON });
+  }, []);
+
+  const value = useMemo(
+    () => ({
+      ...state,
+      authApi,
+      isAuthenticated: state.status === "authenticated" && Boolean(state.user),
+      isChecking: state.status === "idle" || state.status === "checking",
+      login,
+      logout,
+      refreshSession,
+      setAuthenticatedSession,
+      authorizedRequest,
+      clearLastReason,
+    }),
+    [
+      state,
+      authApi,
+      login,
+      logout,
+      refreshSession,
+      setAuthenticatedSession,
+      authorizedRequest,
+      clearLastReason,
+    ],
+  );
+
+  return (
+    <AuthSessionContext.Provider value={value}>
+      {children}
+    </AuthSessionContext.Provider>
+  );
+}

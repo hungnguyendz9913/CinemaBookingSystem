@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { backend as services, plan } from "./workspace-plan.js";
 
@@ -12,6 +12,10 @@ if (stack && (!stack.e2e || process.exitCode)) {
   process.exit(1);
 }
 const token = () => randomBytes(16).toString("hex");
+const secret32 = () => randomBytes(32).toString("hex");
+const s2sApiKey = secret32();
+const { publicKey: s2sPublicKey, privateKey: s2sPrivateKey } =
+  generateKeyPairSync("ed25519");
 const project = "cinema-test-" + token();
 const env = {
   ...process.env,
@@ -19,6 +23,29 @@ const env = {
   WEB_PORT: "0",
   CORE_PORT: "0",
   MAILPIT_PORT: "0",
+  APP_ORIGIN: mode === "e2e" ? "http://cinema-web:3000" : "http://localhost:3000",
+  CORS_ALLOWED_ORIGINS: "http://localhost:3000,http://cinema-web:3000,http://web:3000",
+  TRUST_PROXY_HOPS: "1",
+  COOKIE_SECURE: "false",
+  DEMO_SEED_ENABLED: "true",
+  JWT_ISSUER: "cinema-core",
+  JWT_AUDIENCE: "cinema-web",
+  JWT_ACCESS_TTL_SECONDS: "900",
+  JWT_ACCESS_SECRET: secret32(),
+  REFRESH_TOKEN_PEPPER: secret32(),
+  RATE_LIMIT_HMAC_KEY: secret32(),
+  OUTBOX_ENCRYPTION_KEY: "k1:" + secret32(),
+  NOTIFICATION_PAYLOAD_ENCRYPTION_KEY: "k1:" + secret32(),
+  S2S_ED25519_KEY_ID: "core-s2s-test",
+  S2S_ED25519_PRIVATE_KEY: s2sPrivateKey
+    .export({ type: "pkcs8", format: "der" })
+    .toString("base64"),
+  CORE_S2S_ED25519_PUBLIC_KEY: s2sPublicKey
+    .export({ type: "spki", format: "der" })
+    .toString("base64"),
+  NOTIFICATION_S2S_API_KEY: s2sApiKey,
+  CORE_S2S_API_KEY_HASH: createHash("sha256").update(s2sApiKey).digest("hex"),
+  EMAIL_FROM: "no-reply@cinema.local",
 };
 for (const name of services) env[name.toUpperCase() + "_DB_PASSWORD"] = token();
 

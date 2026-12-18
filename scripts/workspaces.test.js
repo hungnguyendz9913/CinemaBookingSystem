@@ -313,3 +313,51 @@ test("audit inventory preserves multiple versions and scopes", async () => {
     { name: "b", version: "1.2.3" },
   ]);
 });
+test("base services Compose omits dev secret fallbacks and prod overlay requires explicit credentials", () => {
+  const baseCompose = parse(readFileSync("services/docker-compose.yml", "utf8"));
+  const prodCompose = parse(
+    readFileSync("services/docker-compose.prod.yml", "utf8"),
+  );
+  const devOverride = parse(readFileSync("docker-compose.override.yml", "utf8"));
+
+  const coreSecrets = [
+    "JWT_ACCESS_SECRET",
+    "REFRESH_TOKEN_PEPPER",
+    "RATE_LIMIT_HMAC_KEY",
+    "OUTBOX_ENCRYPTION_KEY",
+    "S2S_ED25519_PRIVATE_KEY",
+    "NOTIFICATION_S2S_API_KEY",
+  ];
+  const notificationSecrets = [
+    "NOTIFICATION_PAYLOAD_ENCRYPTION_KEY",
+    "CORE_S2S_ED25519_PUBLIC_KEY",
+    "CORE_S2S_API_KEY_HASH",
+  ];
+
+  for (const key of coreSecrets) {
+    expect(baseCompose.services.core.environment[key]).toBe(`\${${key}:-}`);
+    expect(prodCompose.services.core.environment[key]).toMatch(
+      new RegExp(`^\\$\\{${key}:\\?`),
+    );
+    expect(devOverride.services.core.environment[key]).toMatch(
+      new RegExp(`^\\$\\{${key}:-.+\\}$`),
+    );
+  }
+  for (const key of notificationSecrets) {
+    expect(baseCompose.services.notification.environment[key]).toBe(
+      `\${${key}:-}`,
+    );
+    expect(prodCompose.services.notification.environment[key]).toMatch(
+      new RegExp(`^\\$\\{${key}:\\?`),
+    );
+    expect(devOverride.services.notification.environment[key]).toMatch(
+      new RegExp(`^\\$\\{${key}:-.+\\}$`),
+    );
+  }
+  expect(prodCompose.services.core.environment.NODE_ENV).toBe("production");
+  expect(prodCompose.services.core.environment.COOKIE_SECURE).toBe("true");
+  expect(prodCompose.services.core.environment.DEMO_SEED_ENABLED).toBe("false");
+  expect(prodCompose.services.notification.environment.NODE_ENV).toBe(
+    "production",
+  );
+});

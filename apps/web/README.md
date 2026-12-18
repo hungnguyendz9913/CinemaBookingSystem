@@ -1,0 +1,38 @@
+# Web Application (`apps/web`)
+
+Client-rendered (`CSR`) React 19 SPA for **Cinema Booking System** built with Vite 8, React Router 8 Data Router (`createBrowserRouter`), TanStack Query 5, React Hook Form + Zod 4 (`@cinema-booking-system/shared`), Tailwind CSS 4, and locally owned `shadcn/ui` primitives.
+
+## Key Architecture & Security Invariants
+
+- **Light-mode design tokens (`doc/design-system.md`):** Surface `#F8FAFC`, card `#FFFFFF`, primary `#B91C1C`, primary hover `#991B1B`, essential control border `#64748B`, visible keyboard focus ring `#1D4ED8`, `>= 44 × 44 px` touch targets, Vietnamese copy with full diacritics (`ARC-07`).
+- **Memory-only JWT & cookie refresh (`SEC-01`, `SEC-02`, `SEC-05`):**
+  - Access JWTs live exclusively in React RAM (`AuthSessionContext`) — never in `localStorage`, `sessionStorage`, or URL parameters.
+  - Refresh tokens are sent via `HttpOnly` `SameSite=Strict` cookies to same-origin `/api/v1/auth/*` (proxied through `apps/web/nginx.conf`).
+  - Concurrent refreshes serialize via in-tab `single-flight` + cross-tab Web Locks (`navigator.locks`) and `BroadcastChannel`.
+  - Logout and session revocation immediately wipe in-memory tokens and clear TanStack Query private cache.
+- **BR-98 / DEC-03 Auth Flows:**
+  - `/sign-in` (`SCR-AUTH-01`): role-free sign-in, open-redirect sanitizer, `AUTH-06` and `COMMON-11` feedback.
+  - `/register` (`SCR-AUTH-02`): `fullName` + `email` only (no password field), generic `AUTH-02` feedback, and 60-second resend cooldown.
+  - `/verify-email` (`SCR-AUTH-03`): reads `#token=` from URL fragment into RAM, immediately strips fragment from URL/history, performs zero mutations on GET, preserves token on `422` validation retry, and transitions to `AUTH-04` without auto-login.
+- **Role-scoped shells & `SCR-SYS-01`:**
+  - `PublicShell` (`360`/`768`/`1280 px`) adapts navigation for Guest (`Phim`, `Tra cứu vé`, `Đăng nhập`) vs Customer (`Phim`, `Hồ sơ`, `Lịch sử vé`, `Đăng xuất`).
+  - `OpsAdminShell` (`768`/`1280 px`) scopes sidebar entries strictly to Staff (1 item), Manager (3 items), and Admin (9 items, zero check-in links).
+  - `SCR-SYS-01` handles `/forbidden`, unmatched `*`, `AUTH-10` loop prevention, and route error boundaries without leaking stack traces.
+
+## Environment Variables (`ARC-06`)
+
+Only public `VITE_*` variables are read by the browser bundle; server secrets are strictly forbidden and verified by `pnpm --filter ./apps/web run check:bundle`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `VITE_API_BASE_URL` | `/api/v1` | Base path for Core API requests via same-origin proxy |
+
+## Scripts
+
+```bash
+pnpm --filter ./apps/web run lint
+pnpm --filter ./apps/web run typecheck
+pnpm --filter ./apps/web run test:unit
+pnpm --filter ./apps/web run build
+pnpm --filter ./apps/web run check:bundle
+```

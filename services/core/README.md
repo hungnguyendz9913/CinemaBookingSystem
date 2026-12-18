@@ -1,0 +1,53 @@
+# Core Service (`services/core`)
+
+Primary public backend service for authentication, session lifecycle, RBAC/single-cluster authorization, and transactional outbox relay in the Cinema Booking System (`AD-01`, `AD-03`, `AD-04`, `AD-06`, `AD-07`, `OPS-03`).
+
+## Responsibilities
+
+- **Public Auth API (`/api/v1/auth/*`):**
+  - `POST /api/v1/auth/register` — Guest-to-Customer registration without password (`DEC-03`, `BR-98`), non-enumerating `202` guidance, shared HMAC email cooldown (`60s`) & hourly (`5/h`) rate limits plus durable PostgreSQL `account_tokens.created_at` guard.
+  - `POST /api/v1/auth/resend-verification` — Replaces unused 24-hour verification proof and atomically cancels/scrubs prior pending outbox jobs (`status = 'failed_terminal'`, `last_error = 'superseded'`).
+  - `POST /api/v1/auth/verify-email` — Atomically validates and consumes single-use verification proof, enforces `8–72` UTF-8 byte password rules without matching email/fullName, and activates account without auto-login.
+  - `POST /api/v1/auth/login` — Timing-consistent `bcrypt` verification (dummy hash parity), locked account disclosure (`403 AUTH_ACCOUNT_LOCKED`) strictly after password match, `15m` HS256 access JWT + allowlisted `user` DTO, and single-use `HttpOnly` `SameSite=Strict` `Path=/api/v1/auth` `refresh_token` cookie.
+  - `POST /api/v1/auth/refresh` — Enforces `Origin` (or `Referer` only when `Origin` is absent, `403 AUTH_ORIGIN_FORBIDDEN`), validates live account status (`BR-101`), and performs atomic single-use conditional `UPDATE` rotation with zero server-side grace window; replaying rotated/revoked tokens revokes the entire `family_id` (`401 AUTH_TOKEN_REUSED`).
+  - `POST /api/v1/auth/logout` — Enforces `Origin`/`Referer` allowlist, revokes active tokens in the cookie's `family_id` (`revoked_reason = 'logout'`), clears `refresh_token` (`Max-Age=0`), and returns `204 No Content`.
+- **Reusable Authorization Guards (`src/middlewares/auth.js`):**
+  - `createAuthenticate` — Verifies HS256 JWT (`iss`, `aud`, `exp`, alg allowlist) + live PK `users` lookup (`session_version`, `is_locked`, `email_verified_at`).
+  - `authorize(...roles)` — Role allowlist guard (`403 AUTH_FORBIDDEN`).
+  - `scopeToCinema` / `getScopedClusterFilter` / `assertClusterAccess` — Server-derived cluster isolation for `staff`/`manager` returning `404 RESOURCE_NOT_FOUND` on foreign clusters (`BR-92`).
+- **Transactional Outbox Relay (`src/workers/outbox-worker.js`):**
+  - Claims `core_outbox_events` with `FOR UPDATE SKIP LOCKED` + `60s` lease, decrypts AES-256-GCM payload, signs `Ed25519` S2S JWT (`exp <= 60s`) + `X-API-Key`, retries up to `6` attempts within proof `expires_at`, and scrubs sensitive payload on terminal outcomes.
+- **OpenAPI 3.1 Contract & Docs:** Serves `/openapi.json` and Swagger UI at `/docs`, validated against `openapi.yaml` via Redocly CLI (`check:openapi`).
+
+## Environment Variables
+
+Validated fail-fast on startup in `src/config/env.js`:
+
+| Variable | Description |
+| --- | --- |
+| `NODE_ENV` | `development`, `test`, or `production` |
+| `PORT` | HTTP listen port (default `4000`) |
+| `CORE_DATABASE_URL` | PostgreSQL connection URL for `core_db` |
+| `APP_ORIGIN` | Public SPA origin for verification links |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated explicit trusted origins (wildcard forbidden) |
+| `TRUST_PROXY_HOPS` | Express `trust proxy` hop count (default `1`) |
+| `COOKIE_SECURE` | Sets `Secure` attribute on `refresh_token` cookie (required `true` in production) |
+| `DEMO_SEED_ENABLED` | Enables local/test demo clusters & accounts in `db:seed` (required `false` in production) |
+| `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ACCESS_TTL_SECONDS`, `JWT_ACCESS_SECRET` | HS256 access token signing configuration (`>= 32` byte secret) |
+| `REFRESH_TOKEN_PEPPER` | Distinct `>= 32` byte HMAC pepper for `refresh_tokens.token_hash` |
+| `RATE_LIMIT_HMAC_KEY` | Distinct `>= 32` byte HMAC key for email rate-limit buckets |
+| `OUTBOX_ENCRYPTION_KEY` | Distinct 256-bit hex AES-GCM key (`<keyId>:<64-hex>`) for `core_outbox_events` |
+| `S2S_ED25519_KEY_ID`, `S2S_ED25519_PRIVATE_KEY` | Core S2S Ed25519 signing identity |
+| `NOTIFICATION_SERVICE_URL`, `NOTIFICATION_S2S_API_KEY` | Internal Notification service base URL and shared API key |
+
+## Scripts
+
+```bash
+pnpm --filter ./services/core run lint
+pnpm --filter ./services/core run typecheck
+pnpm --filter ./services/core run test:unit
+pnpm --filter ./services/core run openapi:generate
+pnpm --filter ./services/core run check:openapi
+node scripts/isolated.js integration core
+node scripts/isolated.js coverage core
+```

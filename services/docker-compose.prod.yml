@@ -1,0 +1,32 @@
+# Production deployment overlay — requires explicit credentials and secure flags.
+# Usage:
+#   docker compose -f docker-compose.yml -f services/docker-compose.prod.yml up -d
+#   docker compose -f services/docker-compose.yml -f services/docker-compose.prod.yml up -d
+services:
+  core:
+    environment:
+      NODE_ENV: production
+      APP_ORIGIN: ${APP_ORIGIN:?Required}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?Required}
+      COOKIE_SECURE: "true"
+      DEMO_SEED_ENABLED: "false"
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Required}
+      REFRESH_TOKEN_PEPPER: ${REFRESH_TOKEN_PEPPER:?Required}
+      RATE_LIMIT_HMAC_KEY: ${RATE_LIMIT_HMAC_KEY:?Required}
+      OUTBOX_ENCRYPTION_KEY: ${OUTBOX_ENCRYPTION_KEY:?Required}
+      S2S_ED25519_KEY_ID: ${S2S_ED25519_KEY_ID:?Required}
+      S2S_ED25519_PRIVATE_KEY: ${S2S_ED25519_PRIVATE_KEY:?Required}
+      NOTIFICATION_S2S_API_KEY: ${NOTIFICATION_S2S_API_KEY:?Required}
+
+  notification:
+    environment:
+      NODE_ENV: production
+      APP_ORIGIN: ${APP_ORIGIN:?Required}
+      NOTIFICATION_PAYLOAD_ENCRYPTION_KEY: ${NOTIFICATION_PAYLOAD_ENCRYPTION_KEY:?Required}
+      CORE_S2S_ED25519_PUBLIC_KEY: ${CORE_S2S_ED25519_PUBLIC_KEY:?Required}
+      CORE_S2S_API_KEY_HASH: ${CORE_S2S_API_KEY_HASH:?Required}
+      SMTP_HOST: ${SMTP_HOST:?Required}
+      SMTP_PORT: ${SMTP_PORT:?Required}
+      SMTP_SECURE: ${SMTP_SECURE:?Required}
+      SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:?Required}
+      EMAIL_FROM: ${EMAIL_FROM:?Required}

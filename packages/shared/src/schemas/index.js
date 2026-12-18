@@ -1,0 +1,136 @@
+import { z } from "zod";
+import {
+  ERROR_CODES,
+  NOTIFICATION_TEMPLATE_TYPES,
+  ROLE_LIST,
+} from "../contracts/index.js";
+import {
+  hasControlCharacters,
+  validateLoginPasswordBytes,
+  validateSetupPasswordBytes,
+} from "../formatters/index.js";
+
+export const roleSchema = z.enum(ROLE_LIST);
+
+export const emailSchema = z.string().trim().toLowerCase().email().max(255);
+
+export const fullNameSchema = z
+  .string()
+  .trim()
+  .min(2, "Full name must be at least 2 characters")
+  .max(150, "Full name must be at most 150 characters")
+  .refine((value) => !hasControlCharacters(value), {
+    message: "Full name must not contain control characters",
+  });
+
+/**
+ * Create a password string schema validating untrimmed UTF-8 byte bounds.
+ * @param {(password: unknown) => { valid: boolean, byteLength: number, reason?: string }} validator
+ * @param {string} shortMessage
+ */
+function createPasswordByteSchema(validator, shortMessage) {
+  return z.string().superRefine((value, ctx) => {
+    const result = validator(value);
+    if (!result.valid) {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          result.reason === "too_long"
+            ? "Password must be at most 72 UTF-8 bytes"
+            : shortMessage,
+      });
+    }
+  });
+}
+
+export const setupPasswordSchema = createPasswordByteSchema(
+  validateSetupPasswordBytes,
+  "Password must be at least 8 UTF-8 bytes",
+);
+
+export const loginPasswordSchema = createPasswordByteSchema(
+  validateLoginPasswordBytes,
+  "Password is required",
+);
+
+export const registerRequestSchema = z.strictObject({
+  fullName: fullNameSchema,
+  email: emailSchema,
+});
+
+export const resendVerificationRequestSchema = z.strictObject({
+  email: emailSchema,
+});
+
+export const verifyEmailRequestSchema = z.strictObject({
+  token: z.string().min(1).max(256),
+  password: setupPasswordSchema,
+});
+
+export const loginRequestSchema = z.strictObject({
+  email: emailSchema,
+  password: loginPasswordSchema,
+});
+
+export const authUserDtoSchema = z.object({
+  id: z.uuid(),
+  email: emailSchema,
+  fullName: z.string().min(1).max(150),
+  role: roleSchema,
+  cinemaClusterId: z.uuid().nullable(),
+});
+
+export const authMessageResponseSchema = z.object({
+  message: z.string().min(1),
+});
+
+export const authSessionResponseSchema = z.object({
+  accessToken: z.string().min(1),
+  expiresInSeconds: z.number().int().positive(),
+  user: authUserDtoSchema,
+});
+
+export const errorCodeSchema = z.enum(ERROR_CODES);
+
+export const errorDetailItemSchema = z.object({
+  field: z.string(),
+  message: z.string(),
+});
+
+export const errorEnvelopeSchema = z.object({
+  code: errorCodeSchema,
+  message: z.string().min(1),
+  requestId: z.string().min(1),
+  details: z.array(errorDetailItemSchema).optional(),
+});
+
+export const healthResponseSchema = z.object({
+  status: z.enum(["ok", "degraded"]),
+  service: z.string().min(1),
+  db: z.enum(["up", "down"]),
+  timestamp: z.iso.datetime({ offset: true }),
+});
+
+export const notificationTemplateTypeSchema = z.enum(
+  NOTIFICATION_TEMPLATE_TYPES,
+);
+
+export const emailVerificationJobDataSchema = z.strictObject({
+  fullName: z.string().min(1).max(150),
+  verificationUrl: z.url(),
+  expiresInHours: z.number().int().positive().max(168),
+});
+
+export const createNotificationJobRequestSchema = z.strictObject({
+  deliveryId: z.uuid(),
+  templateType: z.literal(NOTIFICATION_TEMPLATE_TYPES.EMAIL_VERIFICATION),
+  recipientEmail: emailSchema,
+  userId: z.uuid().nullable().optional(),
+  sendBefore: z.iso.datetime({ offset: true }),
+  data: emailVerificationJobDataSchema,
+});
+
+export const createNotificationJobResponseSchema = z.object({
+  deliveryId: z.uuid(),
+  status: z.literal("queued"),
+});

@@ -1,0 +1,242 @@
+import { createBrowserRouter } from "react-router";
+import { ROLES } from "@cinema-booking-system/shared/contracts";
+import { PublicShell } from "../components/shells/public-shell.jsx";
+import { HomePage } from "../pages/home-page.jsx";
+import {
+  SystemErrorBoundary,
+  SystemFeedbackPage,
+} from "../pages/system-feedback-page.jsx";
+import { WorkspacePlaceholderPage } from "../pages/workspace-placeholder-page.jsx";
+import {
+  GuestOnlyRoute,
+  RequireAuth,
+  RouteLoadingFallback,
+} from "./guards.jsx";
+
+/**
+ * Create React Router v8 Data Router route tree with lazy route chunk splitting
+ * per system-architecture.md §7.3 & sitemap.md §4.
+ * @param {{ extraRoutes?: import("react-router").RouteObject[] }} [options]
+ * @returns {import("react-router").RouteObject[]}
+ */
+export function createAppRoutes({ extraRoutes = [] } = {}) {
+  return [
+    {
+      path: "/",
+      Component: PublicShell,
+      ErrorBoundary: SystemErrorBoundary,
+      HydrateFallback: RouteLoadingFallback,
+      children: [
+        { index: true, Component: HomePage },
+        {
+          path: "booking-lookup",
+          element: (
+            <WorkspacePlaceholderPage
+              screenId="SCR-BKG-06"
+              title="Tra cứu vé theo mã đặt chỗ"
+              description="Nhập mã đặt chỗ để xem thông tin tóm tắt đơn vé."
+            />
+          ),
+        },
+        {
+          path: "sign-in",
+          element: <GuestOnlyRoute />,
+          children: [
+            {
+              index: true,
+              lazy: async () => {
+                const mod = await import("../pages/sign-in-page.jsx");
+                return { Component: mod.SignInPage };
+              },
+            },
+          ],
+        },
+        {
+          path: "register",
+          element: <GuestOnlyRoute />,
+          children: [
+            {
+              index: true,
+              lazy: async () => {
+                const mod = await import("../pages/register-page.jsx");
+                return { Component: mod.RegisterPage };
+              },
+            },
+          ],
+        },
+        {
+          path: "verify-email",
+          lazy: async () => {
+            const mod = await import("../pages/verify-email-page.jsx");
+            return { Component: mod.VerifyEmailPage };
+          },
+        },
+        {
+          path: "account",
+          element: <RequireAuth allowedRoles={[ROLES.CUSTOMER]} />,
+          children: [
+            {
+              path: "profile",
+              lazy: async () => {
+                const mod = await import("./chunks/account-routes.jsx");
+                return { Component: mod.AccountProfileRoute };
+              },
+            },
+            {
+              path: "bookings",
+              lazy: async () => {
+                const mod = await import("./chunks/account-routes.jsx");
+                return { Component: mod.AccountBookingsRoute };
+              },
+            },
+          ],
+        },
+        {
+          path: "forbidden",
+          element: <SystemFeedbackPage mode="forbidden" />,
+        },
+        ...extraRoutes,
+        {
+          path: "*",
+          element: <SystemFeedbackPage mode="not_found" />,
+        },
+      ],
+    },
+    {
+      path: "/operations",
+      lazy: async () => {
+        const { OpsAdminShell } = await import(
+          "../components/shells/ops-admin-shell.jsx"
+        );
+        return {
+          Component: function OperationsLayout() {
+            return (
+              <RequireAuth
+                allowedRoles={[ROLES.STAFF, ROLES.MANAGER, ROLES.ADMIN]}
+              >
+                <OpsAdminShell />
+              </RequireAuth>
+            );
+          },
+        };
+      },
+      ErrorBoundary: SystemErrorBoundary,
+      HydrateFallback: RouteLoadingFallback,
+      children: [
+        {
+          path: "showtimes",
+          lazy: async () => {
+            const mod = await import("./chunks/ops-routes.jsx");
+            return { Component: mod.OpsShowtimesRoute };
+          },
+        },
+        {
+          path: "showtimes/:showtimeId/check-in",
+          element: <RequireAuth allowedRoles={[ROLES.STAFF, ROLES.MANAGER]} />,
+          children: [
+            {
+              index: true,
+              lazy: async () => {
+                const mod = await import("./chunks/ops-routes.jsx");
+                return { Component: mod.OpsCheckInRoute };
+              },
+            },
+          ],
+        },
+        {
+          path: "bookings",
+          element: <RequireAuth allowedRoles={[ROLES.MANAGER, ROLES.ADMIN]} />,
+          children: [
+            {
+              index: true,
+              lazy: async () => {
+                const mod = await import("./chunks/ops-routes.jsx");
+                return { Component: mod.OpsBookingsRoute };
+              },
+            },
+          ],
+        },
+        {
+          path: "reports",
+          element: <RequireAuth allowedRoles={[ROLES.MANAGER, ROLES.ADMIN]} />,
+          children: [
+            {
+              index: true,
+              lazy: async () => {
+                const mod = await import("./chunks/ops-routes.jsx");
+                return { Component: mod.OpsReportsRoute };
+              },
+            },
+          ],
+        },
+      ],
+    },
+    {
+      path: "/admin",
+      lazy: async () => {
+        const { OpsAdminShell } = await import(
+          "../components/shells/ops-admin-shell.jsx"
+        );
+        return {
+          Component: function AdminLayout() {
+            return (
+              <RequireAuth allowedRoles={[ROLES.ADMIN]}>
+                <OpsAdminShell />
+              </RequireAuth>
+            );
+          },
+        };
+      },
+      ErrorBoundary: SystemErrorBoundary,
+      HydrateFallback: RouteLoadingFallback,
+      children: [
+        {
+          path: "cinemas",
+          lazy: async () => {
+            const mod = await import("./chunks/admin-routes.jsx");
+            return { Component: mod.AdminCinemasRoute };
+          },
+        },
+        {
+          path: "genres",
+          lazy: async () => {
+            const mod = await import("./chunks/admin-routes.jsx");
+            return { Component: mod.AdminGenresRoute };
+          },
+        },
+        {
+          path: "movies",
+          lazy: async () => {
+            const mod = await import("./chunks/admin-routes.jsx");
+            return { Component: mod.AdminMoviesRoute };
+          },
+        },
+        {
+          path: "prices",
+          lazy: async () => {
+            const mod = await import("./chunks/admin-routes.jsx");
+            return { Component: mod.AdminPricesRoute };
+          },
+        },
+        {
+          path: "combos",
+          lazy: async () => {
+            const mod = await import("./chunks/admin-routes.jsx");
+            return { Component: mod.AdminCombosRoute };
+          },
+        },
+        {
+          path: "users",
+          lazy: async () => {
+            const mod = await import("./chunks/admin-routes.jsx");
+            return { Component: mod.AdminUsersRoute };
+          },
+        },
+      ],
+    },
+  ];
+}
+
+export function createWebRouter() {
+  return createBrowserRouter(createAppRoutes());
+}
