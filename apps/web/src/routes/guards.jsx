@@ -56,7 +56,7 @@ export function RequireAuth({ allowedRoles = undefined, children = undefined } =
   }
 
   if (status !== "authenticated" || !user) {
-    if (lastReason === "logout") {
+    if (lastReason === "logout" || lastReason === "logout_failed") {
       return <Navigate to="/sign-in" replace />;
     }
     const rawCurrent = `${location.pathname}${location.search}${location.hash}`;

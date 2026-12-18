@@ -59,7 +59,11 @@ export function SystemFeedbackPage({ mode = "not_found" }) {
 
   async function handleSwitchAccount() {
     if (isAuthenticated) {
-      await logout();
+      try {
+        await logout();
+      } catch {
+        // Navigate to /sign-in where `logout_failed` warning and retry action are displayed explicitly.
+      }
     }
     navigate("/sign-in", { replace: true });
   }

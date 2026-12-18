@@ -128,6 +128,35 @@ describe("authReducer (RAM-only session state)", () => {
     ).toBe(true);
     expect(hasAuthIdentityChanged(staffQ1, null)).toBe(true);
   });
+
+  it("handles LOGOUT_FAILED by clearing RAM credentials and blocking silent auto-refresh", () => {
+    const signedIn = authReducer(initialAuthState, {
+      type: AUTH_ACTIONS.AUTHENTICATED,
+      payload: {
+        accessToken: "jwt-active",
+        expiresInSeconds: 900,
+        user: {
+          id: "aaaa1111-1111-4111-8111-111111111111",
+          email: "customer@cinema.local",
+          fullName: "Nguyễn Khách Hàng",
+          role: ROLES.CUSTOMER,
+          cinemaClusterId: null,
+        },
+        now: 1000,
+      },
+    });
+
+    const failed = authReducer(signedIn, { type: AUTH_ACTIONS.LOGOUT_FAILED });
+    expect(failed.status).toBe("unauthenticated");
+    expect(failed.accessToken).toBeNull();
+    expect(failed.user).toBeNull();
+    expect(failed.lastReason).toBe("logout_failed");
+    expect(failed.refreshBlocked).toBe(true);
+
+    // CHECK_START must stay blocked until explicit login or successful retry logout
+    const retryCheck = authReducer(failed, { type: AUTH_ACTIONS.CHECK_START });
+    expect(retryCheck).toBe(failed);
+  });
 });
 
 describe("createRefreshCoordinator (single-flight + Web Locks + BroadcastChannel)", () => {
@@ -333,6 +362,173 @@ describe("createRefreshCoordinator (single-flight + Web Locks + BroadcastChannel
     expect(onExternalSession).toHaveBeenCalledWith(nextSession);
     expect(localSetSpy).not.toHaveBeenCalled();
     localSetSpy.mockRestore();
+    tab1.dispose();
+    tab2.dispose();
+  });
+
+  it("coordinates logout with in-flight refresh, aborts pending lock holder, and discards late refresh responses", async () => {
+    /** @type {Set<(event: { data: any }) => void>} */
+    const bus = new Set();
+    class FakeBroadcastChannel {
+      constructor() {
+        this.onmessage = null;
+        this._handler = (event) => {
+          if (this.onmessage) this.onmessage(event);
+        };
+        bus.add(this._handler);
+      }
+      postMessage(data) {
+        for (const handler of bus) {
+          if (handler !== this._handler) handler({ data });
+        }
+      }
+      close() {
+        bus.delete(this._handler);
+      }
+    }
+
+    let lockChain = Promise.resolve();
+    const fakeLocks = {
+      request(_name, callback) {
+        const run = lockChain.then(() => callback({ name: _name }));
+        lockChain = run.catch(() => {});
+        return run;
+      },
+    };
+
+    const siblingSessionSpy = vi.fn();
+    const tab1 = createRefreshCoordinator({
+      locks: fakeLocks,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+    });
+    const tab2 = createRefreshCoordinator({
+      locks: fakeLocks,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      onExternalSession: siblingSessionSpy,
+    });
+
+    /** @type {(value: any) => void} */
+    let resolveStaleRefresh = () => {};
+    /** @type {AbortSignal | undefined} */
+    let capturedSignal;
+    const refreshFn = vi.fn(
+      ({ signal } = {}) => {
+        capturedSignal = signal;
+        return new Promise((resolve) => {
+          resolveStaleRefresh = resolve;
+        });
+      },
+    );
+
+    const pendingRefresh = tab1.refreshOnce({
+      staleAccessToken: "old-jwt",
+      refreshFn,
+    });
+    await Promise.resolve();
+    expect(refreshFn).toHaveBeenCalledTimes(1);
+
+    const logoutFn = vi.fn().mockResolvedValue(undefined);
+    await tab1.coordinateLogout(logoutFn);
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(logoutFn).toHaveBeenCalledTimes(1);
+
+    // Late refresh resolves AFTER logout -> must be discarded and never broadcast
+    resolveStaleRefresh({
+      accessToken: "zombie-jwt",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa1111-1111-4111-8111-111111111111",
+        email: "customer@cinema.local",
+        fullName: "Nguyễn Khách Hàng",
+        role: ROLES.CUSTOMER,
+        cinemaClusterId: null,
+      },
+    });
+    const refreshResult = await pendingRefresh;
+    expect(refreshResult).toBeNull();
+    expect(siblingSessionSpy).not.toHaveBeenCalled();
+
+    tab1.dispose();
+    tab2.dispose();
+  });
+
+  it("ignores delayed cross-tab SESSION_REFRESHED events after logout but accepts subsequent explicit login", async () => {
+    /** @type {Array<{ handler: (event: { data: any }) => void }>} */
+    const subscribers = [];
+    class FakeBroadcastChannel {
+      constructor() {
+        this.onmessage = null;
+        this._entry = {
+          handler: (event) => {
+            if (this.onmessage) this.onmessage(event);
+          },
+        };
+        subscribers.push(this._entry);
+      }
+      postMessage(data) {
+        for (const sub of subscribers) {
+          if (sub !== this._entry) sub.handler({ data });
+        }
+      }
+      close() {
+        const idx = subscribers.indexOf(this._entry);
+        if (idx >= 0) subscribers.splice(idx, 1);
+      }
+    }
+
+    const onExternalSession = vi.fn();
+    const tab1 = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+    });
+    const tab2 = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      onExternalSession,
+    });
+
+    const beforeLogout = Date.now() - 500;
+    await tab2.coordinateLogout(async () => {});
+    tab2.broadcastCleared("logout");
+
+    // Simulate a delayed SESSION_REFRESHED arriving from another tab after logout
+    const delayedChannel = new FakeBroadcastChannel();
+    delayedChannel.postMessage({
+      type: "SESSION_REFRESHED",
+      session: {
+        accessToken: "delayed-stale-jwt",
+        expiresInSeconds: 900,
+        user: {
+          id: "aaaa1111-1111-4111-8111-111111111111",
+          email: "customer@cinema.local",
+          fullName: "Nguyễn Khách Hàng",
+          role: ROLES.CUSTOMER,
+          cinemaClusterId: null,
+        },
+      },
+      startedAt: beforeLogout,
+      timestamp: Date.now(),
+      startClock: 1,
+      clock: 1,
+    });
+    expect(onExternalSession).not.toHaveBeenCalled();
+
+    // A fresh explicit login AFTER logout MUST still synchronize cleanly
+    const freshLogin = {
+      accessToken: "fresh-post-logout-jwt",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa4444-4444-4444-8444-444444444444",
+        email: "admin@cinema.local",
+        fullName: "Phạm Quản Trị",
+        role: ROLES.ADMIN,
+        cinemaClusterId: null,
+      },
+    };
+    tab1.broadcastSession(freshLogin);
+    expect(onExternalSession).toHaveBeenCalledWith(freshLogin);
+
+    delayedChannel.close();
     tab1.dispose();
     tab2.dispose();
   });

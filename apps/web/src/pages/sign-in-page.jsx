@@ -22,10 +22,11 @@ import {
  * Strictly role-free: destination role is determined solely by Core server response.
  */
 export function SignInPage() {
-  const { login, lastReason, clearLastReason } = useAuthSession();
+  const { login, logout, lastReason, clearLastReason } = useAuthSession();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [showPassword, setShowPassword] = useState(false);
+  const [retryingLogout, setRetryingLogout] = useState(false);
   /** @type {[{ variant: "error" | "warning" | "info", title: string, message: string } | null, import("react").Dispatch<any>]} */
   const [formAlert, setFormAlert] = useState(null);
 
@@ -42,12 +43,24 @@ export function SignInPage() {
     },
   });
 
+  const isLogoutFailed = lastReason === "logout_failed";
   const sessionNotice =
     lastReason === "session_revoked" || lastReason === "token_reused"
       ? "Phiên đăng nhập trước đã kết thúc để bảo vệ tài khoản. Vui lòng đăng nhập lại."
       : lastReason === "logout"
         ? "Bạn đã đăng xuất khỏi hệ thống."
         : null;
+
+  async function handleRetryLogout() {
+    setRetryingLogout(true);
+    try {
+      await logout();
+    } catch {
+      // Failure state (`lastReason === "logout_failed"`) remains visible for the user to retry.
+    } finally {
+      setRetryingLogout(false);
+    }
+  }
 
   async function onSubmit(values) {
     setFormAlert(null);
@@ -100,7 +113,29 @@ export function SignInPage() {
           </p>
         </div>
 
-        {sessionNotice && !formAlert && (
+        {isLogoutFailed && !formAlert && (
+          <Alert variant="error" title="Đăng xuất máy chủ chưa hoàn tất">
+            <p>
+              Phiên trên trình duyệt này đã được xóa cục bộ, nhưng hệ thống chưa
+              thể xác nhận thu hồi phiên trên máy chủ. Vui lòng thử lại hoặc
+              đóng trình duyệt trên thiết bị dùng chung.
+            </p>
+            <div className="mt-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                onClick={handleRetryLogout}
+                loading={retryingLogout}
+                loadingLabel="Đang thử đăng xuất lại..."
+              >
+                Thử kết thúc phiên máy chủ lại
+              </Button>
+            </div>
+          </Alert>
+        )}
+
+        {sessionNotice && !isLogoutFailed && !formAlert && (
           <Alert variant="info" title="Thông báo phiên làm việc">
             {sessionNotice}
           </Alert>

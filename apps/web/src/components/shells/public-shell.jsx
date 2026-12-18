@@ -5,6 +5,7 @@ import { ROLES } from "@cinema-booking-system/shared/contracts";
 import { useAuthSession } from "../../features/auth/auth-context.jsx";
 import { getDefaultHomeForRole } from "../../features/auth/redirect.js";
 import { cn } from "../../lib/cn.js";
+import { Alert } from "../ui/alert.jsx";
 import { Button } from "../ui/button.jsx";
 
 function navLinkClasses({ isActive }) {
@@ -22,7 +23,7 @@ function navLinkClasses({ isActive }) {
  * @param {{ children?: import("react").ReactNode }} [props]
  */
 export function PublicShell({ children = undefined } = {}) {
-  const { user, isAuthenticated, logout } = useAuthSession();
+  const { user, isAuthenticated, lastReason, logout } = useAuthSession();
   const navigate = useNavigate();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -65,6 +66,9 @@ export function PublicShell({ children = undefined } = {}) {
       await logout();
       setDrawerOpen(false);
       navigate("/", { replace: true });
+    } catch {
+      setDrawerOpen(false);
+      // Explicit server-side logout failure is surfaced via `lastReason === "logout_failed"`.
     } finally {
       setLoggingOut(false);
     }
@@ -239,6 +243,31 @@ export function PublicShell({ children = undefined } = {}) {
         tabIndex={-1}
         className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-6 md:px-6 xl:px-8"
       >
+        {lastReason === "logout_failed" && location.pathname !== "/sign-in" && (
+          <Alert
+            variant="error"
+            title="Đăng xuất máy chủ chưa hoàn tất"
+            className="mb-4"
+          >
+            <p>
+              Dữ liệu phiên cục bộ đã được xóa, nhưng máy chủ chưa xác nhận thu
+              hồi phiên đăng nhập. Vui lòng thử lại để đảm bảo phiên trên máy
+              chủ đã kết thúc.
+            </p>
+            <div className="mt-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                onClick={handleLogout}
+                loading={loggingOut}
+                loadingLabel="Đang thử đăng xuất lại..."
+              >
+                Thử đăng xuất lại
+              </Button>
+            </div>
+          </Alert>
+        )}
         {children ?? <Outlet />}
       </main>
 

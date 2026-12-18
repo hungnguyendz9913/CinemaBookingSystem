@@ -47,31 +47,52 @@ export function AuthSessionProvider({
 
   const stateRef = useRef(state);
   const activeUserRef = useRef(initialState.user ?? null);
+  const sessionGenerationRef = useRef(0);
   useEffect(() => {
     stateRef.current = state;
     activeUserRef.current = state.user ?? null;
   }, [state]);
 
   const applyAuthenticatedSession = useCallback(
-    (session) => {
-      const nextUser = session?.user ?? null;
+    /**
+     * @param {any} session
+     * @param {{ expectedGeneration?: number }} [options]
+     */
+    (session, options = {}) => {
+      const { expectedGeneration } = options;
+      if (
+        expectedGeneration !== undefined &&
+        expectedGeneration !== sessionGenerationRef.current
+      ) {
+        return false;
+      }
+      if (!session?.accessToken) {
+        return false;
+      }
+      const nextUser = session.user ?? null;
       if (hasAuthIdentityChanged(activeUserRef.current, nextUser)) {
         queryClient.clear();
       }
       activeUserRef.current = nextUser;
       dispatch({ type: AUTH_ACTIONS.AUTHENTICATED, payload: session });
+      return true;
     },
     [queryClient],
   );
 
   const clearPrivateState = useCallback(
-    (reason) => {
+    (reason, { bumpGeneration = true } = {}) => {
+      if (bumpGeneration) {
+        sessionGenerationRef.current += 1;
+      }
       activeUserRef.current = null;
       queryClient.clear();
       if (reason === "origin_forbidden") {
         dispatch({ type: AUTH_ACTIONS.ORIGIN_FORBIDDEN });
       } else if (reason === "logout") {
         dispatch({ type: AUTH_ACTIONS.LOGGED_OUT });
+      } else if (reason === "logout_failed") {
+        dispatch({ type: AUTH_ACTIONS.LOGOUT_FAILED });
       } else {
         dispatch({
           type: AUTH_ACTIONS.UNAUTHENTICATED,
@@ -111,16 +132,25 @@ export function AuthSessionProvider({
       return null;
     }
 
+    const requestGeneration = sessionGenerationRef.current;
     dispatch({ type: AUTH_ACTIONS.CHECK_START });
 
     try {
       const renewed = await getCoordinator().refreshOnce({
         staleAccessToken: current.accessToken,
-        refreshFn: () => authApi.refresh(),
+        refreshFn: (params = {}) => authApi.refresh({ signal: params.signal }),
       });
-      applyAuthenticatedSession(renewed);
+      if (!renewed || requestGeneration !== sessionGenerationRef.current) {
+        return null;
+      }
+      applyAuthenticatedSession(renewed, {
+        expectedGeneration: requestGeneration,
+      });
       return renewed;
     } catch (err) {
+      if (requestGeneration !== sessionGenerationRef.current) {
+        return null;
+      }
       const code = err?.code;
       if (code === ERROR_CODES.AUTH_ORIGIN_FORBIDDEN || err?.status === 403) {
         clearPrivateState("origin_forbidden");
@@ -152,8 +182,14 @@ export function AuthSessionProvider({
 
   const login = useCallback(
     async ({ email, password }) => {
+      const loginGeneration = ++sessionGenerationRef.current;
       const session = await authApi.login({ email, password });
-      applyAuthenticatedSession(session);
+      if (loginGeneration !== sessionGenerationRef.current) {
+        return session;
+      }
+      applyAuthenticatedSession(session, {
+        expectedGeneration: loginGeneration,
+      });
       getCoordinator().broadcastSession(session);
       return session;
     },
@@ -161,13 +197,17 @@ export function AuthSessionProvider({
   );
 
   const logout = useCallback(async () => {
+    sessionGenerationRef.current += 1;
     try {
-      await authApi.logout();
-    } catch {
-      // Always wipe local RAM session and private cache even if network fails.
-    } finally {
+      await getCoordinator().coordinateLogout(() => authApi.logout());
       getCoordinator().broadcastCleared("logout");
-      clearPrivateState("logout");
+      clearPrivateState("logout", { bumpGeneration: false });
+    } catch (err) {
+      // Fail-closed locally (wipe RAM + cache + block silent refresh), notify sibling tabs,
+      // and propagate server-side failure explicitly instead of reporting a successful logout.
+      getCoordinator().broadcastCleared("logout_failed");
+      clearPrivateState("logout_failed", { bumpGeneration: false });
+      throw err;
     }
   }, [authApi, clearPrivateState, getCoordinator]);
 

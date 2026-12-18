@@ -114,6 +114,9 @@ export function OpsAdminShell({ children = undefined } = {}) {
       await logout();
       setDrawerOpen(false);
       navigate("/sign-in", { replace: true });
+    } catch {
+      setDrawerOpen(false);
+      navigate("/sign-in", { replace: true });
     } finally {
       setLoggingOut(false);
     }

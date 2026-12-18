@@ -178,9 +178,10 @@ export function createAuthApi(fetchImpl = globalThis.fetch) {
         body: { email, password },
         fetchImpl,
       }),
-    refresh: () =>
+    refresh: (options) =>
       requestJson("/auth/refresh", {
         method: "POST",
+        signal: options?.signal,
         fetchImpl,
       }),
     logout: () =>

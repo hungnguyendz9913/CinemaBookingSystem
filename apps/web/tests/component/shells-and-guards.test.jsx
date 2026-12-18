@@ -700,3 +700,213 @@ describe("AuthSessionProvider — private cache isolation across refresh and cro
     }
   });
 });
+
+describe("AuthSessionProvider — logout coordination, stale refresh discarding, and server failure handling", () => {
+  it("prevents an in-flight refresh resolving after logout from restoring authentication", async () => {
+    /** @type {(value: any) => void} */
+    let resolveRefresh = () => {};
+    const refreshMock = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+    const logoutMock = vi.fn().mockResolvedValue(undefined);
+
+    /** @type {any} */
+    let capturedAuth = null;
+    function SessionProbe() {
+      capturedAuth = useAuthSession();
+      return (
+        <div>
+          <span data-testid="probe-status">{capturedAuth.status}</span>
+          <span data-testid="probe-email">{capturedAuth.user?.email ?? "none"}</span>
+          <span data-testid="probe-reason">{capturedAuth.lastReason ?? "none"}</span>
+        </div>
+      );
+    }
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthSessionProvider
+          initialState={authedState(DEMO_USERS.customer)}
+          authApi={{
+            login: vi.fn(),
+            register: vi.fn(),
+            resendVerification: vi.fn(),
+            verifyEmail: vi.fn(),
+            refresh: refreshMock,
+            logout: logoutMock,
+            requestAuthorized: vi.fn(),
+          }}
+          skipBootstrap
+        >
+          <SessionProbe />
+        </AuthSessionProvider>
+      </QueryClientProvider>,
+    );
+
+    // 1) Start an in-flight refresh
+    /** @type {Promise<any>} */
+    let pendingRefresh = Promise.resolve(null);
+    act(() => {
+      pendingRefresh = capturedAuth.refreshSession();
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+
+    // 2) User logs out while refresh is still pending
+    await act(async () => {
+      await capturedAuth.logout();
+    });
+    expect(screen.getByTestId("probe-status")).toHaveTextContent("unauthenticated");
+    expect(screen.getByTestId("probe-email")).toHaveTextContent("none");
+    expect(screen.getByTestId("probe-reason")).toHaveTextContent("logout");
+
+    // 3) Pending refresh completes late -> MUST be discarded and MUST NOT restore session
+    await act(async () => {
+      resolveRefresh({
+        accessToken: "zombie-restored-jwt",
+        expiresInSeconds: 900,
+        user: DEMO_USERS.customer,
+      });
+      await pendingRefresh;
+    });
+
+    expect(screen.getByTestId("probe-status")).toHaveTextContent("unauthenticated");
+    expect(screen.getByTestId("probe-email")).toHaveTextContent("none");
+    expect(capturedAuth.accessToken).toBeNull();
+    expect(screen.getByTestId("probe-reason")).toHaveTextContent("logout");
+  });
+
+  it("handles server-side logout failures explicitly in PublicShell and allows retrying logout", async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData(["customer", "bookings"], [{ id: "private-1" }]);
+
+    const logoutMock = vi
+      .fn()
+      .mockRejectedValueOnce({
+        status: 500,
+        code: "INTERNAL_ERROR",
+        message: "Server unavailable",
+      })
+      .mockResolvedValueOnce(undefined);
+
+    renderApp({
+      initialEntries: ["/"],
+      initialAuthState: authedState(DEMO_USERS.customer),
+      authApi: { logout: logoutMock },
+      queryClient,
+    });
+
+    const nav = await screen.findByRole("navigation", {
+      name: /điều hướng chính/i,
+    });
+    await user.click(within(nav).getByRole("button", { name: "Đăng xuất" }));
+
+    // Local cache & RAM wiped fail-closed, AND explicit failure warning with retry button shown
+    const failureAlert = await screen.findByRole("alert");
+    expect(failureAlert).toHaveTextContent(/đăng xuất máy chủ chưa hoàn tất/i);
+    expect(queryClient.getQueryData(["customer", "bookings"])).toBeUndefined();
+
+    // Retrying logout succeeds and clears the failure warning
+    await user.click(
+      within(failureAlert).getByRole("button", { name: /thử đăng xuất lại/i }),
+    );
+    await waitFor(() => {
+      expect(logoutMock).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText(/đăng xuất máy chủ chưa hoàn tất/i)).toBeNull();
+    });
+  });
+
+  it("shows explicit server logout failure alert instead of logout success notice when OpsAdminShell logout fails", async () => {
+    const user = userEvent.setup();
+    const logoutMock = vi
+      .fn()
+      .mockRejectedValueOnce({
+        status: 0,
+        code: "NETWORK_ERROR",
+        message: "Network failure",
+      })
+      .mockResolvedValueOnce(undefined);
+
+    const { router } = renderApp({
+      initialEntries: ["/operations/showtimes"],
+      initialAuthState: authedState(DEMO_USERS.staff),
+      authApi: { logout: logoutMock },
+    });
+
+    const sidebar = await screen.findByRole("navigation", {
+      name: /điều hướng vận hành/i,
+    });
+    const aside = /** @type {HTMLElement} */ (sidebar.closest("aside"));
+    await user.click(within(aside).getByRole("button", { name: "Đăng xuất" }));
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/sign-in");
+      expect(router.state.location.search).toBe("");
+    });
+
+    // Must NOT claim logout succeeded; must render explicit error alert + retry control
+    expect(screen.queryByText(/bạn đã đăng xuất khỏi hệ thống/i)).toBeNull();
+    const failureAlert = await screen.findByRole("alert");
+    expect(failureAlert).toHaveTextContent(/đăng xuất máy chủ chưa hoàn tất/i);
+
+    await user.click(
+      within(failureAlert).getByRole("button", {
+        name: /thử kết thúc phiên máy chủ lại/i,
+      }),
+    );
+    await waitFor(() => {
+      expect(logoutMock).toHaveBeenCalledTimes(2);
+      expect(
+        screen.getByText(/bạn đã đăng xuất khỏi hệ thống/i),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("rejects logout() promise explicitly when authApi.logout fails", async () => {
+    /** @type {any} */
+    let capturedAuth = null;
+    function CaptureAuth() {
+      capturedAuth = useAuthSession();
+      return null;
+    }
+
+    const serverError = new Error("Logout endpoint failed");
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthSessionProvider
+          initialState={authedState(DEMO_USERS.customer)}
+          authApi={{
+            login: vi.fn(),
+            register: vi.fn(),
+            resendVerification: vi.fn(),
+            verifyEmail: vi.fn(),
+            refresh: vi.fn(),
+            logout: vi.fn().mockRejectedValue(serverError),
+            requestAuthorized: vi.fn(),
+          }}
+          skipBootstrap
+        >
+          <CaptureAuth />
+        </AuthSessionProvider>
+      </QueryClientProvider>,
+    );
+
+    await act(async () => {
+      await expect(capturedAuth.logout()).rejects.toThrow(
+        "Logout endpoint failed",
+      );
+    });
+    expect(capturedAuth.status).toBe("unauthenticated");
+    expect(capturedAuth.lastReason).toBe("logout_failed");
+    expect(capturedAuth.refreshBlocked).toBe(true);
+  });
+});

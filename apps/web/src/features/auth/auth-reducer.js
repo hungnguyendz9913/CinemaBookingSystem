@@ -25,6 +25,7 @@ export const AUTH_ACTIONS = Object.freeze({
   UNAUTHENTICATED: "UNAUTHENTICATED",
   ORIGIN_FORBIDDEN: "ORIGIN_FORBIDDEN",
   LOGGED_OUT: "LOGGED_OUT",
+  LOGOUT_FAILED: "LOGOUT_FAILED",
   CLEAR_REASON: "CLEAR_REASON",
 });
 
@@ -116,6 +117,17 @@ export function authReducer(state, action) {
         user: null,
         lastReason: "logout",
         refreshBlocked: false,
+      };
+    }
+
+    case AUTH_ACTIONS.LOGOUT_FAILED: {
+      return {
+        status: "unauthenticated",
+        accessToken: null,
+        expiresAt: null,
+        user: null,
+        lastReason: "logout_failed",
+        refreshBlocked: true,
       };
     }
 
