@@ -62,13 +62,15 @@ function buildRateLimiter({ windowMs, limit, keyGenerator, skip }) {
  */
 export function createCoreRateLimiters(config) {
   const ipKey = (req) => ipKeyGenerator(req.ip || "127.0.0.1");
-  const emailKey = (req) => {
+  const emailDigest = (req) => {
     const email =
       typeof req.body?.email === "string"
         ? req.body.email.trim().toLowerCase()
         : "";
-    return `email:${hmacSha256Hex(config.RATE_LIMIT_HMAC_KEY, email)}`;
+    return hmacSha256Hex(config.RATE_LIMIT_HMAC_KEY, email);
   };
+  const emailKey = (req) => `email:${emailDigest(req)}`;
+  const loginAccountKey = (req) => `login:${ipKey(req)}:${emailDigest(req)}`;
 
   return {
     globalIpLimiter: buildRateLimiter({
@@ -76,6 +78,26 @@ export function createCoreRateLimiters(config) {
       limit: config.RATE_LIMIT_GLOBAL_MAX,
       keyGenerator: ipKey,
       skip: (req) => req.path === "/health",
+    }),
+    loginIpLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_LOGIN_IP_MAX,
+      keyGenerator: ipKey,
+    }),
+    loginAccountLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_LOGIN_ACCOUNT_MAX,
+      keyGenerator: loginAccountKey,
+    }),
+    refreshIpLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_REFRESH_IP_MAX,
+      keyGenerator: ipKey,
+    }),
+    logoutIpLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_LOGOUT_IP_MAX,
+      keyGenerator: ipKey,
     }),
     registerIpLimiter: buildRateLimiter({
       windowMs: 60 * 60 * 1000,

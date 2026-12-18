@@ -1,0 +1,321 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import bcrypt from "bcrypt";
+import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
+import {
+  createOriginCheck,
+  extractTrustedOrigin,
+} from "../../src/middlewares/origin-check.js";
+import {
+  buildClearRefreshCookieOptions,
+  buildRefreshCookieOptions,
+  createSessionService,
+  generateRefreshToken,
+  toAuthUserDto,
+} from "../../src/services/session-service.js";
+import { buildCoreOpenApiDocument } from "../../src/openapi/spec.js";
+import { toYaml, writeCoreOpenApiFile } from "../../src/openapi/generate.js";
+
+const ALLOWED_ORIGINS = new Set(["http://localhost:3000", "http://web:3000"]);
+
+describe("Core Origin/Referer check, session helpers & OpenAPI unit tests", () => {
+  it("accepts exact allowlisted Origin header", () => {
+    expect(
+      extractTrustedOrigin({
+        originHeader: "http://localhost:3000",
+        refererHeader: undefined,
+        allowedOrigins: ALLOWED_ORIGINS,
+      }),
+    ).toBe("http://localhost:3000");
+
+    expect(
+      extractTrustedOrigin({
+        originHeader: "http://web:3000",
+        refererHeader: undefined,
+        allowedOrigins: ALLOWED_ORIGINS,
+      }),
+    ).toBe("http://web:3000");
+  });
+
+  it("rejects untrusted or null Origin even when Referer is allowlisted", () => {
+    expect(
+      extractTrustedOrigin({
+        originHeader: "https://evil.example",
+        refererHeader: "http://localhost:3000/sign-in",
+        allowedOrigins: ALLOWED_ORIGINS,
+      }),
+    ).toBeNull();
+
+    expect(
+      extractTrustedOrigin({
+        originHeader: "null",
+        refererHeader: "http://localhost:3000/sign-in",
+        allowedOrigins: ALLOWED_ORIGINS,
+      }),
+    ).toBeNull();
+
+    expect(
+      extractTrustedOrigin({
+        originHeader: "http://localhost:3000/extra-path",
+        refererHeader: undefined,
+        allowedOrigins: ALLOWED_ORIGINS,
+      }),
+    ).toBeNull();
+  });
+
+  it("falls back to allowlisted Referer origin only when Origin header is absent", () => {
+    expect(
+      extractTrustedOrigin({
+        originHeader: undefined,
+        refererHeader: "http://localhost:3000/sign-in?returnUrl=%2Fbookings",
+        allowedOrigins: ALLOWED_ORIGINS,
+      }),
+    ).toBe("http://localhost:3000");
+  });
+
+  it("rejects when both Origin and Referer are missing or Referer is untrusted/non-http", () => {
+    expect(
+      extractTrustedOrigin({
+        originHeader: undefined,
+        refererHeader: undefined,
+        allowedOrigins: ALLOWED_ORIGINS,
+      }),
+    ).toBeNull();
+
+    expect(
+      extractTrustedOrigin({
+        originHeader: undefined,
+        refererHeader: "https://attacker.test/csrf",
+        allowedOrigins: ALLOWED_ORIGINS,
+      }),
+    ).toBeNull();
+
+    expect(
+      extractTrustedOrigin({
+        originHeader: undefined,
+        refererHeader: "javascript:alert(1)",
+        allowedOrigins: ALLOWED_ORIGINS,
+      }),
+    ).toBeNull();
+  });
+
+  it("createOriginCheck middleware passes trusted requests and rejects untrusted with 403 AUTH_ORIGIN_FORBIDDEN", () => {
+    const middleware = createOriginCheck(ALLOWED_ORIGINS);
+
+    const okNext = vi.fn();
+    middleware(
+      /** @type {any} */ ({
+        get: (name) =>
+          name.toLowerCase() === "origin" ? "http://localhost:3000" : undefined,
+      }),
+      /** @type {any} */ ({}),
+      okNext,
+    );
+    expect(okNext).toHaveBeenCalledWith();
+
+    const failNext = vi.fn();
+    middleware(
+      /** @type {any} */ ({
+        get: () => undefined,
+      }),
+      /** @type {any} */ ({}),
+      failNext,
+    );
+    expect(failNext).toHaveBeenCalledTimes(1);
+    const err = failNext.mock.calls[0][0];
+    expect(err.statusCode).toBe(403);
+    expect(err.code).toBe(ERROR_CODES.AUTH_ORIGIN_FORBIDDEN);
+  });
+
+  it("toAuthUserDto exposes strictly allowlisted fields and omits sensitive columns", () => {
+    const dto = toAuthUserDto({
+      id: "aaaa1111-1111-4111-8111-111111111111",
+      email: "staff.q1@cinema.local",
+      full_name: "Trần Nhân Viên Q1",
+      role_code: ROLES.STAFF,
+      cinema_cluster_id: "11111111-1111-4111-8111-111111111111",
+      password_hash: "$2b$10$secret",
+      token_hash: "deadbeef",
+      session_version: 3,
+      is_locked: false,
+      phone: "0901000002",
+    });
+
+    expect(dto).toEqual({
+      id: "aaaa1111-1111-4111-8111-111111111111",
+      email: "staff.q1@cinema.local",
+      fullName: "Trần Nhân Viên Q1",
+      role: ROLES.STAFF,
+      cinemaClusterId: "11111111-1111-4111-8111-111111111111",
+    });
+    expect("password_hash" in dto).toBe(false);
+    expect("token_hash" in dto).toBe(false);
+    expect("session_version" in dto).toBe(false);
+    expect("is_locked" in dto).toBe(false);
+    expect("phone" in dto).toBe(false);
+  });
+
+  it("builds strict HttpOnly SameSite=Strict refresh cookie options and CSPRNG base64url tokens", () => {
+    const setOpts = buildRefreshCookieOptions({ COOKIE_SECURE: true });
+    expect(setOpts).toMatchObject({
+      httpOnly: true,
+      sameSite: "strict",
+      path: "/api/v1/auth",
+      secure: true,
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+
+    const clearOpts = buildClearRefreshCookieOptions({ COOKIE_SECURE: false });
+    expect(clearOpts).toMatchObject({
+      httpOnly: true,
+      sameSite: "strict",
+      path: "/api/v1/auth",
+      secure: false,
+      maxAge: 0,
+    });
+    expect(clearOpts.expires).toBeInstanceOf(Date);
+    expect(clearOpts.expires.getTime()).toBe(0);
+
+    const tokenA = generateRefreshToken();
+    const tokenB = generateRefreshToken();
+    expect(tokenA).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(tokenB).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(tokenA).not.toBe(tokenB);
+  });
+
+  it("executes consistent bcrypt password comparison on unknown, unverified, wrong-password, and locked logins", async () => {
+    const validHash = await bcrypt.hash("CorrectPass123", 4);
+    const compareSpy = vi.fn((plain, hash) => bcrypt.compare(plain, hash));
+
+    const usersByEmail = new Map([
+      [
+        "unverified@cinema.local",
+        {
+          id: "bbbb1111-1111-4111-8111-111111111111",
+          email: "unverified@cinema.local",
+          full_name: "Unverified User",
+          password_hash: null,
+          role_code: ROLES.CUSTOMER,
+          cinema_cluster_id: null,
+          email_verified_at: null,
+          session_version: 1,
+          is_locked: false,
+        },
+      ],
+      [
+        "locked@cinema.local",
+        {
+          id: "bbbb2222-2222-4111-8111-111111111111",
+          email: "locked@cinema.local",
+          full_name: "Locked User",
+          password_hash: validHash,
+          role_code: ROLES.CUSTOMER,
+          cinema_cluster_id: null,
+          email_verified_at: new Date(),
+          session_version: 1,
+          is_locked: true,
+        },
+      ],
+    ]);
+
+    const fakeRepo = /** @type {any} */ ({
+      findUserByEmail: vi.fn(async (email) => usersByEmail.get(email) ?? null),
+      insertRefreshToken: vi.fn(),
+    });
+
+    const service = createSessionService({
+      db: /** @type {any} */ ({}),
+      config: /** @type {any} */ ({
+        NODE_ENV: "test",
+        JWT_ACCESS_SECRET: "1".repeat(48),
+        JWT_ISSUER: "cinema-core",
+        JWT_AUDIENCE: "cinema-web",
+        JWT_ACCESS_TTL_SECONDS: 900,
+        REFRESH_TOKEN_PEPPER: "2".repeat(48),
+      }),
+      repository: fakeRepo,
+      comparePassword: compareSpy,
+    });
+
+    // 1) Unknown email -> still runs comparePassword against dummy hash -> 401 AUTH_INVALID_CREDENTIALS
+    await expect(
+      service.login({ email: "ghost@cinema.local", password: "AnyPassword" }),
+    ).rejects.toMatchObject({
+      statusCode: 401,
+      code: ERROR_CODES.AUTH_INVALID_CREDENTIALS,
+    });
+    expect(compareSpy).toHaveBeenCalledTimes(1);
+    expect(compareSpy.mock.calls[0][1]).toMatch(/^\$2[aby]\$/);
+
+    // 2) Unverified user (password_hash = null) -> still runs comparePassword against dummy hash -> 401
+    await expect(
+      service.login({
+        email: "unverified@cinema.local",
+        password: "AnyPassword",
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 401,
+      code: ERROR_CODES.AUTH_INVALID_CREDENTIALS,
+    });
+    expect(compareSpy).toHaveBeenCalledTimes(2);
+
+    // 3) Locked user with WRONG password -> 401 AUTH_INVALID_CREDENTIALS (no lock disclosure)
+    await expect(
+      service.login({
+        email: "locked@cinema.local",
+        password: "WrongPassword",
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 401,
+      code: ERROR_CODES.AUTH_INVALID_CREDENTIALS,
+    });
+    expect(compareSpy).toHaveBeenCalledTimes(3);
+
+    // 4) Locked user with CORRECT password -> 403 AUTH_ACCOUNT_LOCKED
+    await expect(
+      service.login({
+        email: "locked@cinema.local",
+        password: "CorrectPass123",
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      code: ERROR_CODES.AUTH_ACCOUNT_LOCKED,
+    });
+    expect(compareSpy).toHaveBeenCalledTimes(4);
+    expect(fakeRepo.insertRefreshToken).not.toHaveBeenCalled();
+  });
+
+  it("builds a complete Core OpenAPI 3.1.0 document and deterministic YAML covering all Auth endpoints", () => {
+    const doc = buildCoreOpenApiDocument();
+    expect(doc.openapi).toBe("3.1.0");
+    expect(doc.paths?.["/health"]?.get).toBeDefined();
+    expect(doc.paths?.["/api/v1/auth/register"]?.post).toBeDefined();
+    expect(doc.paths?.["/api/v1/auth/resend-verification"]?.post).toBeDefined();
+    expect(doc.paths?.["/api/v1/auth/verify-email"]?.post).toBeDefined();
+    expect(doc.paths?.["/api/v1/auth/login"]?.post).toBeDefined();
+    expect(doc.paths?.["/api/v1/auth/refresh"]?.post).toBeDefined();
+    expect(doc.paths?.["/api/v1/auth/logout"]?.post).toBeDefined();
+    expect(doc.components?.schemas?.AuthSessionResponse).toBeDefined();
+    expect(doc.components?.schemas?.ErrorEnvelope).toBeDefined();
+
+    const yaml = toYaml(doc);
+    expect(yaml).toContain('openapi: "3.1.0"');
+    expect(yaml).toContain("/api/v1/auth/login");
+    expect(yaml).toContain("/api/v1/auth/refresh");
+    expect(yaml).toContain("/api/v1/auth/logout");
+
+    const dir = mkdtempSync(join(tmpdir(), "core-openapi-test-"));
+    try {
+      const outFile = join(dir, "openapi.yaml");
+      const { target } = writeCoreOpenApiFile(outFile);
+      expect(target).toBe(outFile);
+      const written = readFileSync(outFile, "utf8");
+      expect(written).toContain('openapi: "3.1.0"');
+      expect(written).toContain("RefreshCookieAuth");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
