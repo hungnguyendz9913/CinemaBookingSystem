@@ -13,6 +13,7 @@ import { defaultAuthApi } from "./api.js";
 import {
   AUTH_ACTIONS,
   authReducer,
+  hasAuthIdentityChanged,
   initialAuthState,
 } from "./auth-reducer.js";
 import { createRefreshCoordinator } from "./refresh-coordinator.js";
@@ -45,12 +46,27 @@ export function AuthSessionProvider({
   const [state, dispatch] = useReducer(authReducer, initialState);
 
   const stateRef = useRef(state);
+  const activeUserRef = useRef(initialState.user ?? null);
   useEffect(() => {
     stateRef.current = state;
+    activeUserRef.current = state.user ?? null;
   }, [state]);
+
+  const applyAuthenticatedSession = useCallback(
+    (session) => {
+      const nextUser = session?.user ?? null;
+      if (hasAuthIdentityChanged(activeUserRef.current, nextUser)) {
+        queryClient.clear();
+      }
+      activeUserRef.current = nextUser;
+      dispatch({ type: AUTH_ACTIONS.AUTHENTICATED, payload: session });
+    },
+    [queryClient],
+  );
 
   const clearPrivateState = useCallback(
     (reason) => {
+      activeUserRef.current = null;
       queryClient.clear();
       if (reason === "origin_forbidden") {
         dispatch({ type: AUTH_ACTIONS.ORIGIN_FORBIDDEN });
@@ -71,7 +87,7 @@ export function AuthSessionProvider({
     if (coordinatorRef.current === null) {
       coordinatorRef.current = createRefreshCoordinator({
         onExternalSession: (session) => {
-          dispatch({ type: AUTH_ACTIONS.AUTHENTICATED, payload: session });
+          applyAuthenticatedSession(session);
         },
         onExternalCleared: (reason) => {
           clearPrivateState(reason);
@@ -79,7 +95,7 @@ export function AuthSessionProvider({
       });
     }
     return coordinatorRef.current;
-  }, [clearPrivateState]);
+  }, [applyAuthenticatedSession, clearPrivateState]);
 
   useEffect(() => {
     const coordinator = getCoordinator();
@@ -102,7 +118,7 @@ export function AuthSessionProvider({
         staleAccessToken: current.accessToken,
         refreshFn: () => authApi.refresh(),
       });
-      dispatch({ type: AUTH_ACTIONS.AUTHENTICATED, payload: renewed });
+      applyAuthenticatedSession(renewed);
       return renewed;
     } catch (err) {
       const code = err?.code;
@@ -121,7 +137,7 @@ export function AuthSessionProvider({
       clearPrivateState("refresh_failed");
       return null;
     }
-  }, [authApi, clearPrivateState, getCoordinator]);
+  }, [applyAuthenticatedSession, authApi, clearPrivateState, getCoordinator]);
 
   // Guard against React 19 StrictMode double-effect on initial mount so only one /refresh runs.
   const bootstrapStartedRef = useRef(false);
@@ -132,24 +148,16 @@ export function AuthSessionProvider({
     void refreshSession();
   }, [refreshSession, skipBootstrap]);
 
-  const setAuthenticatedSession = useCallback(
-    (session) => {
-      const prevUserId = stateRef.current.user?.id;
-      if (prevUserId && prevUserId !== session.user?.id) {
-        queryClient.clear();
-      }
-      dispatch({ type: AUTH_ACTIONS.AUTHENTICATED, payload: session });
-    },
-    [queryClient],
-  );
+  const setAuthenticatedSession = applyAuthenticatedSession;
 
   const login = useCallback(
     async ({ email, password }) => {
       const session = await authApi.login({ email, password });
-      setAuthenticatedSession(session);
+      applyAuthenticatedSession(session);
+      getCoordinator().broadcastSession(session);
       return session;
     },
-    [authApi, setAuthenticatedSession],
+    [applyAuthenticatedSession, authApi, getCoordinator],
   );
 
   const logout = useCallback(async () => {

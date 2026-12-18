@@ -1,10 +1,13 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { ROLES } from "@cinema-booking-system/shared/contracts";
-import { AuthSessionProvider } from "../../src/features/auth/auth-context.jsx";
+import {
+  AuthSessionProvider,
+  useAuthSession,
+} from "../../src/features/auth/auth-context.jsx";
 import { createAppRoutes } from "../../src/routes/router.jsx";
 
 /**
@@ -92,7 +95,7 @@ const DEMO_USERS = {
 
 function authedState(user) {
   return {
-    status: "authenticated",
+    status: /** @type {const} */ ("authenticated"),
     accessToken: "in-memory-jwt",
     expiresAt: Date.now() + 900_000,
     user,
@@ -438,6 +441,262 @@ describe("Route guards & SCR-SYS-01 safe recovery without loops", () => {
     for (const link of within(nav).getAllByRole("link")) {
       expect(link.className).toMatch(/min-h-11/);
       expect(link.className).toMatch(/focus-visible:outline-\[var\(--ring\)\]/);
+    }
+  });
+});
+
+describe("AuthSessionProvider — private cache isolation across refresh and cross-tab switches", () => {
+  it("clears private query cache on refreshSession when user, role, or cinemaClusterId changes, but keeps cache on same-identity rotation", async () => {
+    /** @type {any} */
+    let capturedAuth = null;
+    function PrivateDataProbe() {
+      const auth = useAuthSession();
+      capturedAuth = auth;
+      const { data } = useQuery({
+        queryKey: ["private", "summary"],
+        queryFn: async () => "NEVER_FETCHED",
+        enabled: false,
+      });
+      return (
+        <div>
+          <span data-testid="active-email">{auth.user?.email ?? "none"}</span>
+          <span data-testid="private-cache">{data ?? "EMPTY"}</span>
+        </div>
+      );
+    }
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData(["private", "summary"], "STAFF_Q1_SECRET");
+    const refreshMock = vi.fn();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthSessionProvider
+          initialState={authedState(DEMO_USERS.staff)}
+          authApi={{
+            login: vi.fn(),
+            register: vi.fn(),
+            resendVerification: vi.fn(),
+            verifyEmail: vi.fn(),
+            refresh: refreshMock,
+            logout: vi.fn(),
+            requestAuthorized: vi.fn(),
+          }}
+          skipBootstrap
+        >
+          <PrivateDataProbe />
+        </AuthSessionProvider>
+      </QueryClientProvider>,
+    );
+
+    // 1) Same identity token rotation preserves cache
+    expect(screen.getByTestId("private-cache")).toHaveTextContent("STAFF_Q1_SECRET");
+
+    refreshMock.mockResolvedValueOnce({
+      accessToken: "rotated-jwt-same-user",
+      expiresInSeconds: 900,
+      user: { ...DEMO_USERS.staff },
+    });
+    await act(async () => {
+      await capturedAuth.refreshSession();
+    });
+    expect(queryClient.getQueryData(["private", "summary"])).toBe("STAFF_Q1_SECRET");
+
+    // 2) Role change on same user id clears private cache
+    refreshMock.mockResolvedValueOnce({
+      accessToken: "rotated-jwt-promoted",
+      expiresInSeconds: 900,
+      user: { ...DEMO_USERS.staff, role: ROLES.MANAGER },
+    });
+    await act(async () => {
+      await capturedAuth.refreshSession();
+    });
+    expect(queryClient.getQueryData(["private", "summary"])).toBeUndefined();
+    expect(screen.getByTestId("private-cache")).toHaveTextContent("EMPTY");
+
+    // 3) Cinema cluster change on same user id and role clears private cache
+    act(() => {
+      queryClient.setQueryData(["private", "summary"], "CLUSTER_Q1_SECRET");
+    });
+    refreshMock.mockResolvedValueOnce({
+      accessToken: "rotated-jwt-q2",
+      expiresInSeconds: 900,
+      user: {
+        ...DEMO_USERS.staff,
+        role: ROLES.MANAGER,
+        cinemaClusterId: "22222222-2222-4222-8222-222222222222",
+      },
+    });
+    await act(async () => {
+      await capturedAuth.refreshSession();
+    });
+    expect(queryClient.getQueryData(["private", "summary"])).toBeUndefined();
+
+    // 4) Different user id clears private cache
+    act(() => {
+      queryClient.setQueryData(["private", "summary"], "CLUSTER_Q2_SECRET");
+    });
+    refreshMock.mockResolvedValueOnce({
+      accessToken: "rotated-jwt-customer",
+      expiresInSeconds: 900,
+      user: DEMO_USERS.customer,
+    });
+    await act(async () => {
+      await capturedAuth.refreshSession();
+    });
+    expect(queryClient.getQueryData(["private", "summary"])).toBeUndefined();
+    expect(screen.getByTestId("active-email")).toHaveTextContent(
+      DEMO_USERS.customer.email,
+    );
+  });
+
+  it("clears private query cache and updates active account when another tab switches accounts via BroadcastChannel", async () => {
+    const originalBroadcastChannel = globalThis.BroadcastChannel;
+    const localSetSpy = vi.spyOn(Storage.prototype, "setItem");
+    /** @type {Set<(event: { data: any }) => void>} */
+    const bus = new Set();
+    class FakeBroadcastChannel {
+      constructor() {
+        this.onmessage = null;
+        this._handler = (event) => {
+          if (this.onmessage) this.onmessage(event);
+        };
+        bus.add(this._handler);
+      }
+      postMessage(data) {
+        for (const handler of bus) {
+          if (handler !== this._handler) handler({ data });
+        }
+      }
+      close() {
+        bus.delete(this._handler);
+      }
+    }
+
+    globalThis.BroadcastChannel = /** @type {any} */ (FakeBroadcastChannel);
+
+    try {
+      /** @type {any} */
+      let tabAAuth = null;
+      function TabAProbe() {
+        tabAAuth = useAuthSession();
+        return <span data-testid="tab-a-email">{tabAAuth.user?.email ?? "none"}</span>;
+      }
+
+      function TabBProbe() {
+        const auth = useAuthSession();
+        const { data } = useQuery({
+          queryKey: ["private", "bookings"],
+          queryFn: async () => "NEVER_FETCHED",
+          enabled: false,
+        });
+        return (
+          <div>
+            <span data-testid="tab-b-email">{auth.user?.email ?? "none"}</span>
+            <span data-testid="tab-b-cache">{data ?? "CLEARED"}</span>
+          </div>
+        );
+      }
+
+      const tabAQueryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const tabBQueryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      tabBQueryClient.setQueryData(
+        ["private", "bookings"],
+        "CUSTOMER_A_PRIVATE_BOOKINGS",
+      );
+
+      const loginMock = vi.fn().mockResolvedValue({
+        accessToken: "jwt-manager-q1",
+        expiresInSeconds: 900,
+        user: DEMO_USERS.manager,
+      });
+      const refreshMock = vi.fn().mockResolvedValue({
+        accessToken: "jwt-manager-q2",
+        expiresInSeconds: 900,
+        user: {
+          ...DEMO_USERS.manager,
+          cinemaClusterId: "22222222-2222-4222-8222-222222222222",
+        },
+      });
+
+      const sharedApi = {
+        login: loginMock,
+        register: vi.fn(),
+        resendVerification: vi.fn(),
+        verifyEmail: vi.fn(),
+        refresh: refreshMock,
+        logout: vi.fn(),
+        requestAuthorized: vi.fn(),
+      };
+
+      render(
+        <>
+          <QueryClientProvider client={tabAQueryClient}>
+            <AuthSessionProvider
+              initialState={authedState(DEMO_USERS.customer)}
+              authApi={sharedApi}
+              skipBootstrap
+            >
+              <TabAProbe />
+            </AuthSessionProvider>
+          </QueryClientProvider>
+          <QueryClientProvider client={tabBQueryClient}>
+            <AuthSessionProvider
+              initialState={authedState(DEMO_USERS.customer)}
+              authApi={sharedApi}
+              skipBootstrap
+            >
+              <TabBProbe />
+            </AuthSessionProvider>
+          </QueryClientProvider>
+        </>,
+      );
+
+      expect(screen.getByTestId("tab-b-cache")).toHaveTextContent(
+        "CUSTOMER_A_PRIVATE_BOOKINGS",
+      );
+
+      // Tab A logs in as Manager -> Tab B switches to Manager AND clears Customer A's private cache
+      await act(async () => {
+        await tabAAuth.login({
+          email: DEMO_USERS.manager.email,
+          password: "DemoPassword123!",
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId("tab-b-email")).toHaveTextContent(
+          DEMO_USERS.manager.email,
+        );
+      });
+      expect(tabBQueryClient.getQueryData(["private", "bookings"])).toBeUndefined();
+      expect(screen.getByTestId("tab-b-cache")).toHaveTextContent("CLEARED");
+
+      // Tab A refreshes with a different cinemaClusterId -> Tab B clears Q1 cache
+      act(() => {
+        tabBQueryClient.setQueryData(
+          ["private", "bookings"],
+          "MANAGER_Q1_CLUSTER_DATA",
+        );
+      });
+      await act(async () => {
+        await tabAAuth.refreshSession();
+      });
+
+      await waitFor(() => {
+        expect(tabBQueryClient.getQueryData(["private", "bookings"])).toBeUndefined();
+      });
+      expect(screen.getByTestId("tab-b-cache")).toHaveTextContent("CLEARED");
+      expect(localSetSpy).not.toHaveBeenCalled();
+    } finally {
+      localSetSpy.mockRestore();
+      globalThis.BroadcastChannel = originalBroadcastChannel;
     }
   });
 });

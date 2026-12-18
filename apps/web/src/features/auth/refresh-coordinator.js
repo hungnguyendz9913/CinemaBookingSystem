@@ -58,10 +58,15 @@ export function createRefreshCoordinator(options = {}) {
       const msg = event?.data;
       if (!msg || typeof msg !== "object") return;
 
-      if (msg.type === "SESSION_REFRESHED" && msg.session?.accessToken) {
+      if (
+        (msg.type === "SESSION_REFRESHED" ||
+          msg.type === "SESSION_AUTHENTICATED") &&
+        msg.session?.accessToken
+      ) {
         latestBroadcast = {
           session: msg.session,
-          updatedAt: typeof msg.timestamp === "number" ? msg.timestamp : Date.now(),
+          updatedAt:
+            typeof msg.timestamp === "number" ? msg.timestamp : Date.now(),
         };
         options.onExternalSession?.(msg.session);
       } else if (msg.type === "SESSION_CLEARED") {
@@ -85,6 +90,25 @@ export function createRefreshCoordinator(options = {}) {
       });
     } catch {
       // Ignore closed channel errors during teardown.
+    }
+  }
+
+  /**
+   * Broadcast an explicit login session to sibling tabs (RAM-only via BroadcastChannel, zero Web Storage).
+   * @param {any} session
+   */
+  function broadcastSession(session) {
+    if (!session?.accessToken) return;
+    const now = Date.now();
+    latestBroadcast = { session, updatedAt: now };
+    try {
+      channel?.postMessage({
+        type: "SESSION_AUTHENTICATED",
+        session,
+        timestamp: now,
+      });
+    } catch {
+      // Ignore BroadcastChannel serialization/teardown errors.
     }
   }
 
@@ -164,6 +188,7 @@ export function createRefreshCoordinator(options = {}) {
 
   return {
     refreshOnce,
+    broadcastSession,
     broadcastCleared,
     dispose,
   };

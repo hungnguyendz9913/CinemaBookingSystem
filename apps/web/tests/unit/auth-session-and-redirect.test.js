@@ -3,6 +3,7 @@ import { ROLES } from "@cinema-booking-system/shared/contracts";
 import {
   AUTH_ACTIONS,
   authReducer,
+  hasAuthIdentityChanged,
   initialAuthState,
 } from "../../src/features/auth/auth-reducer.js";
 import { createRefreshCoordinator } from "../../src/features/auth/refresh-coordinator.js";
@@ -94,6 +95,38 @@ describe("authReducer (RAM-only session state)", () => {
     expect(loggedOut.accessToken).toBeNull();
     expect(loggedOut.lastReason).toBe("logout");
     expect(loggedOut.refreshBlocked).toBe(false);
+  });
+
+  it("detects identity or scope changes across user id, role, and cinemaClusterId", () => {
+    const staffQ1 = {
+      id: "aaaa2222-2222-4222-8222-222222222222",
+      email: "staff.q1@cinema.local",
+      fullName: "Trần Nhân Viên Q1",
+      role: ROLES.STAFF,
+      cinemaClusterId: "11111111-1111-4111-8111-111111111111",
+    };
+
+    expect(hasAuthIdentityChanged(null, staffQ1)).toBe(false);
+    expect(hasAuthIdentityChanged(staffQ1, { ...staffQ1 })).toBe(false);
+    expect(
+      hasAuthIdentityChanged(staffQ1, {
+        ...staffQ1,
+        id: "aaaa9999-9999-4999-8999-999999999999",
+      }),
+    ).toBe(true);
+    expect(
+      hasAuthIdentityChanged(staffQ1, { ...staffQ1, role: ROLES.MANAGER }),
+    ).toBe(true);
+    expect(
+      hasAuthIdentityChanged(staffQ1, {
+        ...staffQ1,
+        cinemaClusterId: "22222222-2222-4222-8222-222222222222",
+      }),
+    ).toBe(true);
+    expect(
+      hasAuthIdentityChanged(staffQ1, { ...staffQ1, cinemaClusterId: null }),
+    ).toBe(true);
+    expect(hasAuthIdentityChanged(staffQ1, null)).toBe(true);
   });
 });
 
@@ -247,6 +280,59 @@ describe("createRefreshCoordinator (single-flight + Web Locks + BroadcastChannel
     tab1.broadcastCleared("logout");
     expect(onCleared).toHaveBeenCalledWith("logout");
 
+    tab1.dispose();
+    tab2.dispose();
+  });
+
+  it("broadcasts explicit login sessions to sibling tabs without using Web Storage", () => {
+    const localSetSpy = vi.spyOn(Storage.prototype, "setItem");
+    /** @type {Set<(event: { data: any }) => void>} */
+    const bus = new Set();
+    class FakeBroadcastChannel {
+      constructor() {
+        this.onmessage = null;
+        this._handler = (event) => {
+          if (this.onmessage) this.onmessage(event);
+        };
+        bus.add(this._handler);
+      }
+      postMessage(data) {
+        for (const handler of bus) {
+          if (handler !== this._handler) handler({ data });
+        }
+      }
+      close() {
+        bus.delete(this._handler);
+      }
+    }
+
+    const onExternalSession = vi.fn();
+    const tab1 = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+    });
+    const tab2 = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      onExternalSession,
+    });
+
+    const nextSession = {
+      accessToken: "jwt-user-2",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa3333-3333-4333-8333-333333333333",
+        email: "manager.q1@cinema.local",
+        fullName: "Lê Quản Lý Q1",
+        role: ROLES.MANAGER,
+        cinemaClusterId: "11111111-1111-4111-8111-111111111111",
+      },
+    };
+    tab1.broadcastSession(nextSession);
+
+    expect(onExternalSession).toHaveBeenCalledWith(nextSession);
+    expect(localSetSpy).not.toHaveBeenCalled();
+    localSetSpy.mockRestore();
     tab1.dispose();
     tab2.dispose();
   });

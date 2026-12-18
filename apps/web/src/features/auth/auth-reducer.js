@@ -39,6 +39,23 @@ export const initialAuthState = Object.freeze({
 });
 
 /**
+ * Determine whether the authenticated identity or authorization scope changed
+ * (user id, role, or cinema cluster) and therefore requires clearing private cached data.
+ * @param {AuthUser | null | undefined} prevUser
+ * @param {AuthUser | null | undefined} nextUser
+ * @returns {boolean}
+ */
+export function hasAuthIdentityChanged(prevUser, nextUser) {
+  if (!prevUser) return false;
+  if (!nextUser) return true;
+  return (
+    prevUser.id !== nextUser.id ||
+    prevUser.role !== nextUser.role ||
+    (prevUser.cinemaClusterId ?? null) !== (nextUser.cinemaClusterId ?? null)
+  );
+}
+
+/**
  * Pure RAM-only auth session reducer (AD-06, SEC-01, SEC-02, AUTH-07..10).
  * @param {AuthState} state
  * @param {{ type: string, payload?: any }} action
