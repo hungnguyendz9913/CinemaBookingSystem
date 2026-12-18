@@ -532,6 +532,95 @@ describe("createRefreshCoordinator (single-flight + Web Locks + BroadcastChannel
     tab1.dispose();
     tab2.dispose();
   });
+
+  it("short-circuits refreshOnce and keeps rejecting delayed SESSION_REFRESHED while coordinateLogout is in progress", async () => {
+    /** @type {Array<{ handler: (event: { data: any }) => void }>} */
+    const subscribers = [];
+    class FakeBroadcastChannel {
+      constructor() {
+        this.onmessage = null;
+        this._entry = {
+          handler: (event) => {
+            if (this.onmessage) this.onmessage(event);
+          },
+        };
+        subscribers.push(this._entry);
+      }
+      postMessage(data) {
+        for (const sub of subscribers) {
+          if (sub !== this._entry) sub.handler({ data });
+        }
+      }
+      close() {
+        const idx = subscribers.indexOf(this._entry);
+        if (idx >= 0) subscribers.splice(idx, 1);
+      }
+    }
+
+    const onExternalSession = vi.fn();
+    const coordinator = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      onExternalSession,
+    });
+    const externalSender = new FakeBroadcastChannel();
+
+    /** @type {() => void} */
+    let finishLogout = () => {};
+    const logoutPromise = coordinator.coordinateLogout(
+      () =>
+        new Promise((resolve) => {
+          finishLogout = () => resolve(undefined);
+        }),
+    );
+
+    const refreshFn = vi.fn().mockResolvedValue({
+      accessToken: "should-never-run",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa1111-1111-4111-8111-111111111111",
+        email: "customer@cinema.local",
+        fullName: "Nguyễn Khách Hàng",
+        role: ROLES.CUSTOMER,
+        cinemaClusterId: null,
+      },
+    });
+
+    // Triggering refreshOnce mid-logout must return null immediately without calling refreshFn
+    const midLogoutRefresh = await coordinator.refreshOnce({
+      staleAccessToken: "old-jwt",
+      refreshFn,
+    });
+    expect(midLogoutRefresh).toBeNull();
+    expect(refreshFn).not.toHaveBeenCalled();
+
+    // Delayed SESSION_REFRESHED arriving while logout is still pending must stay rejected
+    externalSender.postMessage({
+      type: "SESSION_REFRESHED",
+      session: {
+        accessToken: "delayed-mid-logout-jwt",
+        expiresInSeconds: 900,
+        user: {
+          id: "aaaa1111-1111-4111-8111-111111111111",
+          email: "customer@cinema.local",
+          fullName: "Nguyễn Khách Hàng",
+          role: ROLES.CUSTOMER,
+          cinemaClusterId: null,
+        },
+      },
+      startedAt: Date.now() + 1000,
+      timestamp: Date.now() + 1000,
+      startClock: 99,
+      clock: 99,
+    });
+    expect(onExternalSession).not.toHaveBeenCalled();
+
+    finishLogout();
+    await logoutPromise;
+
+    externalSender.close();
+    coordinator.dispose();
+  });
 });
 
 describe("open-redirect validator, role permissions & verification fragment parser", () => {

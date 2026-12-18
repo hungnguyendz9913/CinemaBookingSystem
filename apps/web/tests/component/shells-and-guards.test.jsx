@@ -909,4 +909,124 @@ describe("AuthSessionProvider — logout coordination, stale refresh discarding,
     expect(capturedAuth.lastReason).toBe("logout_failed");
     expect(capturedAuth.refreshBlocked).toBe(true);
   });
+
+  it("ignores stale 401 responses from authorizedRequest after logout or account switch", async () => {
+    /** @type {(err: any) => void} */
+    let rejectExpiredCall = () => {};
+    /** @type {(err: any) => void} */
+    let rejectRevokedCall = () => {};
+    let callCount = 0;
+
+    const requestAuthorizedMock = vi.fn(() => {
+      callCount += 1;
+      return new Promise((_resolve, reject) => {
+        if (callCount === 1) {
+          rejectExpiredCall = reject;
+        } else {
+          rejectRevokedCall = reject;
+        }
+      });
+    });
+    const refreshMock = vi.fn();
+    const loginMock = vi.fn().mockResolvedValue({
+      accessToken: "jwt-manager-new",
+      expiresInSeconds: 900,
+      user: DEMO_USERS.manager,
+    });
+    const logoutMock = vi.fn().mockResolvedValue(undefined);
+
+    /** @type {any} */
+    let capturedAuth = null;
+    function CaptureAuth() {
+      capturedAuth = useAuthSession();
+      return (
+        <div>
+          <span data-testid="auth-status">{capturedAuth.status}</span>
+          <span data-testid="auth-email">{capturedAuth.user?.email ?? "none"}</span>
+          <span data-testid="auth-reason">{capturedAuth.lastReason ?? "none"}</span>
+        </div>
+      );
+    }
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthSessionProvider
+          initialState={authedState(DEMO_USERS.customer)}
+          authApi={{
+            login: loginMock,
+            register: vi.fn(),
+            resendVerification: vi.fn(),
+            verifyEmail: vi.fn(),
+            refresh: refreshMock,
+            logout: logoutMock,
+            requestAuthorized: requestAuthorizedMock,
+          }}
+          skipBootstrap
+        >
+          <CaptureAuth />
+        </AuthSessionProvider>
+      </QueryClientProvider>,
+    );
+
+    // Case A: 401 AUTH_TOKEN_EXPIRED settling after logout MUST NOT invoke refreshSession
+    const reqBeforeLogout = capturedAuth
+      .authorizedRequest("/account/bookings")
+      .catch((err) => err);
+    await act(async () => {
+      await capturedAuth.logout();
+    });
+    await act(async () => {
+      rejectExpiredCall({
+        status: 401,
+        code: "AUTH_TOKEN_EXPIRED",
+        message: "Expired",
+      });
+      await reqBeforeLogout;
+    });
+    expect(refreshMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId("auth-status")).toHaveTextContent("unauthenticated");
+    expect(screen.getByTestId("auth-reason")).toHaveTextContent("logout");
+
+    // Case B: 401 AUTH_SESSION_REVOKED from old session settling after new login MUST NOT clear new session
+    await act(async () => {
+      await capturedAuth.login({
+        email: DEMO_USERS.manager.email,
+        password: "DemoPassword123!",
+      });
+    });
+    const reqUnderManager1 = capturedAuth
+      .authorizedRequest("/operations/showtimes")
+      .catch((err) => err);
+    loginMock.mockResolvedValueOnce({
+      accessToken: "jwt-admin-new",
+      expiresInSeconds: 900,
+      user: DEMO_USERS.admin,
+    });
+    await act(async () => {
+      await capturedAuth.login({
+        email: DEMO_USERS.admin.email,
+        password: "DemoPassword123!",
+      });
+    });
+    queryClient.setQueryData(["admin", "cinemas"], [{ id: "c-1" }]);
+
+    await act(async () => {
+      rejectRevokedCall({
+        status: 401,
+        code: "AUTH_SESSION_REVOKED",
+        message: "Old session revoked",
+      });
+      await reqUnderManager1;
+    });
+    expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated");
+    expect(screen.getByTestId("auth-email")).toHaveTextContent(
+      DEMO_USERS.admin.email,
+    );
+    expect(queryClient.getQueryData(["admin", "cinemas"])).toEqual([
+      { id: "c-1" },
+    ]);
+  });
 });

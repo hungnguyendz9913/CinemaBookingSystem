@@ -71,6 +71,7 @@ export function AuthSessionProvider({
       }
       const nextUser = session.user ?? null;
       if (hasAuthIdentityChanged(activeUserRef.current, nextUser)) {
+        sessionGenerationRef.current += 1;
         queryClient.clear();
       }
       activeUserRef.current = nextUser;
@@ -213,13 +214,20 @@ export function AuthSessionProvider({
 
   const authorizedRequest = useCallback(
     async (path, options = {}) => {
+      const requestGeneration = sessionGenerationRef.current;
       const token = stateRef.current.accessToken;
       try {
         return await authApi.requestAuthorized(path, options, token);
       } catch (err) {
+        if (requestGeneration !== sessionGenerationRef.current) {
+          throw err;
+        }
         if (err?.status === 401 && err?.code === ERROR_CODES.AUTH_TOKEN_EXPIRED) {
           const renewed = await refreshSession();
-          if (renewed?.accessToken) {
+          if (
+            renewed?.accessToken &&
+            requestGeneration === sessionGenerationRef.current
+          ) {
             return authApi.requestAuthorized(path, options, renewed.accessToken);
           }
           throw err;
@@ -230,12 +238,19 @@ export function AuthSessionProvider({
             err?.code === ERROR_CODES.AUTH_UNAUTHORIZED ||
             err?.code === ERROR_CODES.AUTH_TOKEN_REUSED)
         ) {
-          clearPrivateState(err.code.toLowerCase());
+          const reason = err.code.toLowerCase();
+          if (
+            err.code === ERROR_CODES.AUTH_SESSION_REVOKED ||
+            err.code === ERROR_CODES.AUTH_TOKEN_REUSED
+          ) {
+            getCoordinator().broadcastCleared(reason);
+          }
+          clearPrivateState(reason);
         }
         throw err;
       }
     },
-    [authApi, clearPrivateState, refreshSession],
+    [authApi, clearPrivateState, getCoordinator, refreshSession],
   );
 
   const clearLastReason = useCallback(() => {

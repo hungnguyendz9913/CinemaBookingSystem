@@ -68,6 +68,7 @@ export function createRefreshCoordinator(options = {}) {
   let lastClearedClock = -1;
   let lastClearedAt = 0;
   let terminatedByClear = false;
+  let logoutInProgress = 0;
 
   function abortActiveRefresh() {
     if (activeRefreshController) {
@@ -236,25 +237,30 @@ export function createRefreshCoordinator(options = {}) {
    * @param {() => Promise<void>} logoutFn
    */
   async function coordinateLogout(logoutFn) {
-    beginLogout();
+    logoutInProgress += 1;
     try {
-      channel?.postMessage({
-        type: "LOGOUT_STARTED",
-        timestamp: lastClearedAt,
-        clock: logicalClock,
-      });
-    } catch {
-      // Ignore closed channel errors during teardown.
-    }
+      beginLogout();
+      try {
+        channel?.postMessage({
+          type: "LOGOUT_STARTED",
+          timestamp: lastClearedAt,
+          clock: logicalClock,
+        });
+      } catch {
+        // Ignore closed channel errors during teardown.
+      }
 
-    const execute = async () => {
-      await logoutFn();
-    };
+      const execute = async () => {
+        await logoutFn();
+      };
 
-    if (locks?.request) {
-      await locks.request(LOCK_NAME, execute);
-    } else {
-      await execute();
+      if (locks?.request) {
+        await locks.request(LOCK_NAME, execute);
+      } else {
+        await execute();
+      }
+    } finally {
+      logoutInProgress -= 1;
     }
   }
 
@@ -268,6 +274,10 @@ export function createRefreshCoordinator(options = {}) {
    * }} params
    */
   function refreshOnce({ staleAccessToken = null, refreshFn }) {
+    if (logoutInProgress > 0 || terminatedByClear) {
+      return Promise.resolve(null);
+    }
+
     if (inFlightPromise) {
       return inFlightPromise;
     }
@@ -275,10 +285,13 @@ export function createRefreshCoordinator(options = {}) {
     const startGeneration = generation;
     const startClock = ++logicalClock;
     const startedAt = Date.now();
-    terminatedByClear = false;
 
     const executeLocked = async () => {
-      if (startGeneration !== generation || terminatedByClear) {
+      if (
+        logoutInProgress > 0 ||
+        startGeneration !== generation ||
+        terminatedByClear
+      ) {
         return null;
       }
 
@@ -321,6 +334,7 @@ export function createRefreshCoordinator(options = {}) {
           : await rawRefreshPromise;
 
         if (
+          logoutInProgress > 0 ||
           startGeneration !== generation ||
           terminatedByClear ||
           (lastClearedClock >= 0 && startClock <= lastClearedClock)

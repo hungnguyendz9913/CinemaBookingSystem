@@ -140,10 +140,11 @@ can run independently.
 
 | Command | Purpose |
 | --- | --- |
-| `docker compose up --build` | Start the full application |
+| `docker compose up --build` | Start the full local development stack (auto-merges `docker-compose.override.yml` dev defaults) |
 | `docker compose up --build core` | Start Core with dependencies. Substitute payment, notification or web |
 | `docker compose --env-file .env -f apps/docker-compose.yml up --build` | Serve the standalone SPA. Use the root stack for the Core proxy |
-| `docker compose --env-file .env -f services/docker-compose.yml up --build` | Start the backend stack |
+| `docker compose --env-file .env -f services/docker-compose.yml -f docker-compose.override.yml up --build` | Start the local backend stack with dev credentials |
+| `docker compose -f services/docker-compose.yml -f services/docker-compose.prod.yml up -d` | Production deployment overlay (requires explicit credentials and disables dev defaults) |
 | `pnpm run build`, `docker compose --profile e2e build` | Build packages and images |
 | `docker compose run --rm core pnpm run db:migrate` | Migrate one service after building its image |
 | `pnpm run test:unit` | Run workspace unit and component suites |
