@@ -1,15 +1,28 @@
 import { CheckCircle2, X } from "lucide-react";
+import { useEffect } from "react";
 import { cn } from "../../lib/cn.js";
 
 /**
  * Accessible status toast/banner (`COMMON-08`, `aria-live="polite"`).
+ * Auto-dismisses after `durationMs` (default 5000 ms) when `onDismiss` is provided.
  * @param {{
  *   message: string | null | undefined,
  *   onDismiss?: () => void,
+ *   durationMs?: number,
  *   className?: string,
  * }} props
  */
-export function Toast({ message, onDismiss, className }) {
+export function Toast({ message, onDismiss, durationMs = 5000, className }) {
+  useEffect(() => {
+    if (!message || !onDismiss || durationMs <= 0) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      onDismiss();
+    }, durationMs);
+    return () => clearTimeout(timer);
+  }, [message, onDismiss, durationMs]);
+
   if (!message) {
     return null;
   }

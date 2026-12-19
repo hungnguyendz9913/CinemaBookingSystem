@@ -17,6 +17,9 @@ export function localizeCatalogFieldError(field, rawMessage) {
     if (msg.includes("control")) {
       return "Tên thể loại không được chứa ký tự điều khiển.";
     }
+    if (msg.includes("letter or number")) {
+      return "Tên thể loại phải chứa ít nhất một chữ cái hoặc chữ số.";
+    }
     if (msg.includes("100") || msg.includes("too_big")) {
       return "Tên thể loại tối đa 100 ký tự.";
     }

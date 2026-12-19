@@ -35,7 +35,7 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
     await adminSidebar.getByRole("link", { name: "Thể loại" }).click();
     await expect(page).toHaveURL(/\/admin\/genres$/);
     await expect(
-      page.getByRole("heading", { name: /quản lý thể loại phim/i }),
+      page.getByRole("heading", { name: /^thể loại phim$/i }),
     ).toBeVisible();
     await expectNoHorizontalOverflow(page);
 
@@ -63,7 +63,7 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
 
     // URL-synced genre search (ADM-11)
     await page.getByLabel(/tìm kiếm thể loại/i).fill(genreName);
-    await page.getByRole("button", { name: /^tìm$/i }).click();
+    await page.getByRole("button", { name: /^tìm kiếm$/i }).click();
     await expect(page).toHaveURL(new RegExp(`q=${genreName}`));
     await expect(
       page.getByRole("table").getByText(genreName, { exact: true }),

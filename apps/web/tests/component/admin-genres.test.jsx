@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
+import { Toast } from "../../src/components/ui/toast.jsx";
 import { ApiError } from "../../src/features/auth/api.js";
 import { AuthSessionProvider } from "../../src/features/auth/auth-context.jsx";
 import { createAppRoutes } from "../../src/routes/router.jsx";
@@ -69,22 +70,46 @@ describe("SCR-ADM-06 Genre list and entry (RTL)", () => {
             message: "Database error",
           });
         }
-        return { items: [], page: 1, pageSize: 20, totalItems: 0 };
+        return { items: [], page: 1, pageSize: 10, totalItems: 0 };
       }
       throw new Error(`Unexpected path: ${path}`);
     });
 
     renderGenresRoute({ requestAuthorized });
 
+    // Prototype-aligned clean heading without internal SCR/BR codes
+    expect(
+      await screen.findByRole("heading", { name: /^thể loại phim$/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/SCR-ADM-06/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/BR-105/i)).not.toBeInTheDocument();
+
+    // Mobile-first order: creation form precedes list/search in DOM, positioned right on desktop
+    const formAside = screen.getByRole("complementary", {
+      name: /biểu mẫu thêm thể loại/i,
+    });
+    const searchRegion = screen.getByRole("search");
+    expect(
+      Boolean(
+        formAside.compareDocumentPosition(searchRegion) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(formAside.className).toMatch(/lg:col-start-2/);
+
     // Initial empty state (COMMON-04)
     expect(
       await screen.findByText(/chưa có thể loại phim nào/i),
     ).toBeInTheDocument();
 
-    // Search creates filtered no-match state with clear action
+    // Icon-only search button with accessible name
     const searchInput = screen.getByLabelText(/tìm kiếm thể loại/i);
     await user.type(searchInput, "sci");
-    await user.click(screen.getByRole("button", { name: /^tìm$/i }));
+    const searchButton = screen.getByRole("button", {
+      name: /^tìm kiếm$/i,
+    });
+    expect(searchButton.textContent?.trim()).toBe("");
+    await user.click(searchButton);
     expect(
       await screen.findByText(/không tìm thấy thể loại phù hợp/i),
     ).toBeInTheDocument();
@@ -108,7 +133,7 @@ describe("SCR-ADM-06 Genre list and entry (RTL)", () => {
     let resolveCreate = /** @type {(() => void) | undefined} */ (undefined);
     const requestAuthorized = vi.fn().mockImplementation(async (path, opts) => {
       if (path.startsWith("/admin/genres") && (!opts?.method || opts.method === "GET")) {
-        return { items: [...genres], page: 1, pageSize: 20, totalItems: genres.length };
+        return { items: [...genres], page: 1, pageSize: 10, totalItems: genres.length };
       }
       if (path === "/admin/genres" && opts?.method === "POST") {
         if (opts.body.name.toLowerCase() === "drama") {
@@ -135,6 +160,19 @@ describe("SCR-ADM-06 Genre list and entry (RTL)", () => {
 
     renderGenresRoute({ requestAuthorized });
     expect(await screen.findByText("Drama")).toBeInTheDocument();
+
+    // Table shows STT, Tên thể loại, and shortened Mã định danh with copy action
+    const table = screen.getByRole("table");
+    expect(table).toHaveTextContent("STT");
+    expect(table).toHaveTextContent("Tên thể loại");
+    expect(table).toHaveTextContent("Mã định danh");
+    expect(table).toHaveTextContent("1");
+    expect(table).toHaveTextContent("bbbb1111…");
+    expect(
+      screen.getByRole("button", {
+        name: /sao chép mã định danh drama: bbbb1111-1111-4111-8111-111111111111/i,
+      }),
+    ).toBeInTheDocument();
 
     // BR-105: No Edit or Delete buttons on genres
     expect(
@@ -169,9 +207,20 @@ describe("SCR-ADM-06 Genre list and entry (RTL)", () => {
     ).toBeInTheDocument();
     expect(nameInput).toHaveAttribute("aria-invalid", "true");
 
-    // Busy lock while submitting + reset & toast on 201
+    // Symbols-only input rejected locally
     await user.clear(nameInput);
-    await user.type(nameInput, "Hành động");
+    await user.type(nameInput, "!@#");
+    await user.click(submitBtn);
+    expect(
+      await screen.findByText(/phải chứa ít nhất một chữ cái hoặc chữ số/i),
+    ).toBeInTheDocument();
+
+    // Busy lock while submitting + live preview + normalized output + reset & toast on 201
+    await user.clear(nameInput);
+    await user.type(nameInput, "  hành   động  ");
+    expect(
+      await screen.findByText(/tên sẽ lưu:\s*"Hành động"/i),
+    ).toBeInTheDocument();
     await user.click(submitBtn);
 
     await waitFor(() => {
@@ -186,11 +235,12 @@ describe("SCR-ADM-06 Genre list and entry (RTL)", () => {
     expect(await screen.findByText("Hành động")).toBeInTheDocument();
   });
 
-  it("syncs pagination and search query with URL parameters", async () => {
+  it("requests 10 items per page and syncs pagination and search query with URL parameters", async () => {
     const user = userEvent.setup();
     const requestAuthorized = vi.fn().mockImplementation(async (path) => {
       const url = new URL(`http://test.local${path}`);
       const page = Number(url.searchParams.get("page") ?? "1");
+      const pageSize = Number(url.searchParams.get("pageSize") ?? "10");
       return {
         items: [
           {
@@ -199,16 +249,119 @@ describe("SCR-ADM-06 Genre list and entry (RTL)", () => {
           },
         ],
         page,
-        pageSize: 20,
-        totalItems: 25,
+        pageSize,
+        totalItems: 15,
       };
     });
 
     const { router } = renderGenresRoute({ requestAuthorized });
     expect(await screen.findByText("Action")).toBeInTheDocument();
+    expect(requestAuthorized).toHaveBeenCalledWith(
+      expect.stringContaining("pageSize=10"),
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(
+      screen.getByText(/hiển thị 1–1 trên 15 thể loại/i),
+    ).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /trang sau/i }));
+    const prevButton = screen.getByRole("button", { name: /trang trước/i });
+    const nextButton = screen.getByRole("button", { name: /trang sau/i });
+    // Icon <svg> must be a direct child of <button> (not wrapped in an inline <span>) so icon + text stay on 1 row
+    expect(prevButton.querySelector(":scope > svg")).not.toBeNull();
+    expect(nextButton.querySelector(":scope > svg")).not.toBeNull();
+    expect(nextButton.className).toMatch(/whitespace-nowrap/);
+
+    await user.click(nextButton);
     expect(await screen.findByText("Hoạt hình")).toBeInTheDocument();
     expect(router.state.location.search).toContain("page=2");
+    expect(
+      screen.getByText(/hiển thị 11–11 trên 15 thể loại/i),
+    ).toBeInTheDocument();
+  });
+
+  it("shows up to 3 debounced search suggestions without mutating table URL until a suggestion is chosen", async () => {
+    const user = userEvent.setup();
+    const requestAuthorized = vi.fn().mockImplementation(async (path) => {
+      const url = new URL(`http://test.local${path}`);
+      const q = url.searchParams.get("q") ?? "";
+      const pageSize = Number(url.searchParams.get("pageSize") ?? "10");
+      if (pageSize === 3 && q === "hanh") {
+        return {
+          items: [
+            { id: "bbbb1111-1111-4111-8111-111111111111", name: "Hành động" },
+            { id: "bbbb2222-2222-4222-8222-222222222222", name: "Hành trình" },
+            { id: "bbbb3333-3333-4333-8333-333333333333", name: "Phim hành động" },
+          ],
+          page: 1,
+          pageSize: 3,
+          totalItems: 3,
+        };
+      }
+      if (q === "Hành động") {
+        return {
+          items: [
+            { id: "bbbb1111-1111-4111-8111-111111111111", name: "Hành động" },
+          ],
+          page: 1,
+          pageSize: 10,
+          totalItems: 1,
+        };
+      }
+      return {
+        items: [
+          { id: "bbbb4444-4444-4444-8444-444444444444", name: "Tâm lý" },
+        ],
+        page: 1,
+        pageSize: 10,
+        totalItems: 1,
+      };
+    });
+
+    const { router } = renderGenresRoute({ requestAuthorized });
+    expect(await screen.findByText("Tâm lý")).toBeInTheDocument();
+
+    const searchInput = screen.getByLabelText(/tìm kiếm thể loại/i);
+    await user.type(searchInput, "hanh");
+
+    const listbox = await screen.findByRole("listbox", {
+      name: /gợi ý thể loại/i,
+    });
+    const options = within(listbox).getAllByRole("option");
+    expect(options).toHaveLength(3);
+    expect(options.map((o) => o.textContent?.trim())).toEqual([
+      "Hành động",
+      "Hành trình",
+      "Phim hành động",
+    ]);
+    // Table URL has not changed while only typing suggestions
+    expect(router.state.location.search).toBe("");
+
+    await user.click(options[0]);
+    expect(await screen.findByText("Hành động")).toBeInTheDocument();
+    expect(router.state.location.search).toContain("q=H%C3%A0nh");
+    expect(
+      screen.queryByRole("listbox", { name: /gợi ý thể loại/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("Toast auto-dismisses after 5000ms by default", () => {
+    vi.useFakeTimers();
+    try {
+      const onDismiss = vi.fn();
+      render(<Toast message='Đã thêm thể loại "Hành động".' onDismiss={onDismiss} />);
+
+      act(() => {
+        vi.advanceTimersByTime(4999);
+      });
+      expect(onDismiss).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

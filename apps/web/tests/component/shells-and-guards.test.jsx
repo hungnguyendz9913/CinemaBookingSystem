@@ -240,7 +240,7 @@ describe("OpsAdminShell — strict role-permitted sidebar items", () => {
     expect(within(sidebar).queryByText("Người dùng")).toBeNull();
   });
 
-  it("shows exactly 9 configuration/operational items for Admin and NO check-in entry", async () => {
+  it("shows exactly 9 configuration/operational items for Admin in prototype order, active red highlight, footer user identity, and NO check-in entry", async () => {
     renderApp({
       initialEntries: ["/admin/cinemas"],
       initialAuthState: authedState(DEMO_USERS.admin),
@@ -255,13 +255,36 @@ describe("OpsAdminShell — strict role-permitted sidebar items", () => {
       "Thể loại",
       "Phim",
       "Bảng giá",
-      "Combo",
-      "Người dùng",
+      "Combo bắp nước",
       "Suất chiếu",
       "Đặt chỗ",
+      "Người dùng",
       "Báo cáo",
     ]);
     expect(within(sidebar).queryByText(/check-?in|soát vé/i)).toBeNull();
+
+    const activeLink = within(sidebar).getByRole("link", { name: "Cụm rạp" });
+    expect(activeLink.className).toMatch(/bg-\[var\(--primary\)\]/);
+    expect(activeLink.className).toMatch(/text-\[var\(--primary-foreground\)\]/);
+    expect(activeLink.className).not.toMatch(/underline/);
+
+    const aside = sidebar.closest("aside");
+    expect(aside).not.toBeNull();
+    const asideEl = /** @type {HTMLElement} */ (aside);
+    expect(
+      within(asideEl).getByText(/vai trò:.*toàn hệ thống/i),
+    ).toBeInTheDocument();
+
+    const logoutBtn = within(asideEl).getByRole("button", {
+      name: "Đăng xuất",
+    });
+    const footer = logoutBtn.parentElement;
+    expect(footer).not.toBeNull();
+    expect(
+      within(/** @type {HTMLElement} */ (footer)).getByText(
+        DEMO_USERS.admin.fullName,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("supports collapsible tablet drawer in OpsAdminShell", async () => {

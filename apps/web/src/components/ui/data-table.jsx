@@ -10,7 +10,7 @@ import { Skeleton } from "./skeleton.jsx";
  *
  * @template T
  * @param {{
- *   columns: Array<{ key: string, header: string, className?: string, render: (item: T) => import("react").ReactNode }>,
+ *   columns: Array<{ key: string, header: string, className?: string, render: (item: T, index: number) => import("react").ReactNode }>,
  *   items: T[],
  *   getRowKey: (item: T) => string,
  *   caption: string,
@@ -30,6 +30,7 @@ import { Skeleton } from "./skeleton.jsx";
  *   page: number,
  *   pageSize: number,
  *   totalItems: number,
+ *   itemLabel?: string,
  *   onPageChange: (nextPage: number) => void,
  * }} props
  */
@@ -54,6 +55,7 @@ export function DataTable({
   page,
   pageSize,
   totalItems,
+  itemLabel = "mục",
   onPageChange,
 }) {
   if (isLoading) {
@@ -143,49 +145,53 @@ export function DataTable({
         </p>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--card)] shadow-xs">
-        <table className="w-full border-collapse text-left text-sm">
-          <caption className="sr-only">{caption}</caption>
-          <thead className="border-b border-[var(--border-subtle)] bg-[var(--muted)] text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
-            <tr>
-              {columns.map((column) => (
-                <th
-                  key={column.key}
-                  scope="col"
-                  className={`px-4 py-3 ${column.className ?? ""}`}
-                >
-                  {column.header}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[var(--border-subtle)]">
-            {items.map((item) => (
-              <tr
-                key={getRowKey(item)}
-                className="transition-colors hover:bg-slate-50/70"
-              >
+      <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--card)] shadow-xs">
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <caption className="sr-only">{caption}</caption>
+            <thead className="border-b border-[var(--border-subtle)] bg-[var(--muted)] text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
+              <tr>
                 {columns.map((column) => (
-                  <td
+                  <th
                     key={column.key}
-                    className={`px-4 py-3 align-middle ${column.className ?? ""}`}
+                    scope="col"
+                    className={`px-4 py-3 ${column.className ?? ""}`}
                   >
-                    {column.render(item)}
-                  </td>
+                    {column.header}
+                  </th>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-subtle)]">
+              {items.map((item, index) => (
+                <tr
+                  key={getRowKey(item)}
+                  className="transition-colors hover:bg-slate-50/70"
+                >
+                  {columns.map((column) => (
+                    <td
+                      key={column.key}
+                      className={`px-4 py-3 align-middle ${column.className ?? ""}`}
+                    >
+                      {column.render(item, index)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
 
-      <Pagination
-        page={page}
-        pageSize={pageSize}
-        totalItems={totalItems}
-        onPageChange={onPageChange}
-        disabled={isFetching}
-      />
+        <Pagination
+          page={page}
+          pageSize={pageSize}
+          totalItems={totalItems}
+          itemCount={items.length}
+          itemLabel={itemLabel}
+          onPageChange={onPageChange}
+          disabled={isFetching}
+        />
+      </div>
     </div>
   );
 }

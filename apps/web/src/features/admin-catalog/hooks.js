@@ -6,6 +6,7 @@ import { createAdminCatalogApi } from "./api.js";
 export const adminCatalogKeys = {
   all: ["admin"],
   genres: (params) => ["admin", "genres", params],
+  genreSuggestions: (q) => ["admin", "genre-suggestions", q],
   genreOptions: (params) => ["admin", "genre-options", params],
   movies: (params) => ["admin", "movies", params],
   movie: (movieId) => ["admin", "movie", movieId],
@@ -23,13 +24,29 @@ function useAdminCatalogApi() {
  * Query paginated Admin genres (`ADM-11`).
  * @param {{ q?: string, page?: number, pageSize?: number }} params
  */
-export function useGenres({ q = "", page = 1, pageSize = 20 } = {}) {
+export function useGenres({ q = "", page = 1, pageSize = 10 } = {}) {
   const api = useAdminCatalogApi();
   const normalized = { q: q.trim(), page, pageSize };
 
   return useQuery({
     queryKey: adminCatalogKeys.genres(normalized),
     queryFn: () => api.listGenres(normalized),
+  });
+}
+
+/**
+ * Query up to 3 top-ranked genre search suggestions (`ADM-11`).
+ * @param {string} [q]
+ */
+export function useGenreSuggestions(q = "") {
+  const api = useAdminCatalogApi();
+  const trimmed = q.trim();
+
+  return useQuery({
+    queryKey: adminCatalogKeys.genreSuggestions(trimmed),
+    queryFn: () => api.listGenres({ q: trimmed, page: 1, pageSize: 3 }),
+    enabled: trimmed.length >= 1,
+    staleTime: 15_000,
   });
 }
 
