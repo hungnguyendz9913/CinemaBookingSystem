@@ -76,7 +76,28 @@ export function useCreateGenre() {
     mutationFn: (payload) => api.createGenre(payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin", "genres"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "genre-suggestions"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "genre-options"] });
+    },
+  });
+}
+
+/**
+ * Rename an existing movie genre (`ADM-12B`) and invalidate genre + movie caches.
+ */
+export function useUpdateGenre() {
+  const api = useAdminCatalogApi();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    /** @param {{ genreId: string, name: string }} payload */
+    mutationFn: ({ genreId, name }) => api.updateGenre(genreId, { name }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "genres"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "genre-suggestions"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "genre-options"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "movies"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "movie"] });
     },
   });
 }

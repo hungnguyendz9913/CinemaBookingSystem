@@ -17,7 +17,7 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
     await page.setViewportSize({ width: 1280, height: 800 });
 
     const uniqueId = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
-    const genreName = `CatalogGenre-${uniqueId}`;
+    const genreName = `Cataloggenre ${uniqueId}`;
     const movieTitle = `E2E River ${uniqueId}`;
     const editedTitle = `E2E River Updated ${uniqueId}`;
     const validPosterUrl = `https://res.cloudinary.com/${CLOUDINARY_CLOUD_NAME}/image/upload/v1734567890/posters/e2e-${uniqueId}.jpg`;
@@ -51,7 +51,7 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
       page.getByRole("table").getByText(genreName, { exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: /xóa|chỉnh sửa|sửa/i }),
+      page.getByRole("button", { name: /xóa thể loại|^xóa$/i }),
     ).toHaveCount(0);
 
     // Case-insensitive duplicate blocked with 409 CONFLICT (M-03)
@@ -61,12 +61,28 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
       page.getByText(/tên thể loại này đã tồn tại/i),
     ).toBeVisible();
 
-    // URL-synced genre search (ADM-11)
-    await page.getByLabel(/tìm kiếm thể loại/i).fill(genreName);
-    await page.getByRole("button", { name: /^tìm kiếm$/i }).click();
-    await expect(page).toHaveURL(new RegExp(`q=${genreName}`));
+    // Rename genre via EditGenreDialog (ADM-12B)
+    const renamedGenre = `${genreName} edited`;
+    await page
+      .getByRole("button", { name: `Chỉnh sửa thể loại ${genreName}` })
+      .click();
+    const editDialog = page.getByRole("dialog");
+    await expect(editDialog).toBeVisible();
+    await editDialog.getByLabel(/tên thể loại/i).fill(renamedGenre);
+    await editDialog.getByRole("button", { name: /lưu thay đổi/i }).click();
     await expect(
-      page.getByRole("table").getByText(genreName, { exact: true }),
+      page.getByText(`Đã cập nhật thể loại thành "${renamedGenre}"`),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("table").getByText(renamedGenre, { exact: true }),
+    ).toBeVisible();
+
+    // URL-synced genre search (ADM-11)
+    await page.getByLabel(/tìm kiếm thể loại/i).fill(renamedGenre);
+    await page.getByRole("button", { name: /^tìm kiếm$/i }).click();
+    await expect(page).toHaveURL(/q=/);
+    await expect(
+      page.getByRole("table").getByText(renamedGenre, { exact: true }),
     ).toBeVisible();
 
     // 3. Navigate to SCR-ADM-07 (/admin/movies) -> verify M-09 copy & no Delete button
@@ -93,9 +109,9 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
     await page.getByLabel(/mô tả phim/i).fill("Hành trình kiểm thử E2E danh mục phim.");
     await page.getByLabel(/thời lượng/i).fill("118");
 
-    await page.getByPlaceholder(/lọc nhanh thể loại/i).fill(genreName);
+    await page.getByPlaceholder(/lọc nhanh thể loại/i).fill(renamedGenre);
     const createdGenreCheckbox = page.getByRole("checkbox", {
-      name: genreName,
+      name: renamedGenre,
     });
     await expect(createdGenreCheckbox).toBeVisible();
     await createdGenreCheckbox.check();
@@ -111,9 +127,9 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
     );
 
     // 5. Verify M-05 prefill on edit screen and update movie (ADM-16)
-    await page.getByPlaceholder(/lọc nhanh thể loại/i).fill(genreName);
+    await page.getByPlaceholder(/lọc nhanh thể loại/i).fill(renamedGenre);
     await expect(
-      page.getByRole("checkbox", { name: genreName }),
+      page.getByRole("checkbox", { name: renamedGenre }),
     ).toBeChecked();
 
     await page.getByLabel(/tên phim/i).fill(editedTitle);

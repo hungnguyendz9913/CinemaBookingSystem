@@ -39,6 +39,16 @@ export function createAdminCatalogApi(authorizedRequest) {
       }),
 
     /**
+     * @param {string} genreId
+     * @param {{ name: string }} payload
+     */
+    updateGenre: (genreId, { name }) =>
+      authorizedRequest(`/admin/genres/${genreId}`, {
+        method: "PATCH",
+        body: { name },
+      }),
+
+    /**
      * @param {{ q?: string, genreId?: string, status?: string, page?: number, pageSize?: number }} [params]
      */
     listMovies: ({ q, genreId, status, page = 1, pageSize = 20 } = {}) =>

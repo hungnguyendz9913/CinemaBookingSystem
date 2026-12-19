@@ -174,9 +174,12 @@ describe("SCR-ADM-06 Genre list and entry (RTL)", () => {
       }),
     ).toBeInTheDocument();
 
-    // BR-105: No Edit or Delete buttons on genres
+    // BR-105: Rename button exists, zero Delete buttons on genres
     expect(
-      screen.queryByRole("button", { name: /xóa|chỉnh sửa|sửa/i }),
+      screen.getByRole("button", { name: /chỉnh sửa thể loại drama/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /xóa thể loại|^xóa$/i }),
     ).not.toBeInTheDocument();
 
     const nameInput = screen.getByLabelText(/tên thể loại/i);
@@ -363,5 +366,110 @@ describe("SCR-ADM-06 Genre list and entry (RTL)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("EditGenreDialog validates locally, previews normalized output, handles cancel/409/404, and renames on 200 without Delete buttons", async () => {
+    const user = userEvent.setup();
+    let genres = [
+      { id: "bbbb1111-1111-4111-8111-111111111111", name: "Hành động" },
+      { id: "bbbb2222-2222-4222-8222-222222222222", name: "Tâm lý" },
+    ];
+    let patchBehavior = "normal";
+    const patchCalls = [];
+
+    const requestAuthorized = vi.fn().mockImplementation(async (path, opts) => {
+      if (path.startsWith("/admin/genres") && (!opts?.method || opts.method === "GET")) {
+        return {
+          items: [...genres],
+          page: 1,
+          pageSize: 10,
+          totalItems: genres.length,
+        };
+      }
+      if (
+        path === "/admin/genres/bbbb1111-1111-4111-8111-111111111111" &&
+        opts?.method === "PATCH"
+      ) {
+        patchCalls.push(opts.body);
+        if (patchBehavior === "not_found") {
+          throw new ApiError({
+            status: 404,
+            code: ERROR_CODES.RESOURCE_NOT_FOUND,
+            message: "Không tìm thấy thể loại.",
+          });
+        }
+        if (opts.body.name.toLowerCase() === "tâm lý") {
+          throw new ApiError({
+            status: 409,
+            code: ERROR_CODES.CONFLICT,
+            message: "Thể loại phim đã tồn tại.",
+            details: [{ field: "name", message: "Tên thể loại này đã tồn tại." }],
+          });
+        }
+        genres = genres.map((g) =>
+          g.id === "bbbb1111-1111-4111-8111-111111111111"
+            ? { ...g, name: opts.body.name }
+            : g,
+        );
+        return {
+          id: "bbbb1111-1111-4111-8111-111111111111",
+          name: opts.body.name,
+        };
+      }
+      throw new Error(`Unexpected call: ${path}`);
+    });
+
+    renderGenresRoute({ requestAuthorized });
+    const editBtn = await screen.findByRole("button", {
+      name: /chỉnh sửa thể loại hành động/i,
+    });
+
+    // Open dialog & cancel -> 0 PATCH calls and focus restored to trigger
+    await user.click(editBtn);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByDisplayValue("Hành động")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: /^hủy$/i }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(patchCalls).toHaveLength(0);
+    expect(editBtn).toHaveFocus();
+
+    // Open again -> 409 duplicate mapped to dialog field -> 404 alert -> 200 success
+    await user.click(editBtn);
+    const openDialog = screen.getByRole("dialog");
+    const editInput = within(openDialog).getByLabelText(/tên thể loại/i);
+    const saveBtn = within(openDialog).getByRole("button", {
+      name: /lưu thay đổi/i,
+    });
+
+    await user.clear(editInput);
+    await user.type(editInput, "tâm lý");
+    await user.click(saveBtn);
+    expect(
+      await within(openDialog).findByText(/tên thể loại này đã tồn tại/i),
+    ).toBeInTheDocument();
+
+    patchBehavior = "not_found";
+    await user.clear(editInput);
+    await user.type(editInput, "Kinh dị");
+    await user.click(saveBtn);
+    expect(
+      await within(openDialog).findByText(/không tìm thấy dữ liệu/i),
+    ).toBeInTheDocument();
+
+    patchBehavior = "normal";
+    await user.clear(editInput);
+    await user.type(editInput, "  hành   động 3D  ");
+    expect(
+      within(openDialog).getByText(/tên sẽ lưu:\s*"Hành động 3D"/i),
+    ).toBeInTheDocument();
+    await user.click(saveBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(
+      await screen.findByText(/đã cập nhật thể loại thành "Hành động 3D"/i),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("Hành động 3D")).toBeInTheDocument();
   });
 });

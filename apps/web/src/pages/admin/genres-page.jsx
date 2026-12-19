@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Check, Copy, Search } from "lucide-react";
+import { Check, Copy, Pencil, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { useSearchParams } from "react-router";
@@ -9,11 +9,15 @@ import {
   normalizeSearchText,
   tokenizeSearchQuery,
 } from "@cinema-booking-system/shared/formatters";
-import { genreCreateRequestSchema } from "@cinema-booking-system/shared/schemas";
+import {
+  genreCreateRequestSchema,
+  genrePatchRequestSchema,
+} from "@cinema-booking-system/shared/schemas";
 import { Alert } from "../../components/ui/alert.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Card } from "../../components/ui/card.jsx";
 import { DataTable } from "../../components/ui/data-table.jsx";
+import { Dialog } from "../../components/ui/dialog.jsx";
 import { Input } from "../../components/ui/input.jsx";
 import { Label } from "../../components/ui/label.jsx";
 import { Toast } from "../../components/ui/toast.jsx";
@@ -21,6 +25,7 @@ import {
   useCreateGenre,
   useGenres,
   useGenreSuggestions,
+  useUpdateGenre,
 } from "../../features/admin-catalog/hooks.js";
 import {
   localizeCatalogFieldError,
@@ -288,6 +293,183 @@ function GenreSearchBar({ initialQuery, hasActiveFilter, onSearch, onClear }) {
 }
 
 /**
+ * Map Core genre mutation error onto the `name` field or banner alert.
+ * @param {any} err
+ * @param {import("react-hook-form").UseFormSetError<{ name: string }>} setError
+ * @param {import("react-hook-form").UseFormSetFocus<{ name: string }>} setFocus
+ * @param {(alert: { variant: "error" | "warning" | "info", title: string, message: string }) => void} setAlert
+ * @param {"create" | "update"} action
+ */
+function handleGenreMutationError(err, setError, setFocus, setAlert, action) {
+  if (
+    (err?.code === ERROR_CODES.VALIDATION_ERROR ||
+      err?.code === ERROR_CODES.CONFLICT) &&
+    Array.isArray(err?.details)
+  ) {
+    const nameDetail = err.details.find((item) => item.field === "name");
+    if (nameDetail) {
+      setError("name", {
+        type: "server",
+        message: localizeCatalogFieldError("name", nameDetail.message),
+      });
+      setFocus("name");
+      return;
+    }
+  }
+  if (err?.code === ERROR_CODES.CONFLICT || err?.status === 409) {
+    setError("name", {
+      type: "server",
+      message: "Tên thể loại này đã tồn tại.",
+    });
+    setFocus("name");
+    return;
+  }
+  setAlert(mapCatalogApiError(err, { action }));
+}
+
+/**
+ * Modal form dialog to rename an existing genre (`ADM-12B`, updated `BR-105`).
+ * Keyed on `genre.id` when open so form state resets cleanly per selected row.
+ * @param {{
+ *   genre: { id: string, name: string },
+ *   onClose: () => void,
+ *   onSuccess: (updated: { id: string, name: string }) => void,
+ * }} props
+ */
+function EditGenreDialog({ genre, onClose, onSuccess }) {
+  const inputId = useId();
+  const errorId = useId();
+  const helpId = useId();
+  const formId = useId();
+  const [dialogAlert, setDialogAlert] = useState(
+    /** @type {{ variant: "error" | "warning" | "info", title: string, message: string } | null} */ (
+      null
+    ),
+  );
+  const updateGenreMutation = useUpdateGenre();
+
+  const {
+    register,
+    control,
+    handleSubmit,
+    setError,
+    setFocus,
+    formState: { errors, isSubmitting },
+  } = useForm({
+    resolver: zodResolver(genrePatchRequestSchema),
+    defaultValues: { name: genre.name },
+  });
+
+  const rawDraft = useWatch({ control, name: "name" }) ?? "";
+  const normalizedPreview = normalizeGenreName(rawDraft);
+  const showPreview =
+    normalizedPreview.length > 0 &&
+    /[\p{L}\p{N}]/u.test(normalizedPreview) &&
+    normalizedPreview !== rawDraft.trim();
+
+  const busy = isSubmitting || updateGenreMutation.isPending;
+
+  async function onEditSubmit(values) {
+    setDialogAlert(null);
+    try {
+      const updated = await updateGenreMutation.mutateAsync({
+        genreId: genre.id,
+        name: normalizeGenreName(values.name),
+      });
+      onSuccess(updated);
+    } catch (err) {
+      handleGenreMutationError(
+        err,
+        setError,
+        setFocus,
+        setDialogAlert,
+        "update",
+      );
+    }
+  }
+
+  return (
+    <Dialog
+      open={true}
+      onClose={onClose}
+      disableClose={busy}
+      title="Chỉnh sửa thể loại"
+      description={`Cập nhật tên hiển thị cho thể loại "${genre.name}". Thay đổi sẽ tự động áp dụng cho các phim đang gắn thể loại này.`}
+      footer={
+        <>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onClose}
+            disabled={busy}
+          >
+            Hủy
+          </Button>
+          <Button
+            type="submit"
+            form={formId}
+            loading={busy}
+            loadingLabel="Đang lưu..."
+          >
+            Lưu thay đổi
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {dialogAlert && (
+          <Alert variant={dialogAlert.variant} title={dialogAlert.title}>
+            <p>{dialogAlert.message}</p>
+          </Alert>
+        )}
+        <form
+          id={formId}
+          onSubmit={handleSubmit(onEditSubmit)}
+          noValidate
+          className="space-y-3"
+        >
+          <div className="space-y-1.5">
+            <Label htmlFor={inputId} required>
+              Tên thể loại
+            </Label>
+            <Input
+              id={inputId}
+              invalid={Boolean(errors.name)}
+              aria-describedby={
+                errors.name ? `${helpId} ${errorId}` : helpId
+              }
+              disabled={busy}
+              {...register("name")}
+            />
+            {errors.name && (
+              <p
+                id={errorId}
+                role="alert"
+                className="text-xs font-medium text-[var(--error-fg)]"
+              >
+                {localizeCatalogFieldError("name", errors.name.message)}
+              </p>
+            )}
+            {showPreview && (
+              <p className="text-xs text-[var(--foreground)]">
+                {`Tên sẽ lưu: "${normalizedPreview}"`}
+              </p>
+            )}
+            <p
+              id={helpId}
+              className="text-xs text-[var(--muted-foreground)]"
+            >
+              Độ dài 1–100 ký tự; hệ thống tự động chuẩn hóa viết hoa và khoảng
+              trắng thừa.
+            </p>
+          </div>
+        </form>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
  * SCR-ADM-06 — Genre list and contextual entry form (`FR-12`, `UC-17`, `BR-105`, `DEC-01`).
  */
 export function AdminGenresPage() {
@@ -303,6 +485,9 @@ export function AdminGenresPage() {
     ),
   );
   const [copiedId, setCopiedId] = useState(/** @type {string | null} */ (null));
+  const [editingGenre, setEditingGenre] = useState(
+    /** @type {{ id: string, name: string } | null} */ (null),
+  );
   const [copyStatusText, setCopyStatusText] = useState("");
   const copyTimerRef = useRef(
     /** @type {ReturnType<typeof setTimeout> | null} */ (null),
@@ -373,30 +558,13 @@ export function AdminGenresPage() {
       reset({ name: "" });
       setToastMessage(`Đã thêm thể loại "${created.name}".`);
     } catch (err) {
-      if (
-        (err?.code === ERROR_CODES.VALIDATION_ERROR ||
-          err?.code === ERROR_CODES.CONFLICT) &&
-        Array.isArray(err?.details)
-      ) {
-        const nameDetail = err.details.find((item) => item.field === "name");
-        if (nameDetail) {
-          setError("name", {
-            type: "server",
-            message: localizeCatalogFieldError("name", nameDetail.message),
-          });
-          setFocus("name");
-          return;
-        }
-      }
-      if (err?.code === ERROR_CODES.CONFLICT || err?.status === 409) {
-        setError("name", {
-          type: "server",
-          message: "Tên thể loại này đã tồn tại.",
-        });
-        setFocus("name");
-        return;
-      }
-      setFormAlert(mapCatalogApiError(err, { action: "create" }));
+      handleGenreMutationError(
+        err,
+        setError,
+        setFocus,
+        setFormAlert,
+        "create",
+      );
     }
   }
 
@@ -479,6 +647,24 @@ export function AdminGenresPage() {
           </div>
         );
       },
+    },
+    {
+      key: "actions",
+      header: "Thao tác",
+      className: "w-32 text-right",
+      render: (genre) => (
+        <Button
+          type="button"
+          variant="outline"
+          size="compact"
+          className="whitespace-nowrap"
+          aria-label={`Chỉnh sửa thể loại ${genre.name}`}
+          onClick={() => setEditingGenre(genre)}
+        >
+          <Pencil aria-hidden="true" className="h-4 w-4 shrink-0" />
+          Chỉnh sửa
+        </Button>
+      ),
     },
   ];
 
@@ -613,6 +799,18 @@ export function AdminGenresPage() {
           />
         </div>
       </div>
+
+      {editingGenre && (
+        <EditGenreDialog
+          key={editingGenre.id}
+          genre={editingGenre}
+          onClose={() => setEditingGenre(null)}
+          onSuccess={(updated) => {
+            setEditingGenre(null);
+            setToastMessage(`Đã cập nhật thể loại thành "${updated.name}".`);
+          }}
+        />
+      )}
     </section>
   );
 }
