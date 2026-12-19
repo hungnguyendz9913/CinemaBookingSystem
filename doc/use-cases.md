@@ -651,17 +651,17 @@ shows the conflict. Room updates preserve their parent cluster under BR-107.
 
 **Main success scenario:**
 
-1. Admin views the genre list and adds the genres needed for setup.
+1. Admin views the genre list and adds or renames the genres needed for setup.
 2. Admin creates or edits a movie and its relevant genre information.
 3. The server validates the data and saves it.
 4. Admin reviews the saved movie, now available for showtime scheduling.
 
 **Success postconditions:** Valid movie/genre information is stored.
 **Alternatives and exceptions:** Invalid data is rejected without applying the
-change. Content is escaped when displayed. Genre actions are limited to listing
-and entry; movie edits can change genre assignments. Admin can archive or
-restore a movie subject to BR-106. Duration edits preserve existing scheduled
-intervals (BR-107).
+change. Content is escaped when displayed. Genre actions are limited to listing,
+entry, and renaming (no archive/delete); movie edits can change genre assignments.
+Admin can archive or restore a movie subject to BR-106. Duration edits preserve
+existing scheduled intervals (BR-107).
 
 ### UC-18 — Configure prices and concession combos
 
@@ -857,7 +857,7 @@ reported so downstream specifications do not silently invent policies.
 | Refund/reversal failure recovery | BR-40, BR-78–BR-80 and System Architecture §5.4 | DEC-10 defines retry and operator reconciliation. Timeout leaves an outstanding obligation until verified completion. |
 | Account recovery and credential changes | FR-10, SEC-02, BR-109–BR-111 | Resolved by DEC-09. UC-08 covers password change/reset and UC-09 covers email change. |
 | Configuration changes and removal | FR-11–FR-13 and Actor Analysis leave removal behavior open | Resolved by DEC-06 and BR-106–BR-108. Archive/restore preserves historical references; publishing layouts affects new showtimes. |
-| Genre scope wording | FR-12 says manage genres and movies; Actor Analysis explicitly calls for genre entry | The upstream wording difference is recorded here. DEC-01 and BR-105 define the project scope as entry and listing plus movie-side genre assignment. |
+| Genre scope wording | FR-12 says manage genres and movies; Actor Analysis explicitly calls for genre entry | The upstream wording difference is recorded here. DEC-01 and BR-105 define the project scope as listing, entry, and renaming (no archive/delete) plus movie-side genre assignment. |
 | Couple ticket cardinality | Domain Model relationship table (`Seat Selection — Ticket = 1 : 0..1`) and Business Rules (`BR-29`) | Confirmed as **1 Ticket (1 QR code) per Couple Seat Selection pair**; UC-10 treats the Couple pair as a complete unit and UC-13 issues 1 Ticket per selected unit. |
 | Extension integration readiness | System Architecture §6.6 | VNPAY Sandbox, Gemini 3.1 Flash-Lite and Google linking are chosen. Establish demo credentials and run provider acceptance checks. |
 

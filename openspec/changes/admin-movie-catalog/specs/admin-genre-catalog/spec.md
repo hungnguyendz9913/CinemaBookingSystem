@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Provides Admin-only movie genre listing, search, and creation (`ADM-11`, `ADM-12`) along with `SCR-ADM-06` (`/admin/genres`) under `FR-12`, `UC-17`, `BR-105`, and `DEC-01`.
+Provides Admin-only movie genre listing, search, creation, and renaming (`ADM-11`, `ADM-12`, `ADM-12B`) along with `SCR-ADM-06` (`/admin/genres`) under `FR-12`, `UC-17`, `BR-105`, and `DEC-01`.
 
 ## ADDED Requirements
 
@@ -32,19 +32,38 @@ Per `FR-12`, `UC-17`, `BR-105`, `DEC-01`, `SEC-04`, `SEC-06`, `SEC-08`, `doc/api
 - **WHEN** an authenticated `admin` submits an empty/whitespace-only name, a name exceeding `100` characters, or an unknown field, OR submits `<script>alert(1)</script>` as a valid-length string
 - **THEN** invalid shapes return `422 VALIDATION_ERROR`, while valid-length strings are stored literally without HTML/script execution (`SEC-04`)
 
+### Requirement: Admin can rename an existing genre (`ADM-12B`)
+Per `FR-12`, `UC-17`, `BR-105`, `DEC-01`, `SEC-04`, `SEC-06`, `SEC-08`, and `doc/api-design.md §5.2` (`ADM-12B`), Core SHALL expose `PATCH /api/v1/admin/genres/:genreId` rejecting invalid UUIDs (`422`), unknown fields (`422`), non-JSON `Content-Type` (`400`), oversized bodies (`413`), and missing genres (`404 RESOURCE_NOT_FOUND`). Core MUST normalize `name`, enforce `uq_genres_lower_name`, and return `200 Genre` or `409 CONFLICT`. No archive or delete exists.
+
+#### Scenario: Renaming a genre persists normalized name and updates movie references
+- **WHEN** an authenticated `admin` sends `PATCH /api/v1/admin/genres/:genreId` with `{ "name": "  chính   kịch " }`
+- **THEN** Core returns `200 OK` with `Cache-Control: no-store` and `{ "id": "<genreId>", "name": "Chính kịch" }`, updates `search_text`, and reflects the new name on linked movies
+
+#### Scenario: Renaming to an existing genre name fails with 409 while self-update succeeds
+- **WHEN** an authenticated `admin` renames genre A to match genre B case-insensitively, OR renames genre A with adjusted formatting of its own name
+- **THEN** conflicting rename fails with `409 CONFLICT`, while adjusting genre A's own formatting succeeds with `200 OK`
+
+#### Scenario: Renaming a missing or invalid genre fails cleanly
+- **WHEN** an authenticated `admin` sends `PATCH /api/v1/admin/genres/:genreId` with a nonexistent UUID or invalid UUID/payload
+- **THEN** nonexistent IDs return `404 RESOURCE_NOT_FOUND` and invalid params/bodies return `422 VALIDATION_ERROR`
+
 ### Requirement: Genre endpoints enforce Admin-only authorization (`SEC-03`)
-Per `SEC-03`, `BR-70`, `doc/api-design.md §2.1`, and `doc/system-architecture.md §8.4`, Core SHALL require a valid access token and `admin` role on `ADM-11` and `ADM-12`.
+Per `SEC-03`, `BR-70`, `doc/api-design.md §2.1`, and `doc/system-architecture.md §8.4`, Core SHALL require a valid access token and `admin` role on `ADM-11`, `ADM-12`, and `ADM-12B`.
 
 #### Scenario: Unauthenticated or non-admin callers are denied
-- **WHEN** an unauthenticated caller or an authenticated `customer`, `staff`, or `manager` calls `GET /api/v1/admin/genres` or `POST /api/v1/admin/genres`
+- **WHEN** an unauthenticated caller or an authenticated `customer`, `staff`, or `manager` calls `GET /api/v1/admin/genres`, `POST /api/v1/admin/genres`, or `PATCH /api/v1/admin/genres/:genreId`
 - **THEN** unauthenticated callers receive `401 AUTH_UNAUTHORIZED` and non-admin callers receive `403 AUTH_FORBIDDEN`
 
-### Requirement: SCR-ADM-06 provides accessible Vietnamese genre list and entry UI
-Per `FR-12`, `UC-17`, `BR-105`, `UI-01`–`UI-06`, `doc/screen-specification.md` (`SCR-ADM-06`), `doc/sitemap.md §4`, `doc/ui-states.md`, and `doc/wireframes.md` (`adm-06-genres.svg`), `apps/web` SHALL render `SCR-ADM-06` at `/admin/genres` inside `OpsAdminShell` with `10`-item URL-synced pagination, `3` search suggestions, normalized-output preview, `409`/`422` field errors, empty/error states, `360`/`768`/`1280 px` layouts, and no edit/delete controls.
+### Requirement: SCR-ADM-06 provides accessible Vietnamese genre list, entry, and rename UI
+Per `FR-12`, `UC-17`, `BR-105`, `UI-01`–`UI-06`, `doc/screen-specification.md`, `doc/sitemap.md §4`, `doc/ui-states.md`, and `doc/wireframes.md`, `apps/web` SHALL render `SCR-ADM-06` at `/admin/genres` inside `OpsAdminShell` with `10`-item URL-synced pagination, `3` search suggestions, inline creation + modal rename dialog with output preview, `404`/`409`/`422` feedback, `360`/`768`/`1280 px` layouts, and no delete controls.
 
 #### Scenario: GenreForm validates locally, previews normalized output, maps 409/422 server errors, and resets on success
 - **WHEN** an Admin types unnormalized text or submits invalid empty/symbols-only/`> 100` input, encounters a `409 CONFLICT` duplicate response, or submits a new valid genre
 - **THEN** a live preview shows the normalized output when changed, client validation blocks invalid submits before network calls, server `409`/`422` feedback renders adjacent to the `name` input while disabling duplicate clicks during submission, and successful creation resets the form, shows Vietnamese confirmation, and refreshes the list
+
+#### Scenario: EditGenreDialog validates, previews normalized output, maps 404/409/422 errors, and closes on success
+- **WHEN** an Admin clicks `Chỉnh sửa` on a genre row, edits the name in the modal dialog, and submits or cancels
+- **THEN** cancel makes zero network calls and restores focus to the trigger button, invalid/`409`/`422` errors appear beside the field, `404` renders a safe alert, and `200 OK` closes the dialog, refreshes the list/suggestions, and shows a 5-second Vietnamese confirmation toast
 
 #### Scenario: GenreList distinguishes loading, empty, filtered no-match, and load failure states
 - **WHEN** `SCR-ADM-06` is loading, has zero total genres, has zero matches for `q`, or fails to fetch

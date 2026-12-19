@@ -52,7 +52,7 @@ classified into three explicit statuses:
 | `FR-09` | Summary by code, scoped OTP for QR/cancellation, owner access | `UC-14`, `UC-15` | `UF-07` | `SCR-BKG-06/07/08` | `BOOKING-01/02/06`–`13`, `PAYMENT-09/10/11`, `COMMON-11/12` | Covered by `BR-38`–`BR-42` and `BR-102`–`BR-103`. |
 | `FR-10` | Registration, email verification, session, profile and history | `UC-07/08/09`, `UC-02` | `UF-01`, `UF-02` | `SCR-AUTH-01`–`03`, `SCR-ACC-01/02` | `AUTH-01`–`12`, `COMMON-06/07/08/11` | Verification and editable fields follow `BR-98`–`BR-99`. Credential changes and account recovery follow `BR-109`–`BR-111`. |
 | `FR-11` | Admin manages cinema clusters, rooms & seat maps | `UC-16`; `UC-01` | `UF-08` | `SCR-ADM-01`–`SCR-ADM-05` | `OPERATIONS-01/02/03/04`, `COMMON-04/06/09` | Covered in screen specification; archive/restore and version notices are visual updates (`DEC-06`) |
-| `FR-12` | Admin manages genres and movies | `UC-17`; `UC-01` | `UF-08` | `SCR-ADM-06`, `SCR-ADM-07`, `SCR-ADM-08` | `OPERATIONS-01/02/03/04` | Covered for approved genre entry/listing and movie management (`DEC-01`, `DEC-06`); movie archive controls are a visual update |
+| `FR-12` | Admin manages genres and movies | `UC-17`; `UC-01` | `UF-08` | `SCR-ADM-06`, `SCR-ADM-07`, `SCR-ADM-08` | `OPERATIONS-01/02/03/04` | Covered for approved genre listing/entry/rename and movie management (`DEC-01`, `DEC-06`); movie archive controls are a visual update |
 | `FR-13` | Admin configures price tables and concession combos | `UC-18`, `UC-11`; `UC-01` | `UF-08` | `SCR-ADM-09`–`SCR-ADM-12` | `OPERATIONS-01/02/03/04`, `CHECKOUT-04` | Covered (criteria/priority `Accommodated`) |
 | `FR-14` | Admin/Manager manage showtimes, rooms & `on_sale`/`started`/`completed` | `UC-19`; `UC-01`, `UC-05` | `UF-08`, `UF-09` | `SCR-OPS-01`, `SCR-OPS-02`, `SCR-OPS-03` | `OPERATIONS-01`–`06`, `COMMON-12` | Covered (`[Approved]` lifecycle) |
 | `FR-15` | Admin system-wide viewing and eligible cancellation; Manager views only within assigned cluster | `UC-20` | `UF-08`, `UF-09` | `SCR-OPS-05`, `SCR-OPS-06` | `OPERATIONS-01`, `BOOKING-06`–`09`, `PAYMENT-*`, `COMMON-12` | Covered in the screen specification. Prototype delta tracked in §6. |
@@ -162,7 +162,7 @@ classified into three explicit statuses:
 | Pre-payment hold revision strategy (`SR-04`) | Upstream ambiguity | `Accommodated` | `CHECKOUT-08` re-reads authoritative hold ownership without promising old-hold retention |
 | Failed refund user-facing interim UX (`state-models.md §6.2`) | Approved policy | `Resolved` | `PAYMENT-09/11` show unverified status. DEC-10 governs backend retry and operator recovery. |
 | Admin cancellation (`FR-15`, `UC-20`) | Approved policy; asset delta | `Resolved` in policy | `SCR-OPS-06` specifies Admin-only whole cancellation with a required reason. Apply the control/dialog to the older mockups. |
-| Genre management scope: `FR-12` ("manage") vs `actor-analysis.md` ("enter") | Upstream wording difference (affects `FR-12`) | `Resolved` in project scope | `DEC-01` and `BR-105` confirm the existing list and entry form in `SCR-ADM-06`. Genre assignment is part of the movie editor. |
+| Genre management scope: `FR-12` ("manage") vs `actor-analysis.md` ("enter") | Upstream wording difference (affects `FR-12`) | `Resolved` in project scope | `DEC-01` and `BR-105` confirm the list, entry form, and rename dialog in `SCR-ADM-06`. Genre assignment is part of the movie editor. |
 | Account verification and provisioning | Approved policy; visual delta | `Resolved` in policy | Update SCR-AUTH-02/03, SCR-ACC-01 and SCR-ADM-13/14 mockups to match BR-98–BR-101. Google linking follows BR-104. |
 | Account recovery and credential changes | Approved policy; visual delta | `Resolved` in policy | Apply password reset, password change and email verification steps to SCR-AUTH-01, the signed-in shell and SCR-ACC-01 under DEC-09. |
 | Booking-code proof (`UC-14`) | Approved policy; visual delta | `Resolved` in policy | Apply code summary, OTP request/verification, and proof-expiry feedback to SCR-BKG-06/07 mockups. |
@@ -176,7 +176,7 @@ with the corresponding screen and architecture contracts.
 
 | ID | Topic & affected scope | Chosen behavior | Status / Decision |
 | --- | --- | --- | --- |
-| `DEC-01` | **Genre management (`FR-12`, `SCR-ADM-06`)** | Admin lists and adds genres. Movie edits can change genre assignments. | `Approved` — `BR-105` |
+| `DEC-01` | **Genre management (`FR-12`, `SCR-ADM-06`)** | Admin lists, adds, and renames genres (no archive/delete). Movie edits can change genre assignments. | `Approved` — `BR-105` |
 | `DEC-02` | **Admin booking mutations (`FR-15`, `UC-20`, `SCR-OPS-06`)** | Admin may cancel an eligible whole booking system-wide with a required reason and recorded actor/time. Manager remains read-only. | `Approved` — `BR-93` |
 | `DEC-03` | **Customer email verification and profile** | Pending registration, set password with a single-use 24-hour link, resend cooldown and limits. Edit name and optional phone. | `Approved` — `BR-98`–`BR-99`; see `DEC-09` for credential workflows. |
 | `DEC-04` | **Initial Admin, Staff/Manager invitation and role changes** | Deployment bootstrap, Admin invitation with one cluster, and session invalidation on role/cluster change. | `Approved` — `BR-100`–`BR-101` |
