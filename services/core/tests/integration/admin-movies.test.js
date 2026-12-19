@@ -24,6 +24,7 @@ describe("Core Admin Movies API integration (ADM-13..ADM-16)", () => {
   let config;
   let app;
   let adminToken;
+  let adminUserId;
   let customerToken;
   let staffToken;
   let managerToken;
@@ -75,16 +76,54 @@ describe("Core Admin Movies API integration (ADM-13..ADM-16)", () => {
       .select("id", "role_code", "cinema_cluster_id", "session_version");
 
     const byRole = Object.fromEntries(users.map((u) => [u.role_code, u]));
+    adminUserId = byRole.admin.id;
     adminToken = await signAccessToken({ user: byRole.admin, config });
     customerToken = await signAccessToken({ user: byRole.customer, config });
     staffToken = await signAccessToken({ user: byRole.staff, config });
     managerToken = await signAccessToken({ user: byRole.manager, config });
   });
 
-  beforeEach(async () => {
+  /**
+   * Delete showtime/venue test rows and catalog tables in reverse FK order.
+   */
+  async function cleanupVenueAndCatalog() {
+    await db("showtimes").del();
+    await db("seat_map_versions").del();
+    await db("seat_maps").del();
+    await db("screening_rooms").del();
     await db("movie_genres").del();
     await db("movies").del();
     await db("genres").del();
+  }
+
+  /**
+   * Provision a screening room, 1:1 seat map, and current layout version for showtime tests.
+   * @param {string} roomName
+   */
+  async function createRoomWithLayout(roomName) {
+    const [cluster] = await db("cinema_clusters")
+      .select("id")
+      .orderBy("created_at", "asc")
+      .limit(1);
+    const [room] = await db("screening_rooms")
+      .insert({ cinema_cluster_id: cluster.id, name: roomName })
+      .returning(["id"]);
+    const [seatMap] = await db("seat_maps")
+      .insert({ screening_room_id: room.id })
+      .returning(["id"]);
+    const [layout] = await db("seat_map_versions")
+      .insert({
+        seat_map_id: seatMap.id,
+        version_number: 1,
+        is_current: true,
+        created_by: adminUserId,
+      })
+      .returning(["id"]);
+    return { room, seatMap, layout };
+  }
+
+  beforeEach(async () => {
+    await cleanupVenueAndCatalog();
 
     [genreDrama, genreAction] = await db("genres")
       .insert([{ name: "Drama" }, { name: "Action" }])
@@ -92,9 +131,7 @@ describe("Core Admin Movies API integration (ADM-13..ADM-16)", () => {
   });
 
   afterAll(async () => {
-    await db("movie_genres").del();
-    await db("movies").del();
-    await db("genres").del();
+    await cleanupVenueAndCatalog();
     await db.destroy();
   });
 
@@ -396,5 +433,196 @@ describe("Core Admin Movies API integration (ADM-13..ADM-16)", () => {
       .send({ status: "active" });
     expect(restoreRes.status).toBe(200);
     expect(restoreRes.body.status).toBe("active");
+  });
+
+  it("ADM-16 blocks archiving with 409 CATALOG_IN_USE for on_sale/started showtimes and allows draft/completed-only archiving", async () => {
+    const { room, layout } = await createRoomWithLayout(
+      "ADM16 Status Check Room",
+    );
+
+    const [movieLive] = await db("movies")
+      .insert({
+        title: "Movie With Live Showtime",
+        description: "Live showtime guard",
+        duration_minutes: 110,
+        is_active: true,
+      })
+      .returning(["id"]);
+
+    const [movieNonLive] = await db("movies")
+      .insert({
+        title: "Movie With Draft And Completed",
+        description: "Non-live showtime guard",
+        duration_minutes: 95,
+        is_active: true,
+      })
+      .returning(["id"]);
+
+    const [liveShowtime] = await db("showtimes")
+      .insert({
+        movie_id: movieLive.id,
+        screening_room_id: room.id,
+        seat_map_version_id: layout.id,
+        format: "2d",
+        scheduled_start: new Date("2026-12-21T10:00:00Z"),
+        scheduled_end: new Date("2026-12-21T12:00:00Z"),
+        status: "on_sale",
+        created_by: adminUserId,
+      })
+      .returning(["id"]);
+
+    // on_sale blocks archive with 409 CATALOG_IN_USE and rolls back sibling fields
+    const onSaleArchive = await request(app)
+      .patch(`/api/v1/admin/movies/${movieLive.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .set("Content-Type", "application/json")
+      .send({ status: "archived", title: "Should Not Persist" });
+    expect(onSaleArchive.status).toBe(409);
+    expect(onSaleArchive.body.code).toBe(ERROR_CODES.CATALOG_IN_USE);
+
+    const movieAfterOnSale = await db("movies")
+      .where({ id: movieLive.id })
+      .first("title", "is_active");
+    expect(movieAfterOnSale).toEqual({
+      title: "Movie With Live Showtime",
+      is_active: true,
+    });
+
+    // started also blocks archive with 409 CATALOG_IN_USE
+    await db("showtimes")
+      .where({ id: liveShowtime.id })
+      .update({ status: "started" });
+
+    const startedArchive = await request(app)
+      .patch(`/api/v1/admin/movies/${movieLive.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .set("Content-Type", "application/json")
+      .send({ status: "archived" });
+    expect(startedArchive.status).toBe(409);
+    expect(startedArchive.body.code).toBe(ERROR_CODES.CATALOG_IN_USE);
+
+    const movieAfterStarted = await db("movies")
+      .where({ id: movieLive.id })
+      .first("is_active");
+    expect(movieAfterStarted?.is_active).toBe(true);
+
+    // draft and completed-only showtimes allow archiving and remain preserved
+    await db("showtimes").insert([
+      {
+        movie_id: movieNonLive.id,
+        screening_room_id: room.id,
+        seat_map_version_id: layout.id,
+        format: "2d",
+        scheduled_start: new Date("2026-12-21T13:00:00Z"),
+        scheduled_end: new Date("2026-12-21T15:00:00Z"),
+        status: "draft",
+        created_by: adminUserId,
+      },
+      {
+        movie_id: movieNonLive.id,
+        screening_room_id: room.id,
+        seat_map_version_id: layout.id,
+        format: "3d",
+        scheduled_start: new Date("2026-12-21T15:00:00Z"),
+        scheduled_end: new Date("2026-12-21T17:00:00Z"),
+        status: "completed",
+        created_by: adminUserId,
+      },
+    ]);
+
+    const nonLiveArchive = await request(app)
+      .patch(`/api/v1/admin/movies/${movieNonLive.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .set("Content-Type", "application/json")
+      .send({ status: "archived" });
+    expect(nonLiveArchive.status).toBe(200);
+    expect(nonLiveArchive.body.status).toBe("archived");
+
+    const retainedShowtimes = await db("showtimes")
+      .where({ movie_id: movieNonLive.id })
+      .select("status")
+      .orderBy("scheduled_start", "asc");
+    expect(retainedShowtimes.map((s) => s.status)).toEqual([
+      "draft",
+      "completed",
+    ]);
+  });
+
+  it("ADM-16 serializes concurrent open_sales vs archive race on movies FOR UPDATE lock (§4.3)", async () => {
+    const { room, layout } = await createRoomWithLayout("ADM16 Race Room");
+
+    const [movieRace] = await db("movies")
+      .insert({
+        title: "Race Condition Movie",
+        description: "Concurrent open_sales vs archive",
+        duration_minutes: 100,
+        is_active: true,
+      })
+      .returning(["id"]);
+
+    const [draftShowtime] = await db("showtimes")
+      .insert({
+        movie_id: movieRace.id,
+        screening_room_id: room.id,
+        seat_map_version_id: layout.id,
+        format: "2d",
+        scheduled_start: new Date("2026-12-22T10:00:00Z"),
+        scheduled_end: new Date("2026-12-22T12:00:00Z"),
+        status: "draft",
+        created_by: adminUserId,
+      })
+      .returning(["id"]);
+
+    /** @type {() => void} */
+    let markMovieLocked;
+    const movieLockedPromise = new Promise((resolve) => {
+      markMovieLocked = () => resolve(undefined);
+    });
+
+    // Simulated open_sales transaction following §4.3: lock movie row FOR UPDATE before opening sales
+    const openSalesTx = db.transaction(async (trx) => {
+      const lockedMovie = await trx("movies")
+        .where({ id: movieRace.id })
+        .forUpdate()
+        .first("id", "is_active");
+      markMovieLocked();
+
+      // Give the concurrent archive HTTP request time to block on the movies row lock
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      if (!lockedMovie?.is_active) {
+        return "rejected_archived";
+      }
+      await trx("showtimes")
+        .where({ id: draftShowtime.id })
+        .update({ status: "on_sale", updated_at: trx.fn.now() });
+      return "opened_sales";
+    });
+
+    await movieLockedPromise;
+
+    const archivePromise = request(app)
+      .patch(`/api/v1/admin/movies/${movieRace.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .set("Content-Type", "application/json")
+      .send({ status: "archived" });
+
+    const [openResult, archiveRes] = await Promise.all([
+      openSalesTx,
+      archivePromise,
+    ]);
+
+    expect(openResult).toBe("opened_sales");
+    expect(archiveRes.status).toBe(409);
+    expect(archiveRes.body.code).toBe(ERROR_CODES.CATALOG_IN_USE);
+
+    const finalMovie = await db("movies")
+      .where({ id: movieRace.id })
+      .first("is_active");
+    const finalShowtime = await db("showtimes")
+      .where({ id: draftShowtime.id })
+      .first("status");
+    expect(finalMovie?.is_active).toBe(true);
+    expect(finalShowtime?.status).toBe("on_sale");
   });
 });

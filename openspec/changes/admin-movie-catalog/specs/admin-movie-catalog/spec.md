@@ -43,13 +43,13 @@ Per `FR-12`, `UC-17`, `BR-106`–`107`, `DEC-06`, `doc/api-design.md §5.2`, `do
 - **WHEN** an authenticated `admin` patches `{ "status": "archived" }` on an already archived movie or `{ "status": "active" }` on an already active movie
 - **THEN** Core returns `200 AdminMovie` with the unchanged status without raising `409 CATALOG_IN_USE`
 
-#### Scenario: Archiving a movie with live showtimes fails with 409 CATALOG_IN_USE
-- **WHEN** an authenticated `admin` patches `{ "status": "archived" }` on an active movie referenced by an `on_sale` or `started` showtime
-- **THEN** Core returns `409 CATALOG_IN_USE` and leaves `movies.is_active = TRUE` (verified via unit stub while PostgreSQL `showtimes` integration verification remains blocked under `M-01`)
+#### Scenario: Archiving a movie with live showtimes fails with 409 CATALOG_IN_USE while draft or completed allow archiving
+- **WHEN** an authenticated `admin` patches `{ "status": "archived" }` on an active movie referenced by an `on_sale` or `started` showtime, OR on an active movie referenced only by `draft` or `completed` showtimes
+- **THEN** `on_sale`/`started` references fail with `409 CATALOG_IN_USE` and leave `movies.is_active = TRUE` (including under concurrent `open_sales` vs `archive` lock serialization), while `draft`/`completed`-only references archive to `200 AdminMovie` (`status: "archived"`) without deleting showtimes
 
 #### Scenario: Historical references and ON DELETE RESTRICT are preserved
-- **WHEN** a movie is archived or a direct database delete is attempted on `movies` or `genres` referenced by `movie_genres`
-- **THEN** archiving keeps `movies` and `movie_genres` rows readable via Admin APIs, and database FK constraints (`fk_movie_genres_movie`, `fk_movie_genres_genre`) block row deletion (`ON DELETE RESTRICT`)
+- **WHEN** a movie is archived or a direct database delete is attempted on `movies` or `genres` referenced by `movie_genres` or `showtimes`
+- **THEN** archiving keeps `movies`, `movie_genres`, and `showtimes` rows readable via Admin APIs, and database FK constraints (`fk_movie_genres_movie`, `fk_movie_genres_genre`, and `showtimes.movie_id` FK) block row deletion (`ON DELETE RESTRICT`)
 
 ### Requirement: Movie endpoints enforce Admin-only authorization (`SEC-03`)
 Per `SEC-03`, `BR-70`, and `doc/api-design.md §2.1`, Core SHALL require a valid access token and `admin` role on `ADM-13`–`ADM-16`.

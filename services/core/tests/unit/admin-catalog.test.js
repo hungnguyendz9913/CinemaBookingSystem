@@ -515,28 +515,28 @@ describe("Core movie service, rules & DTO unit tests", () => {
     expect(archived.status).toBe("archived");
   });
 
-  it("showtimeReferenceRepository returns 0 when showtimes table does not yet exist (M-01) and counts when present", async () => {
-    const absentTrx = /** @type {any} */ (
-      Object.assign(vi.fn(), {
-        raw: vi.fn().mockResolvedValue({ rows: [{ rel: null }] }),
-      })
-    );
-    const repo = createShowtimeReferenceRepository(absentTrx);
-    expect(await repo.countLiveForMovie(absentTrx, MOVIE_ID_1)).toBe(0);
-    expect(absentTrx).not.toHaveBeenCalled();
-
+  it("showtimeReferenceRepository counts live on_sale/started showtimes directly without to_regclass fallback (M-01)", async () => {
     const queryChain = {
       where: vi.fn().mockReturnThis(),
       whereIn: vi.fn().mockReturnThis(),
       count: vi.fn().mockReturnThis(),
-      first: vi.fn().mockResolvedValue({ count: "3" }),
+      first: vi
+        .fn()
+        .mockResolvedValueOnce({ count: "3" })
+        .mockResolvedValueOnce({ count: "0" }),
     };
-    const presentTrx = /** @type {any} */ (
+    const mockTrx = /** @type {any} */ (
       Object.assign(vi.fn().mockReturnValue(queryChain), {
-        raw: vi.fn().mockResolvedValue({ rows: [{ rel: "showtimes" }] }),
+        raw: vi.fn(),
       })
     );
-    expect(await repo.countLiveForMovie(presentTrx, MOVIE_ID_1)).toBe(3);
+    const repo = createShowtimeReferenceRepository(mockTrx);
+
+    expect(await repo.countLiveForMovie(mockTrx, MOVIE_ID_1)).toBe(3);
+    expect(await repo.countLiveForMovie(mockTrx, MOVIE_ID_1)).toBe(0);
+    expect(mockTrx.raw).not.toHaveBeenCalled();
+    expect(mockTrx).toHaveBeenCalledWith("showtimes");
+    expect(queryChain.where).toHaveBeenCalledWith({ movie_id: MOVIE_ID_1 });
     expect(queryChain.whereIn).toHaveBeenCalledWith("status", [
       "on_sale",
       "started",
