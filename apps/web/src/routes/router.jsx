@@ -264,8 +264,22 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
         {
           path: "prices",
           lazy: async () => {
-            const mod = await import("./chunks/admin-routes.jsx");
-            return { Component: mod.AdminPricesRoute };
+            const mod = await import("../pages/admin-price-tables-page.jsx");
+            return { Component: mod.AdminPriceTablesPage };
+          },
+        },
+        {
+          path: "prices/new",
+          lazy: async () => {
+            const mod = await import("../pages/admin-price-table-editor-page.jsx");
+            return { Component: mod.AdminPriceTableEditorPage };
+          },
+        },
+        {
+          path: "prices/:priceTableId/edit",
+          lazy: async () => {
+            const mod = await import("../pages/admin-price-table-editor-page.jsx");
+            return { Component: mod.AdminPriceTableEditorPage };
           },
         },
         {
