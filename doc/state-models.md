@@ -342,7 +342,7 @@ Selection issues one Ticket (one QR identifier) for the complete pair.
 
 `on_sale`, `started`, and `completed` are required operational statuses under
 FR-14/BR-54. The initial `draft` and the exact linear lifecycle, guards, and
-restrictions below are **Approved upstream** under BR-55–BR-60.
+restrictions below follow BR-55–BR-60 and [API Design §5.4](api-design.md#54-showtime-operations).
 
 | State | Meaning |
 | --- | --- |
@@ -354,9 +354,9 @@ restrictions below are **Approved upstream** under BR-55–BR-60.
 | ID | From → To | Trigger and guards | Effects / source |
 | --- | --- | --- | --- |
 | SH-01 | New → `draft` | Authorized Admin/Manager schedules an active movie in an active room and cluster, within scope and without room overlap | Save schedule and pin the current room layout for per-showtime seats; BR-51–BR-53, BR-55/57/58/106/107 |
-| SH-02 | `draft` → `on_sale` | Authorized Admin/Manager opens sales with an active movie, room and cluster | Enable reservations/payment only while G-02 holds; a draft with an archived reference stays in `draft`; BR-54–BR-56, BR-106 |
-| SH-03 | `on_sale` → `started` | Authorized Admin/Manager starts screening | Reject new booking/confirmation/check-in; expire pending bookings and release their held seats; BR-54/55/72/80 |
-| SH-04 | `started` → `completed` | Authorized Admin/Manager ends screening | Preserve historical booking/ticket/check-in data; prevent reopening; BR-54/55/60 |
+| SH-02 | `draft` → `on_sale` | Authorized Admin/Manager opens sales before scheduled start with an active movie, room and cluster and a usable pinned seat layout | Enable reservations/payment only while G-02 holds; a draft with an archived reference stays in `draft`; BR-54–BR-56, BR-106 |
+| SH-03 | `on_sale` → `started` | Authorized Admin/Manager starts screening at or after scheduled start | Reject new booking/confirmation/check-in; expire pending bookings and release their held seats; BR-54/55/72/80 |
+| SH-04 | `started` → `completed` | Authorized Admin/Manager completes screening at or after scheduled end | Preserve historical booking/ticket/check-in data; prevent reopening; BR-54/55/60 |
 
 ```mermaid
 stateDiagram-v2
@@ -369,10 +369,9 @@ stateDiagram-v2
 
 **Time event without a status transition:** Reaching scheduled start closes the
 booking/cancellation/check-in eligibility window immediately, even if status
-remains `on_sale`. Pending bookings expire under BR-72. No automatic `started`
-transition, early-start prohibition, or exact open-sales cutoff is established
-upstream; these must not be silently inferred from the diagram. The upstream
-rules explicitly deny booking/check-in when `started` before scheduled time.
+remains `on_sale`. Pending bookings expire under BR-72. The status advances
+only through an eligible manual command. Reschedule a missed draft before
+opening sales.
 
 **Invalid transitions:** `draft` → `started/completed`, `on_sale` → `draft/completed`,
 `started` → `draft/on_sale`, and any reopening from `completed`. A duplicate
@@ -391,7 +390,7 @@ policies in Business Rules sections 9.1–9.2. Equality is always on the denied 
 | `on_sale`, strictly before scheduled start | Eligible if other guards hold | Eligible if G-07 holds | Eligible if G-08 holds |
 | `on_sale`, exactly at scheduled start | Denied | Denied | Denied |
 | `on_sale`, after scheduled start | Denied | Denied | Denied |
-| `started`, even before scheduled start | Denied | Denied | Denied |
+| `started` | Denied | Denied | Denied |
 | `completed` | Denied | Denied | Denied |
 | `draft` | Denied | Denied | Denied |
 
@@ -444,7 +443,7 @@ before these conceptual models can become implementation contracts.
 | Payment status vocabulary | Business Rules specifies success/failure/reversal behavior but no complete Payment state machine | Propose attempt `pending/succeeded/failed` separately from compensation `none/required/completed`. Confirm terminal-result conflict handling and provider reconciliation before implementation. |
 | Distributed refund/reversal recovery | BR-40 and BR-78–BR-80; System Architecture §5.4 | DEC-10 defines retry, retention and operator reconciliation for outstanding obligations. Only verified completion updates compensation to `completed`. |
 | Ticket status and ticket count | BR-47–BR-50 give validation/check-in behavior; Domain Model and Business Rules confirm 1 Ticket (1 QR) per Seat Selection (including Couple units) | Propose `valid/checked_in/cancelled`; treat time eligibility as a guard. Couple ticket count is confirmed as 1 Ticket per Couple pair. |
-| Showtime command timing | BR-56/72 define eligibility cutoff, but not all lifecycle command timing guards | Scheduled time alone does not automatically set `started`; opening after scheduled start cannot enable booking. Confirm any stricter open/start/end command timing rules. |
+| Showtime command timing | BR-56/72 and [API Design §5.4](api-design.md#54-showtime-operations) | Sales open before scheduled start. A manual start is allowed at or after scheduled start, and completion at or after scheduled end. |
 | Booking creation and reservation history | Domain Model allows multiple reservation attempts but does not prescribe creation/retention or an empty draft entity | Create pending booking with a valid selection in this model; do not add empty draft/abandoned booking states. Confirm retention and selection-revision behavior separately. |
 
 No contradiction requiring an upstream edit was identified in the stated booking

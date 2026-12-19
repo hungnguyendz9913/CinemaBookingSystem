@@ -740,7 +740,7 @@ for the §5.4 account-proof window.
 | `format` | `VARCHAR(10)` | `NOT NULL CHECK (format IN ('2d','3d','imax'))` | `FR-02` |
 | `scheduled_start` | `TIMESTAMPTZ` | `NOT NULL` | Authoritative cutoff timestamp (`BR-56`, `BR-72`) |
 | `seat_version` | `BIGINT` | `NOT NULL DEFAULT 0 CHECK (seat_version >= 0)` | Increment once per committed transaction that changes seat availability for this showtime. REST reads it with the seat states in one snapshot. Each WebSocket delta carries the resulting version (`AD-05`). |
-| `scheduled_end` | `TIMESTAMPTZ` | `NOT NULL CHECK (scheduled_end > scheduled_start)` | `[Proposed]` `scheduled_start + movie.duration_minutes (+ buffer)` |
+| `scheduled_end` | `TIMESTAMPTZ` | `NOT NULL CHECK (scheduled_end > scheduled_start)` | `scheduled_start + movie.duration_minutes` without a turnover buffer per [API Design §5.4](api-design.md#54-showtime-operations) |
 | `status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','on_sale','started','completed'))` | `BR-55` canonical states |
 | `created_by` | `UUID` | `NOT NULL REFERENCES users(id) ON DELETE RESTRICT` | Admin or Manager account |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |

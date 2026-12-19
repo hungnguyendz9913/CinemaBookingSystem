@@ -228,6 +228,49 @@ async function readDetail(db, showtimeId, clusterId, management) {
   };
 }
 
+/** @param {import("knex").Knex.Transaction} trx */
+async function expirePendingBookings(trx, showtimeId) {
+  const bookingIds = await trx("bookings")
+    .where({ showtime_id: showtimeId, status: "pending" })
+    .orderBy("id")
+    .forUpdate()
+    .pluck("id");
+  if (!bookingIds.length) return false;
+  const reservationIds = await trx("seat_reservations")
+    .where({ showtime_id: showtimeId, status: "active" })
+    .whereIn("booking_id", bookingIds)
+    .orderBy("id")
+    .forUpdate()
+    .pluck("id");
+  const seatIds = await trx("showtime_seats")
+    .where({ showtime_id: showtimeId, status: "held" })
+    .whereIn("active_reservation_id", reservationIds)
+    .orderBy("id")
+    .forUpdate()
+    .pluck("id");
+  await trx("bookings")
+    .whereIn("id", bookingIds)
+    .update({
+      status: "expired",
+      expired_at: trx.raw("clock_timestamp()"),
+      updated_at: trx.raw("clock_timestamp()"),
+    });
+  await trx("seat_reservations")
+    .whereIn("id", reservationIds)
+    .update({
+      status: "expired",
+      closed_at: trx.raw("clock_timestamp()"),
+    });
+  await trx("showtime_seats")
+    .whereIn("id", seatIds)
+    .update({
+      status: "available",
+      active_reservation_id: null,
+      updated_at: trx.raw("clock_timestamp()"),
+    });
+  return seatIds.length > 0;
+}
+
 /**
  * Read showtimes and scheduling options, and save scoped drafts under API design §§2 and 5.4.
  * @param {import("knex").Knex} db
@@ -472,6 +515,63 @@ export function createShowtimeRepository(db) {
 
     async findDetail(showtimeId, clusterId, management) {
       return readDetail(db, showtimeId, clusterId, management);
+    },
+
+    async transition(showtimeId, action, key, userId, clusterId) {
+      return withLockedSchedule(showtimeId, clusterId, {}, async (trx) => {
+        const scope = {
+          showtime_id: showtimeId,
+          user_id: userId,
+          idempotency_key: key,
+        };
+        const replay = await trx("showtime_transition_replays")
+          .where(scope)
+          .whereRaw("expires_at > clock_timestamp()")
+          .first();
+        if (replay) {
+          if (replay.action !== action)
+            throw conflict(
+              "This key is already used for a different showtime action",
+              "IDEMPOTENCY_CONFLICT",
+            );
+          return replay.response_detail;
+        }
+
+        const detail = await readDetail(trx, showtimeId, clusterId, true);
+        if (!detail.allowedActions.includes(action)) {
+          throw conflict(
+            "The current showtime state, timing or configuration disallows this action",
+            "INVALID_SHOWTIME_TRANSITION",
+          );
+        }
+        const releasedSeats =
+          action === "start" && (await expirePendingBookings(trx, showtimeId));
+        const targetStatus = {
+          open_sales: "on_sale",
+          start: "started",
+          complete: "completed",
+        }[action];
+        await trx("showtimes")
+          .where("id", showtimeId)
+          .update({
+            status: targetStatus,
+            updated_at: trx.raw("clock_timestamp()"),
+            ...(releasedSeats
+              ? { seat_version: trx.raw("seat_version + 1") }
+              : {}),
+          });
+        const updated = await readDetail(trx, showtimeId, clusterId, true);
+        await trx("showtime_transition_replays")
+          .insert({
+            ...scope,
+            action,
+            response_detail: updated,
+            expires_at: trx.raw("clock_timestamp() + interval '24 hours'"),
+          })
+          .onConflict(["showtime_id", "user_id", "idempotency_key"])
+          .merge(["action", "response_detail", "expires_at"]);
+        return updated;
+      });
     },
 
     /**

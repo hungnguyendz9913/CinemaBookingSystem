@@ -409,6 +409,13 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
         };
       }
 
+      /** @param {string} key */
+      function transition(id, action, key = randomUUID(), role = "manager") {
+        return as(role, "post", `${base}/${id}/transitions`)
+          .set("Idempotency-Key", key)
+          .send({ action });
+      }
+
       it("creates, reads and updates a draft, keeping Staff read-only and Manager scoped", async () => {
         const input = schedule(100);
         await as("staff", "post").send(input).expect(403);
@@ -471,6 +478,136 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
           .expect(201);
       });
 
+      it("applies transitions once, expires only pending reservations, and replays the original result", async () => {
+        const { body: draft } = await as("manager", "post")
+          .send(schedule(140))
+          .expect(201);
+        await transition(draft.id, "start").expect(409);
+        await transition(draft.id, "open_sales", "short").expect(422);
+        await transition(draft.id, "open_sales", randomUUID(), "staff").expect(
+          403,
+        );
+        const opened = await transition(draft.id, "open_sales").expect(200);
+        expect(opened.body).toMatchObject({
+          status: "on_sale",
+          blocks: [{ target: "start", reason: "too_early" }],
+        });
+        await transition(draft.id, "start").expect(409);
+        const bookingId = await insertBooking(draft.id);
+        const [hold] = await db("seat_reservations")
+          .insert({
+            booking_id: bookingId,
+            showtime_id: draft.id,
+            expires_at: db.raw("clock_timestamp() + interval '1 minute'"),
+          })
+          .returning("id");
+        await db("showtime_seats")
+          .where({ showtime_id: draft.id })
+          .update({ status: "held", active_reservation_id: hold.id });
+        await db("showtimes")
+          .where({ id: draft.id })
+          .update({
+            scheduled_start: db.raw("clock_timestamp() - interval '1 minute'"),
+            scheduled_end: db.raw("clock_timestamp() + interval '30 minutes'"),
+          });
+        const key = randomUUID();
+        await db.raw(
+          "ALTER TABLE showtime_seats ADD CONSTRAINT force_release_failure CHECK (status <> 'available') NOT VALID",
+        );
+        try {
+          await transition(draft.id, "start", key).expect(500);
+          expect(
+            await db("bookings").where({ id: bookingId }).first(),
+          ).toMatchObject({ status: "pending" });
+          expect(
+            await db("seat_reservations").where({ id: hold.id }).first(),
+          ).toMatchObject({ status: "active" });
+          expect(
+            await db("showtime_seats").where({ showtime_id: draft.id }).first(),
+          ).toMatchObject({ status: "held" });
+          expect(
+            await db("showtimes").where({ id: draft.id }).first(),
+          ).toMatchObject({ status: "on_sale", seat_version: "0" });
+        } finally {
+          await db.raw(
+            "ALTER TABLE showtime_seats DROP CONSTRAINT force_release_failure",
+          );
+        }
+        const [started, concurrentReplay] = await Promise.all([
+          transition(draft.id, "start", key).expect(200),
+          transition(draft.id, "start", key).expect(200),
+        ]);
+        expect(concurrentReplay.body).toEqual(started.body);
+        expect(started.body).toMatchObject({
+          status: "started",
+          canEdit: false,
+        });
+        expect(
+          await db("bookings").where({ id: bookingId }).first(),
+        ).toMatchObject({ status: "expired" });
+        expect(
+          await db("seat_reservations").where({ id: hold.id }).first(),
+        ).toMatchObject({ status: "expired" });
+        expect(
+          await db("showtime_seats").where({ showtime_id: draft.id }).first(),
+        ).toMatchObject({
+          status: "available",
+          active_reservation_id: null,
+        });
+        await transition(draft.id, "complete").expect(409);
+        await db("showtimes")
+          .where({ id: draft.id })
+          .update({ scheduled_end: db.raw("clock_timestamp()") });
+        expect(
+          (await transition(draft.id, "complete").expect(200)).body.status,
+        ).toBe("completed");
+        expect(
+          (await transition(draft.id, "start", key).expect(200)).body,
+        ).toEqual(started.body);
+        expect(
+          (await transition(draft.id, "complete", key).expect(409)).body.code,
+        ).toBe("IDEMPOTENCY_CONFLICT");
+        await transition(draft.id, "start", key, "foreign").expect(404);
+        expect(
+          await db("showtimes").where({ id: draft.id }).first(),
+        ).toMatchObject({ status: "completed", seat_version: "1" });
+      });
+
+      it("blocks opening sales for a missed or archived draft and preserves the status", async () => {
+        const { body: missed } = await as("manager", "post")
+          .send(schedule(-10))
+          .expect(201);
+        expect(missed.blocks).toContainEqual({
+          target: "open_sales",
+          reason: "cutoff",
+        });
+        await transition(missed.id, "open_sales").expect(409);
+        const { body: archived } = await as("manager", "post")
+          .send(schedule(160))
+          .expect(201);
+        await db("movies")
+          .where({ id: references.movie_id })
+          .update({ is_active: false });
+        try {
+          const result = await as(
+            "manager",
+            "get",
+            `${base}/${archived.id}`,
+          ).expect(200);
+          expect(result.body.blocks).toContainEqual({
+            target: "open_sales",
+            reason: "archived_reference",
+          });
+          await transition(archived.id, "open_sales").expect(409);
+        } finally {
+          await db("movies")
+            .where({ id: references.movie_id })
+            .update({ is_active: true });
+        }
+        expect(
+          await db("showtimes").where({ id: archived.id }).first(),
+        ).toMatchObject({ status: "draft" });
+      });
     });
 
     function createAt(day) {
@@ -678,6 +815,9 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
   });
 
   it("rolls back only the showtime migration and can apply it again", async () => {
+    await db.migrate.down({
+      name: "202612190006_create_showtime_transition_replays.js",
+    });
     await db.migrate.down({
       name: "202612190005_create_showtime_booking_tables.js",
     });

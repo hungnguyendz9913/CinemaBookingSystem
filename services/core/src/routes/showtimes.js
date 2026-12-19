@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { seatMapIdempotencyKeySchema } from "@cinema-booking-system/shared/schemas";
 import { ROLES } from "@cinema-booking-system/shared/contracts";
 import { forbiddenError, unauthorizedError } from "../errors/auth-errors.js";
 import {
@@ -72,6 +73,9 @@ export const showtimePatchSchema = showtimeWriteSchema
   );
 
 export const showtimeParamsSchema = z.object({ showtimeId: z.uuid() });
+export const showtimeTransitionSchema = z.strictObject({
+  action: z.enum(["open_sales", "start", "complete"]),
+});
 
 /**
  * @param {import("express").Request & { scope?: { isSystemWide: boolean } }} req
@@ -179,6 +183,27 @@ export function createShowtimeRouter({ db, authenticate }) {
           body,
           cinema_cluster_id,
           true,
+        ),
+      );
+    },
+  );
+  router.post(
+    "/api/v1/operations/showtimes/:showtimeId/transitions",
+    ...write,
+    async (req, res) => {
+      const { showtimeId } = showtimeParamsSchema.parse(req.params);
+      const { action } = showtimeTransitionSchema.parse(req.body);
+      const { "Idempotency-Key": key } = z
+        .object({ "Idempotency-Key": seatMapIdempotencyKeySchema })
+        .parse({ "Idempotency-Key": req.get("Idempotency-Key") });
+      const { cinema_cluster_id } = getScopedClusterFilter(req);
+      res.json(
+        await repository.transition(
+          showtimeId,
+          action,
+          key,
+          requireOperator(req).userId,
+          cinema_cluster_id,
         ),
       );
     },
