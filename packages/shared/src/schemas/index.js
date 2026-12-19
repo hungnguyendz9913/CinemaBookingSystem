@@ -50,6 +50,29 @@ export const cinemaClusterPageSchema = z.strictObject({
   totalItems: z.int().nonnegative(),
 });
 
+// These two catalog lists share the same pagination, search and status contract.
+export const screeningRoomListQuerySchema = cinemaClusterListQuerySchema;
+export const screeningRoomParamsSchema = z.strictObject({ roomId: z.uuid() });
+const screeningRoomNameSchema = z.string().trim().min(1).max(100);
+
+export const screeningRoomCreateSchema = z.strictObject({ name: screeningRoomNameSchema });
+export const screeningRoomPatchSchema = screeningRoomCreateSchema
+  .partial()
+  .extend({ status: catalogStatusSchema.optional() })
+  .refine((patch) => Object.keys(patch).length > 0, "At least one field is required")
+  .meta({ minProperties: 1 });
+export const screeningRoomSchema = z.strictObject({
+  id: z.uuid(),
+  cinemaClusterId: z.uuid(),
+  name: screeningRoomNameSchema,
+  status: catalogStatusSchema,
+  currentLayoutVersion: z.int().positive().nullable(),
+  schedulable: z.boolean(),
+});
+export const screeningRoomPageSchema = cinemaClusterPageSchema.extend({
+  items: z.array(screeningRoomSchema),
+});
+
 export const emailSchema = z.string().trim().toLowerCase().email().max(255);
 
 export const fullNameSchema = z
