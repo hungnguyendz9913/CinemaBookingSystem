@@ -1,6 +1,6 @@
 # `@cinema-booking-system/shared`
 
-Pure ES2023 ESM shared contracts, normalizers, and browser-safe Zod 4 validation schemas for the Cinema Booking System (`AD-10`, `doc/system-architecture.md §7.1`).
+Pure ES2023 ESM shared contracts, normalizers, VND/date/time formatters, and browser-safe Zod 4 validation schemas for the Cinema Booking System (`AD-10`, `doc/system-architecture.md §7.1`).
 
 ## Purity & Isolation Guarantees
 
@@ -12,9 +12,9 @@ Pure ES2023 ESM shared contracts, normalizers, and browser-safe Zod 4 validation
 
 | Import Path | Purpose |
 | --- | --- |
-| `@cinema-booking-system/shared/contracts` | Canonical `ROLES`, `ROLE_LIST`, `OPERATIONAL_ROLES`, `CLUSTER_SCOPED_ROLES`, `CATALOG_STATUSES`, `CATALOG_STATUS_LIST`, `ERROR_CODES` (including `CATALOG_IN_USE`), `NOTIFICATION_TEMPLATE_TYPES`, `S2S_CONTRACTS`, and `createErrorEnvelope`. |
-| `@cinema-booking-system/shared/formatters` | Pure `normalizeEmail`, `normalizeFullName`, `hasControlCharacters`, `utf8ByteLength`, `validateSetupPasswordBytes`, `validateLoginPasswordBytes`, and `isPasswordEqualToIdentity`. |
-| `@cinema-booking-system/shared/schemas` | Browser-safe Zod 4 schemas for Auth endpoints, Admin genre/movie catalog (`ADM-11`–`ADM-16`), `isValidCloudinaryPosterUrl` / `createPosterUrlSchema`, `pageSchema`, allowlisted DTOs, error envelopes, health probes, and Core-to-Notification S2S contracts. |
+| `@cinema-booking-system/shared/contracts` | Canonical `ROLES`, `ROLE_LIST`, `OPERATIONAL_ROLES`, `CLUSTER_SCOPED_ROLES`, `CATALOG_STATUSES`, `CATALOG_STATUS_LIST`, `INT32_BOUNDS`, `SCREENING_FORMATS`, `DAY_TYPES`, `TIME_SLOTS`, `SEAT_TYPES`, `PRICE_RESOLUTION_STATUSES`, `ERROR_CODES` (including `CATALOG_IN_USE`, `PRICE_TABLE_UNAVAILABLE`, `PRICE_TABLE_CONFLICT`, `COMBO_UNAVAILABLE`), `NOTIFICATION_TEMPLATE_TYPES`, `S2S_CONTRACTS`, and `createErrorEnvelope`. |
+| `@cinema-booking-system/shared/formatters` | Pure `normalizeEmail`, `normalizeFullName`, `normalizeGenreName`, `normalizeSearchText`, `tokenizeSearchQuery`, `hasControlCharacters`, `utf8ByteLength`, `validateSetupPasswordBytes`, `validateLoginPasswordBytes`, `isPasswordEqualToIdentity`, `VIETNAM_TIME_ZONE`, `isValidCalendarDate`, `formatVnd`, `formatDateVn`, `formatTimeVn`, and `formatDateTimeVn`. |
+| `@cinema-booking-system/shared/schemas` | Browser-safe Zod 4 schemas for Auth endpoints, Cinema/Room/Seat Map, Admin genre/movie catalog (`ADM-11`–`ADM-16`), Admin ticket price tables & concession combos (`ADM-17`–`ADM-24`), `isValidCloudinaryPosterUrl` / `createPosterUrlSchema`, `pageSchema`, allowlisted DTOs, error envelopes, health probes, and Core-to-Notification S2S contracts. |
 
 ## Verification
 
