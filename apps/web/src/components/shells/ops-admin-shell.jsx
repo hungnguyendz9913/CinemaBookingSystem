@@ -85,7 +85,10 @@ export function OpsAdminShell({ children = undefined } = {}) {
   const prevPathRef = useRef(location.pathname);
 
   const items = getSidebarItemsForRole(user?.role);
-  const venue = location.pathname.startsWith("/admin/cinemas");
+  const seatMap = /^\/admin\/rooms\/[^/]+\/seat-map\/?$/.test(
+    location.pathname,
+  );
+  const venue = location.pathname.startsWith("/admin/cinemas") || seatMap;
   const roleLabel = ROLE_LABELS[user?.role] ?? "Vận hành";
 
   useEffect(() => {
@@ -175,7 +178,15 @@ export function OpsAdminShell({ children = undefined } = {}) {
               <NavLink
                 key={item.to}
                 to={item.to}
-                className={sidebarLinkClasses}
+                className={(s) =>
+                  sidebarLinkClasses({
+                    isActive:
+                      s.isActive || (seatMap && item.to === "/admin/cinemas"),
+                  })
+                }
+                data-section-active={
+                  (seatMap && item.to === "/admin/cinemas") || undefined
+                }
               >
                 <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />
                 <span>{item.label}</span>
@@ -297,7 +308,13 @@ export function OpsAdminShell({ children = undefined } = {}) {
                       key={item.to}
                       to={item.to}
                       onClick={() => setDrawerOpen(false)}
-                      className={sidebarLinkClasses}
+                      className={(s) =>
+                        sidebarLinkClasses({
+                          isActive:
+                            s.isActive ||
+                            (seatMap && item.to === "/admin/cinemas"),
+                        })
+                      }
                     >
                       <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />
                       <span>{item.label}</span>

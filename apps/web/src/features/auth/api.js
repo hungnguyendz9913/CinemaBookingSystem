@@ -72,6 +72,7 @@ export function parseRetryAfterSeconds(value) {
  * @param {string} path
  * @param {{
  *   method?: string,
+ *   idempotencyKey?: string,
  *   body?: unknown,
  *   accessToken?: string | null,
  *   fetchImpl?: typeof fetch,
@@ -82,6 +83,7 @@ async function requestJson(
   path,
   {
     method = "GET",
+    idempotencyKey,
     body,
     accessToken = null,
     fetchImpl = globalThis.fetch,
@@ -93,6 +95,7 @@ async function requestJson(
     Accept: "application/json",
   };
   if (body !== undefined) {
+    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
     headers["Content-Type"] = "application/json";
   }
   if (accessToken) {

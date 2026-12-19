@@ -138,6 +138,7 @@ export function VenueList({ base, context, parent, data }) {
                             <Link
                               className="venue-button"
                               to={"/admin/rooms/" + item.id + "/seat-map"}
+                              state={context}
                             >
                               Sơ đồ ghế
                             </Link>

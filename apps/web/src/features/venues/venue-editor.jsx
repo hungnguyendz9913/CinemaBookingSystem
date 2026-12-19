@@ -12,41 +12,7 @@ import { editorState } from "./venue-state.js";
 import { useAuthSession } from "../auth/auth-context.jsx";
 import { RoomStatus } from "./room-status.jsx";
 
-function Confirm({ children, onCancel, onConfirm, confirmLabel }) {
-  const dialog = useRef(null);
-  useEffect(() => {
-    const node = dialog.current;
-    const trigger = document.activeElement;
-    if (node.showModal) node.showModal();
-    else node.setAttribute("open", "");
-    return () => {
-      node.close?.();
-      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
-    };
-  }, []);
-  return (
-    <dialog
-      ref={dialog}
-      aria-labelledby="venue-confirm"
-      className="venue-card"
-      onCancel={onCancel}
-    >
-      <p id="venue-confirm">{children}</p>
-      <div className="flex justify-end gap-3 mt-6">
-        <button type="button" className="venue-button" onClick={onCancel}>
-          Ở lại
-        </button>
-        <button
-          type="button"
-          className="venue-button primary"
-          onClick={onConfirm}
-        >
-          {confirmLabel}
-        </button>
-      </div>
-    </dialog>
-  );
-}
+import { Confirm } from "../../components/ui/confirm-dialog.jsx";
 
 export function VenueEditor({
   parent,
@@ -268,6 +234,7 @@ export function VenueEditor({
                 <Link
                   className="venue-button"
                   to={"/admin/rooms/" + record.id + "/seat-map"}
+                  state={state}
                 >
                   <Grid2X2 size={16} color="var(--primary)" />
                   Mở trình biên tập sơ đồ ghế (SCR-ADM-05)

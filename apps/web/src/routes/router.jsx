@@ -105,9 +105,8 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
     {
       path: "/operations",
       lazy: async () => {
-        const { OpsAdminShell } = await import(
-          "../components/shells/ops-admin-shell.jsx"
-        );
+        const { OpsAdminShell } =
+          await import("../components/shells/ops-admin-shell.jsx");
         return {
           Component: function OperationsLayout() {
             return (
@@ -174,9 +173,8 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
     {
       path: "/admin",
       lazy: async () => {
-        const { OpsAdminShell } = await import(
-          "../components/shells/ops-admin-shell.jsx"
-        );
+        const { OpsAdminShell } =
+          await import("../components/shells/ops-admin-shell.jsx");
         return {
           Component: function AdminLayout() {
             return (
@@ -190,6 +188,13 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
       ErrorBoundary: SystemErrorBoundary,
       HydrateFallback: RouteLoadingFallback,
       children: [
+        {
+          path: "rooms/:roomId/seat-map",
+          lazy: async () => ({
+            Component: (await import("../features/seat-map/route.jsx"))
+              .SeatMapRoute,
+          }),
+        },
         ...[
           "cinemas",
           "cinemas/new",
@@ -200,7 +205,8 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
         ].map((path) => ({
           path,
           lazy: async () => {
-            const { VenueRoute } = await import("../features/venues/venue-route.jsx");
+            const { VenueRoute } =
+              await import("../features/venues/venue-route.jsx");
             return { Component: VenueRoute };
           },
         })),
