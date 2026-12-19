@@ -19,6 +19,8 @@ services:
     environment:
       BASE_URL: http://cinema-web:3000
       MAILPIT_URL: http://mailpit:8025
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-local-dev-cinema}
+      VITE_CLOUDINARY_CLOUD_NAME: ${VITE_CLOUDINARY_CLOUD_NAME:-local-dev-cinema}
     depends_on:
       web: {condition: service_healthy}
       notification: {condition: service_healthy}

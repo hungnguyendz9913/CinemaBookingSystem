@@ -16,6 +16,8 @@ Playwright browser tests exercising the full integrated Docker Compose stack (`w
 - **Responsive Layouts (`768 px` Tablet & `360 px` Mobile):**
   - `OpsAdminShell` collapsible drawer at `768 px` with zero horizontal page overflow.
   - `PublicShell` compact drawer at `360 px` with `>= 44 × 44 px` touch targets and zero horizontal overflow.
+- **`UC-17` Admin Catalog (`1280 px` & `768 px`, `e2e/tests/admin-catalog.spec.js`):**
+  - Admin sign-in → `/admin/genres` (`SCR-ADM-06`) create + case-insensitive `409` duplicate block (`M-03`) + URL search → `/admin/movies/new` (`SCR-ADM-08`) create with genre & Cloudinary poster → `/admin/movies` (`SCR-ADM-07`) filter/edit/archive/restore (`M-05`, `M-08`, `M-09`) → `768 px` overflow & Customer `/forbidden` guard (`SEC-03`).
 
 ## Running Locally
 
