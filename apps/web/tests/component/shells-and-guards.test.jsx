@@ -1182,4 +1182,67 @@ describe("Showtime operations — SCR-OPS-01 through SCR-OPS-03", () => {
     expect(await screen.findByRole("option", { name: "Phòng 01 — Cụm rạp Quận 1" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Phòng 01 — Cụm rạp Quận 5" })).toBeInTheDocument();
   });
+
+  it("confirms a Core-provided action and refreshes eligibility after a stale transition", async () => {
+    const user = userEvent.setup();
+    const read = vi.fn()
+      .mockResolvedValueOnce(showtimeDetail)
+      .mockResolvedValue({
+        ...showtimeDetail, status: "on_sale", allowedActions: [],
+        blocks: [{ target: "start", reason: "too_early" }],
+      });
+    const write = vi.fn().mockRejectedValue({ status: 409, code: "INVALID_SHOWTIME_TRANSITION" });
+    renderApp({
+      initialEntries: [showtimeApi + "/" + showtimeId],
+      initialAuthState: authedState(DEMO_USERS.manager),
+      authApi: {
+        requestAuthorized: vi.fn((_path, options) => options.method === "POST" ? write(options) : read()),
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Mở bán" }));
+    const confirmation = screen.getByRole("dialog", { name: /mở bán/i });
+    expect(write).not.toHaveBeenCalled();
+    await user.click(within(confirmation).getByRole("button", { name: "Xác nhận" }));
+    expect(await screen.findByText(/trạng thái suất chiếu đã thay đổi/i)).toBeInTheDocument();
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      body: { action: "open_sales" }, idempotencyKey: expect.any(String),
+    }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Mở bán" })).toBeNull());
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes current detail after replaying an uncertain lifecycle result over HTTP", async () => {
+    const user = userEvent.setup();
+    const read = vi.fn()
+      .mockResolvedValueOnce(showtimeDetail)
+      .mockResolvedValue({ ...showtimeDetail, status: "started", canEdit: false, allowedActions: [] });
+    const write = vi.fn()
+      .mockRejectedValueOnce({ status: 0, code: "NETWORK_ERROR" })
+      .mockResolvedValue({ ...showtimeDetail, status: "on_sale", allowedActions: [] });
+    renderApp({
+      initialEntries: [showtimeApi + "/" + showtimeId],
+      initialAuthState: authedState(DEMO_USERS.manager),
+      authApi: {
+        requestAuthorized: vi.fn((_path, options) => options.method === "POST" ? write(options) : read()),
+      },
+    });
+    const openSales = await screen.findByRole("button", { name: "Mở bán" });
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    try {
+      await user.click(openSales);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const dialog = screen.getByRole("dialog", { name: /mở bán/i });
+    const confirm = within(dialog).getByRole("button", { name: "Xác nhận" });
+    await user.click(confirm);
+    await within(dialog).findByRole("alert");
+    await user.click(confirm);
+    expect(await screen.findByText("Đang chiếu", { exact: true })).toBeInTheDocument();
+    expect(write.mock.calls[0][0].idempotencyKey).toMatch(
+      /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+    );
+    expect(write.mock.calls[0][0].idempotencyKey).toBe(write.mock.calls[1][0].idempotencyKey);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
 });

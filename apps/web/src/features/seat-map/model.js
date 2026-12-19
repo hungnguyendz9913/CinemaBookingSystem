@@ -1,23 +1,5 @@
 import { publishSeatMapSchema } from "@cinema-booking-system/shared/schemas";
-
-export function publicationKey() {
-  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
-  // randomUUID requires a secure context. getRandomValues remains available
-  // on HTTP in the local Compose deployment.
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-  return [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    hex.slice(12, 16),
-    hex.slice(16, 20),
-    hex.slice(20),
-  ].join("-");
-}
+import { createIdempotencyKey } from "../../lib/idempotency-key.js";
 
 export function identifySlots(seats) {
   let next = seats.reduce((max, seat) => Math.max(max, seat.draftId ?? 0), 0);
@@ -92,7 +74,7 @@ export function neighbours(a, b) {
 export function pair(seats, a, b) {
   if (!neighbours(seats[a], seats[b]))
     throw Error("Chọn hai ghế liền nhau trong cùng hàng và đoạn.");
-  const group = publicationKey().replaceAll("-", "").slice(0, 30);
+  const group = createIdempotencyKey().replaceAll("-", "").slice(0, 30);
   return seats.map((s, i) =>
     i === a || i === b ? { ...s, seatType: "couple", coupleGroup: group } : s,
   );
