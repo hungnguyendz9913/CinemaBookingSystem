@@ -114,6 +114,13 @@ function runCli() {
     EMAIL_FROM: "no-reply@cinema.local",
     CLOUDINARY_CLOUD_NAME: "cinema-test",
     VITE_CLOUDINARY_CLOUD_NAME: "cinema-test",
+    // Multiple Playwright suites sign in as shared demo accounts in a single 15m window.
+    ...(mode === "e2e"
+      ? {
+          RATE_LIMIT_LOGIN_IP_MAX: "100",
+          RATE_LIMIT_LOGIN_ACCOUNT_MAX: "50",
+        }
+      : {}),
   };
   for (const name of services)
     env[name.toUpperCase() + "_DB_PASSWORD"] = token();

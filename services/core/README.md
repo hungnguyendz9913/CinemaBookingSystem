@@ -24,7 +24,7 @@ Primary public backend service for authentication, session lifecycle, RBAC/singl
   - `POST /api/v1/admin/movies` — Admin-only movie creation validating `description` (`trim().min(1)`), positive int32 duration, unique existing `genreIds`, and versioned HTTPS Cloudinary `posterUrl` (`CLOUDINARY_CLOUD_NAME`, no transformation segments).
   - `GET /api/v1/admin/movies/:movieId` — Admin-only movie detail for active or archived movies (`404 RESOURCE_NOT_FOUND` when absent).
   - `PATCH /api/v1/admin/movies/:movieId` — Admin-only partial updates, `posterUrl: null` clearing, `genreIds` replacement, idempotent repeated archive/restore (`200 OK`), and `409 CATALOG_IN_USE` guard against live `on_sale`/`started` rows in `showtimes` (allowing `draft`/`completed`-only movies to archive).
-- **Database Tables (`core_db`):** `roles`, `cinema_clusters`, `users`, `account_tokens`, `refresh_tokens`, `core_outbox_events`, `genres`, `movies`, `movie_genres` (`ON DELETE RESTRICT` on both FKs), `screening_rooms`, `seat_maps`, `seat_map_versions`, `showtimes` (`excl_showtimes_room_overlap` + `ON DELETE RESTRICT`).
+- **Database Tables (`core_db`):** `roles`, `cinema_clusters`, `users`, `account_tokens`, `refresh_tokens`, `core_outbox_events`, `screening_rooms`, `seat_maps`, `seat_map_versions`, `seats`, `seat_map_publication_replays`, `genres`, `movies`, `movie_genres` (`ON DELETE RESTRICT` on both FKs), `showtimes` (`excl_showtimes_room_overlap` + `ON DELETE RESTRICT`).
 - **OpenAPI 3.1 Contract & Docs:** Serves `/openapi.json` and Swagger UI at `/docs`, validated against `openapi.yaml` via Redocly CLI (`check:openapi`).
 
 ## Environment Variables

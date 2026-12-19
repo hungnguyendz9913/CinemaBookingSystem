@@ -409,34 +409,21 @@ describe("Core DB migrations, seed idempotency & schema constraints", () => {
       }
     }
 
-    // Verify clean down(knex) rollback for 202612190004 and restore via migrate.latest()
+    // Verify clean down(knex) rollback for 202612190004_create_showtimes.js and restore via migrate.latest()
     try {
       await db.migrate.down({
-        name: "202612190004_create_venue_layouts_and_showtimes.js",
+        name: "202612190004_create_showtimes.js",
       });
-      const remaining = await db("information_schema.tables")
-        .select("table_name")
-        .where({ table_schema: "public" })
-        .whereIn("table_name", [
-          "screening_rooms",
-          "seat_maps",
-          "seat_map_versions",
-          "showtimes",
-        ]);
-      expect(remaining).toHaveLength(0);
+      const showtimesExists = await db.schema.hasTable("showtimes");
+      expect(showtimesExists).toBe(false);
+      // Venue tables owned by #32 (202612170005-0006) remain intact
+      expect(await db.schema.hasTable("screening_rooms")).toBe(true);
+      expect(await db.schema.hasTable("seat_maps")).toBe(true);
+      expect(await db.schema.hasTable("seat_map_versions")).toBe(true);
     } finally {
       await db.migrate.latest();
     }
 
-    const restored = await db("information_schema.tables")
-      .select("table_name")
-      .where({ table_schema: "public" })
-      .whereIn("table_name", [
-        "screening_rooms",
-        "seat_maps",
-        "seat_map_versions",
-        "showtimes",
-      ]);
-    expect(restored).toHaveLength(4);
+    expect(await db.schema.hasTable("showtimes")).toBe(true);
   });
 });

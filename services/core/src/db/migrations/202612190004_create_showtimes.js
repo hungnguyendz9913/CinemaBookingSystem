@@ -1,56 +1,11 @@
 /**
- * Minimal venue layout & showtimes tables: screening_rooms, seat_maps, seat_map_versions, and showtimes.
- * Matches doc/database-design.md §§2.3–2.4, §5.1, §6.1 and DB-REV-02 baseline (`M-01`).
+ * Showtimes table: `showtimes`.
+ * Depends on `movies` (202612190001) and `screening_rooms`/`seat_map_versions` (202612170005–0006 from #32).
+ * Matches doc/database-design.md §§2.4, 5.1, 6.1 and DB-REV-02 baseline (`M-01`).
  * Relies on `btree_gist` extension provisioned on `core_db` in `docker/postgres/init.sql`.
  * @param {import("knex").Knex} knex
  */
 export async function up(knex) {
-  await knex.raw(`
-    CREATE TABLE screening_rooms (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      cinema_cluster_id UUID NOT NULL,
-      name VARCHAR(100) NOT NULL,
-      is_active BOOLEAN NOT NULL DEFAULT TRUE,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      CONSTRAINT fk_screening_rooms_cluster
-        FOREIGN KEY (cinema_cluster_id) REFERENCES cinema_clusters(id) ON DELETE RESTRICT,
-      CONSTRAINT uq_screening_rooms_cluster_name UNIQUE (cinema_cluster_id, name)
-    );
-  `);
-
-  await knex.raw(`
-    CREATE TABLE seat_maps (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      screening_room_id UUID NOT NULL UNIQUE,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      CONSTRAINT fk_seat_maps_screening_room
-        FOREIGN KEY (screening_room_id) REFERENCES screening_rooms(id) ON DELETE RESTRICT
-    );
-  `);
-
-  await knex.raw(`
-    CREATE TABLE seat_map_versions (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      seat_map_id UUID NOT NULL,
-      version_number INTEGER NOT NULL,
-      is_current BOOLEAN NOT NULL DEFAULT FALSE,
-      created_by UUID NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      CONSTRAINT fk_seat_map_versions_seat_map
-        FOREIGN KEY (seat_map_id) REFERENCES seat_maps(id) ON DELETE RESTRICT,
-      CONSTRAINT fk_seat_map_versions_created_by
-        FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE RESTRICT,
-      CONSTRAINT chk_seat_map_versions_number CHECK (version_number >= 1),
-      CONSTRAINT uq_seat_map_versions_number UNIQUE (seat_map_id, version_number)
-    );
-
-    CREATE UNIQUE INDEX uq_seat_map_current_version
-      ON seat_map_versions (seat_map_id)
-      WHERE is_current = TRUE;
-  `);
-
   await knex.raw(`
     CREATE TABLE showtimes (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -102,7 +57,4 @@ export async function up(knex) {
  */
 export async function down(knex) {
   await knex.raw(`DROP TABLE IF EXISTS showtimes;`);
-  await knex.raw(`DROP TABLE IF EXISTS seat_map_versions;`);
-  await knex.raw(`DROP TABLE IF EXISTS seat_maps;`);
-  await knex.raw(`DROP TABLE IF EXISTS screening_rooms;`);
 }

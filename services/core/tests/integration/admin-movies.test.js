@@ -83,14 +83,32 @@ describe("Core Admin Movies API integration (ADM-13..ADM-16)", () => {
     managerToken = await signAccessToken({ user: byRole.manager, config });
   });
 
+  /** @type {Set<string>} */
+  const createdRoomIds = new Set();
+  /** @type {Set<string>} */
+  const createdSeatMapIds = new Set();
+
   /**
-   * Delete showtime/venue test rows and catalog tables in reverse FK order.
+   * Delete showtimes, test-owned venue rows, and catalog tables in reverse FK order
+   * without touching venue rows/seats left by other suites.
    */
   async function cleanupVenueAndCatalog() {
-    await db("showtimes").del();
-    await db("seat_map_versions").del();
-    await db("seat_maps").del();
-    await db("screening_rooms").del();
+    if (createdRoomIds.size > 0) {
+      await db("showtimes")
+        .whereIn("screening_room_id", [...createdRoomIds])
+        .del();
+    }
+    if (createdSeatMapIds.size > 0) {
+      await db("seat_map_versions")
+        .whereIn("seat_map_id", [...createdSeatMapIds])
+        .del();
+      await db("seat_maps").whereIn("id", [...createdSeatMapIds]).del();
+      createdSeatMapIds.clear();
+    }
+    if (createdRoomIds.size > 0) {
+      await db("screening_rooms").whereIn("id", [...createdRoomIds]).del();
+      createdRoomIds.clear();
+    }
     await db("movie_genres").del();
     await db("movies").del();
     await db("genres").del();
@@ -108,9 +126,11 @@ describe("Core Admin Movies API integration (ADM-13..ADM-16)", () => {
     const [room] = await db("screening_rooms")
       .insert({ cinema_cluster_id: cluster.id, name: roomName })
       .returning(["id"]);
+    createdRoomIds.add(room.id);
     const [seatMap] = await db("seat_maps")
       .insert({ screening_room_id: room.id })
       .returning(["id"]);
+    createdSeatMapIds.add(seatMap.id);
     const [layout] = await db("seat_map_versions")
       .insert({
         seat_map_id: seatMap.id,
