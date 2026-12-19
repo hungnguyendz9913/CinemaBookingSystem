@@ -1,10 +1,12 @@
 import { ROLES } from "@cinema-booking-system/shared/contracts";
-import { screeningRoomCreateSchema, screeningRoomPatchSchema } from "@cinema-booking-system/shared/schemas";
+import { publishSeatMapSchema, screeningRoomCreateSchema, screeningRoomPatchSchema } from "@cinema-booking-system/shared/schemas";
 import { Router } from "express";
+import { createSeatMapController } from "../controllers/seat-map-controller.js";
 import { createScreeningRoomController } from "../controllers/screening-room-controller.js";
 import { authorize, createAuthenticate } from "../middlewares/auth.js";
 import { requireJsonContentType, validateBody } from "../middlewares/validate.js";
 import { createUserAuthRepository } from "../repositories/user-auth-repository.js";
+import { createSeatMapService } from "../services/seat-map-service.js";
 import { createScreeningRoomService } from "../services/screening-room-service.js";
 
 /** @type {import("express").RequestHandler} */
@@ -26,5 +28,9 @@ export function createAdminScreeningRoomRouter({ db, config }) {
   router.route("/rooms/:roomId")
     .get(guard, controller.detail)
     .patch(guard, requireJsonContentType, validateBody(screeningRoomPatchSchema), controller.update);
+  const seatMap = createSeatMapController(createSeatMapService(db));
+  router.get("/rooms/:roomId/seat-map", guard, seatMap.read);
+  router.post("/rooms/:roomId/seat-map/versions", guard, requireJsonContentType,
+    validateBody(publishSeatMapSchema), seatMap.publish);
   return router;
 }

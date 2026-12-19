@@ -57,9 +57,8 @@ async function translateNameConflict(write) {
   }
 }
 
-// Until T-032-03 delivers publication, every room has an unpublished layout.
-/** @param {import("../repositories/screening-room-repository.js").RoomRow} room */
-const projectUnpublishedRoom = (room) => toScreeningRoom(room, null);
+/** @param {import("../repositories/screening-room-repository.js").RoomWithLayout} room */
+const projectRoom = (room) => toScreeningRoom(room, room.current_layout_version);
 
 /** @param {import("knex").Knex} db */
 export function createScreeningRoomService(db) {
@@ -69,13 +68,13 @@ export function createScreeningRoomService(db) {
       return db.transaction(async (trx) => {
         requireRecord(await trx("cinema_clusters").where({ id: clusterId }).first("id"), "Cinema cluster");
         const result = await listScreeningRooms(trx, clusterId, query);
-        return { ...result, items: result.items.map(projectUnpublishedRoom) };
+        return { ...result, items: result.items.map(projectRoom) };
       }, { isolationLevel: "repeatable read", readOnly: true });
     },
 
     /** @param {string} roomId */
     async detail(roomId) {
-      return projectUnpublishedRoom(requireRecord(await findScreeningRoom(db, roomId), "Screening room"));
+      return projectRoom(requireRecord(await findScreeningRoom(db, roomId), "Screening room"));
     },
 
     /** @param {string} clusterId @param {string} name */
@@ -83,7 +82,8 @@ export function createScreeningRoomService(db) {
       return translateNameConflict(db.transaction(async (trx) => {
         requireRecord(await trx("cinema_clusters").where({ id: clusterId }).forKeyShare().first("id"), "Cinema cluster");
         const roomId = await insertScreeningRoom(trx, clusterId, name);
-        return projectUnpublishedRoom(requireRecord(await findScreeningRoom(trx, roomId), "Screening room"));
+        await trx("seat_maps").insert({ screening_room_id: roomId });
+        return projectRoom(requireRecord(await findScreeningRoom(trx, roomId), "Screening room"));
       }));
     },
 
@@ -97,7 +97,7 @@ export function createScreeningRoomService(db) {
         if (status === "archived") assertRoomCanArchive(await hasLiveRoomShowtime(trx, roomId));
         const changes = status === undefined ? fields : { ...fields, is_active: status === "active" };
         await updateScreeningRoom(trx, roomId, changes);
-        return projectUnpublishedRoom(requireRecord(await findScreeningRoom(trx, roomId), "Screening room"));
+        return projectRoom(requireRecord(await findScreeningRoom(trx, roomId), "Screening room"));
       }));
     },
   };

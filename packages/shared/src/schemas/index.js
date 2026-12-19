@@ -195,3 +195,5 @@ export const createNotificationJobResponseSchema = z.object({
   deliveryId: z.uuid(),
   status: z.literal("queued"),
 });
+
+export { publishSeatMapSchema, seatMapLayoutSchema, seatMapIdempotencyKeySchema } from "./seat-map.js";

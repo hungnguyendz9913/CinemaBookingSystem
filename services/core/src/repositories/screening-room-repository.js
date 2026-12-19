@@ -1,9 +1,10 @@
 const columns = [
   "room.id", "room.cinema_cluster_id", "room.name", "room.is_active",
-  "cluster.is_active as parent_active",
+  "cluster.is_active as parent_active", "version.version_number as current_layout_version",
 ];
 
 /** @typedef {{id: string, cinema_cluster_id: string, name: string, is_active: boolean, parent_active: boolean}} RoomRow */
+/** @typedef {RoomRow & {current_layout_version: number | null}} RoomWithLayout */
 /** @typedef {import("knex").Knex} Db */
 /** @typedef {import("zod").output<typeof import("@cinema-booking-system/shared/schemas").screeningRoomListQuerySchema>} RoomQuery */
 
@@ -22,17 +23,25 @@ export async function listScreeningRooms(connection, clusterId, { page, pageSize
   if (status !== undefined) rooms.where("room.is_active", status === "active");
   const count = await rooms.clone().count({ total: "*" }).first();
   const totalItems = Number(count.total);
-  /** @type {RoomRow[]} */
+  /** @type {RoomWithLayout[]} */
   const items = page > Math.ceil(totalItems / pageSize)
     ? []
-    : await rooms.select(columns).orderBy(["room.name", "room.id"])
+    : await withCurrentLayout(rooms).select(columns).orderBy(["room.name", "room.id"])
       .limit(pageSize).offset((page - 1) * pageSize);
   return { items, page, pageSize, totalItems };
 }
 
-/** @param {Db} connection @param {string} roomId @returns {Promise<RoomRow | undefined>} */
+/** @param {import("knex").Knex.QueryBuilder} rooms */
+function withCurrentLayout(rooms) {
+  return rooms.leftJoin("seat_maps as map", "map.screening_room_id", "room.id")
+    .leftJoin("seat_map_versions as version", function () {
+      this.on("version.seat_map_id", "map.id").andOnVal("version.is_current", true);
+    });
+}
+
+/** @param {Db} connection @param {string} roomId @returns {Promise<RoomWithLayout | undefined>} */
 export async function findScreeningRoom(connection, roomId) {
-  return roomsWithParent(connection).where("room.id", roomId).first(columns);
+  return withCurrentLayout(roomsWithParent(connection)).where("room.id", roomId).first(columns);
 }
 
 /** @param {Db} connection @param {string} clusterId @param {string} name @returns {Promise<string>} */

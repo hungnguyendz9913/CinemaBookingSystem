@@ -91,6 +91,7 @@ describe("Screening room Core routes", () => {
   }
 
   afterEach(async () => {
+    await db("seat_maps").delete();
     await db("screening_rooms").delete();
   });
 
@@ -177,6 +178,10 @@ describe("Screening room Core routes", () => {
       name: "x".repeat(100), status: "active", currentLayoutVersion: null, schedulable: false,
     });
     expect((await admin("get", roomPath(result.body.id))).body).toEqual(result.body);
+    expect(await db.schema.hasTable("seat_maps")).toBe(true);
+    const maps = await db("seat_maps").where({ screening_room_id: result.body.id });
+    expect(maps).toHaveLength(1);
+    expect(await db("seat_map_versions").where({ seat_map_id: maps[0].id })).toHaveLength(0);
   });
 
   it("ADM-06 rejects invalid writes and duplicate archived names while allowing separate clusters", async () => {
