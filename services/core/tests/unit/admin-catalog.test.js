@@ -542,4 +542,51 @@ describe("Core movie service, rules & DTO unit tests", () => {
       "started",
     ]);
   });
+
+  it("listMovies builds FTS and accent-folded search params and forwards filters", async () => {
+    const { service, movieRepository } = createMockMovieDeps();
+
+    await service.listMovies({
+      page: 1,
+      pageSize: 10,
+      q: "  Đào,  Phở ",
+      genreId: GENRE_ID_1,
+      status: "active",
+    });
+
+    expect(movieRepository.list).toHaveBeenCalledWith({
+      page: 1,
+      pageSize: 10,
+      genreId: GENRE_ID_1,
+      isActive: true,
+      search: {
+        rawTrimmed: "Đào,  Phở",
+        rawPattern: "%Đào,  Phở%",
+        rawPrefixPattern: "Đào,  Phở%",
+        normalizedQuery: "dao, pho",
+        normalizedPattern: "%dao, pho%",
+        normalizedPrefixPattern: "dao, pho%",
+        tsQueryText: "dao:* & pho:*",
+        hasWildcardChars: false,
+      },
+    });
+
+    await service.listMovies({ page: 1, pageSize: 3, q: "100%" });
+    expect(movieRepository.list).toHaveBeenLastCalledWith({
+      page: 1,
+      pageSize: 3,
+      genreId: undefined,
+      isActive: undefined,
+      search: {
+        rawTrimmed: "100%",
+        rawPattern: "%100\\%%",
+        rawPrefixPattern: "100\\%%",
+        normalizedQuery: "100%",
+        normalizedPattern: "%100\\%%",
+        normalizedPrefixPattern: "100\\%%",
+        tsQueryText: undefined,
+        hasWildcardChars: true,
+      },
+    });
+  });
 });

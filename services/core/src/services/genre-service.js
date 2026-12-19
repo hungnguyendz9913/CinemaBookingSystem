@@ -29,6 +29,40 @@ export function toGenreDto(row) {
 }
 
 /**
+ * Build normalized accent-insensitive FTS & substring search parameters from a raw query string.
+ * @param {unknown} q
+ */
+export function buildCatalogSearchParams(q) {
+  const rawTrimmed = typeof q === "string" ? q.trim() : "";
+  if (rawTrimmed.length === 0) {
+    return undefined;
+  }
+
+  const normalizedQuery = normalizeSearchText(rawTrimmed);
+  const hasWildcardChars = /[%_\\]/.test(rawTrimmed);
+  const tokens = tokenizeSearchQuery(normalizedQuery);
+  const tsQueryText =
+    !hasWildcardChars && tokens.length > 0
+      ? tokens.map((token) => `${token}:*`).join(" & ")
+      : undefined;
+
+  return {
+    rawTrimmed,
+    rawPattern: `%${escapeLikePattern(rawTrimmed)}%`,
+    rawPrefixPattern: `${escapeLikePattern(rawTrimmed)}%`,
+    normalizedQuery,
+    normalizedPattern: normalizedQuery
+      ? `%${escapeLikePattern(normalizedQuery)}%`
+      : `%${escapeLikePattern(rawTrimmed)}%`,
+    normalizedPrefixPattern: normalizedQuery
+      ? `${escapeLikePattern(normalizedQuery)}%`
+      : `${escapeLikePattern(rawTrimmed)}%`,
+    tsQueryText,
+    hasWildcardChars,
+  };
+}
+
+/**
  * Domain service for Admin genre listing and creation (`ADM-11`, `ADM-12`, `BR-105`, `M-03`).
  * @param {{
  *   genreRepository: ReturnType<import("../repositories/genre-repository.js").createGenreRepository>,
@@ -40,32 +74,7 @@ export function createGenreService({ genreRepository }) {
      * @param {{ page?: number, pageSize?: number, q?: string }} [query]
      */
     async listGenres({ page = 1, pageSize = 20, q } = {}) {
-      const rawTrimmed = typeof q === "string" ? q.trim() : "";
-      let search;
-      if (rawTrimmed.length > 0) {
-        const normalizedQuery = normalizeSearchText(rawTrimmed);
-        const hasWildcardChars = /[%_\\]/.test(rawTrimmed);
-        const tokens = tokenizeSearchQuery(normalizedQuery);
-        const tsQueryText =
-          !hasWildcardChars && tokens.length > 0
-            ? tokens.map((token) => `${token}:*`).join(" & ")
-            : undefined;
-
-        search = {
-          rawTrimmed,
-          rawPattern: `%${escapeLikePattern(rawTrimmed)}%`,
-          rawPrefixPattern: `${escapeLikePattern(rawTrimmed)}%`,
-          normalizedQuery,
-          normalizedPattern: normalizedQuery
-            ? `%${escapeLikePattern(normalizedQuery)}%`
-            : `%${escapeLikePattern(rawTrimmed)}%`,
-          normalizedPrefixPattern: normalizedQuery
-            ? `${escapeLikePattern(normalizedQuery)}%`
-            : `${escapeLikePattern(rawTrimmed)}%`,
-          tsQueryText,
-          hasWildcardChars,
-        };
-      }
+      const search = buildCatalogSearchParams(q);
 
       const { items, totalItems } = await genreRepository.list({
         page,

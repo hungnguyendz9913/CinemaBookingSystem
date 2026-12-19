@@ -1,3 +1,8 @@
+import {
+  applyCatalogSearchFilter,
+  applyCatalogSearchOrdering,
+} from "./catalog-search-sql.js";
+
 /**
  * Knex repository for `movies` and `movie_genres` (`ADM-13`–`ADM-16`, `PERF-01`).
  * @param {import("knex").Knex} db
@@ -48,14 +53,23 @@ export function createMovieRepository(db) {
     },
 
     /**
-     * List movies sorted by `title ASC, id ASC` with optional filters and batched genres.
-     * @param {{ page: number, pageSize: number, qPattern?: string, genreId?: string, isActive?: boolean }} params
+     * List movies with accent-insensitive FTS & relevance ranking when `search` is given,
+     * falling back to `title ASC, id ASC` otherwise, plus optional filters and batched genres.
+     * @param {{
+     *   page: number,
+     *   pageSize: number,
+     *   search?: import("./catalog-search-sql.js").CatalogSearchParams,
+     *   genreId?: string,
+     *   isActive?: boolean,
+     * }} params
      */
-    async list({ page, pageSize, qPattern, genreId, isActive }) {
+    async list({ page, pageSize, search, genreId, isActive }) {
       const applyFilters = (qb) => {
-        if (qPattern) {
-          qb.whereRaw("movies.title ILIKE ? ESCAPE '\\'", [qPattern]);
-        }
+        applyCatalogSearchFilter(qb, {
+          column: "movies.title",
+          searchTextColumn: "movies.search_text",
+          search,
+        });
         if (typeof isActive === "boolean") {
           qb.where("movies.is_active", isActive);
         }
@@ -69,23 +83,28 @@ export function createMovieRepository(db) {
         }
       };
 
+      const listQuery = db("movies")
+        .select(
+          "id",
+          "title",
+          "description",
+          "duration_minutes",
+          "poster_url",
+          "is_active",
+        )
+        .modify(applyFilters);
+      applyCatalogSearchOrdering(listQuery, {
+        column: "movies.title",
+        searchTextColumn: "movies.search_text",
+        tieBreakers: [
+          { column: "movies.title", order: "asc" },
+          { column: "movies.id", order: "asc" },
+        ],
+        search,
+      });
+
       const [rows, countRow] = await Promise.all([
-        db("movies")
-          .select(
-            "id",
-            "title",
-            "description",
-            "duration_minutes",
-            "poster_url",
-            "is_active",
-          )
-          .modify(applyFilters)
-          .orderBy([
-            { column: "title", order: "asc" },
-            { column: "id", order: "asc" },
-          ])
-          .limit(pageSize)
-          .offset((page - 1) * pageSize),
+        listQuery.limit(pageSize).offset((page - 1) * pageSize),
         db("movies")
           .modify(applyFilters)
           .count("* as count")

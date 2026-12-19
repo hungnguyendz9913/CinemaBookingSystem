@@ -92,6 +92,9 @@ describe("Core Admin Movies API integration (ADM-13..ADM-16)", () => {
   });
 
   afterAll(async () => {
+    await db("movie_genres").del();
+    await db("movies").del();
+    await db("genres").del();
     await db.destroy();
   });
 
@@ -242,6 +245,44 @@ describe("Core Admin Movies API integration (ADM-13..ADM-16)", () => {
     expect(filtered.status).toBe(200);
     expect(filtered.body.items).toHaveLength(1);
     expect(filtered.body.items[0].id).toBe(archivedMovie.id);
+
+    // Accent-insensitive Vietnamese FTS + relevance ranking on movies.title
+    await db("movies").insert([
+      {
+        title: "Chuyện Phố Phở",
+        description: "Middle match",
+        duration_minutes: 95,
+        is_active: true,
+      },
+      {
+        title: "Đào, Phở và Piano",
+        description: "Prefix match",
+        duration_minutes: 100,
+        is_active: true,
+      },
+      {
+        title: "Đào",
+        description: "Exact match",
+        duration_minutes: 90,
+        is_active: true,
+      },
+    ]);
+    const ftsRes = await request(app)
+      .get("/api/v1/admin/movies?q=dao")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(ftsRes.status).toBe(200);
+    expect(ftsRes.body.items.map((m) => m.title)).toEqual([
+      "Đào",
+      "Đào, Phở và Piano",
+    ]);
+
+    const multiTokenRes = await request(app)
+      .get("/api/v1/admin/movies?q=pho%20piano")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(multiTokenRes.status).toBe(200);
+    expect(multiTokenRes.body.items.map((m) => m.title)).toEqual([
+      "Đào, Phở và Piano",
+    ]);
 
     // Invalid filter/sort -> 422
     for (const badQuery of ["genreId=not-a-uuid", "status=deleted", "sort=title", "pageSize=101"]) {

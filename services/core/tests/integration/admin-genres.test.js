@@ -82,6 +82,9 @@ describe("Core Admin Genres API integration (ADM-11, ADM-12)", () => {
   });
 
   afterAll(async () => {
+    await db("movie_genres").del();
+    await db("movies").del();
+    await db("genres").del();
     await db.destroy();
   });
 

@@ -1,3 +1,8 @@
+import {
+  applyCatalogSearchFilter,
+  applyCatalogSearchOrdering,
+} from "./catalog-search-sql.js";
+
 /**
  * Knex repository for `genres` (`ADM-11`, `ADM-12`, `BR-105`, `M-03`).
  * @param {import("knex").Knex} db
@@ -10,67 +15,23 @@ export function createGenreRepository(db) {
      * @param {{
      *   page: number,
      *   pageSize: number,
-     *   search?: {
-     *     rawTrimmed: string,
-     *     rawPattern: string,
-     *     rawPrefixPattern: string,
-     *     normalizedQuery: string,
-     *     normalizedPattern: string,
-     *     normalizedPrefixPattern: string,
-     *     tsQueryText?: string,
-     *     hasWildcardChars: boolean,
-     *   },
+     *   search?: import("./catalog-search-sql.js").CatalogSearchParams,
      * }} params
      */
     async list({ page, pageSize, search }) {
       const applyFilters = (qb) => {
-        if (!search) {
-          return;
-        }
-        if (search.hasWildcardChars || !search.tsQueryText) {
-          qb.whereRaw(
-            "(name ILIKE ? ESCAPE '\\' OR search_text LIKE ? ESCAPE '\\')",
-            [search.rawPattern, search.normalizedPattern],
-          );
-          return;
-        }
-        qb.whereRaw(
-          "(search_text LIKE ? ESCAPE '\\' OR name ILIKE ? ESCAPE '\\' OR to_tsvector('simple', search_text) @@ to_tsquery('simple', ?))",
-          [search.normalizedPattern, search.rawPattern, search.tsQueryText],
-        );
+        applyCatalogSearchFilter(qb, { column: "name", search });
       };
 
       const listQuery = db("genres").select("id", "name").modify(applyFilters);
-
-      if (search) {
-        const tsExpr = search.tsQueryText
-          ? "COALESCE(ts_rank_cd(to_tsvector('simple', search_text), to_tsquery('simple', ?)), 0) * 40"
-          : "0";
-        const rankBindings = [
-          search.rawTrimmed,
-          search.normalizedQuery,
-          search.rawPrefixPattern,
-          search.normalizedPrefixPattern,
-          ...(search.tsQueryText ? [search.tsQueryText] : []),
-          search.normalizedPattern,
-        ];
-        listQuery.orderByRaw(
-          `(
-            CASE WHEN LOWER(name) = LOWER(?) THEN 120 ELSE 0 END +
-            CASE WHEN search_text = ? THEN 100 ELSE 0 END +
-            CASE WHEN name ILIKE ? ESCAPE '\\' THEN 80 ELSE 0 END +
-            CASE WHEN search_text LIKE ? ESCAPE '\\' THEN 60 ELSE 0 END +
-            ${tsExpr} +
-            CASE WHEN search_text LIKE ? ESCAPE '\\' THEN 20 ELSE 0 END
-          ) DESC, name ASC, id ASC`,
-          rankBindings,
-        );
-      } else {
-        listQuery.orderBy([
+      applyCatalogSearchOrdering(listQuery, {
+        column: "name",
+        tieBreakers: [
           { column: "name", order: "asc" },
           { column: "id", order: "asc" },
-        ]);
-      }
+        ],
+        search,
+      });
 
       const [items, countRow] = await Promise.all([
         listQuery.limit(pageSize).offset((page - 1) * pageSize),

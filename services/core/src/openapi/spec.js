@@ -790,7 +790,7 @@ export function buildCoreOpenApiDocument() {
     tags: ["Admin Catalog"],
     summary: "List, search, and filter admin movies (ADM-13, BR-106)",
     description:
-      "Returns paginated AdminMovie records sorted by title ascending, then ID, supporting optional `q`, `genreId`, and `status` filters.",
+      "Returns paginated AdminMovie records sorted by title ascending then ID (or relevance-ranked when `q` is provided via accent-insensitive FTS/substring search), supporting optional `q`, `genreId`, and `status` filters.",
     security: [{ [bearerAuth.name]: [] }],
     request: {
       query: adminMoviesQuerySchema,

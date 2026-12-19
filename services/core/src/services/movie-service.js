@@ -4,7 +4,7 @@ import {
 } from "@cinema-booking-system/shared/contracts";
 import { isValidCloudinaryPosterUrl } from "@cinema-booking-system/shared/schemas";
 import { AppError } from "../errors/app-error.js";
-import { escapeLikePattern, toGenreDto } from "./genre-service.js";
+import { buildCatalogSearchParams, toGenreDto } from "./genre-service.js";
 
 /**
  * Map a movie DB row (with joined genres) to the allowlisted `AdminMovie` DTO (`M-05`, `SEC-08`).
@@ -95,10 +95,7 @@ export function createMovieService({
      * @param {{ page?: number, pageSize?: number, q?: string, genreId?: string, status?: string }} [query]
      */
     async listMovies({ page = 1, pageSize = 20, q, genreId, status } = {}) {
-      const qPattern =
-        typeof q === "string" && q.length > 0
-          ? `%${escapeLikePattern(q)}%`
-          : undefined;
+      const search = buildCatalogSearchParams(q);
       const isActive =
         status === undefined
           ? undefined
@@ -107,7 +104,7 @@ export function createMovieService({
       const { items, totalItems } = await movieRepository.list({
         page,
         pageSize,
-        qPattern,
+        search,
         genreId,
         isActive,
       });
