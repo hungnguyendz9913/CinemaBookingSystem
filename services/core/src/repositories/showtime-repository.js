@@ -1,3 +1,5 @@
+import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
+import { AppError } from "../errors/app-error.js";
 import { notFoundError } from "../errors/auth-errors.js";
 import {
   isScheduleEditable,
@@ -59,6 +61,83 @@ function layoutsWithActiveSeats(db) {
     );
 }
 
+/** @param {string} message @param {string} [code] */
+function conflict(message, code = ERROR_CODES.CONFLICT) {
+  return new AppError({ statusCode: 409, code, message });
+}
+
+/**
+ * Lock catalog rows before any showtime row (system-architecture.md §4.3).
+ * Room ownership is immutable under BR-107. Return locked rows for validation.
+ * @param {import("knex").Knex.Transaction} trx
+ * @param {string[]} movieIds
+ * @param {string[]} roomIds
+ * @param {string | undefined} clusterId
+ */
+async function lockCatalog(trx, movieIds, roomIds, clusterId) {
+  const roomScope = trx("screening_rooms").whereIn("id", roomIds);
+  if (clusterId) roomScope.where("cinema_cluster_id", clusterId);
+  const parents = await roomScope.clone().pluck("cinema_cluster_id");
+  if (parents.length !== new Set(roomIds).size) throw notFoundError();
+
+  const movies = await trx("movies")
+    .whereIn("id", movieIds)
+    .orderBy("id")
+    .forShare();
+  const clusters = await trx("cinema_clusters")
+    .whereIn("id", parents)
+    .orderBy("id")
+    .forShare();
+  const rooms = await roomScope.orderBy("id").forNoKeyUpdate();
+  if (
+    movies.length !== new Set(movieIds).size ||
+    rooms.length !== parents.length
+  ) {
+    throw notFoundError();
+  }
+  return { movies, rooms, clusters };
+}
+
+/** @param {import("knex").Knex.Transaction} trx */
+async function requireSchedulingLayout(
+  trx,
+  catalog,
+  movieId,
+  roomId,
+  versionId = undefined,
+) {
+  const movie = catalog.movies.find((movie) => movie.id === movieId);
+  const room = catalog.rooms.find((room) => room.id === roomId);
+  const cluster = catalog.clusters.find(
+    (cluster) => cluster.id === room.cinema_cluster_id,
+  );
+  if (!movie.is_active || !room.is_active || !cluster?.is_active) {
+    throw conflict(
+      "Scheduling requires an active movie, cinema and room with a usable layout",
+    );
+  }
+  const layout = await usableLayouts(trx, versionId)
+    .where("sm.screening_room_id", room.id)
+    .select("v.id")
+    .first();
+  if (!layout) {
+    throw conflict(
+      "Scheduling requires an active movie, cinema and room with a usable layout",
+    );
+  }
+  return { movie, layout };
+}
+
+/** @param {import("knex").Knex.Transaction} trx */
+async function initializeSeats(trx, showtimeId, versionId) {
+  await trx.raw(
+    `
+    INSERT INTO showtime_seats (showtime_id, seat_id)
+    SELECT ?, id FROM seats WHERE seat_map_version_id = ? AND is_active
+  `,
+    [showtimeId, versionId],
+  );
+}
 
 /** @param {import("knex").Knex} db */
 async function readDetail(db, showtimeId, clusterId, management) {
@@ -155,6 +234,27 @@ async function readDetail(db, showtimeId, clusterId, management) {
  */
 export function createShowtimeRepository(db) {
   /**
+   * @template T
+   * @param {(trx: import("knex").Knex.Transaction) => Promise<T>} write
+   */
+  async function writeSchedule(write) {
+    try {
+      return await db.transaction(write);
+    } catch (error) {
+      if (
+        error.code !== "23P01" ||
+        error.constraint !== "excl_showtimes_room_overlap"
+      ) {
+        throw error;
+      }
+      throw conflict(
+        "The room already has a showtime during this interval",
+        "SHOWTIME_OVERLAP",
+      );
+    }
+  }
+
+  /**
    * Fetch the page and count from the same PostgreSQL statement snapshot.
    * @param {import("knex").Knex.QueryBuilder} matches
    * @param {{page: number, pageSize: number}} pagination
@@ -189,6 +289,50 @@ export function createShowtimeRepository(db) {
       if (clusterId) query.where("c.id", clusterId);
       const row = await query.first();
       return row ? toSummary(row) : null;
+    },
+
+    /**
+     * Persist a validated OPS-02 draft. The caller supplies the authenticated actor and scope.
+     * Lock active catalog references before reading the current layout (architecture §4.3).
+     * @param {{movieId: string, roomId: string, scheduledStart: string, format: string}} input
+     * @param {string} userId
+     * @param {string | undefined} clusterId
+     */
+    async createDraft(input, userId, clusterId, management = false) {
+      return writeSchedule(async (trx) => {
+        const catalog = await lockCatalog(
+          trx,
+          [input.movieId],
+          [input.roomId],
+          clusterId,
+        );
+        const { movie, layout } = await requireSchedulingLayout(
+          trx,
+          catalog,
+          input.movieId,
+          input.roomId,
+        );
+        const [created] = await trx("showtimes")
+          .insert({
+            movie_id: movie.id,
+            screening_room_id: input.roomId,
+            seat_map_version_id: layout.id,
+            created_by: userId,
+            format: input.format,
+            scheduled_start: input.scheduledStart,
+            scheduled_end: trx.raw(
+              "?::timestamptz + make_interval(mins => ?::integer)",
+              [input.scheduledStart, movie.duration_minutes],
+            ),
+          })
+          .returning("id");
+        await initializeSeats(trx, created.id, layout.id);
+        if (management) return readDetail(trx, created.id, clusterId, true);
+        const row = await showtimeSummaries(trx)
+          .where("s.id", created.id)
+          .first();
+        return toSummary(row);
+      });
     },
 
     async findDetail(showtimeId, clusterId, management) {

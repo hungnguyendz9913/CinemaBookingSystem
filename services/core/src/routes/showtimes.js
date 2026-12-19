@@ -7,6 +7,7 @@ import {
   getScopedClusterFilter,
   scopeToCinema,
 } from "../middlewares/auth.js";
+import { requireJsonContentType } from "../middlewares/validate.js";
 import { createShowtimeRepository } from "../repositories/showtime-repository.js";
 
 /** @param {number} maximum */
@@ -56,6 +57,13 @@ export const showtimeOptionsQuery = z
     },
   );
 
+export const showtimeWriteSchema = z.strictObject({
+  movieId: z.uuid(),
+  roomId: z.uuid(),
+  scheduledStart: z.iso.datetime({ offset: true }),
+  format: z.enum(["2d", "3d", "imax"]),
+});
+
 export const showtimeParamsSchema = z.object({ showtimeId: z.uuid() });
 
 /**
@@ -97,6 +105,7 @@ export function createShowtimeRouter({ db, authenticate }) {
     scopeToCinema(),
     protectPrivateQuery,
   ];
+  const write = [...managerRead, requireJsonContentType];
   router.get(
     "/api/v1/operations/showtimes",
     ...operatorRead,
@@ -136,5 +145,19 @@ export function createShowtimeRouter({ db, authenticate }) {
       );
     },
   );
+  router.post("/api/v1/operations/showtimes", ...write, async (req, res) => {
+    const body = showtimeWriteSchema.parse(req.body);
+    const { cinema_cluster_id } = getScopedClusterFilter(req);
+    res
+      .status(201)
+      .json(
+        await repository.createDraft(
+          body,
+          requireOperator(req).userId,
+          cinema_cluster_id,
+          true,
+        ),
+      );
+  });
   return router;
 }
