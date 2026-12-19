@@ -9,6 +9,7 @@ import { errorHandler, notFoundHandler } from "./middlewares/error-handler.js";
 import { createCoreRateLimiters } from "./middlewares/rate-limit.js";
 import { requestIdMiddleware } from "./middlewares/request-id.js";
 import { buildCoreOpenApiDocument } from "./openapi/spec.js";
+import { createAdminCinemaClusterRouter } from "./routes/admin-cinema-clusters.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createHealthRouter } from "./routes/health.js";
 
@@ -69,6 +70,7 @@ export function createApp({ config, db, logger, extraRoutes }) {
   app.use("/docs", swaggerUi.serve, swaggerUi.setup(openApiDocument));
   app.use(rateLimiters.globalIpLimiter);
   app.use(createAuthRouter({ db, config, rateLimiters }));
+  app.use("/api/v1/admin/cinema-clusters", createAdminCinemaClusterRouter({ db, config }));
 
   if (typeof extraRoutes === "function") {
     extraRoutes(app);

@@ -12,6 +12,44 @@ import {
 
 export const roleSchema = z.enum(ROLE_LIST);
 
+const catalogStatusSchema = z.enum(["active", "archived"]);
+const cinemaClusterNameSchema = z.string().trim().min(1).max(150);
+const cinemaClusterLocationSchema = z.string().trim().min(1).max(255);
+
+/** @param {unknown} value */
+function parsePageNumber(value) {
+  return typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+}
+
+export const cinemaClusterListQuerySchema = z.strictObject({
+  page: z.preprocess(parsePageNumber, z.int().min(1)).optional().default(1),
+  pageSize: z.preprocess(parsePageNumber, z.int().min(1).max(100)).optional().default(20),
+  q: z.string().trim().min(1).max(100).optional(),
+  status: catalogStatusSchema.optional(),
+});
+export const cinemaClusterParamsSchema = z.strictObject({ clusterId: z.uuid() });
+export const cinemaClusterCreateSchema = z.strictObject({
+  name: cinemaClusterNameSchema,
+  location: cinemaClusterLocationSchema,
+});
+export const cinemaClusterPatchSchema = cinemaClusterCreateSchema
+  .partial()
+  .extend({ status: catalogStatusSchema.optional() })
+  .refine((patch) => Object.keys(patch).length > 0, "At least one field is required")
+  .meta({ minProperties: 1 });
+export const cinemaClusterSchema = z.strictObject({
+  id: z.uuid(),
+  name: cinemaClusterNameSchema,
+  location: cinemaClusterLocationSchema,
+  status: catalogStatusSchema,
+});
+export const cinemaClusterPageSchema = z.strictObject({
+  items: z.array(cinemaClusterSchema),
+  page: z.int().min(1),
+  pageSize: z.int().min(1).max(100),
+  totalItems: z.int().nonnegative(),
+});
+
 export const emailSchema = z.string().trim().toLowerCase().email().max(255);
 
 export const fullNameSchema = z
