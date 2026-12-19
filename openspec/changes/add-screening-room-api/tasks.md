@@ -81,11 +81,14 @@ For every RED record test names, exact commands and intended failures before pro
 
 ## 10. Integrate real publication (T-032-03)
 
-Pending T-032-03 migrations and ADM-10. Current room responses use the unpublished projection.
+Integrated by T-032-03. Room responses read the real current version after publication.
 
-- [ ] 10.1 RED — With real ADM-10 and migrations, run Supertest on rooms created before and after map migration. Check first and replacement publication, archived flags, list totals and detail/rename parity. Record stale readiness failures.
-- [ ] 10.2 GREEN — Connect the real current-layout projection and coordinate one logical map per room with T-032-03. Rerun publication tests for correct version, readiness and no duplicate rows.
-- [ ] 10.3 REFACTOR — Review set-based reads and remove transitional unpublished-only logic. Rerun room and seat-map suites and repeat group 9.
+- [x] 10.1 RED — With real ADM-10 and migrations, run Supertest on rooms created before and after map migration. Check first and replacement publication, archived flags, list totals and detail/rename parity. Record stale readiness failures.
+  - Evidence: `pnpm --dir services/core exec vitest run tests/integration/seat-map.test.js -t 'room readiness'` used the real migration and ADM-10. First publication for a backfilled room returned 201 but ADM-07 returned null/false, recording the intended RED.
+- [x] 10.2 GREEN — Connect the real current-layout projection and coordinate one logical map per room with T-032-03. Rerun publication tests for correct version, readiness and no duplicate rows.
+  - Evidence: T-032-03 now backfills one map per existing room and creates new maps with ADM-06. The real publication readiness case passed for first/replacement layouts, archived room/parent, rename parity and list count without duplication.
+- [x] 10.3 REFACTOR — Review set-based reads and remove transitional unpublished-only logic. Rerun room and seat-map suites and repeat group 9.
+  - Evidence: Removed the unpublished-only projection and reviewed the set-based join. Repeated group 9: workspace unit/lint/typecheck, Core integration 85/85, Core coverage 202/202 with all measures above 60%, Playwright 3/3 existing journeys and both strict OpenSpec validations passed.
 
 ## 11. Integrate real showtimes (#36)
 
