@@ -18,6 +18,12 @@ import {
   loginRequestSchema,
   registerRequestSchema,
   resendVerificationRequestSchema,
+  screeningRoomCreateSchema,
+  screeningRoomListQuerySchema,
+  screeningRoomPageSchema,
+  screeningRoomParamsSchema,
+  screeningRoomPatchSchema,
+  screeningRoomSchema,
   verifyEmailRequestSchema,
 } from "@cinema-booking-system/shared/schemas";
 
@@ -441,6 +447,108 @@ export function buildCoreOpenApiDocument() {
         content: { "application/json": { schema: cluster, example: { ...exampleCluster, status: "archived" } } },
       },
       409: jsonError("CATALOG_IN_USE when a showtime is on sale or in progress."),
+    },
+  });
+
+  const room = registerSharedSchema(registry, "ScreeningRoom", screeningRoomSchema);
+  const roomPage = registerSharedSchema(registry, "ScreeningRoomPage", screeningRoomPageSchema);
+  const createRoom = registerSharedSchema(registry, "ScreeningRoomCreate", screeningRoomCreateSchema);
+  const patchRoom = registerSharedSchema(registry, "ScreeningRoomPatch", screeningRoomPatchSchema);
+  const roomCollectionPath = clusterDetailPath + "/rooms";
+  const roomDetailPath = "/api/v1/admin/rooms/{roomId}";
+  const exampleRoom = {
+    id: "00000000-0000-4000-8000-000000000004",
+    cinemaClusterId: exampleCluster.id,
+    name: "Room 1",
+    status: "active",
+    currentLayoutVersion: 2,
+    schedulable: true,
+  };
+  const unpublishedRoom = { ...exampleRoom, currentLayoutVersion: null, schedulable: false };
+  const roomErrors = { ...clusterErrors, 404: jsonError("Screening room not found.") };
+  registry.registerPath({
+    ...clusterCommon,
+    method: "get",
+    path: roomCollectionPath,
+    operationId: "listScreeningRooms",
+    summary: "List screening rooms (ADM-05)",
+    description: "Rooms of the specified cluster ordered by name then ID. Omit status to include both archive states.",
+    request: { params: cinemaClusterParamsSchema, query: screeningRoomListQuerySchema },
+    responses: {
+      ...clusterDetailErrors,
+      200: {
+        description: "A page of screening rooms.",
+        content: {
+          "application/json": {
+            schema: roomPage,
+            example: { items: [exampleRoom], page: 1, pageSize: 20, totalItems: 1 },
+          },
+        },
+      },
+    },
+  });
+
+  registry.registerPath({
+    ...clusterCommon,
+    method: "post",
+    path: roomCollectionPath,
+    operationId: "createScreeningRoom",
+    summary: "Create a screening room (ADM-06)",
+    request: {
+      params: cinemaClusterParamsSchema,
+      body: {
+        required: true,
+        content: { "application/json": { schema: createRoom, example: { name: exampleRoom.name } } },
+      },
+    },
+    responses: {
+      ...clusterDetailErrors,
+      ...clusterWriteErrors,
+      201: {
+        description: "Created an active room without a published layout.",
+        content: { "application/json": { schema: room, example: unpublishedRoom } },
+      },
+      409: jsonError("CONFLICT when the name already exists in this cluster."),
+    },
+  });
+
+  registry.registerPath({
+    ...clusterCommon,
+    method: "get",
+    path: roomDetailPath,
+    operationId: "getScreeningRoom",
+    summary: "Read a screening room (ADM-07)",
+    request: { params: screeningRoomParamsSchema },
+    responses: {
+      ...roomErrors,
+      200: {
+        description: "Room with its stored parent and effective scheduling readiness.",
+        content: { "application/json": { schema: room, example: exampleRoom } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    ...clusterCommon,
+    method: "patch",
+    path: roomDetailPath,
+    operationId: "updateScreeningRoom",
+    summary: "Edit, archive or restore a screening room (ADM-08)",
+    request: {
+      params: screeningRoomParamsSchema,
+      body: {
+        required: true,
+        content: { "application/json": { schema: patchRoom, example: { status: "active" } } },
+      },
+    },
+    responses: {
+      ...roomErrors,
+      ...clusterWriteErrors,
+      200: {
+        description: "Updated room. The parent cluster remains fixed.",
+        content: { "application/json": { schema: room, example: exampleRoom } },
+      },
+      409: jsonError("CONFLICT for a duplicate room name. CATALOG_IN_USE when a showtime is on sale or in progress."),
     },
   });
 

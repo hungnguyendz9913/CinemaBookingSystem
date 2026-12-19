@@ -309,6 +309,117 @@ components:
             - "archived"
       additionalProperties: false
       minProperties: 1
+    ScreeningRoom:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        cinemaClusterId:
+          type: "string"
+          format: "uuid"
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 100
+        status:
+          type: "string"
+          enum:
+            - "active"
+            - "archived"
+        currentLayoutVersion:
+          type:
+            - "integer"
+            - "null"
+          exclusiveMinimum: 0
+        schedulable:
+          type: "boolean"
+      required:
+        - "id"
+        - "cinemaClusterId"
+        - "name"
+        - "status"
+        - "currentLayoutVersion"
+        - "schedulable"
+      additionalProperties: false
+    ScreeningRoomPage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                format: "uuid"
+              cinemaClusterId:
+                type: "string"
+                format: "uuid"
+              name:
+                type: "string"
+                minLength: 1
+                maxLength: 100
+              status:
+                type: "string"
+                enum:
+                  - "active"
+                  - "archived"
+              currentLayoutVersion:
+                type:
+                  - "integer"
+                  - "null"
+                exclusiveMinimum: 0
+              schedulable:
+                type: "boolean"
+            required:
+              - "id"
+              - "cinemaClusterId"
+              - "name"
+              - "status"
+              - "currentLayoutVersion"
+              - "schedulable"
+            additionalProperties: false
+        page:
+          type: "integer"
+          minimum: 1
+        pageSize:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: "integer"
+          minimum: 0
+      required:
+        - "items"
+        - "page"
+        - "pageSize"
+        - "totalItems"
+      additionalProperties: false
+    ScreeningRoomCreate:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 100
+      required:
+        - "name"
+      additionalProperties: false
+    ScreeningRoomPatch:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 100
+        status:
+          type: "string"
+          enum:
+            - "active"
+            - "archived"
+      additionalProperties: false
+      minProperties: 1
   parameters: {}
 paths:
   "/health":
@@ -933,6 +1044,351 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         409:
           description: "CATALOG_IN_USE when a showtime is on sale or in progress."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/cinema-clusters/{clusterId}/rooms":
+    get:
+      tags:
+        - "Cinema configuration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "listScreeningRooms"
+      summary: "List screening rooms (ADM-05)"
+      description: "Rooms of the specified cluster ordered by name then ID. Omit status to include both archive states."
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "clusterId"
+          in: "path"
+        - schema:
+            type: "integer"
+            minimum: 1
+            default: 1
+          required: false
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            default: 20
+          required: false
+          name: "pageSize"
+          in: "query"
+        - schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
+          required: false
+          name: "q"
+          in: "query"
+        - schema:
+            type: "string"
+            enum:
+              - "active"
+              - "archived"
+          required: false
+          name: "status"
+          in: "query"
+      responses:
+        200:
+          description: "A page of screening rooms."
+          content:
+            "application/json":
+              example:
+                items:
+                  - id: "00000000-0000-4000-8000-000000000004"
+                    cinemaClusterId: "00000000-0000-4000-8000-000000000002"
+                    name: "Room 1"
+                    status: "active"
+                    currentLayoutVersion: 2
+                    schedulable: true
+                page: 1
+                pageSize: 20
+                totalItems: 1
+              schema:
+                "$ref": "#/components/schemas/ScreeningRoomPage"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Cinema cluster not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    post:
+      tags:
+        - "Cinema configuration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "createScreeningRoom"
+      summary: "Create a screening room (ADM-06)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "clusterId"
+          in: "path"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            example:
+              name: "Room 1"
+            schema:
+              "$ref": "#/components/schemas/ScreeningRoomCreate"
+      responses:
+        201:
+          description: "Created an active room without a published layout."
+          content:
+            "application/json":
+              example:
+                id: "00000000-0000-4000-8000-000000000004"
+                cinemaClusterId: "00000000-0000-4000-8000-000000000002"
+                name: "Room 1"
+                status: "active"
+                currentLayoutVersion: null
+                schedulable: false
+              schema:
+                "$ref": "#/components/schemas/ScreeningRoom"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Cinema cluster not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "CONFLICT when the name already exists in this cluster."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/rooms/{roomId}":
+    get:
+      tags:
+        - "Cinema configuration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "getScreeningRoom"
+      summary: "Read a screening room (ADM-07)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "roomId"
+          in: "path"
+      responses:
+        200:
+          description: "Room with its stored parent and effective scheduling readiness."
+          content:
+            "application/json":
+              example:
+                id: "00000000-0000-4000-8000-000000000004"
+                cinemaClusterId: "00000000-0000-4000-8000-000000000002"
+                name: "Room 1"
+                status: "active"
+                currentLayoutVersion: 2
+                schedulable: true
+              schema:
+                "$ref": "#/components/schemas/ScreeningRoom"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Screening room not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    patch:
+      tags:
+        - "Cinema configuration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "updateScreeningRoom"
+      summary: "Edit, archive or restore a screening room (ADM-08)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "roomId"
+          in: "path"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            example:
+              status: "active"
+            schema:
+              "$ref": "#/components/schemas/ScreeningRoomPatch"
+      responses:
+        200:
+          description: "Updated room. The parent cluster remains fixed."
+          content:
+            "application/json":
+              example:
+                id: "00000000-0000-4000-8000-000000000004"
+                cinemaClusterId: "00000000-0000-4000-8000-000000000002"
+                name: "Room 1"
+                status: "active"
+                currentLayoutVersion: 2
+                schedulable: true
+              schema:
+                "$ref": "#/components/schemas/ScreeningRoom"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Screening room not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "CONFLICT for a duplicate room name. CATALOG_IN_USE when a showtime is on sale or in progress."
           content:
             "application/json":
               schema:
