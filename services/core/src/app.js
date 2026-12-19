@@ -13,6 +13,7 @@ import { buildCoreOpenApiDocument } from "./openapi/spec.js";
 import { createUserAuthRepository } from "./repositories/user-auth-repository.js";
 import { createAdminCatalogRouter } from "./routes/admin-catalog.js";
 import { createAdminCinemaClusterRouter } from "./routes/admin-cinema-clusters.js";
+import { createAdminPricingRouter } from "./routes/admin-pricing.js";
 import { createAdminScreeningRoomRouter } from "./routes/admin-screening-rooms.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createHealthRouter } from "./routes/health.js";
@@ -25,9 +26,12 @@ import { createShowtimeRouter } from "./routes/showtimes.js";
  *   db: import("knex").Knex,
  *   logger: import("pino").Logger,
  *   extraRoutes?: (app: import("express").Express) => void,
+ *   pricingDeps?: {
+ *     findShowtimeForPricing?: (showtimeId: string) => Promise<import("./repositories/price-table-repository.js").ShowtimePricingDbRow | null>,
+ *   },
  * }} deps
  */
-export function createApp({ config, db, logger, extraRoutes }) {
+export function createApp({ config, db, logger, extraRoutes, pricingDeps }) {
   const app = express();
   const allowedOrigins = new Set(config.CORS_ALLOWED_ORIGINS);
   const rateLimiters = createCoreRateLimiters(config);
@@ -80,6 +84,7 @@ export function createApp({ config, db, logger, extraRoutes }) {
   app.use(createAdminCatalogRouter({ db, config }));
   const authenticate = createAuthenticate({ config, userAuthRepository: createUserAuthRepository(db) });
   app.use(createShowtimeRouter({ db, authenticate }));
+  app.use(createAdminPricingRouter({ db, config, pricingDeps }));
 
   if (typeof extraRoutes === "function") {
     extraRoutes(app);
