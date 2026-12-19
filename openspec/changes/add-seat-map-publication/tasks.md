@@ -3,7 +3,7 @@
 - [x] 1.1 Cross-check ADM-09/10 and the Key profile in doc/api-design.md against SCR-ADM-05 and BR-01/07/15/87/88/106/107. Record the existing Core migration order, route and schema locations, disposable DB, and fixture cleanup order.
   - Evidence: ADM-09 GET /api/v1/admin/rooms/{roomId}/seat-map and ADM-10 POST to its /versions child serve SCR-ADM-05 and follow doc/api-design.md §§2.1, 5.1, 11.3 and BR-01/07/15/87/88/106/107. Reuse the room router and shared schemas. Core migrations end at 202612170005; use isolated PostgreSQL 17, remove replay and seats before versions, maps, rooms and clusters.
 - [ ] 1.2 Confirm the DB-REV-02 physical current marker, the replay record scope and Core schema ownership with the Core owner. Record the agreed migration and release ordering in the design. Leave affected migration work open if there is an unresolved upstream conflict. Coordinate the T-032-02 group 10 handoff and #36 pin verification.
-  - Review pending: the branch implements the proposed DB-REV-02 marker and an operation-specific Core replay table for migration review. Both were tested on isolated databases. Core-owner confirmation and shared-environment migration coordination are still open.
+  - Review deferred. See `design.md` under “Review for the shared Core release” for the implemented marker and replay scope and the proposed rollout. `node scripts/isolated.js integration core` on the current branch applied all seven migrations and passed 85/85 tests. Core-owner approval and shared rollout coordination remain open.
 
 Record exact commands, scenario names and intended failures before each GREEN phase. Record passing reruns and post-refactor results. Use Vitest and Supertest through createApp on isolated Core PostgreSQL with stubbed peers and independent connections for races.
 
@@ -80,6 +80,8 @@ Record exact commands, scenario names and intended failures before each GREEN ph
   - Evidence: Workspace lint and typecheck passed. `pnpm run test:e2e` passed all three existing Auth and Shell journeys on Compose. Both OpenSpec changes passed strict validation. T-032-05 can use ADM-06 for the room ID, ADM-09 for the unpublished/current layout, and the ADM-10 examples for first and replacement publication; the editor journey remains in T-032-05.
 
 ## 10. Verify real showtime pins with #36
+
+Deferred pending the actual #36 migration and OPS-02/SH-01 path. The existing Core regression only verifies retention of prior published versions and seats.
 
 Pending the Core showtime migration and the real SH-01 route. The implemented publication tests prove retention of old layout IDs and seats.
 

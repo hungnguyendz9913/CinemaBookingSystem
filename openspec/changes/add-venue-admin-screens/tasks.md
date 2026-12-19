@@ -55,6 +55,10 @@ For each group below record test names, exact commands and actual results here o
 
 ## 10. Verify real archive journeys with #36
 
+Deferred pending #36 and the Core checks in T-032-01/02. Seed `free`, `draft`, `on_sale` and `started` fixtures in the same disposable Compose Core database. Pass the fixture JSON as `VENUE_SHOWTIME_FIXTURES` to the `e2e` container, for example with `docker compose run --rm -e VENUE_SHOWTIME_FIXTURES e2e` in the seeded Compose project. Each room should begin active, with an active parent and a published seat map, so the test can verify that archiving changes its scheduling eligibility.
+
+Regression on the current branch with `pnpm run test:e2e` passed 8 tests and skipped the 8 BR-106 cases because the real showtime fixtures were unavailable.
+
 - [ ] 10.1 Run the §8 Compose Playwright cases against Core with the real showtime schema. Verify archive and restore with no references and draft-only references for clusters and rooms. Reload to verify child statuses and scheduling restrictions.
 - [ ] 10.2 Verify on_sale and started references each block cluster and room archive with 409 CATALOG_IN_USE and active status after reload. Record real results separately from RTL fixtures. Missing schema is a blocker. Report Core discrepancies to T-032-01/02 and add a RED → GREEN → REFACTOR group before any web fix.
 

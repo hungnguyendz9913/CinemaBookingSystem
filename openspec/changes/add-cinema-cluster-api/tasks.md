@@ -2,7 +2,7 @@
 
 - [x] 1.1 Compare the four operations against doc/api-design.md §§2, 5.1 and 11.3, FR-11, UC-16, BR-106/107 and the change spec. Confirm the existing cinema_clusters migration and seed meet the contract.
 - [ ] 1.2 Coordinate the room and showtime schema owners, fixture scope and lock order. Record prerequisites for §7. Keep unavailable integration checks open while progressing independent tasks.
-  - Evidence: ADM-01–04 match the existing cluster migration and seeded roles. Room schema is owned by T-032-02 and showtime schema and the shared cluster lock for sales by SH-01/02 integration. Section 7 requires both real migrations and the scheduling lock, and section 6 uses isolated reference fixtures. Owner coordination remains open until that integration.
+  - Coordination deferred. See `design.md` under “Handoff for #36 integration” for the proposed lock order, fixture scope and commit-order assertions. Section 7 still requires the #36 migration and OPS-06/SH-02 path. `node scripts/isolated.js integration core` passed 85/85 against the current schema, including 11 cluster cases with controlled references for archive checks.
 - [x] 1.3 Establish a baseline with the unit and integration commands below. Use isolated data and the existing Core auth test setup. Resolve environment failures separately.
   - Evidence: Pre-edit Core unit baseline was 46/46. After Docker recovery, `node scripts/isolated.js integration core` passed 53/53, including the existing 42 integration cases. The new RED cases were verified separately on a disposable PostgreSQL 17 instance before feature edits.
 

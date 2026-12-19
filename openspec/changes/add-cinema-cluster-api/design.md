@@ -49,6 +49,12 @@ The current Core migrations contain `cinema_clusters`. T-032-02 owns `screening_
 
 Use controlled reference fixtures to exercise the service decision and isolated database tests for the query. Distinguish a verified empty result from a failed lookup. On unavailable storage or query failure roll back, use the existing sanitized server error and keep the archive integration task open. Reserve 409 for a verified conflict. Confirm the real migration and concurrent opening path before claiming BR-106 integration. Other operations can proceed independently.
 
+### Handoff for #36 integration
+
+- Core currently locks the cluster in ADM-04 and the room in ADM-08 before checking live references on the same transaction. Propose that scheduling and opening sales acquire the cluster lock before the room lock and read both active flags after acquiring them. An ADM-08 transaction takes the room lock only. Coordinate the shared locking contract with the scheduling owner under AD-02 and SH-01/02.
+- Verify real OPS-06 and ADM-04/08 requests using independent transactions on the migrated Core schema. Synchronize on the first transaction's lock to exercise both commit orders. If archiving commits first, opening sales must be rejected and the showtime must remain `draft`. If opening sales commits first, archiving must fail with `409 CATALOG_IN_USE` and preserve both the active flag and any other fields sent in the rejected PATCH. Include a live showtime in a separate cluster to verify lookup scope and preserve historical references after archive and restore.
+- Seed an active movie and distinct cluster and room records with usable published maps in the disposable database. Create the showtime references through the #36 paths. Use separate records for the race cases and the Compose UI cases. The existing temporary-table regressions exercise local queries and cannot verify the scheduling transaction or the migrated foreign keys.
+
 ## Verification
 
 Follow doc/requirement.md §§5–7 and doc/system-architecture.md §§9.4 and 10.3. Each scenario in the delta spec maps to the following evidence.

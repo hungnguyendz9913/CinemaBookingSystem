@@ -92,6 +92,8 @@ Integrated by T-032-03. Room responses read the real current version after publi
 
 ## 11. Integrate real showtimes (#36)
 
+Deferred pending the #36 migration and OPS-06/SH-02 path. Follow the shared lock order and race fixtures proposed in `../add-cinema-cluster-api/design.md`. `node scripts/isolated.js integration core` passed 85/85 on the current schema, including 17 room cases with controlled references for archive checks.
+
 Pending Core showtime migrations and SH-02. A missing showtime lookup returns a sanitized 500 on archive and rolls back the edit.
 
 - [ ] 11.1 RED — With migrated showtimes and SH-02, run real-reference integration cases and orchestrate both commit orders on independent connections. Record any unsafe archive or sale opening before edits.

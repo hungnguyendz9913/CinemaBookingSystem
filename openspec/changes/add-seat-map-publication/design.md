@@ -43,6 +43,13 @@ Extend room queries using a set-based left join to the current version. Use the 
 
 Use sequential Core migrations after the room migration. Verify empty and populated DB upgrades, exact constraints, room backfill and disposable down/up. Roll back application code first in shared environments and preserve layout and replay data. Reverse dependent migrations before any destructive rollback.
 
+### Review for the shared Core release
+
+- The branch implements the proposed `DB-REV-02` marker as `seat_map_versions.is_current` with one current version per map enforced by `uq_seat_map_current_version`. `seat_map_publication_replays` belongs to Core. Its table provides the ADM-10 operation scope and its unique key covers room, Admin and the case-sensitive request key. The replay persists the input and original outcome under the same transaction as publication, following the Key profile in `doc/api-design.md` §2.1.
+- Proposed deployment order is `202612170005` for rooms, `202612170006` for seat maps and backfill, `202612170007` for replays, then the map-aware ADM-06 and ADM-10 writers. Pause legacy ADM-06 writers from backfill until the map-aware writer is serving, and check every room has a map before reopening room creation. If the app is rolled back to the legacy writer, keep room creation paused until a compatible writer is restored and the invariant is rechecked.
+- The T-032-02 group 10 readiness handoff has passed on this branch. Review with the #36 owner before release. SH-01 needs the migrated layout tables and must commit the pinned `seat_map_version_id` and derived `showtime_seats` together. The pin check must use OPS-02 before and after ADM-10 and compare both version IDs and physical seat rows under BR-107.
+- Core-owner confirmation of the physical schema and shared release order is pending. `doc/database-design.md` still marks `DB-REV-02` as proposed and does not define the ADM-10 replay table.
+
 ## Verification
 
 Use Vitest for schema boundaries, geometry, version rules and replay decisions. Use Supertest with isolated Core PostgreSQL for access, schema upgrades, ordering, persistence, lock contention and rollback. Compare generated OpenAPI with actual responses and run Core coverage, lint, typecheck and the existing Compose Playwright regressions under doc/requirement.md §§5–7 and doc/system-architecture.md §§9.4 and 10.3. React Testing Library and the new editor journey belong to T-032-05.
