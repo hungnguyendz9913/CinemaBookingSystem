@@ -96,6 +96,115 @@ export function validateLoginPasswordBytes(password) {
   );
 }
 
+const SHORT_ACRONYM_PATTERN = /^(?:[A-Z0-9]{2,4}|IMAX)$/;
+const HYPHENATED_PROPER_PATTERN = /^[A-Z][a-z]+(?:-[A-Z][a-z]+)+$/;
+
+/**
+ * Normalize a movie genre name for consistent display output:
+ * NFC Unicode, strip zero-width/control chars, collapse inner spaces,
+ * trim stray edge punctuation, and apply Vietnamese Sentence case while
+ * preserving short ASCII acronyms (e.g. 3D, IMAX) and hyphenated English terms (e.g. Sci-Fi).
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function normalizeGenreName(value) {
+  if (typeof value !== "string") {
+    return "";
+  }
+  const withoutControlChars = [...value.normalize("NFC")]
+    .map((ch) => {
+      const code = ch.charCodeAt(0);
+      return code <= 0x1f || (code >= 0x7f && code <= 0x9f) ? " " : ch;
+    })
+    .join("");
+
+  let cleaned = withoutControlChars
+    .replace(/[\u200B-\u200D\uFEFF]/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s,.;:\-_]+|[\s,.;:\-_]+$/g, "");
+
+  if (!cleaned) {
+    return "";
+  }
+
+  const lettersOnly = cleaned.replace(/[^\p{L}]/gu, "");
+  const hasNonAscii = [...cleaned].some((ch) => ch.charCodeAt(0) > 0x7f);
+  const isAllUpperInput =
+    lettersOnly.length > 0 &&
+    cleaned === cleaned.toLocaleUpperCase("vi-VN") &&
+    (lettersOnly.length > 4 || /\s/.test(cleaned) || hasNonAscii);
+
+  if (isAllUpperInput) {
+    cleaned = cleaned.toLocaleLowerCase("vi-VN");
+  }
+
+  return cleaned
+    .split(" ")
+    .map((word, index) => {
+      if (index === 0) {
+        if (
+          HYPHENATED_PROPER_PATTERN.test(word) ||
+          (!isAllUpperInput && SHORT_ACRONYM_PATTERN.test(word))
+        ) {
+          return word;
+        }
+        const chars = [...word];
+        if (chars.length === 0) return "";
+        const first = chars[0];
+        const rest = chars.slice(1).join("");
+        if (/^\p{L}$/u.test(first)) {
+          return (
+            first.toLocaleUpperCase("vi-VN") +
+            rest.toLocaleLowerCase("vi-VN")
+          );
+        }
+        return word;
+      }
+
+      if (
+        !isAllUpperInput &&
+        (SHORT_ACRONYM_PATTERN.test(word) ||
+          HYPHENATED_PROPER_PATTERN.test(word))
+      ) {
+        return word;
+      }
+      return word.toLocaleLowerCase("vi-VN");
+    })
+    .join(" ");
+}
+
+/**
+ * Fold Vietnamese diacritics (including đ/Đ), lowercase, and collapse inner whitespace
+ * for accent-insensitive full-text search matching.
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function normalizeSearchText(value) {
+  if (typeof value !== "string") {
+    return "";
+  }
+  return value
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/[đĐ]/g, "d")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Extract normalized alphanumeric search tokens for PostgreSQL prefix `tsquery` (`token:*`).
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+export function tokenizeSearchQuery(value) {
+  const normalized = normalizeSearchText(value);
+  if (!normalized) {
+    return [];
+  }
+  return normalized.split(/[^a-z0-9]+/).filter(Boolean);
+}
+
 /**
  * Check whether a password matches the user's normalized email or full name (case-insensitive).
  * @param {string} password

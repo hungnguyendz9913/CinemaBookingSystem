@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { CATALOG_STATUS_LIST } from "../contracts/index.js";
-import { hasControlCharacters } from "../formatters/index.js";
+import {
+  hasControlCharacters,
+  normalizeGenreName,
+} from "../formatters/index.js";
 
 const INT32_MAX = 2_147_483_647;
 const MAX_POSTER_URL_LENGTH = 500;
@@ -173,7 +176,24 @@ function createSingleLineTextSchema(label, maxLength) {
     });
 }
 
-export const genreNameSchema = createSingleLineTextSchema("Genre name", 100);
+export const genreNameSchema = z
+  .string()
+  .trim()
+  .min(1, "Genre name is required")
+  .max(100, "Genre name must be at most 100 characters")
+  .refine((value) => !hasControlCharacters(value), {
+    message: "Genre name must not contain control characters",
+  })
+  .transform((value) => normalizeGenreName(value))
+  .pipe(
+    z
+      .string()
+      .min(1, "Genre name is required")
+      .max(100, "Genre name must be at most 100 characters")
+      .refine((value) => /[\p{L}\p{N}]/u.test(value), {
+        message: "Genre name must contain at least one letter or number",
+      }),
+  );
 
 export const genreSchema = z.strictObject({
   id: z.uuid(),

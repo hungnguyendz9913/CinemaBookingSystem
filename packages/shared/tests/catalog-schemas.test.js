@@ -146,12 +146,23 @@ describe("packages/shared admin catalog schemas (ADM-11..ADM-16)", () => {
     expect(parsed.code).toBe("CATALOG_IN_USE");
   });
 
-  it("genreSchema and genreCreateRequestSchema trim name and reject empty, >100, or unknown fields", () => {
+  it("genreSchema and genreCreateRequestSchema normalize name and reject empty, symbols-only, >100, or unknown fields", () => {
     expect(genreCreateRequestSchema.parse({ name: "  Drama  " })).toEqual({
       name: "Drama",
     });
     expect(
+      genreCreateRequestSchema.parse({ name: "  hành   động  " }),
+    ).toEqual({
+      name: "Hành động",
+    });
+    expect(
       genreCreateRequestSchema.safeParse({ name: "   " }).success,
+    ).toBe(false);
+    expect(
+      genreCreateRequestSchema.safeParse({ name: "---" }).success,
+    ).toBe(false);
+    expect(
+      genreCreateRequestSchema.safeParse({ name: "!@#$" }).success,
     ).toBe(false);
     expect(
       genreCreateRequestSchema.safeParse({ name: "a".repeat(101) }).success,

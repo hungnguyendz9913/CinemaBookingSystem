@@ -143,6 +143,31 @@ describe("Core Admin Genres API integration (ADM-11, ADM-12)", () => {
     expect(wildcard.status).toBe(200);
     expect(wildcard.body.items.map((g) => g.name)).toEqual(["100% Real"]);
 
+    // Accent-insensitive Vietnamese FTS + relevance ranking (exact/prefix before substring; non-contiguous FTS tokens)
+    await db("genres").insert([
+      { name: "Phim hành động" },
+      { name: "Hành động" },
+      { name: "Hành trình" },
+      { name: "Khoa học viễn tưởng" },
+    ]);
+
+    const viRank = await request(app)
+      .get("/api/v1/admin/genres?q=hanh%20dong")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(viRank.status).toBe(200);
+    expect(viRank.body.items.map((g) => g.name)).toEqual([
+      "Hành động",
+      "Phim hành động",
+    ]);
+
+    const ftsTokens = await request(app)
+      .get("/api/v1/admin/genres?q=khoa%20vien&pageSize=3")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(ftsTokens.status).toBe(200);
+    expect(ftsTokens.body.items.map((g) => g.name)).toEqual([
+      "Khoa học viễn tưởng",
+    ]);
+
     const empty = await request(app)
       .get("/api/v1/admin/genres?q=nonexistent")
       .set("Authorization", `Bearer ${adminToken}`);
@@ -203,7 +228,13 @@ describe("Core Admin Genres API integration (ADM-11, ADM-12)", () => {
     expect([raceA.status, raceB.status].sort()).toEqual([201, 409]);
 
     // Invalid payloads -> 422
-    for (const badBody of [{ name: "   " }, { name: "x".repeat(101) }, { name: "Sci-Fi", extra: 1 }]) {
+    for (const badBody of [
+      { name: "   " },
+      { name: "---" },
+      { name: "!@#$" },
+      { name: "x".repeat(101) },
+      { name: "Sci-Fi", extra: 1 },
+    ]) {
       const invalid = await request(app)
         .post("/api/v1/admin/genres")
         .set("Authorization", `Bearer ${adminToken}`)
@@ -212,6 +243,15 @@ describe("Core Admin Genres API integration (ADM-11, ADM-12)", () => {
       expect(invalid.status).toBe(422);
       expect(invalid.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
     }
+
+    // Output normalization on create (M-03 updated: Sentence case + whitespace/punctuation cleanup)
+    const normalizedCreate = await request(app)
+      .post("/api/v1/admin/genres")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .set("Content-Type", "application/json")
+      .send({ name: " , khoa   học VIỄN TƯỞNG - " });
+    expect(normalizedCreate.status).toBe(201);
+    expect(normalizedCreate.body.name).toBe("Khoa học viễn tưởng");
 
     // Missing Content-Type -> 400
     const badType = await request(app)

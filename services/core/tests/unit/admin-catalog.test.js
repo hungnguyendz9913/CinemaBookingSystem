@@ -35,7 +35,7 @@ describe("Core genre service & DTO unit tests", () => {
     expect(escapeLikePattern("100%_a\\b")).toBe("100\\%\\_a\\\\b");
   });
 
-  it("listGenres returns normalized Page<Genre> with totalItems", async () => {
+  it("listGenres returns normalized Page<Genre> with totalItems and builds FTS + accent-folded search params", async () => {
     const repo = {
       list: vi.fn().mockResolvedValue({
         items: [{ id: GENRE_ID_1, name: "Drama", created_at: new Date() }],
@@ -45,18 +45,43 @@ describe("Core genre service & DTO unit tests", () => {
       findExistingIds: vi.fn(),
     };
     const service = createGenreService({ genreRepository: repo });
-    const result = await service.listGenres({ page: 1, pageSize: 20, q: "dr%" });
+    const result = await service.listGenres({ page: 1, pageSize: 10, q: "dr%" });
 
     expect(repo.list).toHaveBeenCalledWith({
       page: 1,
-      pageSize: 20,
-      qPattern: "%dr\\%%",
+      pageSize: 10,
+      search: {
+        rawTrimmed: "dr%",
+        rawPattern: "%dr\\%%",
+        rawPrefixPattern: "dr\\%%",
+        normalizedQuery: "dr%",
+        normalizedPattern: "%dr\\%%",
+        normalizedPrefixPattern: "dr\\%%",
+        tsQueryText: undefined,
+        hasWildcardChars: true,
+      },
     });
     expect(result).toEqual({
       items: [{ id: GENRE_ID_1, name: "Drama" }],
       page: 1,
-      pageSize: 20,
+      pageSize: 10,
       totalItems: 1,
+    });
+
+    await service.listGenres({ page: 1, pageSize: 3, q: "  Hành  động " });
+    expect(repo.list).toHaveBeenLastCalledWith({
+      page: 1,
+      pageSize: 3,
+      search: {
+        rawTrimmed: "Hành  động",
+        rawPattern: "%Hành  động%",
+        rawPrefixPattern: "Hành  động%",
+        normalizedQuery: "hanh dong",
+        normalizedPattern: "%hanh dong%",
+        normalizedPrefixPattern: "hanh dong%",
+        tsQueryText: "hanh:* & dong:*",
+        hasWildcardChars: false,
+      },
     });
   });
 
@@ -71,21 +96,27 @@ describe("Core genre service & DTO unit tests", () => {
     expect(result).toEqual({ items: [], page: 2, pageSize: 10, totalItems: 0 });
   });
 
-  it("createGenre trims name while preserving original display casing", async () => {
+  it("createGenre normalizes whitespace, stray edge punctuation, and Vietnamese Sentence case while preserving acronyms", async () => {
     const repo = {
       list: vi.fn(),
-      create: vi.fn().mockResolvedValue({
+      create: vi.fn().mockImplementation(async (name) => ({
         id: GENRE_ID_1,
-        name: "Sci-Fi",
+        name,
         created_at: new Date(),
-      }),
+      })),
       findExistingIds: vi.fn(),
     };
     const service = createGenreService({ genreRepository: repo });
-    const created = await service.createGenre({ name: "  Sci-Fi  " });
 
+    const sciFi = await service.createGenre({ name: "  Sci-Fi  " });
     expect(repo.create).toHaveBeenCalledWith("Sci-Fi");
-    expect(created).toEqual({ id: GENRE_ID_1, name: "Sci-Fi" });
+    expect(sciFi).toEqual({ id: GENRE_ID_1, name: "Sci-Fi" });
+
+    const viGenre = await service.createGenre({
+      name: " , khoa   học VIỄN TƯỞNG - ",
+    });
+    expect(repo.create).toHaveBeenLastCalledWith("Khoa học viễn tưởng");
+    expect(viGenre).toEqual({ id: GENRE_ID_1, name: "Khoa học viễn tưởng" });
   });
 
   it("createGenre maps PostgreSQL unique violation 23505 (uq_genres_lower_name) to 409 CONFLICT", async () => {

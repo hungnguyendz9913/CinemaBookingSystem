@@ -1,4 +1,10 @@
 import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
+import {
+  hasControlCharacters,
+  normalizeGenreName,
+  normalizeSearchText,
+  tokenizeSearchQuery,
+} from "@cinema-booking-system/shared/formatters";
 import { AppError } from "../errors/app-error.js";
 
 /**
@@ -34,14 +40,37 @@ export function createGenreService({ genreRepository }) {
      * @param {{ page?: number, pageSize?: number, q?: string }} [query]
      */
     async listGenres({ page = 1, pageSize = 20, q } = {}) {
-      const qPattern =
-        typeof q === "string" && q.length > 0
-          ? `%${escapeLikePattern(q)}%`
-          : undefined;
+      const rawTrimmed = typeof q === "string" ? q.trim() : "";
+      let search;
+      if (rawTrimmed.length > 0) {
+        const normalizedQuery = normalizeSearchText(rawTrimmed);
+        const hasWildcardChars = /[%_\\]/.test(rawTrimmed);
+        const tokens = tokenizeSearchQuery(normalizedQuery);
+        const tsQueryText =
+          !hasWildcardChars && tokens.length > 0
+            ? tokens.map((token) => `${token}:*`).join(" & ")
+            : undefined;
+
+        search = {
+          rawTrimmed,
+          rawPattern: `%${escapeLikePattern(rawTrimmed)}%`,
+          rawPrefixPattern: `${escapeLikePattern(rawTrimmed)}%`,
+          normalizedQuery,
+          normalizedPattern: normalizedQuery
+            ? `%${escapeLikePattern(normalizedQuery)}%`
+            : `%${escapeLikePattern(rawTrimmed)}%`,
+          normalizedPrefixPattern: normalizedQuery
+            ? `${escapeLikePattern(normalizedQuery)}%`
+            : `${escapeLikePattern(rawTrimmed)}%`,
+          tsQueryText,
+          hasWildcardChars,
+        };
+      }
+
       const { items, totalItems } = await genreRepository.list({
         page,
         pageSize,
-        qPattern,
+        search,
       });
 
       return {
@@ -56,8 +85,23 @@ export function createGenreService({ genreRepository }) {
      * @param {{ name: string }} input
      */
     async createGenre({ name }) {
-      const trimmedName = typeof name === "string" ? name.trim() : "";
-      if (trimmedName.length === 0 || trimmedName.length > 100) {
+      const rawName = typeof name === "string" ? name : "";
+      if (hasControlCharacters(rawName)) {
+        throw new AppError({
+          statusCode: 422,
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: "Request validation failed",
+          details: [
+            {
+              field: "name",
+              message: "Genre name must not contain control characters",
+            },
+          ],
+        });
+      }
+
+      const normalizedName = normalizeGenreName(rawName);
+      if (normalizedName.length === 0 || normalizedName.length > 100) {
         throw new AppError({
           statusCode: 422,
           code: ERROR_CODES.VALIDATION_ERROR,
@@ -71,8 +115,22 @@ export function createGenreService({ genreRepository }) {
         });
       }
 
+      if (!/[\p{L}\p{N}]/u.test(normalizedName)) {
+        throw new AppError({
+          statusCode: 422,
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: "Request validation failed",
+          details: [
+            {
+              field: "name",
+              message: "Genre name must contain at least one letter or number",
+            },
+          ],
+        });
+      }
+
       try {
-        const created = await genreRepository.create(trimmedName);
+        const created = await genreRepository.create(normalizedName);
         return toGenreDto(created);
       } catch (err) {
         if (/** @type {any} */ (err)?.code === "23505") {
