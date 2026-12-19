@@ -197,3 +197,4 @@ export const createNotificationJobResponseSchema = z.object({
 });
 
 export { publishSeatMapSchema, seatMapLayoutSchema, seatMapIdempotencyKeySchema } from "./seat-map.js";
+export * from "./catalog.js";
