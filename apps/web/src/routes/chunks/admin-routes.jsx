@@ -19,16 +19,6 @@ export function AdminMovieEditRoute() {
   return <AdminMovieEditorPage mode="edit" />;
 }
 
-export function AdminCombosRoute() {
-  return (
-    <WorkspacePlaceholderPage
-      screenId="SCR-ADM-11"
-      title="Quản lý combo bắp nước"
-      description="Danh mục sản phẩm đồ ăn và thức uống đi kèm."
-    />
-  );
-}
-
 export function AdminUsersRoute() {
   return (
     <WorkspacePlaceholderPage

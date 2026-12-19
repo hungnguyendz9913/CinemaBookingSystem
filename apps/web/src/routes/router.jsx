@@ -285,8 +285,22 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
         {
           path: "combos",
           lazy: async () => {
-            const mod = await import("./chunks/admin-routes.jsx");
-            return { Component: mod.AdminCombosRoute };
+            const mod = await import("../pages/admin-combos-page.jsx");
+            return { Component: mod.AdminCombosPage };
+          },
+        },
+        {
+          path: "combos/new",
+          lazy: async () => {
+            const mod = await import("../pages/admin-combo-editor-page.jsx");
+            return { Component: mod.AdminComboEditorPage };
+          },
+        },
+        {
+          path: "combos/:comboId/edit",
+          lazy: async () => {
+            const mod = await import("../pages/admin-combo-editor-page.jsx");
+            return { Component: mod.AdminComboEditorPage };
           },
         },
         {

@@ -22,6 +22,11 @@ Client-rendered (`CSR`) React 19 SPA for **Cinema Booking System** built with Vi
   - `/admin/genres` (`SCR-ADM-06`): URL-synced genre search/pagination and inline entry form (`1–100` chars, case-insensitive `409 CONFLICT` feedback, no edit/delete per `BR-105`).
   - `/admin/movies` (`SCR-ADM-07`): URL-synced search/genre/status filters (`active`/`archived`), `2:3` lazy poster thumbnails with fallback, status badges, no Delete buttons.
   - `/admin/movies/new` & `/admin/movies/:movieId/edit` (`SCR-ADM-08`): shared Zod validation (`description` non-empty, `BR-107` duration notice, `2:3` poster preview with strict Cloudinary URL format), existing-genre multi-select, and `DEC-06` archive/restore confirmation dialog handling `409 CATALOG_IN_USE` (`OPERATIONS-03`).
+- **Admin Pricing & Concession Combo Management (`FR-13`, `UC-01`, `UC-18`, `BR-18`–`BR-24`, `BR-81`–`BR-84`, `BR-106`, `BR-108`):**
+  - `/admin/prices` (`SCR-ADM-09`): URL-synced price-table search/filters/pagination, `OPERATIONS-03` equal-priority conflict warnings, non-overlapping `768px` tablet table + `< 768px` mobile cards, and decoupled showtime pricing resolution preview (`OPS-01` + `ADM-17`).
+  - `/admin/prices/new` & `/admin/prices/:priceTableId/edit` (`SCR-ADM-10`): shared Zod validation, `ADM-01` cluster options, VND previews, `BR-24`/`BR-84` snapshot preservation notice, `COMMON-09` unsaved navigation guard, `COMMON-13` uncertain-save reconciliation, and post-save preview.
+  - `/admin/combos` (`SCR-ADM-11`): URL-synced combo search/status filter/pagination, preserved list context, create/edit navigation (`Sửa` only; archive/restore lives exclusively on `SCR-ADM-12`), `< 768px` mobile cards, and zero hard-delete controls.
+  - `/admin/combos/new` & `/admin/combos/:comboId/edit` (`SCR-ADM-12`): combo editor with VND preview, optional description (`null` when blank), `BR-108` archive confirmation dialog & restore controls for saved combos, `COMMON-08` server synchronization, `COMMON-09` unsaved guard, and `COMMON-13` uncertain-mutation lock + server reconciliation.
 
 ## Environment Variables (`ARC-06`)
 
