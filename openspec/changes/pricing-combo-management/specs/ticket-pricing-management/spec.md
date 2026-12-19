@@ -1,0 +1,64 @@
+# ticket-pricing-management Specification
+
+## Purpose
+
+Provides Admin-only ticket price-table management (`ADM-17`–`ADM-20`, `SCR-ADM-09`, `SCR-ADM-10`), `DB-REV-01` `Asia/Ho_Chi_Minh` criteria evaluation, equal-priority conflict detection, server-authoritative pricing resolution preview, and reusable server-side booking pricing logic (`FR-13`, `UC-01`, `UC-18`, `BR-18`–`BR-20`, `BR-23`–`BR-24`, `BR-81`–`BR-84`).
+
+## ADDED Requirements
+
+### Requirement: Admin-only authorization and strict contract validation for ticket price tables
+Per `FR-13`, `SEC-01`, `SEC-03`, `SEC-04`, `SEC-08`, and `doc/api-design.md §§2, 5.3`, `ADM-17`–`ADM-20` (`/api/v1/admin/price-tables`) SHALL require an authenticated, active `admin` Bearer JWT, emit `Cache-Control: no-store`, enforce JSON write contracts, reject unknown fields or empty PATCH payloads, and validate int32 VND prices, priorities, dates, and cluster references.
+
+#### Scenario: Non-admin or unauthenticated callers are rejected
+- **WHEN** an unauthenticated caller or an authenticated `customer`, `staff`, or `manager` requests any `ADM-17`–`ADM-20` route
+- **THEN** Core rejects unauthenticated requests with `401 AUTH_UNAUTHORIZED` and non-admin roles with `403 AUTH_FORBIDDEN` without reading or mutating pricing data
+
+#### Scenario: Valid price table is created and retrieved with allowlisted DTO fields
+- **WHEN** an Admin submits a valid `PriceTableWrite` payload to `ADM-18` (`POST /api/v1/admin/price-tables`) and fetches it via `ADM-19` (`GET /api/v1/admin/price-tables/{priceTableId}`)
+- **THEN** Core persists the row in `price_tables`, returns `201 Created` (then `200 OK`) with `Cache-Control: no-store` and exact `PriceTable` fields (`id`, `name`, `criteria`, `priority`, `regularPriceVnd`, `vipPriceVnd`, `couplePriceVnd`, `active`, `conflictingTableIds`)
+
+#### Scenario: Invalid criteria, reversed dates, unknown cluster, overflow VND, or empty PATCH fail with 422
+- **WHEN** an Admin submits a reversed `validFrom > validTo`, nonexistent `criteria.cinemaClusterId`, negative or `> 2147483647` VND price, float price, unknown body field, unsupported list filter (`sort`), or empty `{}` PATCH body
+- **THEN** Core returns `422 VALIDATION_ERROR` with field-level `details` and leaves stored data unchanged
+
+#### Scenario: Updating price table via PATCH preserves omitted fields and replaces criteria atomically
+- **WHEN** an Admin sends a partial update such as `{ priority: 20 }` or a full `criteria` replacement to `ADM-20` (`PATCH /api/v1/admin/price-tables/{priceTableId}`)
+- **THEN** Core updates only supplied top-level fields (replacing `criteria` as a whole when provided), returns `200 OK` with recomputed `conflictingTableIds`, and leaves any historical locked/confirmed booking snapshots untouched (`BR-24`, `BR-84`)
+
+#### Scenario: Missing price table returns 404 RESOURCE_NOT_FOUND
+- **WHEN** an Admin requests `ADM-19` or `ADM-20` with an unknown UUID
+- **THEN** Core returns `404 RESOURCE_NOT_FOUND`
+
+### Requirement: Deterministic pricing resolution and equal-priority conflict detection
+Per `BR-20`, `BR-81`–`BR-83`, `DB-REV-01`, and `doc/api-design.md §5.3`, Core SHALL evaluate showtimes in `Asia/Ho_Chi_Minh` (`holiday > weekend > weekday`, standard time slots), resolve highest-priority active tables independently of list filters into `resolved`, `no_match`, or `ambiguous`, and report pairwise equal-priority overlapping tables in `conflictingTableIds`.
+
+#### Scenario: Unique highest-priority active table resolves showtime pricing
+- **WHEN** multiple active price tables match a showtime with different priorities (e.g., global default priority `0` and holiday evening priority `30`)
+- **THEN** the pricing engine and `ADM-17?previewShowtimeId={id}` return `resolution: { status: "resolved", tableIds: [<highest-id>] }` and the reusable booking pricing interface supplies the winning integer VND Regular, VIP, and Couple (per pair) unit prices
+
+#### Scenario: Zero matching active price tables yields no_match
+- **WHEN** no persisted active price table matches a showtime's cluster, format, day type, time slot, and inclusive validity dates
+- **THEN** `ADM-17?previewShowtimeId={id}` returns `resolution: { status: "no_match", tableIds: [] }` and the reusable booking pricing interface rejects checkout with `PRICE_TABLE_UNAVAILABLE` (`BR-82`)
+
+#### Scenario: Multiple highest-priority active matches yield ambiguous without silent tie-breaking
+- **WHEN** two or more persisted active price tables match a showtime with the same highest priority
+- **THEN** `ADM-17?previewShowtimeId={id}` returns `resolution: { status: "ambiguous", tableIds: [<id1>, <id2>] }` in stable order (`priority DESC, name ASC, id ASC`), both tables list each other in `conflictingTableIds`, and the reusable booking pricing interface rejects checkout with `PRICE_TABLE_CONFLICT` (`BR-83`)
+
+#### Scenario: Equal-priority overlapping criteria produce warnings and priority adjustment clears them
+- **WHEN** an Admin creates a second active price table with equal priority and intersecting criteria (`ADM-18`) and then raises its priority or deactivates it (`ADM-20`)
+- **THEN** `ADM-18` returns `201 Created` containing the overlapping table ID in `conflictingTableIds`, and `ADM-20` returns `200 OK` with `conflictingTableIds: []` once no equal-priority overlap remains
+
+#### Scenario: Missing preview showtime returns 404 RESOURCE_NOT_FOUND
+- **WHEN** an Admin calls `ADM-17` with a `previewShowtimeId` that does not exist
+- **THEN** Core returns `404 RESOURCE_NOT_FOUND`
+
+### Requirement: Admin price-table list and editor screens (`SCR-ADM-09`, `SCR-ADM-10`)
+Per `FR-13`, `UC-18`, `SCR-ADM-09`, `SCR-ADM-10`, `OPERATIONS-01`–`04`, `COMMON-01`–`12`, `UI-01`–`06`, and `ARC-07`, `apps/web` SHALL provide `/admin/prices`, `/admin/prices/new`, and `/admin/prices/:priceTableId/edit` inside `OpsAdminShell` for authenticated Admins only, reusing `ADM-01` and `OPS-01` without duplicate endpoints.
+
+#### Scenario: SCR-ADM-09 lists, searches, filters, paginates, warns on conflicts, and previews resolution
+- **WHEN** an Admin visits `/admin/prices`
+- **THEN** the screen loads `ADM-17` via TanStack Query, formats VND prices with `Intl.NumberFormat("vi-VN")`, preserves search/filter/pagination controls, distinguishes loading, empty, filtered-empty, and error states, highlights `OPERATIONS-03` conflict warnings for tables with non-empty `conflictingTableIds`, and allows selecting a showtime via `OPS-01` (with manual UUID fallback) to preview `resolved` / `no_match` / `ambiguous` status
+
+#### Scenario: SCR-ADM-10 creates and edits price tables with validation, snapshot notice, and preview
+- **WHEN** an Admin opens `/admin/prices/new` or `/admin/prices/:priceTableId/edit`
+- **THEN** the form displays labelled Vietnamese inputs, `BR-24`/`BR-84` snapshot-preservation notice, live VND formatting, adjacent client and server validation errors preserving input, unsaved-change cancel guard, post-save `OPERATIONS-03` conflict warnings, and server resolution preview
