@@ -9,6 +9,7 @@ export const adminCatalogKeys = {
   genreSuggestions: (q) => ["admin", "genre-suggestions", q],
   genreOptions: (params) => ["admin", "genre-options", params],
   movies: (params) => ["admin", "movies", params],
+  movieSuggestions: (params) => ["admin", "movie-suggestions", params],
   movie: (movieId) => ["admin", "movie", movieId],
 };
 
@@ -111,7 +112,7 @@ export function useAdminMovies({
   genreId = "",
   status = "",
   page = 1,
-  pageSize = 20,
+  pageSize = 10,
 } = {}) {
   const api = useAdminCatalogApi();
   const normalized = {
@@ -125,6 +126,30 @@ export function useAdminMovies({
   return useQuery({
     queryKey: adminCatalogKeys.movies(normalized),
     queryFn: () => api.listMovies(normalized),
+  });
+}
+
+/**
+ * Query up to 3 top-ranked movie title suggestions matching current filters (`ADM-13`).
+ * @param {string} [q]
+ * @param {{ genreId?: string, status?: string }} [filters]
+ */
+export function useMovieSuggestions(q = "", { genreId = "", status = "" } = {}) {
+  const api = useAdminCatalogApi();
+  const trimmed = q.trim();
+  const normalized = {
+    q: trimmed,
+    genreId: genreId || undefined,
+    status: status || undefined,
+    page: 1,
+    pageSize: 3,
+  };
+
+  return useQuery({
+    queryKey: adminCatalogKeys.movieSuggestions(normalized),
+    queryFn: () => api.listMovies(normalized),
+    enabled: trimmed.length >= 1,
+    staleTime: 15_000,
   });
 }
 
@@ -154,6 +179,9 @@ export function useCreateMovie() {
     mutationFn: (payload) => api.createMovie(payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin", "movies"] });
+      queryClient.invalidateQueries({
+        queryKey: ["admin", "movie-suggestions"],
+      });
     },
   });
 }
@@ -172,6 +200,9 @@ export function useUpdateMovie(movieId) {
     onSuccess: (updated) => {
       queryClient.setQueryData(adminCatalogKeys.movie(movieId), updated);
       queryClient.invalidateQueries({ queryKey: ["admin", "movies"] });
+      queryClient.invalidateQueries({
+        queryKey: ["admin", "movie-suggestions"],
+      });
       queryClient.invalidateQueries({
         queryKey: adminCatalogKeys.movie(movieId),
       });

@@ -1,18 +1,19 @@
 import { CATALOG_STATUSES } from "@cinema-booking-system/shared/contracts";
 import { Plus, Search } from "lucide-react";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { CatalogSearchAutocomplete } from "../../components/admin-catalog/catalog-search-autocomplete.jsx";
 import { PosterPreview } from "../../components/admin-catalog/poster-preview.jsx";
 import { Badge } from "../../components/ui/badge.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Card } from "../../components/ui/card.jsx";
 import { DataTable } from "../../components/ui/data-table.jsx";
-import { Input } from "../../components/ui/input.jsx";
 import { Label } from "../../components/ui/label.jsx";
 import { Select } from "../../components/ui/select.jsx";
 import {
   useAdminMovies,
   useGenreOptions,
+  useMovieSuggestions,
 } from "../../features/admin-catalog/hooks.js";
 
 function parsePageParam(value) {
@@ -33,9 +34,17 @@ export function AdminMoviesPage() {
   const searchId = useId();
   const genreFilterId = useId();
   const statusFilterId = useId();
+  const [debouncedSuggestionQ, setDebouncedSuggestionQ] = useState("");
 
-  const moviesQuery = useAdminMovies({ q, genreId, status, page, pageSize: 20 });
+  const moviesQuery = useAdminMovies({ q, genreId, status, page, pageSize: 10 });
   const genresQuery = useGenreOptions({ page: 1, pageSize: 100 });
+  const suggestionsQuery = useMovieSuggestions(debouncedSuggestionQ, {
+    genreId,
+    status,
+  });
+  const movieSuggestions = (suggestionsQuery.data?.items ?? [])
+    .slice(0, 3)
+    .map((movie) => ({ id: movie.id, label: movie.title }));
 
   function updateParams(patch) {
     const next = new URLSearchParams(searchParams);
@@ -84,32 +93,34 @@ export function AdminMoviesPage() {
     },
     {
       key: "title",
-      header: "Phim & Thể loại",
+      header: "Tên phim",
       render: (movie) => (
-        <div className="space-y-1">
-          <p className="font-semibold text-[var(--foreground)]">
-            {movie.title}
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {movie.genres.length > 0 ? (
-              movie.genres.map((genre) => (
-                <Badge key={genre.id} variant="neutral">
-                  {genre.name}
-                </Badge>
-              ))
-            ) : (
-              <span className="text-xs text-[var(--muted-foreground)]">
-                Chưa gắn thể loại
-              </span>
-            )}
-          </div>
+        <p className="font-semibold text-[var(--foreground)]">{movie.title}</p>
+      ),
+    },
+    {
+      key: "genres",
+      header: "Thể loại",
+      render: (movie) => (
+        <div className="flex flex-wrap gap-1.5">
+          {movie.genres.length > 0 ? (
+            movie.genres.map((genre) => (
+              <Badge key={genre.id} variant="neutral">
+                {genre.name}
+              </Badge>
+            ))
+          ) : (
+            <span className="text-xs text-[var(--muted-foreground)]">
+              Chưa gắn thể loại
+            </span>
+          )}
         </div>
       ),
     },
     {
       key: "duration",
       header: "Thời lượng",
-      className: "w-32",
+      className: "w-28 whitespace-nowrap",
       render: (movie) => <span>{movie.durationMinutes} phút</span>,
     },
     {
@@ -126,13 +137,14 @@ export function AdminMoviesPage() {
     {
       key: "actions",
       header: "Thao tác",
-      className: "w-32 text-right",
+      className: "w-24 text-right",
       render: (movie) => (
         <Link
           to={`/admin/movies/${movie.id}/edit`}
-          className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+          aria-label={`Chỉnh sửa phim ${movie.title}`}
+          className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] px-3.5 py-2 text-sm font-semibold whitespace-nowrap text-[var(--foreground)] hover:bg-[var(--muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
         >
-          Chỉnh sửa
+          Sửa
         </Link>
       ),
     },
@@ -142,9 +154,6 @@ export function AdminMoviesPage() {
     <section aria-labelledby="admin-movies-heading" className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
-          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--primary)]">
-            SCR-ADM-07 · Danh mục phim
-          </p>
           <h1
             id="admin-movies-heading"
             className="text-2xl font-bold text-[var(--foreground)] md:text-[28px]"
@@ -158,32 +167,34 @@ export function AdminMoviesPage() {
 
         <Link
           to="/admin/movies/new"
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-semibold text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] sm:text-base"
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-semibold whitespace-nowrap text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] sm:text-base"
         >
-          <Plus aria-hidden="true" className="h-4 w-4" />
-          Thêm phim mới
+          <Plus aria-hidden="true" className="h-4 w-4 shrink-0" />
+          Thêm phim
         </Link>
       </div>
 
-      <Card className="p-4">
+      <Card className="p-3 sm:p-4">
         <form
           onSubmit={handleSearchSubmit}
           role="search"
-          className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end"
+          className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 lg:items-end"
         >
-          <div className="space-y-1.5 md:col-span-5">
+          <div className="space-y-1.5 sm:col-span-2 lg:col-span-5">
             <Label htmlFor={searchId}>Tìm theo tên phim</Label>
-            <Input
+            <CatalogSearchAutocomplete
               key={q}
               id={searchId}
-              name="q"
-              defaultValue={q}
+              initialValue={q}
+              suggestions={movieSuggestions}
+              onDebouncedQueryChange={setDebouncedSuggestionQ}
+              onSelectSuggestion={(title) => updateParams({ q: title, page: "1" })}
+              listboxLabel="Gợi ý phim"
               placeholder="Nhập tên phim..."
-              maxLength={100}
             />
           </div>
 
-          <div className="space-y-1.5 md:col-span-3">
+          <div className="space-y-1.5 lg:col-span-3">
             <Label htmlFor={genreFilterId}>Thể loại</Label>
             <Select
               id={genreFilterId}
@@ -201,7 +212,7 @@ export function AdminMoviesPage() {
             </Select>
           </div>
 
-          <div className="space-y-1.5 md:col-span-2">
+          <div className="space-y-1.5 lg:col-span-2">
             <Label htmlFor={statusFilterId}>Trạng thái</Label>
             <Select
               id={statusFilterId}
@@ -216,16 +227,23 @@ export function AdminMoviesPage() {
             </Select>
           </div>
 
-          <div className="flex items-center gap-2 md:col-span-2">
-            <Button type="submit" variant="secondary" className="flex-1">
-              <Search aria-hidden="true" className="h-4 w-4" />
-              Tìm
+          <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-2 lg:justify-end">
+            <Button
+              type="submit"
+              variant="secondary"
+              size="icon"
+              aria-label="Tìm kiếm"
+              title="Tìm kiếm"
+            >
+              <Search aria-hidden="true" className="h-4 w-4 shrink-0" />
             </Button>
             {hasActiveFilters && (
               <Button
                 type="button"
                 variant="outline"
+                size="compact"
                 onClick={handleClearFilters}
+                className="whitespace-nowrap"
               >
                 Xóa lọc
               </Button>
@@ -239,6 +257,7 @@ export function AdminMoviesPage() {
         items={pageData?.items ?? []}
         getRowKey={(movie) => movie.id}
         caption="Danh sách phim quản trị"
+        itemLabel="phim"
         isLoading={moviesQuery.isLoading}
         isFetching={moviesQuery.isFetching && !moviesQuery.isLoading}
         isError={moviesQuery.isError}
@@ -251,7 +270,7 @@ export function AdminMoviesPage() {
         noMatchDescription="Thử thay đổi từ khóa, thể loại hoặc trạng thái lọc."
         onClearFilters={handleClearFilters}
         page={pageData?.page ?? page}
-        pageSize={pageData?.pageSize ?? 20}
+        pageSize={pageData?.pageSize ?? 10}
         totalItems={pageData?.totalItems ?? 0}
         onPageChange={(nextPage) => updateParams({ page: String(nextPage) })}
       />

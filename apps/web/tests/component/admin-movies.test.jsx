@@ -107,7 +107,7 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
           });
         }
         if (mode === "empty") {
-          return { items: [], page: 1, pageSize: 20, totalItems: 0 };
+          return { items: [], page: 1, pageSize: 10, totalItems: 0 };
         }
         const url = new URL(`http://test.local${path}`);
         const status = url.searchParams.get("status");
@@ -135,28 +135,59 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
                   status: "active",
                 },
               ];
-        return { items, page: 1, pageSize: 20, totalItems: items.length };
+        return { items, page: 1, pageSize: 10, totalItems: items.length };
       }
       throw new Error(`Unexpected path: ${path}`);
     });
 
     const { router } = renderAdminMoviesRoute({ requestAuthorized });
 
-    // M-09 fixed copy
+    // M-09 fixed copy, clean header without internal code eyebrow, + Thêm phim CTA
     expect(
       await screen.findByText(
         /danh sách phim đang hoạt động và đã lưu trữ trong kho phim/i,
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/scr-adm-07/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/đang chiếu, sắp chiếu/i)).not.toBeInTheDocument();
-
-    expect(await screen.findByText("River")).toBeInTheDocument();
     expect(
-      within(screen.getByRole("table")).getByText("Đang hoạt động"),
-    ).toBeInTheDocument();
+      screen.getByRole("link", { name: /thêm phim/i }),
+    ).toHaveAttribute("href", "/admin/movies/new");
+
+    // 10-item pagination, icon-only search button, separate Tên phim & badge Thể loại columns, Sửa action
+    expect(requestAuthorized).toHaveBeenCalledWith(
+      expect.stringContaining("pageSize=10"),
+      expect.anything(),
+      expect.anything(),
+    );
+    const searchBtn = screen.getByRole("button", { name: /^tìm kiếm$/i });
+    expect(searchBtn.querySelector(":scope > svg")).not.toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^tìm$/i }),
+    ).not.toBeInTheDocument();
+
+    const table = await screen.findByRole("table");
+    expect(within(table).getByRole("columnheader", { name: "Tên phim" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "Thể loại" })).toBeInTheDocument();
+    expect(within(table).getByText("River")).toBeInTheDocument();
+    expect(within(table).getByText("Drama")).toBeInTheDocument();
+    expect(within(table).getByText("Đang hoạt động")).toBeInTheDocument();
+    expect(
+      within(table).getByRole("link", { name: "Chỉnh sửa phim River" }),
+    ).toHaveTextContent("Sửa");
     expect(
       screen.queryByRole("button", { name: /xóa phim/i }),
     ).not.toBeInTheDocument();
+
+    // Debounced 3-item movie suggestions -> updates URL only when selected
+    const searchInput = screen.getByLabelText(/tìm theo tên phim/i);
+    await user.type(searchInput, "ri");
+    const listbox = await screen.findByRole("listbox", { name: /gợi ý phim/i });
+    expect(within(listbox).getAllByRole("option")).toHaveLength(1);
+    expect(router.state.location.search).toBe("");
+    await user.click(within(listbox).getByRole("option"));
+    expect(router.state.location.search).toContain("q=River");
+    await user.click(screen.getByRole("button", { name: /xóa lọc/i }));
 
     // Filter by status=archived (M-08) -> updates URL
     const statusSelect = screen.getByLabelText(/trạng thái/i);

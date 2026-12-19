@@ -100,7 +100,7 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
     await expectNoHorizontalOverflow(page);
 
     // 4. Create movie at SCR-ADM-08 (/admin/movies/new) with M-04/M-05/M-07 validation
-    await page.getByRole("link", { name: /thêm phim mới/i }).click();
+    await page.getByRole("link", { name: /^thêm phim$/i }).click();
     await expect(page).toHaveURL(/\/admin\/movies\/new$/);
     await expect(page.getByText(/br-107/i)).toBeVisible();
     await expectNoHorizontalOverflow(page);
@@ -153,7 +153,7 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
 
     await page.getByLabel(/trạng thái/i).selectOption("archived");
     await page.getByLabel(/tìm theo tên phim/i).fill(editedTitle);
-    await page.getByRole("button", { name: /^tìm$/i }).click();
+    await page.getByRole("button", { name: /^tìm kiếm$/i }).click();
     await expect(page).toHaveURL(/status=archived/);
 
     const moviesTable = page.getByRole("table");

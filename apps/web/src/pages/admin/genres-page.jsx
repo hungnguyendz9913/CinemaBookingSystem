@@ -6,13 +6,12 @@ import { useSearchParams } from "react-router";
 import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
 import {
   normalizeGenreName,
-  normalizeSearchText,
-  tokenizeSearchQuery,
 } from "@cinema-booking-system/shared/formatters";
 import {
   genreCreateRequestSchema,
   genrePatchRequestSchema,
 } from "@cinema-booking-system/shared/schemas";
+import { CatalogSearchAutocomplete } from "../../components/admin-catalog/catalog-search-autocomplete.jsx";
 import { Alert } from "../../components/ui/alert.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Card } from "../../components/ui/card.jsx";
@@ -43,78 +42,6 @@ function parsePageParam(value) {
 }
 
 /**
- * Highlight Vietnamese characters in `label` matching `query` accent-insensitively.
- * @param {string} label
- * @param {string} query
- */
-function renderHighlightedSuggestion(label, query) {
-  const chars = [...label.normalize("NFC")];
-  const folded = chars
-    .map((ch) =>
-      ch
-        .normalize("NFD")
-        .replace(/\p{Diacritic}/gu, "")
-        .replace(/[đĐ]/g, "d")
-        .toLowerCase(),
-    )
-    .join("");
-
-  const normalizedQuery = normalizeSearchText(query);
-  if (!normalizedQuery) {
-    return label;
-  }
-
-  const ranges = [];
-  const exactIdx = folded.indexOf(normalizedQuery);
-  if (exactIdx !== -1) {
-    ranges.push([exactIdx, exactIdx + normalizedQuery.length]);
-  } else {
-    for (const token of tokenizeSearchQuery(normalizedQuery)) {
-      const idx = folded.indexOf(token);
-      if (idx !== -1) {
-        ranges.push([idx, idx + token.length]);
-      }
-    }
-  }
-
-  if (ranges.length === 0) {
-    return label;
-  }
-
-  ranges.sort((a, b) => a[0] - b[0]);
-  const merged = [];
-  for (const [start, end] of ranges) {
-    const prev = merged[merged.length - 1];
-    if (prev && start <= prev[1]) {
-      prev[1] = Math.max(prev[1], end);
-    } else {
-      merged.push([start, end]);
-    }
-  }
-
-  const parts = [];
-  let cursor = 0;
-  for (const [start, end] of merged) {
-    if (cursor < start) {
-      parts.push(chars.slice(cursor, start).join(""));
-    }
-    parts.push(
-      <mark
-        key={`${start}-${end}`}
-        className="rounded-xs bg-[var(--error-bg)] px-0.5 font-semibold text-[var(--primary)]"
-      >
-        {chars.slice(start, end).join("")}
-      </mark>,
-    );
-    cursor = end;
-  }
-  if (cursor < chars.length) {
-    parts.push(chars.slice(cursor).join(""));
-  }
-  return parts;
-}
-
-/**
  * Search bar with debounced 3-item suggestion listbox (`ADM-11`).
  * Keyed on `initialQuery` so URL changes reset input without effect state sync.
  * @param {{
@@ -126,69 +53,16 @@ function renderHighlightedSuggestion(label, query) {
  */
 function GenreSearchBar({ initialQuery, hasActiveFilter, onSearch, onClear }) {
   const searchInputId = useId();
-  const listboxId = useId();
-  const [draft, setDraft] = useState(initialQuery);
   const [debouncedDraft, setDebouncedDraft] = useState("");
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(-1);
-
-  useEffect(() => {
-    if (!dropdownOpen) {
-      return undefined;
-    }
-    const timer = setTimeout(() => {
-      setDebouncedDraft(draft.trim());
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [draft, dropdownOpen]);
-
-  const suggestionsQuery = useGenreSuggestions(
-    dropdownOpen ? debouncedDraft : "",
-  );
-  const suggestions = (suggestionsQuery.data?.items ?? []).slice(0, 3);
-  const showDropdown =
-    dropdownOpen && debouncedDraft.length >= 1 && suggestions.length > 0;
-
-  function handleSelectSuggestion(name) {
-    setDraft(name);
-    setDropdownOpen(false);
-    setActiveIndex(-1);
-    onSearch(name);
-  }
+  const suggestionsQuery = useGenreSuggestions(debouncedDraft);
+  const suggestions = (suggestionsQuery.data?.items ?? [])
+    .slice(0, 3)
+    .map((item) => ({ id: item.id, label: item.name }));
 
   function handleSubmit(event) {
     event.preventDefault();
-    setDropdownOpen(false);
-    setActiveIndex(-1);
-    onSearch(draft);
-  }
-
-  function handleKeyDown(event) {
-    if (!showDropdown) {
-      if (event.key === "Escape") {
-        setDropdownOpen(false);
-      }
-      return;
-    }
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setActiveIndex((prev) => (prev + 1) % suggestions.length);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setActiveIndex((prev) =>
-        prev <= 0 ? suggestions.length - 1 : prev - 1,
-      );
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      setDropdownOpen(false);
-      setActiveIndex(-1);
-    } else if (event.key === "Enter" && activeIndex >= 0) {
-      const selected = suggestions[activeIndex];
-      if (selected) {
-        event.preventDefault();
-        handleSelectSuggestion(selected.name);
-      }
-    }
+    const formData = new FormData(event.currentTarget);
+    onSearch(String(formData.get("q") ?? ""));
   }
 
   return (
@@ -198,75 +72,18 @@ function GenreSearchBar({ initialQuery, hasActiveFilter, onSearch, onClear }) {
         className="flex flex-wrap items-center gap-2"
         role="search"
       >
-        <div className="relative min-w-0 flex-1">
-          <Label htmlFor={searchInputId} className="sr-only">
-            Tìm kiếm thể loại
-          </Label>
-          <Input
-            id={searchInputId}
-            name="q"
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded={showDropdown}
-            aria-controls={showDropdown ? listboxId : undefined}
-            aria-activedescendant={
-              showDropdown && activeIndex >= 0
-                ? `${listboxId}-opt-${activeIndex}`
-                : undefined
-            }
-            autoComplete="off"
-            value={draft}
-            onChange={(event) => {
-              const nextValue = event.target.value;
-              setDraft(nextValue);
-              setActiveIndex(-1);
-              setDropdownOpen(nextValue.trim().length >= 1);
-            }}
-            onFocus={() => {
-              if (draft.trim().length >= 1) {
-                setDropdownOpen(true);
-              }
-            }}
-            onBlur={() => {
-              setDropdownOpen(false);
-              setActiveIndex(-1);
-            }}
-            onKeyDown={handleKeyDown}
-            placeholder="Tìm kiếm thể loại..."
-            maxLength={100}
-          />
-          {showDropdown && (
-            <ul
-              id={listboxId}
-              role="listbox"
-              aria-label="Gợi ý thể loại"
-              className="absolute left-0 right-0 top-full z-20 mt-1 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--card)] py-1 shadow-lg"
-            >
-              {suggestions.map((item, idx) => {
-                const isActive = idx === activeIndex;
-                return (
-                  <li
-                    key={item.id}
-                    id={`${listboxId}-opt-${idx}`}
-                    role="option"
-                    aria-selected={isActive}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => handleSelectSuggestion(item.name)}
-                    className={`flex min-h-11 cursor-pointer items-center px-3.5 py-2 text-sm transition-colors ${
-                      isActive
-                        ? "bg-[var(--muted)] text-[var(--foreground)]"
-                        : "text-[var(--foreground)] hover:bg-[var(--muted)]"
-                    }`}
-                  >
-                    <span>
-                      {renderHighlightedSuggestion(item.name, debouncedDraft)}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
+        <Label htmlFor={searchInputId} className="sr-only">
+          Tìm kiếm thể loại
+        </Label>
+        <CatalogSearchAutocomplete
+          id={searchInputId}
+          initialValue={initialQuery}
+          suggestions={suggestions}
+          onDebouncedQueryChange={setDebouncedDraft}
+          onSelectSuggestion={onSearch}
+          listboxLabel="Gợi ý thể loại"
+          placeholder="Tìm kiếm thể loại..."
+        />
         <Button
           type="submit"
           variant="secondary"
