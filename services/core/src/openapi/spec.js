@@ -7,6 +7,12 @@ import { z } from "zod";
 import {
   authMessageResponseSchema,
   authSessionResponseSchema,
+  cinemaClusterCreateSchema,
+  cinemaClusterListQuerySchema,
+  cinemaClusterPageSchema,
+  cinemaClusterParamsSchema,
+  cinemaClusterPatchSchema,
+  cinemaClusterSchema,
   errorEnvelopeSchema,
   healthResponseSchema,
   loginRequestSchema,
@@ -316,6 +322,128 @@ export function buildCoreOpenApiDocument() {
     },
   });
 
+  const adminBearer = registry.registerComponent("securitySchemes", "AdminBearerAuth", {
+    type: "http",
+    scheme: "bearer",
+    bearerFormat: "JWT",
+    description: "Core access token for a user with the Admin role.",
+  });
+  const cluster = registerSharedSchema(registry, "CinemaCluster", cinemaClusterSchema);
+  const clusterPage = registerSharedSchema(registry, "CinemaClusterPage", cinemaClusterPageSchema);
+  const createCluster = registerSharedSchema(registry, "CinemaClusterCreate", cinemaClusterCreateSchema);
+  const patchCluster = registerSharedSchema(registry, "CinemaClusterPatch", cinemaClusterPatchSchema);
+  const clusterPath = "/api/v1/admin/cinema-clusters";
+  const clusterDetailPath = clusterPath + "/{clusterId}";
+  const exampleCluster = {
+    id: "00000000-0000-4000-8000-000000000002",
+    name: "Riverside",
+    location: "District 7",
+    status: "active",
+  };
+  const clusterCommon = {
+    tags: ["Cinema configuration"],
+    security: [{ [adminBearer.name]: [] }],
+  };
+  const clusterErrors = {
+    401: jsonError("Missing, invalid or revoked credentials."),
+    403: jsonError("Admin role required."),
+    422: jsonError("Request validation failed."),
+    429: jsonError("Rate limit exceeded."),
+    500: jsonError("Unexpected internal server error."),
+  };
+  const clusterDetailErrors = {
+    ...clusterErrors,
+    404: jsonError("Cinema cluster not found."),
+  };
+  const clusterWriteErrors = {
+    400: jsonError("Invalid Content-Type or malformed JSON."),
+    413: jsonError("Request payload exceeds configured limit."),
+  };
+  registry.registerPath({
+    ...clusterCommon,
+    method: "get",
+    path: clusterPath,
+    operationId: "listCinemaClusters",
+    summary: "List cinema clusters (ADM-01)",
+    description: "Matching clusters ordered by name then ID. Omit status to include both archive states.",
+    request: { query: cinemaClusterListQuerySchema },
+    responses: {
+      ...clusterErrors,
+      200: {
+        description: "A page of cinema clusters.",
+        content: {
+          "application/json": {
+            schema: clusterPage,
+            example: { items: [exampleCluster], page: 1, pageSize: 20, totalItems: 1 },
+          },
+        },
+      },
+    },
+  });
+  registry.registerPath({
+    ...clusterCommon,
+    method: "post",
+    path: clusterPath,
+    operationId: "createCinemaCluster",
+    summary: "Create a cinema cluster (ADM-02)",
+    request: {
+      body: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: createCluster, example: { name: exampleCluster.name, location: exampleCluster.location },
+          },
+        },
+      },
+    },
+    responses: {
+      ...clusterErrors,
+      ...clusterWriteErrors,
+      201: {
+        description: "Created an active cluster.",
+        content: { "application/json": { schema: cluster, example: exampleCluster } },
+      },
+    },
+  });
+  registry.registerPath({
+    ...clusterCommon,
+    method: "get",
+    path: clusterDetailPath,
+    operationId: "getCinemaCluster",
+    summary: "Read a cinema cluster (ADM-03)",
+    request: { params: cinemaClusterParamsSchema },
+    responses: {
+      ...clusterDetailErrors,
+      200: {
+        description: "An active or archived cluster.",
+        content: { "application/json": { schema: cluster, example: exampleCluster } },
+      },
+    },
+  });
+  registry.registerPath({
+    ...clusterCommon,
+    method: "patch",
+    path: clusterDetailPath,
+    operationId: "updateCinemaCluster",
+    summary: "Edit, archive or restore a cinema cluster (ADM-04)",
+    request: {
+      params: cinemaClusterParamsSchema,
+      body: {
+        required: true,
+        content: { "application/json": { schema: patchCluster, example: { status: "archived" } } },
+      },
+    },
+    responses: {
+      ...clusterDetailErrors,
+      ...clusterWriteErrors,
+      200: {
+        description: "Updated cinema cluster.",
+        content: { "application/json": { schema: cluster, example: { ...exampleCluster, status: "archived" } } },
+      },
+      409: jsonError("CATALOG_IN_USE when a showtime is on sale or in progress."),
+    },
+  });
+
   const generator = new OpenApiGeneratorV31(registry.definitions);
   return generator.generateDocument({
     openapi: "3.1.0",
@@ -347,6 +475,10 @@ export function buildCoreOpenApiDocument() {
       {
         name: "Authentication",
         description: "Customer registration, email verification, credential sign-in, single-use refresh rotation, and logout.",
+      },
+      {
+        name: "Cinema configuration",
+        description: "Admin operations for cinema clusters.",
       },
     ],
   });

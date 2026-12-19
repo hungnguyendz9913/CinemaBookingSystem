@@ -16,6 +16,8 @@ tags:
     description: "Service health and readiness endpoints."
   - name: "Authentication"
     description: "Customer registration, email verification, credential sign-in, single-use refresh rotation, and logout."
+  - name: "Cinema configuration"
+    description: "Admin operations for cinema clusters."
 components:
   securitySchemes:
     RefreshCookieAuth:
@@ -23,6 +25,11 @@ components:
       in: "cookie"
       name: "refresh_token"
       description: "Single-use opaque refresh token in HttpOnly, SameSite=Strict, Path=/api/v1/auth cookie (SEC-02)."
+    AdminBearerAuth:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+      description: "Core access token for a user with the Admin role."
   schemas:
     HealthResponse:
       type: "object"
@@ -68,6 +75,7 @@ components:
             - "AUTH_ORIGIN_FORBIDDEN"
             - "RESOURCE_NOT_FOUND"
             - "CONFLICT"
+            - "CATALOG_IN_USE"
             - "PAYLOAD_TOO_LARGE"
             - "RATE_LIMIT_EXCEEDED"
             - "INTERNAL_ERROR"
@@ -197,6 +205,110 @@ components:
         - "accessToken"
         - "expiresInSeconds"
         - "user"
+    CinemaCluster:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 150
+        location:
+          type: "string"
+          minLength: 1
+          maxLength: 255
+        status:
+          type: "string"
+          enum:
+            - "active"
+            - "archived"
+      required:
+        - "id"
+        - "name"
+        - "location"
+        - "status"
+      additionalProperties: false
+    CinemaClusterPage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                format: "uuid"
+              name:
+                type: "string"
+                minLength: 1
+                maxLength: 150
+              location:
+                type: "string"
+                minLength: 1
+                maxLength: 255
+              status:
+                type: "string"
+                enum:
+                  - "active"
+                  - "archived"
+            required:
+              - "id"
+              - "name"
+              - "location"
+              - "status"
+            additionalProperties: false
+        page:
+          type: "integer"
+          minimum: 1
+        pageSize:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: "integer"
+          minimum: 0
+      required:
+        - "items"
+        - "page"
+        - "pageSize"
+        - "totalItems"
+      additionalProperties: false
+    CinemaClusterCreate:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 150
+        location:
+          type: "string"
+          minLength: 1
+          maxLength: 255
+      required:
+        - "name"
+        - "location"
+      additionalProperties: false
+    CinemaClusterPatch:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 150
+        location:
+          type: "string"
+          minLength: 1
+          maxLength: 255
+        status:
+          type: "string"
+          enum:
+            - "active"
+            - "archived"
+      additionalProperties: false
+      minProperties: 1
   parameters: {}
 paths:
   "/health":
@@ -532,6 +644,313 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         429:
           description: "Logout IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/cinema-clusters":
+    get:
+      tags:
+        - "Cinema configuration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "listCinemaClusters"
+      summary: "List cinema clusters (ADM-01)"
+      description: "Matching clusters ordered by name then ID. Omit status to include both archive states."
+      parameters:
+        - schema:
+            type: "integer"
+            minimum: 1
+            default: 1
+          required: false
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            default: 20
+          required: false
+          name: "pageSize"
+          in: "query"
+        - schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
+          required: false
+          name: "q"
+          in: "query"
+        - schema:
+            type: "string"
+            enum:
+              - "active"
+              - "archived"
+          required: false
+          name: "status"
+          in: "query"
+      responses:
+        200:
+          description: "A page of cinema clusters."
+          content:
+            "application/json":
+              example:
+                items:
+                  - id: "00000000-0000-4000-8000-000000000002"
+                    name: "Riverside"
+                    location: "District 7"
+                    status: "active"
+                page: 1
+                pageSize: 20
+                totalItems: 1
+              schema:
+                "$ref": "#/components/schemas/CinemaClusterPage"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    post:
+      tags:
+        - "Cinema configuration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "createCinemaCluster"
+      summary: "Create a cinema cluster (ADM-02)"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            example:
+              name: "Riverside"
+              location: "District 7"
+            schema:
+              "$ref": "#/components/schemas/CinemaClusterCreate"
+      responses:
+        201:
+          description: "Created an active cluster."
+          content:
+            "application/json":
+              example:
+                id: "00000000-0000-4000-8000-000000000002"
+                name: "Riverside"
+                location: "District 7"
+                status: "active"
+              schema:
+                "$ref": "#/components/schemas/CinemaCluster"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/cinema-clusters/{clusterId}":
+    get:
+      tags:
+        - "Cinema configuration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "getCinemaCluster"
+      summary: "Read a cinema cluster (ADM-03)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "clusterId"
+          in: "path"
+      responses:
+        200:
+          description: "An active or archived cluster."
+          content:
+            "application/json":
+              example:
+                id: "00000000-0000-4000-8000-000000000002"
+                name: "Riverside"
+                location: "District 7"
+                status: "active"
+              schema:
+                "$ref": "#/components/schemas/CinemaCluster"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Cinema cluster not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    patch:
+      tags:
+        - "Cinema configuration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "updateCinemaCluster"
+      summary: "Edit, archive or restore a cinema cluster (ADM-04)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "clusterId"
+          in: "path"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            example:
+              status: "archived"
+            schema:
+              "$ref": "#/components/schemas/CinemaClusterPatch"
+      responses:
+        200:
+          description: "Updated cinema cluster."
+          content:
+            "application/json":
+              example:
+                id: "00000000-0000-4000-8000-000000000002"
+                name: "Riverside"
+                location: "District 7"
+                status: "archived"
+              schema:
+                "$ref": "#/components/schemas/CinemaCluster"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Cinema cluster not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "CATALOG_IN_USE when a showtime is on sale or in progress."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
           content:
             "application/json":
               schema:

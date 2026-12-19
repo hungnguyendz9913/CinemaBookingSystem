@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
 import * as schemas from "@cinema-booking-system/shared/schemas";
+import { buildCoreOpenApiDocument } from "../../src/openapi/spec.js";
 
 describe("cinema cluster shared contract", () => {
   it("accepts CATALOG_IN_USE in the shared error envelope", () => {
@@ -8,6 +9,20 @@ describe("cinema cluster shared contract", () => {
     expect(schemas.errorEnvelopeSchema.safeParse({
       code: "CATALOG_IN_USE", message: "Cluster has live showtimes", requestId: "test",
     }).success).toBe(true);
+  });
+
+  it("documents Admin bearer security, pagination defaults and the archive conflict", () => {
+    const { paths } = buildCoreOpenApiDocument();
+    const collection = paths["/api/v1/admin/cinema-clusters"];
+    const detail = paths["/api/v1/admin/cinema-clusters/{clusterId}"];
+    for (const operation of [collection.get, collection.post, detail.get, detail.patch]) {
+      expect(operation.security).toEqual([{ AdminBearerAuth: [] }]);
+    }
+    expect(collection.get.parameters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "page", required: false, schema: expect.objectContaining({ default: 1 }) }),
+      expect.objectContaining({ name: "pageSize", required: false, schema: expect.objectContaining({ default: 20, maximum: 100 }) }),
+    ]));
+    expect(detail.patch.responses[409].description).toContain("CATALOG_IN_USE");
   });
 });
 

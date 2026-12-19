@@ -71,6 +71,7 @@ components:
             - "AUTH_ORIGIN_FORBIDDEN"
             - "RESOURCE_NOT_FOUND"
             - "CONFLICT"
+            - "CATALOG_IN_USE"
             - "PAYLOAD_TOO_LARGE"
             - "RATE_LIMIT_EXCEEDED"
             - "INTERNAL_ERROR"
