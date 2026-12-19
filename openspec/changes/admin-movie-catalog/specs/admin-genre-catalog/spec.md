@@ -7,22 +7,22 @@ Provides Admin-only movie genre listing, search, and creation (`ADM-11`, `ADM-12
 ## ADDED Requirements
 
 ### Requirement: Admin can list and search configured genres (`ADM-11`)
-Per `FR-12`, `UC-17`, `BR-105`, `DEC-01`, `SEC-04`, `SEC-06`, `SEC-08`, `PERF-01`, and `doc/api-design.md §§5.1–5.2` (`ADM-11`), Core SHALL expose `GET /api/v1/admin/genres` returning `Cache-Control: no-store` and `200 Page<Genre>` (`{ id, name }`) sorted by `name ASC, id ASC`. Queries MUST support `page`, `pageSize` (max `100`), and trimmed `q` (`1`–`100` chars, escaped `ILIKE`), returning `422 VALIDATION_ERROR` on invalid bounds or unknown params.
+Per `FR-12`, `UC-17`, `BR-105`, `DEC-01`, `SEC-04`, `SEC-06`, `SEC-08`, `PERF-01`, and `doc/api-design.md §§5.1–5.2` (`ADM-11`), Core SHALL expose `GET /api/v1/admin/genres` returning `Cache-Control: no-store` and `200 Page<Genre>` (`{ id, name }`). Results sort by `name ASC, id ASC` when `q` is omitted, or match accent-insensitively via FTS/substring ranked by relevance when `q` is present, with `pageSize <= 100`.
 
-#### Scenario: Listing and searching genres returns sorted allowlisted pages
-- **WHEN** an authenticated `admin` calls `GET /api/v1/admin/genres?q=dra`
-- **THEN** Core returns `200 OK` with `Cache-Control: no-store`, matching `Genre` items (`{ id, name }`) matched case-insensitively and ordered by `name ASC, id ASC`, or an empty `items` array when none match
+#### Scenario: Listing and searching genres returns sorted or ranked allowlisted pages
+- **WHEN** an authenticated `admin` calls `GET /api/v1/admin/genres?q=hanh%20dong` or `GET /api/v1/admin/genres?q=dra`
+- **THEN** Core returns `200 OK` with `Cache-Control: no-store`, matching `Genre` items (`{ id, name }`) matched accent- and case-insensitively and ordered by relevance (`name ASC, id ASC` tie-breaker), or an empty `items` array when none match
 
 #### Scenario: Invalid genre query parameters fail with 422
 - **WHEN** an authenticated `admin` passes `pageSize=101`, an empty/whitespace-only or `> 100` character `q`, or an unknown query parameter
 - **THEN** Core rejects the request with `422 VALIDATION_ERROR` and field `details`
 
-### Requirement: Admin can create genres with case-insensitive uniqueness (`ADM-12`)
-Per `FR-12`, `UC-17`, `BR-105`, `DEC-01`, `SEC-04`, `SEC-06`, `SEC-08`, `doc/api-design.md §5.2` (`ADM-12`), and `M-03`, Core SHALL expose `POST /api/v1/admin/genres` rejecting unknown fields, non-JSON `Content-Type` (`400`), and oversized bodies (`413`). Core MUST trim `name` (`1`–`100` chars), preserve original casing, enforce `uq_genres_lower_name` (`LOWER(name)`), and return `201 Genre` or `409 CONFLICT` on duplicates/races. No rename/delete exists (`BR-105`).
+### Requirement: Admin can create genres with output normalization and case-insensitive uniqueness (`ADM-12`)
+Per `FR-12`, `UC-17`, `BR-105`, `DEC-01`, `SEC-04`, `SEC-06`, `SEC-08`, `doc/api-design.md §5.2` (`ADM-12`), and updated `M-03`, Core SHALL expose `POST /api/v1/admin/genres` rejecting unknown fields, non-JSON `Content-Type` (`400`), oversized bodies (`413`), and symbols-only names (`422`). Core MUST normalize `name` (NFC, space/punctuation cleanup, Vietnamese Sentence case preserving acronyms), enforce `uq_genres_lower_name`, and return `201` or `409`.
 
-#### Scenario: Creating a valid genre persists trimmed name and preserves casing
-- **WHEN** an authenticated `admin` sends `POST /api/v1/admin/genres` with `{ "name": "  Sci-Fi  " }`
-- **THEN** Core returns `201 Created` with `Cache-Control: no-store` and `{ "id": "<uuid>", "name": "Sci-Fi" }`
+#### Scenario: Creating a valid genre persists normalized output
+- **WHEN** an authenticated `admin` sends `POST /api/v1/admin/genres` with `{ "name": " , khoa   học VIỄN TƯỞNG - " }` or `{ "name": "  Sci-Fi  " }`
+- **THEN** Core returns `201 Created` with `Cache-Control: no-store` and normalized `{ "id": "<uuid>", "name": "Khoa học viễn tưởng" }` or `{ "id": "<uuid>", "name": "Sci-Fi" }`
 
 #### Scenario: Duplicate genre name fails with 409 including case differences and races
 - **WHEN** an authenticated `admin` submits `"drama"` after `"Drama"` exists, or two concurrent requests create `"Drama"` simultaneously
@@ -40,11 +40,11 @@ Per `SEC-03`, `BR-70`, `doc/api-design.md §2.1`, and `doc/system-architecture.m
 - **THEN** unauthenticated callers receive `401 AUTH_UNAUTHORIZED` and non-admin callers receive `403 AUTH_FORBIDDEN`
 
 ### Requirement: SCR-ADM-06 provides accessible Vietnamese genre list and entry UI
-Per `FR-12`, `UC-17`, `BR-105`, `UI-01`–`UI-06`, `doc/screen-specification.md` (`SCR-ADM-06`), `doc/sitemap.md §4`, `doc/ui-states.md`, and `doc/wireframes.md` (`adm-06-genres.svg`), `apps/web` SHALL render `SCR-ADM-06` at `/admin/genres` inside `OpsAdminShell` with URL-synced search/pagination, inline `react-hook-form` + Zod form, `409`/`422` field error mapping, distinct empty/error states, accessibility cues, `1280`/`768 px` layouts, and no edit/delete controls.
+Per `FR-12`, `UC-17`, `BR-105`, `UI-01`–`UI-06`, `doc/screen-specification.md` (`SCR-ADM-06`), `doc/sitemap.md §4`, `doc/ui-states.md`, and `doc/wireframes.md` (`adm-06-genres.svg`), `apps/web` SHALL render `SCR-ADM-06` at `/admin/genres` inside `OpsAdminShell` with `10`-item URL-synced pagination, `3` search suggestions, normalized-output preview, `409`/`422` field errors, empty/error states, `360`/`768`/`1280 px` layouts, and no edit/delete controls.
 
-#### Scenario: GenreForm validates locally, maps 409/422 server errors, and resets on success
-- **WHEN** an Admin submits invalid empty/`> 100` input, encounters a `409 CONFLICT` duplicate response, or submits a new valid genre
-- **THEN** client validation blocks invalid submits before network calls, server `409`/`422` feedback renders adjacent to the `name` input while disabling duplicate clicks during submission, and successful creation resets the form, shows Vietnamese confirmation, and refreshes the list
+#### Scenario: GenreForm validates locally, previews normalized output, maps 409/422 server errors, and resets on success
+- **WHEN** an Admin types unnormalized text or submits invalid empty/symbols-only/`> 100` input, encounters a `409 CONFLICT` duplicate response, or submits a new valid genre
+- **THEN** a live preview shows the normalized output when changed, client validation blocks invalid submits before network calls, server `409`/`422` feedback renders adjacent to the `name` input while disabling duplicate clicks during submission, and successful creation resets the form, shows Vietnamese confirmation, and refreshes the list
 
 #### Scenario: GenreList distinguishes loading, empty, filtered no-match, and load failure states
 - **WHEN** `SCR-ADM-06` is loading, has zero total genres, has zero matches for `q`, or fails to fetch
