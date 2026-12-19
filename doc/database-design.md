@@ -66,7 +66,7 @@ All 19 conceptual entities and derived `Report` defined in [Domain Model §1](do
 | `screening_rooms` → `seat_maps` | `seat_maps.screening_room_id` UNIQUE FK | `1 : 1` | `ON DELETE RESTRICT` |
 | `seat_maps` → `seat_map_versions` | `seat_map_versions.seat_map_id` FK (partial UNIQUE current) | `1 : 1..*` | `ON DELETE RESTRICT` |
 | `seat_map_versions` → `seats` | `seats.seat_map_version_id` FK | `1 : 1..*` | `ON DELETE RESTRICT` |
-| `movies` ↔ `genres` | `movie_genres (movie_id, genre_id)` PK/FK | `0..* : 0..*` | `movie_id CASCADE`, `genre_id RESTRICT` |
+| `movies` ↔ `genres` | `movie_genres (movie_id, genre_id)` PK/FK | `0..* : 0..*` | `movie_id RESTRICT`, `genre_id RESTRICT` |
 | `movies` → `showtimes` | `showtimes.movie_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
 | `screening_rooms` → `showtimes` | `showtimes.screening_room_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
 | `seat_map_versions` → `showtimes` | `showtimes.seat_map_version_id` FK | `1 : 0..*` | `ON DELETE RESTRICT` |
@@ -678,7 +678,7 @@ for the §5.4 account-proof window.
 #### `genres`, `movies`, `movie_genres` (`[Required]` `FR-12`, `[Approved]` policies `BR-105`–`BR-107`)
 | Table | Columns & Types | Constraints / Notes |
 | --- | --- | --- |
-| **`genres`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `name` `VARCHAR(100) NOT NULL UNIQUE`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | Admin lists and adds genres (`BR-105`). |
+| **`genres`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `name` `VARCHAR(100) NOT NULL`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`; unique functional index `uq_genres_lower_name` on `(LOWER(name))` | Admin lists and adds genres (`BR-105`). Duplicate check is case-insensitive while preserving stored casing. |
 | **`movies`** | `id` `UUID PRIMARY KEY DEFAULT gen_random_uuid()`, `title` `VARCHAR(255) NOT NULL`, `description` `TEXT NOT NULL`, `duration_minutes` `INTEGER NOT NULL CHECK (duration_minutes > 0)` **`[Proposed]`**, `poster_url` `VARCHAR(500) NULL`, `is_active` `BOOLEAN NOT NULL DEFAULT TRUE`, `created_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at` `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | `is_active` supports archive/restore. `duration_minutes` enables computing `scheduled_end` without changing existing intervals on a catalog edit (`BR-57`, `BR-107`). `poster_url` references a versioned Cloudinary HTTPS URL. A null value uses the SPA placeholder (`PERF-04`, Architecture §9.2). |
 | **`movie_genres`** | `movie_id` `UUID NOT NULL REFERENCES movies(id) ON DELETE RESTRICT`, `genre_id` `UUID NOT NULL REFERENCES genres(id) ON DELETE RESTRICT` | `PRIMARY KEY (movie_id, genre_id)` (`domain-model.md` `0..* : 0..*`). Changing a movie's genre assignments updates these associations without modifying genre rows. |
 
