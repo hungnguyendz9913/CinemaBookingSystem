@@ -64,6 +64,13 @@ export const showtimeWriteSchema = z.strictObject({
   format: z.enum(["2d", "3d", "imax"]),
 });
 
+export const showtimePatchSchema = showtimeWriteSchema
+  .partial()
+  .refine(
+    (body) => Object.keys(body).length > 0,
+    "Supply at least one field to update",
+  );
+
 export const showtimeParamsSchema = z.object({ showtimeId: z.uuid() });
 
 /**
@@ -159,5 +166,22 @@ export function createShowtimeRouter({ db, authenticate }) {
         ),
       );
   });
+  router.patch(
+    "/api/v1/operations/showtimes/:showtimeId",
+    ...write,
+    async (req, res) => {
+      const { showtimeId } = showtimeParamsSchema.parse(req.params);
+      const body = showtimePatchSchema.parse(req.body);
+      const { cinema_cluster_id } = getScopedClusterFilter(req);
+      res.json(
+        await repository.editSchedule(
+          showtimeId,
+          body,
+          cinema_cluster_id,
+          true,
+        ),
+      );
+    },
+  );
   return router;
 }

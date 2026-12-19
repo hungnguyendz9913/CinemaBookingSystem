@@ -255,6 +255,55 @@ export function createShowtimeRepository(db) {
   }
 
   /**
+   * A concurrent edit may change the catalog references while locks are being acquired.
+   * Release those locks and retry with the current references before deciding scope.
+   */
+  async function withLockedSchedule(showtimeId, clusterId, patch, work) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const result = await writeSchedule(async (trx) => {
+        const references = trx("showtimes as s")
+          .join("screening_rooms as r", "r.id", "s.screening_room_id")
+          .select("s.movie_id", "s.screening_room_id")
+          .where("s.id", showtimeId);
+        if (clusterId) references.where("r.cinema_cluster_id", clusterId);
+        const beforeLock = await references.first();
+        if (!beforeLock) throw notFoundError();
+        const movieId = patch.movieId ?? beforeLock.movie_id;
+        const roomId = patch.roomId ?? beforeLock.screening_room_id;
+        const catalog = await lockCatalog(
+          trx,
+          [beforeLock.movie_id, movieId],
+          [beforeLock.screening_room_id, roomId],
+          clusterId,
+        );
+        const showtime = await trx("showtimes")
+          .select(
+            "*",
+            trx.raw(
+              "coalesce(?::timestamptz <> scheduled_start, false) as start_changed",
+              [patch.scheduledStart ?? null],
+            ),
+          )
+          .where("id", showtimeId)
+          .forUpdate()
+          .first();
+        if (!showtime) throw notFoundError();
+        if (
+          showtime.movie_id !== beforeLock.movie_id ||
+          showtime.screening_room_id !== beforeLock.screening_room_id
+        ) {
+          return null;
+        }
+        return work(trx, showtime, catalog, movieId, roomId);
+      });
+      if (result) return result;
+    }
+    throw conflict(
+      "The showtime was edited concurrently. Refresh and try again",
+    );
+  }
+
+  /**
    * Fetch the page and count from the same PostgreSQL statement snapshot.
    * @param {import("knex").Knex.QueryBuilder} matches
    * @param {{page: number, pageSize: number}} pagination
@@ -333,6 +382,92 @@ export function createShowtimeRepository(db) {
           .first();
         return toSummary(row);
       });
+    },
+
+    /**
+     * Persist a validated OPS-04 patch using the booking lock order in database-design.md §6.1.
+     * @param {string} showtimeId
+     * @param {{movieId?: string, roomId?: string, scheduledStart?: string, format?: string}} patch
+     * @param {string | undefined} clusterId
+     */
+    async editSchedule(showtimeId, patch, clusterId, management = false) {
+      return withLockedSchedule(
+        showtimeId,
+        clusterId,
+        patch,
+        async (trx, showtime, catalog, movieId, roomId) => {
+          if (!isScheduleEditable(showtime.status)) {
+            throw conflict("This showtime can no longer be edited");
+          }
+          const roomChanged = roomId !== showtime.screening_room_id;
+          const movieChanged = movieId !== showtime.movie_id;
+          const format = patch.format ?? showtime.format;
+          const timeChanged = movieChanged || showtime.start_changed;
+          const changed =
+            roomChanged || timeChanged || format !== showtime.format;
+          const detail = await readDetail(trx, showtimeId, clusterId, true);
+          const blocksEdit = (reason) =>
+            "blocks" in detail &&
+            detail.blocks.some(
+              (block) => block.target === "edit" && block.reason === reason,
+            );
+          if (changed && blocksEdit("protected_booking")) {
+            throw conflict(
+              "Active reservations or confirmed bookings protect this schedule",
+            );
+          }
+          if (roomChanged && blocksEdit("seat_history")) {
+            throw conflict(
+              "Moving this showtime would invalidate historical seat references",
+              "SHOWTIME_SEAT_HISTORY",
+            );
+          }
+
+          const { movie, layout } = await requireSchedulingLayout(
+            trx,
+            catalog,
+            movieId,
+            roomId,
+            roomChanged ? undefined : showtime.seat_map_version_id,
+          );
+          if (changed) {
+            await trx("showtimes")
+              .where("id", showtimeId)
+              .update({
+                movie_id: movieId,
+                screening_room_id: roomId,
+                seat_map_version_id: layout.id,
+                format,
+                ...(showtime.start_changed
+                  ? { scheduled_start: patch.scheduledStart }
+                  : {}),
+                ...(timeChanged
+                  ? {
+                      scheduled_end: trx.raw(
+                        "coalesce(?::timestamptz, scheduled_start) + make_interval(mins => ?::integer)",
+                        [patch.scheduledStart ?? null, movie.duration_minutes],
+                      ),
+                    }
+                  : {}),
+                ...(roomChanged
+                  ? { seat_version: trx.raw("seat_version + 1") }
+                  : {}),
+                updated_at: trx.raw("clock_timestamp()"),
+              });
+          }
+          if (roomChanged) {
+            await trx("showtime_seats")
+              .where("showtime_id", showtimeId)
+              .delete();
+            await initializeSeats(trx, showtimeId, layout.id);
+          }
+          if (management) return readDetail(trx, showtimeId, clusterId, true);
+          const row = await showtimeSummaries(trx)
+            .where("s.id", showtimeId)
+            .first();
+          return toSummary(row);
+        },
+      );
     },
 
     async findDetail(showtimeId, clusterId, management) {

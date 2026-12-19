@@ -83,6 +83,18 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
     }
   });
 
+  async function insertBooking(showtimeId, overrides = {}) {
+    const [booking] = await db("bookings")
+      .insert({
+        booking_code: randomUUID().replaceAll("-", ""),
+        showtime_id: showtimeId,
+        user_id: references.created_by,
+        ...overrides,
+      })
+      .returning("id");
+    return booking.id;
+  }
+
   /** @param {string} roomId @param {string} versionId */
   async function publishLayout(roomId, versionId) {
     const mapId = randomUUID();
@@ -312,7 +324,17 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
     }
   });
 
-  describe("schedule drafts", () => {
+  describe("schedule edits", () => {
+    let repository;
+    let destinationLayout;
+    let destinationSeat;
+
+    beforeAll(async () => {
+      repository = createShowtimeRepository(db);
+      destinationLayout = randomUUID();
+      destinationSeat = await publishLayout(secondRoom, destinationLayout);
+    });
+
     describe("operations HTTP routes", () => {
       const tokens = new Map();
       /** @type {import("express").Express} */
@@ -387,7 +409,7 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
         };
       }
 
-      it("creates and reads a draft, keeping Staff read-only and Manager scoped", async () => {
+      it("creates, reads and updates a draft, keeping Staff read-only and Manager scoped", async () => {
         const input = schedule(100);
         await as("staff", "post").send(input).expect(403);
         await as("foreign", "post").send(input).expect(404);
@@ -416,6 +438,19 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
         expect(staff.body).not.toHaveProperty("editableFields");
         expect(staff.body).not.toHaveProperty("blocks");
         await as("foreign", "get", path).expect(404);
+        await as("foreign", "patch", path).send({ format: "imax" }).expect(404);
+        await as("staff", "patch", path).send({ format: "imax" }).expect(403);
+        await as("manager", "patch", path).send({}).expect(422);
+        await as("manager", "patch", path)
+          .send({ status: "on_sale" })
+          .expect(422);
+        expect(
+          (
+            await as("manager", "patch", path)
+              .send({ format: "imax" })
+              .expect(200)
+          ).body.format,
+        ).toBe("imax");
       });
 
       it("accepts adjacent room intervals and returns SHOWTIME_OVERLAP to the concurrent loser", async () => {
@@ -436,6 +471,209 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
           .expect(201);
       });
 
+    });
+
+    function createAt(day) {
+      return repository.createDraft(
+        {
+          ...draftInput(),
+          scheduledStart: `2026-12-${day}T08:00:00Z`,
+        },
+        references.created_by,
+        clusterId,
+      );
+    }
+
+    it("keeps a pinned layout and the stored interval when only the format changes", async () => {
+      const showtime = await createAt(22);
+      const prior = await db("showtimes").where({ id: showtime.id }).first();
+      await db("movies")
+        .where({ id: references.movie_id })
+        .update({ duration_minutes: 130 });
+      try {
+        const updated = await repository.editSchedule(
+          showtime.id,
+          { format: "3d" },
+          clusterId,
+        );
+        expect(updated).toEqual({ ...showtime, format: "3d" });
+        expect(
+          await db("showtimes").where({ id: showtime.id }).first(),
+        ).toMatchObject({
+          seat_map_version_id: prior.seat_map_version_id,
+          seat_version: prior.seat_version,
+        });
+      } finally {
+        await db("movies")
+          .where({ id: references.movie_id })
+          .update({ duration_minutes: 105 });
+      }
+    });
+
+    it("recalculates the end when a showtime is rescheduled", async () => {
+      const showtime = await createAt(23);
+      const updated = await repository.editSchedule(
+        showtime.id,
+        {
+          scheduledStart: "2026-12-23T09:00:00Z",
+        },
+        clusterId,
+      );
+      expect(updated).toMatchObject({
+        scheduledStart: "2026-12-23T09:00:00.000Z",
+        scheduledEnd: "2026-12-23T10:45:00.000Z",
+      });
+    });
+
+    it("moves a showtime to the current destination layout and replaces seats atomically", async () => {
+      const showtime = await createAt(24);
+      const updated = await repository.editSchedule(
+        showtime.id,
+        { roomId: secondRoom },
+        clusterId,
+      );
+      expect(updated.room.id).toBe(secondRoom);
+      expect(
+        await db("showtimes").where({ id: showtime.id }).first(),
+      ).toMatchObject({
+        seat_map_version_id: destinationLayout,
+        seat_version: "1",
+      });
+      expect(
+        await db("showtime_seats").where({ showtime_id: showtime.id }),
+      ).toEqual([
+        expect.objectContaining({
+          seat_id: destinationSeat,
+          status: "available",
+        }),
+      ]);
+    });
+
+    it("rejects a foreign source and destination without changing the schedule", async () => {
+      const showtime = await createAt(25);
+      const foreignCluster = randomUUID();
+      const foreignRoom = randomUUID();
+      await db("cinema_clusters").insert({
+        id: foreignCluster,
+        name: "Foreign cinema",
+        location: "Test",
+      });
+      await db("screening_rooms").insert({
+        id: foreignRoom,
+        cinema_cluster_id: foreignCluster,
+        name: "Foreign",
+        is_active: true,
+      });
+      await expect(
+        repository.editSchedule(showtime.id, { format: "3d" }, foreignCluster),
+      ).rejects.toMatchObject({ code: "RESOURCE_NOT_FOUND", statusCode: 404 });
+      await expect(
+        repository.editSchedule(
+          showtime.id,
+          { roomId: foreignRoom },
+          clusterId,
+        ),
+      ).rejects.toMatchObject({ code: "RESOURCE_NOT_FOUND", statusCode: 404 });
+      expect(await repository.findSummary(showtime.id, clusterId)).toEqual(
+        showtime,
+      );
+    });
+
+    it("preserves seat history and the schedule when a move is rejected", async () => {
+      const showtime = await createAt(26);
+      const seats = await db("showtime_seats").where({
+        showtime_id: showtime.id,
+      });
+      const bookingId = await insertBooking(showtime.id);
+      const [selection] = await db("seat_selections")
+        .insert({
+          booking_id: bookingId,
+          seat_type: "regular",
+          unit_label: "A1",
+        })
+        .returning("id");
+      await db("seat_selection_items").insert({
+        seat_selection_id: selection.id,
+        showtime_seat_id: seats[0].id,
+      });
+      await expect(
+        repository.editSchedule(showtime.id, { roomId: secondRoom }, clusterId),
+      ).rejects.toMatchObject({
+        code: "SHOWTIME_SEAT_HISTORY",
+        statusCode: 409,
+      });
+      expect(await repository.findSummary(showtime.id, clusterId)).toEqual(
+        showtime,
+      );
+      expect(
+        await db("showtime_seats").where({ showtime_id: showtime.id }),
+      ).toEqual(seats);
+    });
+
+    it("protects format and schedule from live holds and confirmed bookings", async () => {
+      const showtime = await createAt(27);
+      const holdId = randomUUID();
+      await db("seat_reservations").insert({
+        id: holdId,
+        booking_id: await insertBooking(showtime.id),
+        showtime_id: showtime.id,
+        status: "active",
+        expires_at: db.raw("clock_timestamp() + interval '1 day'"),
+      });
+      await expect(
+        repository.editSchedule(showtime.id, { format: "3d" }, clusterId),
+      ).rejects.toMatchObject({ code: "CONFLICT", statusCode: 409 });
+      await db("seat_reservations")
+        .where({ id: holdId })
+        .update({ expires_at: db.raw("clock_timestamp()") });
+      await expect(
+        repository.editSchedule(showtime.id, { format: "3d" }, clusterId),
+      ).resolves.toMatchObject({ format: "3d" });
+      await insertBooking(showtime.id, {
+        status: "confirmed",
+        confirming_payment_id: randomUUID(),
+        confirmed_at: db.fn.now(),
+        is_locked: true,
+        locked_at: db.fn.now(),
+      });
+      await expect(
+        repository.editSchedule(showtime.id, { format: "imax" }, clusterId),
+      ).rejects.toMatchObject({ code: "CONFLICT", statusCode: 409 });
+    });
+
+    it("rejects a started showtime edit", async () => {
+      const showtime = await createAt(28);
+      await db("showtimes")
+        .where({ id: showtime.id })
+        .update({ status: "started" });
+      await expect(
+        repository.editSchedule(showtime.id, { format: "3d" }, clusterId),
+      ).rejects.toMatchObject({ code: "CONFLICT", statusCode: 409 });
+    });
+
+    it("leaves the layout version and seats unchanged when the destination overlaps", async () => {
+      const showtime = await createAt(29);
+      await repository.createDraft(
+        {
+          ...draftInput(),
+          scheduledStart: showtime.scheduledStart,
+          roomId: secondRoom,
+        },
+        references.created_by,
+        clusterId,
+      );
+      const seats = await db("showtime_seats").where({
+        showtime_id: showtime.id,
+      });
+      await expect(
+        repository.editSchedule(showtime.id, { roomId: secondRoom }, clusterId),
+      ).rejects.toMatchObject({ code: "SHOWTIME_OVERLAP", statusCode: 409 });
+      expect(await repository.findSummary(showtime.id, clusterId)).toEqual(
+        showtime,
+      );
+      expect(
+        await db("showtime_seats").where({ showtime_id: showtime.id }),
+      ).toEqual(seats);
     });
   });
 
