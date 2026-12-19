@@ -1053,3 +1053,50 @@ describe("AuthSessionProvider — logout coordination, stale refresh discarding,
     ]);
   });
 });
+
+const showtimeApi = "/operations/showtimes";
+const showtimeId = "11111111-1111-4111-8111-111111111142";
+const showtimeDetail = {
+  id: showtimeId,
+  movie: { id: "11111111-1111-4111-8111-111111111143", title: "Mai" },
+  cinema: { id: DEMO_USERS.manager.cinemaClusterId, name: "Cụm rạp Quận 1" },
+  room: { id: "11111111-1111-4111-8111-111111111144", name: "Phòng 01" },
+  scheduledStart: "2027-06-20T12:30:00Z",
+  scheduledEnd: "2027-06-20T14:41:00Z",
+  status: "draft",
+  format: "2d",
+  canEdit: true,
+  editableFields: ["movieId", "roomId", "scheduledStart", "format"],
+  allowedActions: ["open_sales"],
+  blocks: [],
+};
+
+function showtimePage(items) {
+  return { items, page: 1, pageSize: 20, totalItems: items.length };
+}
+
+describe("Showtime operations — SCR-OPS-01 through SCR-OPS-03", () => {
+  it("keeps date filters when Staff returns from scoped read-only details", async () => {
+    const user = userEvent.setup();
+    const { mockApi, router } = renderApp({
+      initialEntries: [showtimeApi + "?dateFrom=2027-06-20&dateTo=2027-06-20"],
+      initialAuthState: authedState(DEMO_USERS.staff),
+      authApi: {
+        requestAuthorized: vi.fn((path) => Promise.resolve(path.includes(showtimeId)
+          ? { ...showtimeDetail, canEdit: false, allowedActions: [] }
+          : showtimePage([showtimeDetail]))),
+      },
+    });
+    await screen.findByRole("heading", { name: /danh sách suất chiếu/i });
+    expect(screen.queryByRole("link", { name: /tạo suất chiếu/i })).toBeNull();
+    expect(await screen.findByRole("link", { name: "Soát vé" })).toBeInTheDocument();
+    expect(mockApi.requestAuthorized.mock.calls[0][0]).toContain("dateFrom=2027-06-20");
+    await user.click(screen.getByRole("link", { name: "Chi tiết" }));
+    await screen.findByRole("heading", { name: /Mai — Phòng 01/ });
+    expect(screen.queryByRole("link", { name: /chỉnh sửa/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mở bán" })).toBeNull();
+    await user.click(screen.getByRole("link", { name: /quay lại danh sách/i }));
+    await screen.findByRole("heading", { name: /danh sách suất chiếu/i });
+    expect(router.state.location.search).toContain("dateTo=2027-06-20");
+  });
+});
