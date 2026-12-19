@@ -1,15 +1,5 @@
 import { WorkspacePlaceholderPage } from "../../pages/workspace-placeholder-page.jsx";
 
-export function AdminCinemasRoute() {
-  return (
-    <WorkspacePlaceholderPage
-      screenId="SCR-ADM-01"
-      title="Quản lý cụm rạp"
-      description="Cấu hình danh sách cụm rạp trên toàn hệ thống."
-    />
-  );
-}
-
 export function AdminGenresRoute() {
   return (
     <WorkspacePlaceholderPage

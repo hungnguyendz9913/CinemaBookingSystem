@@ -190,13 +190,20 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
       ErrorBoundary: SystemErrorBoundary,
       HydrateFallback: RouteLoadingFallback,
       children: [
-        {
-          path: "cinemas",
+        ...[
+          "cinemas",
+          "cinemas/new",
+          "cinemas/:cinemaId/edit",
+          "cinemas/:cinemaId/rooms",
+          "cinemas/:cinemaId/rooms/new",
+          "cinemas/:cinemaId/rooms/:roomId/edit",
+        ].map((path) => ({
+          path,
           lazy: async () => {
-            const mod = await import("./chunks/admin-routes.jsx");
-            return { Component: mod.AdminCinemasRoute };
+            const { VenueRoute } = await import("../features/venues/venue-route.jsx");
+            return { Component: VenueRoute };
           },
-        },
+        })),
         {
           path: "genres",
           lazy: async () => {

@@ -85,6 +85,7 @@ export function OpsAdminShell({ children = undefined } = {}) {
   const prevPathRef = useRef(location.pathname);
 
   const items = getSidebarItemsForRole(user?.role);
+  const venue = location.pathname.startsWith("/admin/cinemas");
   const roleLabel = ROLE_LABELS[user?.role] ?? "Vận hành";
 
   useEffect(() => {
@@ -134,16 +135,30 @@ export function OpsAdminShell({ children = undefined } = {}) {
       </a>
 
       {/* Persistent Desktop Sidebar (>= 1280 px) */}
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--card)] xl:flex">
+      <aside
+        className={cn(
+          "hidden w-60 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--card)] xl:flex",
+          venue && "venue-sidebar",
+        )}
+      >
         <div className="border-b border-[var(--border-subtle)] p-4">
           <div className="flex items-center gap-2 text-base font-bold text-[var(--foreground)]">
-            <Film aria-hidden="true" className="h-5 w-5 text-[var(--primary)]" />
+            <Film
+              aria-hidden="true"
+              className="h-5 w-5 text-[var(--primary)]"
+            />
             <span>Cinema Operations</span>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Badge variant="info">{roleLabel}</Badge>
-          </div>
-          {user && (
+          {venue ? (
+            <p className="mt-2 border border-border-subtle bg-muted py-1 text-center text-sm text-muted-foreground">
+              Vai trò: Admin • Toàn hệ thống
+            </p>
+          ) : (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Badge variant="info">{roleLabel}</Badge>
+            </div>
+          )}
+          {user && !venue && (
             <p className="mt-2 truncate text-xs text-[var(--muted-foreground)]">
               {user.fullName}
             </p>
@@ -170,6 +185,26 @@ export function OpsAdminShell({ children = undefined } = {}) {
         </nav>
 
         <div className="border-t border-[var(--border-subtle)] p-3">
+          {venue && (
+            <div className="mb-3 flex items-center gap-3 text-sm">
+              <span
+                className="grid size-9 shrink-0 place-items-center rounded-full bg-secondary font-bold"
+                aria-hidden
+              >
+                {user.fullName
+                  ?.trim()
+                  .split(/\s+/)
+                  .slice(0, 2)
+                  .map((word) => word[0])
+                  .join("")
+                  .toUpperCase()}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate font-bold">{user.fullName}</p>
+                <p className="text-muted-foreground">Quản trị viên hệ thống</p>
+              </div>
+            </div>
+          )}
           <Button
             variant="outline"
             className="w-full"

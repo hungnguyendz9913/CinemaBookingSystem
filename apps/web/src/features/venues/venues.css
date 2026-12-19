@@ -1,0 +1,304 @@
+.venue {
+  display: grid;
+  gap: 24px;
+  font-size: 14px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.venue-editor {
+  max-width: 680px;
+}
+.venue h1 {
+  font-size: 32px;
+  line-height: 40px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.venue-editor h1 {
+  font-size: 28px;
+  line-height: 35px;
+}
+.venue-row,
+.venue-related,
+.venue-actions,
+.venue-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.venue-crumbs {
+  color: var(--muted-foreground);
+}
+.venue-crumbs nav {
+  overflow-wrap: anywhere;
+}
+.venue-crumbs strong {
+  color: var(--foreground);
+}
+.venue a:not(.venue-button):hover {
+  text-decoration: underline;
+}
+.venue-card {
+  background: white;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  box-shadow: 0 1px 2px #0f172a0d;
+}
+.venue-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  font-weight: 700;
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  background: white;
+  text-align: center;
+}
+.venue button {
+  cursor: pointer;
+}
+.venue-button:hover {
+  background: var(--muted);
+}
+.venue-button.primary {
+  background: var(--primary);
+  color: white;
+  border-color: var(--primary);
+  padding-inline: 23px;
+}
+.venue-button.primary:hover {
+  background: var(--primary-hover);
+}
+.venue button:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+.venue-search {
+  padding: 16px;
+  align-items: end;
+}
+.venue-search label:first-child {
+  flex: 1 1 260px;
+}
+.venue-search button {
+  padding-inline: 23px;
+}
+.venue label {
+  display: block;
+  font-weight: 700;
+  line-height: 21px;
+}
+.venue input,
+.venue select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  border: 1px solid var(--input);
+  padding: 0 12px;
+  font-size: 16px;
+  font-weight: 400;
+  background: white;
+  margin-top: 8px;
+  border-radius: 0;
+}
+.venue input::placeholder {
+  color: var(--muted-foreground);
+}
+.venue input#parent {
+  padding-left: 32px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  border-color: var(--border-subtle);
+}
+.venue table {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+  font-size: 16px;
+}
+.venue th,
+.venue td {
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.venue th {
+  background: var(--muted);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.venue th:first-child {
+  border-top-left-radius: 12px;
+}
+.venue th:last-child {
+  text-align: right;
+  border-top-right-radius: 12px;
+}
+.venue td:first-child {
+  font-weight: 700;
+}
+.venue td {
+  overflow-wrap: anywhere;
+  min-width: 130px;
+}
+.venue td:last-child {
+  white-space: nowrap;
+  font-size: 14px;
+}
+.venue td .venue-button {
+  min-height: 36px;
+  padding-block: 6px;
+}
+.venue-footer {
+  padding: 12px 24px;
+  color: var(--muted-foreground);
+}
+.venue-footer .venue-button {
+  padding-inline: 12px;
+  min-width: 44px;
+}
+.venue-footer button:disabled {
+  opacity: 1;
+  color: var(--muted-foreground);
+  background: var(--muted);
+  border-color: var(--border-subtle);
+}
+.venue-badge {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-weight: 600;
+  padding: 4px 12px;
+  font-size: 14px;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+.venue-badge.ready {
+  color: var(--success-fg);
+  background: var(--success-bg);
+}
+.venue-badge.waiting {
+  color: var(--warning-fg);
+  background: var(--warning-bg);
+}
+.venue-form {
+  padding: 24px;
+}
+.venue-field {
+  min-height: 125px;
+}
+.venue-field:has(#parent) {
+  min-height: 97px;
+}
+.venue-row:has(h1) {
+  align-items: flex-start;
+}
+.venue-related,
+.venue-actions {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+.venue-related {
+  padding-bottom: 24px;
+  min-height: 62px;
+}
+.venue-actions {
+  justify-content: flex-end;
+}
+.venue-actions .venue-button {
+  padding-inline: 23px;
+}
+.venue [role="alert"] {
+  color: var(--destructive);
+  margin-block: 6px;
+}
+.venue input[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.venue dialog {
+  margin: auto;
+  max-width: min(440px, 90vw);
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+.venue dialog::backdrop {
+  background: #0f172a80;
+}
+@media (min-width: 1280px) {
+  main:has(.venue) {
+    padding-top: 32px;
+  }
+}
+@media (max-width: 900px) {
+  .venue td,
+  .venue th {
+    padding: 10px 12px;
+  }
+  .venue td .venue-button {
+    min-height: 44px;
+  }
+  .venue h1 {
+    font-size: 26px;
+  }
+}
+
+.venue-sidebar {
+  padding: 16px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow: auto;
+}
+.venue-sidebar > div {
+  padding: 0 0 16px;
+}
+.venue-sidebar > div:first-child > div:first-child {
+  font-size: 20px;
+  line-height: 28px;
+  letter-spacing: -0.6px;
+}
+.venue-sidebar > div:first-child svg {
+  background: var(--primary);
+  color: white;
+  width: 36px;
+  height: 36px;
+  padding: 9px;
+  flex: none;
+}
+.venue-sidebar nav {
+  padding: 24px 0;
+}
+.venue-sidebar nav a {
+  border-radius: 0;
+  font-weight: 700;
+  gap: 10px;
+}
+.venue-sidebar nav a[aria-current] {
+  background: var(--primary);
+  color: white;
+  text-decoration: none;
+}
+.venue-sidebar nav svg {
+  width: 18px;
+  height: 18px;
+}
+.venue-sidebar nav a:not([aria-current]) svg {
+  color: var(--muted-foreground);
+}
+.venue-sidebar > div:last-child {
+  padding: 16px 0 0;
+}
+.venue-sidebar button {
+  border-radius: 0;
+  font-size: 14px;
+}
+.venue-sidebar button span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
