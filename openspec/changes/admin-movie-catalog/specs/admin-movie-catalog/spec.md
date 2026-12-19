@@ -7,11 +7,11 @@ Provides Admin-only movie catalog management APIs (`ADM-13`–`ADM-16`) and scre
 ## ADDED Requirements
 
 ### Requirement: Admin can list, search, and filter movies (`ADM-13`)
-Per `FR-12`, `UC-17`, `BR-106`, `PERF-01`, `SEC-04`, `SEC-06`, `SEC-08`, and `doc/api-design.md §§5.1–5.2` (`ADM-13`), Core SHALL expose `GET /api/v1/admin/movies` returning `Cache-Control: no-store` and `200 Page<AdminMovie>` sorted by `title ASC, id ASC` with batched genre loading (zero N+1). Filters MUST support `q`, `genreId`, and `status` (omitted returns both `active` and `archived`), returning `422 VALIDATION_ERROR` on invalid filters, sorts, or bounds.
+Per `FR-12`, `UC-17`, `BR-106`, `PERF-01`, `SEC-04`, `SEC-06`, `SEC-08`, and `doc/api-design.md §§5.1–5.2` (`ADM-13`), Core SHALL expose `GET /api/v1/admin/movies` returning `Cache-Control: no-store` and `200 Page<AdminMovie>` with batched genres (zero N+1), sorted by `title ASC, id ASC` (or relevance-ranked accent-insensitive FTS/substring when `q` is given), supporting `q`, `genreId`, and `status` (`422` on invalid bounds/params).
 
-#### Scenario: Filtering and pagination return deterministic sorted movies without N+1 queries
-- **WHEN** an authenticated `admin` requests `GET /api/v1/admin/movies` with combinations of `q`, `genreId`, `status`, `page`, and `pageSize`
-- **THEN** Core returns `200 OK` with matching `AdminMovie` items sorted by `title ASC, id ASC`, expanded `genres` arrays, and both `active`/`archived` records when `status` is omitted
+#### Scenario: Filtering, searching, and pagination return ranked or deterministic sorted movies without N+1 queries
+- **WHEN** an authenticated `admin` requests `GET /api/v1/admin/movies` with combinations of `q` (including accent-folded Vietnamese tokens), `genreId`, `status`, `page`, and `pageSize`
+- **THEN** Core returns `200 OK` with matching `AdminMovie` items ordered by relevance when `q` is present or `title ASC, id ASC` when `q` is omitted, expanded `genres` arrays, and both `active`/`archived` records when `status` is omitted
 
 #### Scenario: Unsupported filter, invalid UUID, or invalid sort fails with 422
 - **WHEN** an authenticated `admin` passes a non-UUID `genreId`, `status=deleted`, `sort=title`, or `pageSize=101`
@@ -61,9 +61,9 @@ Per `SEC-03`, `BR-70`, and `doc/api-design.md §2.1`, Core SHALL require a valid
 ### Requirement: SCR-ADM-07 and SCR-ADM-08 provide movie catalog list, editor, poster preview, and DEC-06 archive controls
 Per `FR-12`, `UC-17`, `BR-105`–`107`, `DEC-06`, `PERF-03`–`04`, `UI-01`–`06`, `doc/screen-specification.md`, `doc/sitemap.md §4`, `doc/ui-states.md`, `doc/ui-prototype.md`, and `M-04`/`M-05`/`M-07`–`M-10`, `apps/web` SHALL render `SCR-ADM-07` (`/admin/movies`, `CatalogStatus` wording, status filter, no Delete button) and `SCR-ADM-08` (`/admin/movies/new`, `/admin/movies/:movieId/edit`) inside `OpsAdminShell` as lazy chunks (`<= 250 KB` gzip initial bundle).
 
-#### Scenario: SCR-ADM-07 lists movies with URL-synced search/filters, 2:3 lazy posters, and state differentiation
+#### Scenario: SCR-ADM-07 lists movies with 10-item URL-synced search/filters, suggestions, 2:3 lazy posters, and state differentiation
 - **WHEN** an Admin views `/admin/movies`
-- **THEN** `DataTable` renders `2:3` `loading="lazy"` poster thumbnails with fallback placeholders, genre badges, duration, text+color status badges, URL-synced `q`/`genreId`/`status`/`page` controls, and distinct loading, initial-empty, filtered no-match (`COMMON-04`), and retryable error (`COMMON-05`) states
+- **THEN** `DataTable` renders `2:3` `loading="lazy"` poster thumbnails with fallback placeholders, separate title and badge-based genre columns, duration, text+color status badges, `10`-item URL-synced `q`/`genreId`/`status`/`page` controls, icon-only search trigger with `3` debounced title suggestions, and distinct loading, initial-empty, filtered no-match (`COMMON-04`), and retryable error (`COMMON-05`) states
 
 #### Scenario: SCR-ADM-08 validates inputs, previews 2:3 posters, maps 422 errors, and handles unsaved/timeout states
 - **WHEN** an Admin creates or edits a movie in `SCR-ADM-08`
