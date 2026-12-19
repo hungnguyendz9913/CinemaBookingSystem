@@ -164,6 +164,16 @@ export function ShowtimeList() {
               : "Lịch chiếu trong cụm rạp được phân quyền."}
           </p>
         </div>
+        {canManage && (
+          <ShowLink
+            to={showtimesPath + "/new"}
+            state={state}
+            primary
+            icon="add"
+          >
+            Tạo suất chiếu mới
+          </ShowLink>
+        )}
       </header>
       <Card className="space-y-3">
         <div
@@ -304,6 +314,16 @@ export function ShowtimeList() {
                           >
                             Chi tiết
                           </ShowLink>
+                          {canManage &&
+                            (item.status === "draft" ||
+                              item.status === "on_sale") && (
+                              <ShowLink
+                                to={showtimesPath + "/" + item.id + "/edit"}
+                                state={{ ...state, editFromList: true }}
+                              >
+                                Chỉnh sửa
+                              </ShowLink>
+                            )}
                           {canViewAudience && (
                             <ShowLink
                               to={showtimesPath + "/" + item.id + "/check-in"}

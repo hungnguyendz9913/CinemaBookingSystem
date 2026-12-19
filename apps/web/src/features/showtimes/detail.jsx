@@ -18,7 +18,7 @@ import {
 export function ShowtimeDetail() {
   const { showtimeId } = useParams();
   const { state } = useLocation();
-  const { canViewAudience } = useShowtimeAccess();
+  const { canManage, canViewAudience } = useShowtimeAccess();
   const path = showtimesPath + "/" + showtimeId;
   const query = useShowtimeQuery(path);
   const listReturn = useListReturn();
@@ -68,16 +68,23 @@ export function ShowtimeDetail() {
                 </div>
               ))}
             </dl>
-            {canViewAudience && (
+            {(canViewAudience || (canManage && detail.canEdit)) && (
               <div className="flex flex-wrap gap-2 border-t border-border-subtle pt-4">
-                <ShowLink
-                  primary
-                  icon="audience"
-                  to={path + "/check-in"}
-                  state={state}
-                >
-                  Soát vé QR &amp; Danh sách khán giả
-                </ShowLink>
+                {canViewAudience && (
+                  <ShowLink
+                    primary
+                    icon="audience"
+                    to={path + "/check-in"}
+                    state={state}
+                  >
+                    Soát vé QR &amp; Danh sách khán giả
+                  </ShowLink>
+                )}
+                {canManage && detail.canEdit && (
+                  <ShowLink icon="edit" to={path + "/edit"} state={state}>
+                    Chỉnh sửa thông tin
+                  </ShowLink>
+                )}
               </div>
             )}
           </Card>

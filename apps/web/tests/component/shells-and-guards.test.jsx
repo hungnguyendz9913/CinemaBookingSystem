@@ -1099,4 +1099,87 @@ describe("Showtime operations — SCR-OPS-01 through SCR-OPS-03", () => {
     await screen.findByRole("heading", { name: /danh sách suất chiếu/i });
     expect(router.state.location.search).toContain("dateTo=2027-06-20");
   });
+
+  it("preserves Manager scheduling input after overlap and opens saved draft detail", async () => {
+    const user = userEvent.setup();
+    const writes = vi.fn()
+      .mockRejectedValueOnce({ status: 409, code: "SHOWTIME_OVERLAP" })
+      .mockResolvedValueOnce(showtimeDetail);
+    renderApp({
+      initialEntries: [showtimeApi + "/new"],
+      initialAuthState: authedState(DEMO_USERS.manager),
+      authApi: {
+        requestAuthorized: vi.fn((path, options) => {
+          if (options.method === "POST") return writes(options.body);
+          if (path.includes("type=movie")) return Promise.resolve(showtimePage([
+            { id: showtimeDetail.movie.id, label: "Mai", cinemaClusterId: null },
+          ]));
+          if (path.includes("type=room")) return Promise.resolve(showtimePage([
+            { id: showtimeDetail.room.id, label: "Phòng 01", cinemaClusterId: showtimeDetail.cinema.id },
+          ]));
+          return Promise.resolve(showtimeDetail);
+        }),
+      },
+    });
+    await screen.findByRole("option", { name: "Mai" });
+    const save = screen.getByRole("button", { name: /lưu suất chiếu/i });
+    await user.click(save);
+    expect(screen.getByLabelText("Phim")).toHaveAttribute("aria-invalid", "true");
+    expect(writes).not.toHaveBeenCalled();
+    await user.selectOptions(screen.getByLabelText("Phim"), showtimeDetail.movie.id);
+    await user.selectOptions(screen.getByLabelText("Phòng chiếu"), showtimeDetail.room.id);
+    await user.type(screen.getByLabelText(/ngày và giờ bắt đầu/i), "2027-06-20T19:30");
+    await user.click(save);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/trùng lịch/i);
+    expect(screen.getByLabelText("Phim")).toHaveValue(showtimeDetail.movie.id);
+    expect(screen.getByLabelText(/ngày và giờ bắt đầu/i)).toHaveValue("2027-06-20T19:30");
+    expect(writes).toHaveBeenLastCalledWith({
+      movieId: showtimeDetail.movie.id, roomId: showtimeDetail.room.id,
+      format: "2d", scheduledStart: "2027-06-20T12:30:00.000Z",
+    });
+    await user.click(save);
+    expect(await screen.findByRole("heading", { name: /Mai — Phòng 01/ })).toBeInTheDocument();
+  });
+
+  it("returns a list-origin edit to the previously filtered list on cancel", async () => {
+    const user = userEvent.setup();
+    const filters = "?status=draft";
+    const { router } = renderApp({
+      initialEntries: [showtimeApi + filters],
+      initialAuthState: authedState(DEMO_USERS.manager),
+      authApi: {
+        requestAuthorized: vi.fn((path) => {
+          if (path.includes(showtimeId)) return Promise.resolve(showtimeDetail);
+          const items = path.includes("showtime-options") ? [] : [showtimeDetail];
+          return Promise.resolve(showtimePage(items));
+        }),
+      },
+    });
+    await user.click(await screen.findByRole("link", { name: "Chỉnh sửa" }));
+    await user.click(await screen.findByRole("button", { name: "Hủy" }));
+    await screen.findByRole("heading", { name: /danh sách suất chiếu/i });
+    expect(router.state.location.search).toBe(filters);
+  });
+
+  it("identifies same-named scheduling rooms by cinema for Admin", async () => {
+    const first = showtimeDetail.cinema;
+    const second = { id: "11111111-1111-4111-8111-111111111155", name: "Cụm rạp Quận 5" };
+    renderApp({
+      initialEntries: [showtimeApi + "/new"],
+      initialAuthState: authedState(DEMO_USERS.admin),
+      authApi: {
+        requestAuthorized: vi.fn((path) => {
+          let items = [];
+          if (path.includes("cinema-clusters")) items = [first, second];
+          if (path.includes("type=room")) items = [
+            { id: showtimeDetail.room.id, label: "Phòng 01", cinemaClusterId: first.id },
+            { id: "11111111-1111-4111-8111-111111111156", label: "Phòng 01", cinemaClusterId: second.id },
+          ];
+          return Promise.resolve(showtimePage(items));
+        }),
+      },
+    });
+    expect(await screen.findByRole("option", { name: "Phòng 01 — Cụm rạp Quận 1" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Phòng 01 — Cụm rạp Quận 5" })).toBeInTheDocument();
+  });
 });

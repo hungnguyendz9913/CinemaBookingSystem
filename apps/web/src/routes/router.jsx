@@ -138,6 +138,20 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
             return { Component: ShowtimeDetail };
           },
         },
+        ...["showtimes/new", "showtimes/:showtimeId/edit"].map((path) => ({
+          path,
+          element: <RequireAuth allowedRoles={[ROLES.MANAGER, ROLES.ADMIN]} />,
+          children: [
+            {
+              index: true,
+              lazy: async () => {
+                const { ShowtimeEditor } =
+                  await import("../features/showtimes/editor.jsx");
+                return { Component: ShowtimeEditor };
+              },
+            },
+          ],
+        })),
         {
           path: "showtimes/:showtimeId/check-in",
           element: <RequireAuth allowedRoles={[ROLES.STAFF, ROLES.MANAGER]} />,
