@@ -64,7 +64,8 @@ describe("seat-map migrations", () => {
     const [cluster] = await db("cinema_clusters").insert({ name: "Backfill", location: "Backfill" }).returning("id");
     try {
       if (await db.schema.hasTable("showtimes")) {
-        await db.migrate.down({ name: showtimesMigration });
+      await db.migrate.down({ name: "202612190005_create_showtime_booking_tables.js" });
+      await db.migrate.down({ name: showtimesMigration });
       }
       await db.migrate.down({ name: migration });
       expect(await db.schema.hasTable("seat_maps")).toBe(false);
