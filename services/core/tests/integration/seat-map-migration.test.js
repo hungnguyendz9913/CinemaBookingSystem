@@ -60,8 +60,12 @@ describe("seat-map migrations", () => {
 
   it("backfills existing rooms on upgrade and can reverse and reapply in a disposable DB", async () => {
     expect(await db.schema.hasTable("seat_maps")).toBe(true);
+    const showtimesMigration = "202612190004_create_showtimes.js";
     const [cluster] = await db("cinema_clusters").insert({ name: "Backfill", location: "Backfill" }).returning("id");
     try {
+      if (await db.schema.hasTable("showtimes")) {
+        await db.migrate.down({ name: showtimesMigration });
+      }
       await db.migrate.down({ name: migration });
       expect(await db.schema.hasTable("seat_maps")).toBe(false);
       const [room] = await db("screening_rooms")

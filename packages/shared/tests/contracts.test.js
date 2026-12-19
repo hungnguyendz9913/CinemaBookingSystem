@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  CATALOG_STATUSES,
+  CATALOG_STATUS_LIST,
   CLUSTER_SCOPED_ROLES,
   ERROR_CODES,
   ERROR_CODE_LIST,
@@ -59,6 +61,7 @@ describe("packages/shared contracts", () => {
       "AUTH_ORIGIN_FORBIDDEN",
       "RESOURCE_NOT_FOUND",
       "CONFLICT",
+      "CATALOG_IN_USE",
       "PAYLOAD_TOO_LARGE",
       "RATE_LIMIT_EXCEEDED",
       "INTERNAL_ERROR",
@@ -67,6 +70,16 @@ describe("packages/shared contracts", () => {
       expect(ERROR_CODES[code]).toBe(code);
       expect(ERROR_CODE_LIST).toContain(code);
     }
+  });
+
+  it("exposes frozen canonical catalog status constants", () => {
+    expect(CATALOG_STATUSES).toEqual({
+      ACTIVE: "active",
+      ARCHIVED: "archived",
+    });
+    expect(CATALOG_STATUS_LIST).toEqual(["active", "archived"]);
+    expect(Object.isFrozen(CATALOG_STATUSES)).toBe(true);
+    expect(Object.isFrozen(CATALOG_STATUS_LIST)).toBe(true);
   });
 
   it("createErrorEnvelope builds uniform error payload without details when omitted", () => {

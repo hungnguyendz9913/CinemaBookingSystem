@@ -1,23 +1,22 @@
+import { AdminGenresPage } from "../../pages/admin/genres-page.jsx";
+import { AdminMovieEditorPage } from "../../pages/admin/movie-editor-page.jsx";
+import { AdminMoviesPage } from "../../pages/admin/movies-page.jsx";
 import { WorkspacePlaceholderPage } from "../../pages/workspace-placeholder-page.jsx";
 
 export function AdminGenresRoute() {
-  return (
-    <WorkspacePlaceholderPage
-      screenId="SCR-ADM-06"
-      title="Quản lý thể loại phim"
-      description="Danh mục thể loại áp dụng cho kho phim."
-    />
-  );
+  return <AdminGenresPage />;
 }
 
 export function AdminMoviesRoute() {
-  return (
-    <WorkspacePlaceholderPage
-      screenId="SCR-ADM-07"
-      title="Quản lý phim"
-      description="Danh sách phim đang chiếu, sắp chiếu và lưu trữ."
-    />
-  );
+  return <AdminMoviesPage />;
+}
+
+export function AdminMovieNewRoute() {
+  return <AdminMovieEditorPage mode="create" />;
+}
+
+export function AdminMovieEditRoute() {
+  return <AdminMovieEditorPage mode="edit" />;
 }
 
 export function AdminPricesRoute() {

@@ -4,6 +4,9 @@ on:
     branches: [main]
 permissions:
   contents: read
+env:
+  CLOUDINARY_CLOUD_NAME: local-dev-cinema
+  VITE_CLOUDINARY_CLOUD_NAME: local-dev-cinema
 jobs:
   verify:
     runs-on: ubuntu-latest

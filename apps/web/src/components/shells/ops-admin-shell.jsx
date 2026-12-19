@@ -20,11 +20,34 @@ import { cn } from "../../lib/cn.js";
 import { Badge } from "../ui/badge.jsx";
 import { Button } from "../ui/button.jsx";
 
-const ROLE_LABELS = {
-  [ROLES.STAFF]: "Nhân viên",
-  [ROLES.MANAGER]: "Quản lý",
-  [ROLES.ADMIN]: "Quản trị viên",
+const ROLE_META = {
+  [ROLES.STAFF]: {
+    badge: "Nhân viên",
+    scope: "Theo cụm rạp",
+    subtitle: "Nhân viên cụm rạp",
+  },
+  [ROLES.MANAGER]: {
+    badge: "Quản lý",
+    scope: "Theo cụm rạp",
+    subtitle: "Quản lý cụm rạp",
+  },
+  [ROLES.ADMIN]: {
+    badge: "Admin",
+    scope: "Toàn hệ thống",
+    subtitle: "Quản trị viên hệ thống",
+  },
 };
+
+function getInitials(fullName) {
+  if (typeof fullName !== "string" || !fullName.trim()) {
+    return "?";
+  }
+  const parts = fullName.trim().split(/\s+/);
+  if (parts.length === 1) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 
 /**
  * Strictly role-scoped sidebar entries per sitemap.md §§2, 4 & ui-prototype.md §§3.2, 5.2.
@@ -50,10 +73,10 @@ function getSidebarItemsForRole(role) {
       { to: "/admin/genres", label: "Thể loại", icon: Tags },
       { to: "/admin/movies", label: "Phim", icon: Film },
       { to: "/admin/prices", label: "Bảng giá", icon: Receipt },
-      { to: "/admin/combos", label: "Combo", icon: Popcorn },
-      { to: "/admin/users", label: "Người dùng", icon: Users },
+      { to: "/admin/combos", label: "Combo bắp nước", icon: Popcorn },
       { to: "/operations/showtimes", label: "Suất chiếu", icon: CalendarClock },
       { to: "/operations/bookings", label: "Đặt chỗ", icon: Ticket },
+      { to: "/admin/users", label: "Người dùng", icon: Users },
       { to: "/operations/reports", label: "Báo cáo", icon: BarChart3 },
     ];
   }
@@ -65,8 +88,52 @@ function sidebarLinkClasses({ isActive }) {
     "flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold transition-colors",
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]",
     isActive
-      ? "bg-[var(--error-bg)] text-[var(--primary)] underline decoration-2 underline-offset-4"
+      ? "bg-[var(--primary)] text-[var(--primary-foreground)]"
       : "text-[var(--foreground)] hover:bg-[var(--muted)]",
+  );
+}
+
+/**
+ * Shared footer block displaying the authenticated operator and sign-out button.
+ * @param {{
+ *   user: { fullName?: string } | null | undefined,
+ *   subtitle: string,
+ *   loggingOut: boolean,
+ *   onLogout: () => void,
+ * }} props
+ */
+function SidebarAccountFooter({ user, subtitle, loggingOut, onLogout }) {
+  return (
+    <>
+      {user && (
+        <div className="mb-3 flex items-center gap-2.5 px-1">
+          <span
+            aria-hidden="true"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--secondary)] text-xs font-bold text-[var(--foreground)]"
+          >
+            {getInitials(user.fullName)}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-[var(--foreground)]">
+              {user.fullName}
+            </p>
+            <p className="truncate text-xs text-[var(--muted-foreground)]">
+              {subtitle}
+            </p>
+          </div>
+        </div>
+      )}
+      <Button
+        variant="outline"
+        className="w-full"
+        onClick={onLogout}
+        loading={loggingOut}
+        loadingLabel="Đang đăng xuất..."
+      >
+        <LogOut aria-hidden="true" className="h-4 w-4 shrink-0" />
+        Đăng xuất
+      </Button>
+    </>
   );
 }
 
@@ -89,7 +156,12 @@ export function OpsAdminShell({ children = undefined } = {}) {
     location.pathname,
   );
   const venue = location.pathname.startsWith("/admin/cinemas") || seatMap;
-  const roleLabel = ROLE_LABELS[user?.role] ?? "Vận hành";
+  const roleMeta = ROLE_META[user?.role] ?? {
+    badge: "Vận hành",
+    scope: "Hệ thống",
+    subtitle: "Tài khoản vận hành",
+  };
+  const roleBannerText = `Vai trò: ${roleMeta.badge} • ${roleMeta.scope}`;
 
   useEffect(() => {
     if (prevPathRef.current !== location.pathname) {
@@ -145,27 +217,15 @@ export function OpsAdminShell({ children = undefined } = {}) {
         )}
       >
         <div className="border-b border-[var(--border-subtle)] p-4">
-          <div className="flex items-center gap-2 text-base font-bold text-[var(--foreground)]">
-            <Film
-              aria-hidden="true"
-              className="h-5 w-5 text-[var(--primary)]"
-            />
+          <div className="flex items-center gap-2.5 text-base font-bold leading-tight text-[var(--foreground)]">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)]">
+              <Film aria-hidden="true" className="h-5 w-5" />
+            </span>
             <span>Cinema Operations</span>
           </div>
-          {venue ? (
-            <p className="mt-2 border border-border-subtle bg-muted py-1 text-center text-sm text-muted-foreground">
-              Vai trò: Admin • Toàn hệ thống
-            </p>
-          ) : (
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <Badge variant="info">{roleLabel}</Badge>
-            </div>
-          )}
-          {user && !venue && (
-            <p className="mt-2 truncate text-xs text-[var(--muted-foreground)]">
-              {user.fullName}
-            </p>
-          )}
+          <p className="mt-3 rounded-md border border-[var(--border-subtle)] bg-[var(--muted)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)]">
+            {roleBannerText}
+          </p>
         </div>
 
         <nav
@@ -196,43 +256,19 @@ export function OpsAdminShell({ children = undefined } = {}) {
         </nav>
 
         <div className="border-t border-[var(--border-subtle)] p-3">
-          {venue && (
-            <div className="mb-3 flex items-center gap-3 text-sm">
-              <span
-                className="grid size-9 shrink-0 place-items-center rounded-full bg-secondary font-bold"
-                aria-hidden
-              >
-                {user.fullName
-                  ?.trim()
-                  .split(/\s+/)
-                  .slice(0, 2)
-                  .map((word) => word[0])
-                  .join("")
-                  .toUpperCase()}
-              </span>
-              <div className="min-w-0">
-                <p className="truncate font-bold">{user.fullName}</p>
-                <p className="text-muted-foreground">Quản trị viên hệ thống</p>
-              </div>
-            </div>
-          )}
-          <Button
-            variant="outline"
-            className="w-full"
-            onClick={handleLogout}
-            loading={loggingOut}
-            loadingLabel="Đang đăng xuất..."
-          >
-            <LogOut aria-hidden="true" className="h-4 w-4" />
-            Đăng xuất
-          </Button>
+          <SidebarAccountFooter
+            user={user}
+            subtitle={roleMeta.subtitle}
+            loggingOut={loggingOut}
+            onLogout={handleLogout}
+          />
         </div>
       </aside>
 
       {/* Tablet / Compact Topbar (< 1280 px) */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--card)] px-4 md:px-6 xl:hidden">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <Button
               ref={toggleBtnRef}
               variant="outline"
@@ -242,16 +278,16 @@ export function OpsAdminShell({ children = undefined } = {}) {
               aria-controls="ops-sidebar-drawer"
               onClick={() => setDrawerOpen((prev) => !prev)}
             >
-              <Menu aria-hidden="true" className="h-5 w-5" />
+              <Menu aria-hidden="true" className="h-5 w-5 shrink-0" />
               <span>Menu</span>
             </Button>
-            <span className="font-bold text-[var(--foreground)]">
+            <span className="truncate font-bold text-[var(--foreground)]">
               Cinema Operations
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Badge variant="info">{roleLabel}</Badge>
+          <div className="flex shrink-0 items-center gap-2">
+            <Badge variant="info">{roleMeta.badge}</Badge>
             <Button
               variant="outline"
               size="compact"
@@ -259,7 +295,7 @@ export function OpsAdminShell({ children = undefined } = {}) {
               loading={loggingOut}
               loadingLabel="Đang đăng xuất..."
             >
-              <LogOut aria-hidden="true" className="h-4 w-4" />
+              <LogOut aria-hidden="true" className="h-4 w-4 shrink-0" />
               <span className="hidden sm:inline">Đăng xuất</span>
             </Button>
           </div>
@@ -279,22 +315,29 @@ export function OpsAdminShell({ children = undefined } = {}) {
               aria-label="Menu vận hành"
               className="relative z-50 flex h-full w-[280px] max-w-[85vw] flex-col bg-[var(--card)] p-4 shadow-xl"
             >
-              <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-[var(--foreground)]">
-                    Cinema Operations
-                  </span>
-                  <Badge variant="info">{roleLabel}</Badge>
+              <div className="border-b border-[var(--border-subtle)] pb-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)]">
+                      <Film aria-hidden="true" className="h-4 w-4" />
+                    </span>
+                    <span className="font-bold text-[var(--foreground)]">
+                      Cinema Operations
+                    </span>
+                  </div>
+                  <Button
+                    ref={closeBtnRef}
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Đóng menu vận hành"
+                    onClick={closeDrawer}
+                  >
+                    <X aria-hidden="true" className="h-5 w-5" />
+                  </Button>
                 </div>
-                <Button
-                  ref={closeBtnRef}
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Đóng menu vận hành"
-                  onClick={closeDrawer}
-                >
-                  <X aria-hidden="true" className="h-5 w-5" />
-                </Button>
+                <p className="mt-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--muted)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)]">
+                  {roleBannerText}
+                </p>
               </div>
 
               <nav
@@ -324,16 +367,12 @@ export function OpsAdminShell({ children = undefined } = {}) {
               </nav>
 
               <div className="border-t border-[var(--border-subtle)] pt-3">
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  onClick={handleLogout}
-                  loading={loggingOut}
-                  loadingLabel="Đang đăng xuất..."
-                >
-                  <LogOut aria-hidden="true" className="h-4 w-4" />
-                  Đăng xuất
-                </Button>
+                <SidebarAccountFooter
+                  user={user}
+                  subtitle={roleMeta.subtitle}
+                  loggingOut={loggingOut}
+                  onLogout={handleLogout}
+                />
               </div>
             </div>
           </div>

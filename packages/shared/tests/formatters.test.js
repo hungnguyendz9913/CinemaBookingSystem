@@ -5,6 +5,9 @@ import {
   isPasswordEqualToIdentity,
   normalizeEmail,
   normalizeFullName,
+  normalizeGenreName,
+  normalizeSearchText,
+  tokenizeSearchQuery,
   utf8ByteLength,
   validateLoginPasswordBytes,
   validateSetupPasswordBytes,
@@ -128,5 +131,40 @@ describe("packages/shared formatters & normalizers", () => {
       byteLength: 0,
       reason: "invalid_type",
     });
+  });
+
+  it("normalizeSearchText folds Vietnamese diacritics including đ/Đ, lowercases, and collapses whitespace", () => {
+    expect(normalizeSearchText("  Hành   động  ")).toBe("hanh dong");
+    expect(normalizeSearchText("Đời Sống & Tâm Lý")).toBe("doi song & tam ly");
+    expect(normalizeSearchText("Khoa học viễn tưởng")).toBe(
+      "khoa hoc vien tuong",
+    );
+    expect(normalizeSearchText("100% Real")).toBe("100% real");
+  });
+
+  it("tokenizeSearchQuery extracts normalized alphanumeric tokens", () => {
+    expect(tokenizeSearchQuery("  Khoa   học - viễn tưởng ")).toEqual([
+      "khoa",
+      "hoc",
+      "vien",
+      "tuong",
+    ]);
+    expect(tokenizeSearchQuery("Sci-Fi 3D")).toEqual(["sci", "fi", "3d"]);
+    expect(tokenizeSearchQuery("---")).toEqual([]);
+  });
+
+  it("normalizeGenreName normalizes NFC, strips stray whitespace/punctuation, and applies Vietnamese Sentence case while preserving acronyms", () => {
+    expect(normalizeGenreName("  hành   động  ")).toBe("Hành động");
+    expect(normalizeGenreName("HÀNH ĐỘNG")).toBe("Hành động");
+    expect(normalizeGenreName("  khoa   học VIỄN TƯỞNG  ")).toBe(
+      "Khoa học viễn tưởng",
+    );
+    expect(normalizeGenreName("  phim 3D  ")).toBe("Phim 3D");
+    expect(normalizeGenreName("  Sci-Fi  ")).toBe("Sci-Fi");
+    expect(normalizeGenreName(" , - tâm   lý . ")).toBe("Tâm lý");
+    expect(normalizeGenreName("---")).toBe("");
+    expect(normalizeGenreName("<script>alert(1)</script>")).toBe(
+      "<script>alert(1)</script>",
+    );
   });
 });

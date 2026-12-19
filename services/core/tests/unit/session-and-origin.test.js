@@ -402,8 +402,20 @@ describe("Core Origin/Referer check, session helpers & OpenAPI unit tests", () =
     expect(doc.paths?.["/api/v1/auth/login"]?.post).toBeDefined();
     expect(doc.paths?.["/api/v1/auth/refresh"]?.post).toBeDefined();
     expect(doc.paths?.["/api/v1/auth/logout"]?.post).toBeDefined();
+    expect(doc.paths?.["/api/v1/admin/genres"]?.get).toBeDefined();
+    expect(doc.paths?.["/api/v1/admin/genres"]?.post).toBeDefined();
+    expect(doc.paths?.["/api/v1/admin/movies"]?.get).toBeDefined();
+    expect(doc.paths?.["/api/v1/admin/movies"]?.post).toBeDefined();
+    expect(doc.paths?.["/api/v1/admin/movies/{movieId}"]?.get).toBeDefined();
+    expect(doc.paths?.["/api/v1/admin/movies/{movieId}"]?.patch).toBeDefined();
     expect(doc.components?.schemas?.AuthSessionResponse).toBeDefined();
+    expect(doc.components?.schemas?.AdminMovie).toBeDefined();
+    expect(doc.components?.schemas?.Genre).toBeDefined();
     expect(doc.components?.schemas?.ErrorEnvelope).toBeDefined();
+    expect(
+      /** @type {any} */ (doc.components?.schemas?.ErrorEnvelope)?.properties
+        ?.code?.enum,
+    ).toContain("CATALOG_IN_USE");
 
     const yaml = toYaml(doc);
     expect(yaml).toContain('openapi: "3.1.0"');

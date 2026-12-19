@@ -347,10 +347,11 @@ The HTTP 404 policy in BR-92 is a team-approved decision consistent with the Act
 
 ## 11. Catalog and cinema configuration
 
-- **BR-105 [Approved] (FR-12, DEC-01).** Admin can list and add genres. Core
-  offers no genre rename, archive or delete operation. Admin can change a
-  movie's genre assignments using existing genres. This is the project scope
-  for the broader “manage genres” wording in FR-12.
+- **BR-105 [Approved] (FR-12, DEC-01).** Admin can list, add, and rename genres
+  (using normalized output formatting and case-insensitive uniqueness). Core
+  offers no genre archive or delete operation. Admin can change a movie's genre
+  assignments using existing genres. This is the project scope for the broader
+  “manage genres” wording in FR-12.
 - **BR-106 [Approved] (FR-11–FR-13, DEC-06).** Admin can archive and restore
   cinema clusters, rooms, movies and concession combos. Archiving retains the
   row, its references and the existing scope of historical reads. The Admin

@@ -9,6 +9,7 @@ import { errorHandler, notFoundHandler } from "./middlewares/error-handler.js";
 import { createCoreRateLimiters } from "./middlewares/rate-limit.js";
 import { requestIdMiddleware } from "./middlewares/request-id.js";
 import { buildCoreOpenApiDocument } from "./openapi/spec.js";
+import { createAdminCatalogRouter } from "./routes/admin-catalog.js";
 import { createAdminCinemaClusterRouter } from "./routes/admin-cinema-clusters.js";
 import { createAdminScreeningRoomRouter } from "./routes/admin-screening-rooms.js";
 import { createAuthRouter } from "./routes/auth.js";
@@ -73,6 +74,7 @@ export function createApp({ config, db, logger, extraRoutes }) {
   app.use(createAuthRouter({ db, config, rateLimiters }));
   app.use("/api/v1/admin", createAdminScreeningRoomRouter({ db, config }));
   app.use("/api/v1/admin/cinema-clusters", createAdminCinemaClusterRouter({ db, config }));
+  app.use(createAdminCatalogRouter({ db, config }));
 
   if (typeof extraRoutes === "function") {
     extraRoutes(app);

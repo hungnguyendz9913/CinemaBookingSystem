@@ -1,8 +1,10 @@
 import { createPrivateKey, generateKeyPairSync } from "node:crypto";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { parseEnv } from "../../src/config/env.js";
 import { createLogger } from "../../src/config/logger.js";
+import * as validateModule from "../../src/middlewares/validate.js";
 
 const { privateKey } = generateKeyPairSync("ed25519");
 const VALID_ED25519_PRIVATE_KEY = privateKey
@@ -18,6 +20,7 @@ const KNOWN_DEV_DEFAULTS = Object.freeze({
   S2S_ED25519_PRIVATE_KEY:
     "MC4CAQAwBQYDK2VwBCIEIOs7CkREfcTGfQsGyPWjq14nyS3kBJbTL/thakjIPmuW",
   NOTIFICATION_S2S_API_KEY: "local-dev-notification-s2s-api-key-04",
+  CLOUDINARY_CLOUD_NAME: "local-dev-cinema",
 });
 
 const KNOWN_DEV_ED25519_PEM = createPrivateKey({
@@ -51,6 +54,7 @@ function makeValidCoreEnv(overrides = {}) {
     S2S_ED25519_PRIVATE_KEY: VALID_ED25519_PRIVATE_KEY,
     NOTIFICATION_SERVICE_URL: "http://notification:4002",
     NOTIFICATION_S2S_API_KEY: "d".repeat(32),
+    CLOUDINARY_CLOUD_NAME: "cinema-test-cloud",
     ...overrides,
   };
 }
@@ -163,6 +167,7 @@ describe("Core perimeter config validation & pino redaction", () => {
       ["S2S_ED25519_PRIVATE_KEY", KNOWN_DEV_DEFAULTS.S2S_ED25519_PRIVATE_KEY],
       ["S2S_ED25519_PRIVATE_KEY", KNOWN_DEV_ED25519_PEM],
       ["NOTIFICATION_S2S_API_KEY", KNOWN_DEV_DEFAULTS.NOTIFICATION_S2S_API_KEY],
+      ["CLOUDINARY_CLOUD_NAME", KNOWN_DEV_DEFAULTS.CLOUDINARY_CLOUD_NAME],
     ];
 
     for (const [key, value] of cases) {
@@ -199,6 +204,39 @@ describe("Core perimeter config validation & pino redaction", () => {
       }),
     );
     expect(devConfig.NODE_ENV).toBe("development");
+    expect(devConfig.CLOUDINARY_CLOUD_NAME).toBe(
+      KNOWN_DEV_DEFAULTS.CLOUDINARY_CLOUD_NAME,
+    );
+
+    const testDefaultConfig = parseEnv(
+      makeValidCoreEnv({ CLOUDINARY_CLOUD_NAME: undefined }),
+    );
+    expect(testDefaultConfig.CLOUDINARY_CLOUD_NAME).toBe("local-dev-cinema");
+
+    expect(() =>
+      parseEnv(makeValidCoreEnv({ CLOUDINARY_CLOUD_NAME: "bad/cloud name" })),
+    ).toThrow(/CLOUDINARY_CLOUD_NAME/);
+  });
+
+  it("validateQuery parses req.query and forwards ZodError on invalid params", () => {
+    expect(typeof validateModule.validateQuery).toBe("function");
+    const middleware = validateModule.validateQuery(
+      z.strictObject({ page: z.coerce.number().int().min(1).default(1) }),
+    );
+
+    const validReq = /** @type {any} */ ({ query: { page: "3" } });
+    let nextArg;
+    middleware(validReq, /** @type {any} */ ({}), (err) => {
+      nextArg = err;
+    });
+    expect(nextArg).toBeUndefined();
+    expect(validReq.validatedQuery).toEqual({ page: 3 });
+
+    const invalidReq = /** @type {any} */ ({ query: { extra: "1" } });
+    middleware(invalidReq, /** @type {any} */ ({}), (err) => {
+      nextArg = err;
+    });
+    expect(nextArg).toBeInstanceOf(z.ZodError);
   });
 
   it("redacts verificationUrl, recipientEmail, email, token, password, authorization, and x-api-key in pino logs", () => {

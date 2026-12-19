@@ -1,251 +1,330 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { backend as services, plan } from "./workspace-plan.js";
 
-const [mode, service] = process.argv.slice(2);
-const stack = mode === "e2e" ? plan() : null;
-if (stack && (!stack.e2e || process.exitCode)) {
-  console.error(
-    "Cannot start E2E until the required workspaces and scripts are ready.",
-  );
-  process.exit(1);
-}
-const token = () => randomBytes(16).toString("hex");
-const secret32 = () => randomBytes(32).toString("hex");
-const s2sApiKey = secret32();
-const { publicKey: s2sPublicKey, privateKey: s2sPrivateKey } =
-  generateKeyPairSync("ed25519");
-const project = "cinema-test-" + token();
-const env = {
-  ...process.env,
-  POSTGRES_PASSWORD: token(),
-  WEB_PORT: "0",
-  CORE_PORT: "0",
-  MAILPIT_PORT: "0",
-  APP_ORIGIN: mode === "e2e" ? "http://cinema-web:3000" : "http://localhost:3000",
-  CORS_ALLOWED_ORIGINS: "http://localhost:3000,http://cinema-web:3000,http://web:3000",
-  TRUST_PROXY_HOPS: "1",
-  COOKIE_SECURE: "false",
-  DEMO_SEED_ENABLED: "true",
-  JWT_ISSUER: "cinema-core",
-  JWT_AUDIENCE: "cinema-web",
-  JWT_ACCESS_TTL_SECONDS: "900",
-  JWT_ACCESS_SECRET: secret32(),
-  REFRESH_TOKEN_PEPPER: secret32(),
-  RATE_LIMIT_HMAC_KEY: secret32(),
-  OUTBOX_ENCRYPTION_KEY: "k1:" + secret32(),
-  NOTIFICATION_PAYLOAD_ENCRYPTION_KEY: "k1:" + secret32(),
-  S2S_ED25519_KEY_ID: "core-s2s-test",
-  S2S_ED25519_PRIVATE_KEY: s2sPrivateKey
-    .export({ type: "pkcs8", format: "der" })
-    .toString("base64"),
-  CORE_S2S_ED25519_PUBLIC_KEY: s2sPublicKey
-    .export({ type: "spki", format: "der" })
-    .toString("base64"),
-  NOTIFICATION_S2S_API_KEY: s2sApiKey,
-  CORE_S2S_API_KEY_HASH: createHash("sha256").update(s2sApiKey).digest("hex"),
-  EMAIL_FROM: "no-reply@cinema.local",
-};
-for (const name of services) env[name.toUpperCase() + "_DB_PASSWORD"] = token();
-
-function compose(...args) {
-  execFileSync(
-    "docker",
-    ["compose", "-p", project, "-f", "docker-compose.yml", ...args],
-    { env, stdio: "inherit" },
-  );
+/**
+ * Wrap Playwright execution so any failure prints retained `error-context.md`
+ * snapshots before the `--rm` container exits.
+ * @returns {string}
+ */
+export function buildE2eCommand() {
+  return 'pnpm run test:e2e || (status=$?; for f in test-results/*/error-context.md; do if [ -f "$f" ]; then echo "=== $f ==="; cat "$f"; fi; done; exit $status)';
 }
 
-function sql(
-  owner,
-  db,
-  query,
-  password = env[owner.toUpperCase() + "_DB_PASSWORD"],
-) {
-  return execFileSync(
-    "docker",
-    [
-      "run",
-      "--rm",
-      "--network",
-      project + "_cinema_net",
-      "-e",
-      "PGPASSWORD",
-      "postgres:17-alpine",
-      "psql",
-      "-h",
-      "postgres",
-      "-U",
-      owner + "_role",
-      "-d",
-      db + "_db",
-      "-v",
-      "ON_ERROR_STOP=1",
-      "-Atqc",
-      query,
-    ],
-    { env: { ...env, PGPASSWORD: password }, encoding: "utf8", stdio: "pipe" },
-  ).trim();
-}
-
-function verify() {
+/**
+ * Boot required Compose services, execute the isolated E2E container, and dump
+ * backend/web container logs when the browser suite fails.
+ * @param {{
+ *   compose: (...args: string[]) => void,
+ *   services: string[],
+ *   logTailLines?: number,
+ * }} options
+ */
+export function runE2eWithDiagnostics({
+  compose,
+  services: stackServices,
+  logTailLines = 150,
+}) {
   compose(
     "up",
     "--build",
     "--wait",
-    "--wait-timeout",
-    "90",
     "postgres",
     "mailpit",
+    ...stackServices,
+    "web",
   );
-  compose(
-    "exec",
-    "-T",
-    "postgres",
-    "sh",
-    "-ec",
-    "wget -qO- http://mailpit:8025/readyz",
-  );
-  assert.equal(
-    sql(
-      "core",
-      "core",
-      "SELECT extname FROM pg_extension WHERE extname='btree_gist'",
-    ),
-    "btree_gist",
-  );
-  // Exercise the actual Compose probe against a disposable, pre-upgrade database.
-  const config = JSON.parse(
-    execFileSync(
-      "docker",
-      [
-        "compose",
-        "-p",
-        project,
-        "-f",
-        "docker-compose.yml",
-        "config",
-        "--format",
-        "json",
-      ],
-      { env, encoding: "utf8" },
-    ),
-  );
-  const [, probe] = config.services.postgres.healthcheck.test;
-  const health = () => compose("exec", "-T", "postgres", "sh", "-ec", probe);
-  const admin = (sql) =>
+  try {
     compose(
-      "exec",
-      "-T",
-      "postgres",
-      "psql",
-      "-U",
-      "postgres",
-      "-d",
-      "core_db",
-      "-v",
-      "ON_ERROR_STOP=1",
-      "-c",
-      sql,
+      "run",
+      "--build",
+      "--rm",
+      "--no-deps",
+      "e2e",
+      "sh",
+      "-ec",
+      buildE2eCommand(),
     );
-  health();
-  admin("DROP EXTENSION btree_gist");
-  assert.throws(
-    health,
-    /Command failed/,
-    "Missing extension must fail readiness",
-  );
-  admin("CREATE EXTENSION btree_gist");
-  health();
-  for (const owner of services) {
-    sql(
-      owner,
-      owner,
-      "CREATE TABLE probe(id int); INSERT INTO probe VALUES (21)",
-    );
-    assert.throws(
-      () => sql(owner, owner, "SELECT 1", token()),
-      /password authentication failed/,
-    );
-    for (const db of services.filter((name) => name !== owner)) {
-      assert.throws(
-        () => sql(owner, db, "SELECT 1"),
-        /permission denied for database/,
+  } catch (err) {
+    console.error("\n--- E2E failed; collecting container logs ---");
+    try {
+      compose(
+        "logs",
+        "--no-color",
+        "--tail",
+        String(logTailLines),
+        ...stackServices,
+        "web",
       );
+    } catch {
+      // Preserve the original E2E failure even if log collection fails.
     }
-    console.log(
-      owner + ": DDL, credentials and cross-database isolation verified",
-    );
+    throw err;
   }
-  compose("up", "--force-recreate", "--wait", "postgres");
-  for (const owner of services)
-    assert.equal(sql(owner, owner, "SELECT id FROM probe"), "21");
-  console.log("Data survived PostgreSQL container replacement");
 }
 
-try {
-  if (mode === "infra") {
-    verify();
-  } else if (stack) {
+function runCli() {
+  const [mode, service] = process.argv.slice(2);
+  const stack = mode === "e2e" ? plan() : null;
+  if (stack && (!stack.e2e || process.exitCode)) {
+    console.error(
+      "Cannot start E2E until the required workspaces and scripts are ready.",
+    );
+    process.exit(1);
+  }
+  const token = () => randomBytes(16).toString("hex");
+  const secret32 = () => randomBytes(32).toString("hex");
+  const s2sApiKey = secret32();
+  const { publicKey: s2sPublicKey, privateKey: s2sPrivateKey } =
+    generateKeyPairSync("ed25519");
+  const project = "cinema-test-" + token();
+  const env = {
+    ...process.env,
+    POSTGRES_PASSWORD: token(),
+    WEB_PORT: "0",
+    CORE_PORT: "0",
+    MAILPIT_PORT: "0",
+    APP_ORIGIN:
+      mode === "e2e" ? "http://cinema-web:3000" : "http://localhost:3000",
+    CORS_ALLOWED_ORIGINS:
+      "http://localhost:3000,http://cinema-web:3000,http://web:3000",
+    TRUST_PROXY_HOPS: "1",
+    COOKIE_SECURE: "false",
+    DEMO_SEED_ENABLED: "true",
+    JWT_ISSUER: "cinema-core",
+    JWT_AUDIENCE: "cinema-web",
+    JWT_ACCESS_TTL_SECONDS: "900",
+    JWT_ACCESS_SECRET: secret32(),
+    REFRESH_TOKEN_PEPPER: secret32(),
+    RATE_LIMIT_HMAC_KEY: secret32(),
+    OUTBOX_ENCRYPTION_KEY: "k1:" + secret32(),
+    NOTIFICATION_PAYLOAD_ENCRYPTION_KEY: "k1:" + secret32(),
+    S2S_ED25519_KEY_ID: "core-s2s-test",
+    S2S_ED25519_PRIVATE_KEY: s2sPrivateKey
+      .export({ type: "pkcs8", format: "der" })
+      .toString("base64"),
+    CORE_S2S_ED25519_PUBLIC_KEY: s2sPublicKey
+      .export({ type: "spki", format: "der" })
+      .toString("base64"),
+    NOTIFICATION_S2S_API_KEY: s2sApiKey,
+    CORE_S2S_API_KEY_HASH: createHash("sha256").update(s2sApiKey).digest("hex"),
+    EMAIL_FROM: "no-reply@cinema.local",
+    CLOUDINARY_CLOUD_NAME: "cinema-test",
+    VITE_CLOUDINARY_CLOUD_NAME: "cinema-test",
+    // Multiple Playwright suites sign in as shared demo accounts in a single 15m window.
+    ...(mode === "e2e"
+      ? {
+          RATE_LIMIT_LOGIN_IP_MAX: "100",
+          RATE_LIMIT_LOGIN_ACCOUNT_MAX: "50",
+        }
+      : {}),
+  };
+  for (const name of services)
+    env[name.toUpperCase() + "_DB_PASSWORD"] = token();
+
+  function compose(...args) {
+    execFileSync(
+      "docker",
+      ["compose", "-p", project, "-f", "docker-compose.yml", ...args],
+      { env, stdio: "inherit" },
+    );
+  }
+
+  function sql(
+    owner,
+    db,
+    query,
+    password = env[owner.toUpperCase() + "_DB_PASSWORD"],
+  ) {
+    return execFileSync(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--network",
+        project + "_cinema_net",
+        "-e",
+        "PGPASSWORD",
+        "postgres:17-alpine",
+        "psql",
+        "-h",
+        "postgres",
+        "-U",
+        owner + "_role",
+        "-d",
+        db + "_db",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-Atqc",
+        query,
+      ],
+      {
+        env: { ...env, PGPASSWORD: password },
+        encoding: "utf8",
+        stdio: "pipe",
+      },
+    ).trim();
+  }
+
+  function verify() {
     compose(
       "up",
       "--build",
       "--wait",
+      "--wait-timeout",
+      "90",
       "postgres",
       "mailpit",
-      ...stack.services,
-      "web",
     );
-    compose("run", "--build", "--rm", "--no-deps", "e2e");
-  } else if (
-    ["integration", "coverage"].includes(mode) &&
-    services.includes(service)
-  ) {
-    compose("up", "--build", "--wait", "postgres", "mailpit");
-    execFileSync(
-      "docker",
-      [
-        "compose",
-        "-p",
-        project,
-        "-f",
-        "services/docker-compose.yml",
-        "-f",
-        "services/docker-compose.test.yml",
-        "run",
-        "--build",
-        "--no-deps",
-        "--rm",
-        "-e",
-        "NODE_ENV=test",
+    compose(
+      "exec",
+      "-T",
+      "postgres",
+      "sh",
+      "-ec",
+      "wget -qO- http://mailpit:8025/readyz",
+    );
+    assert.equal(
+      sql(
+        "core",
+        "core",
+        "SELECT extname FROM pg_extension WHERE extname='btree_gist'",
+      ),
+      "btree_gist",
+    );
+    // Exercise the actual Compose probe against a disposable, pre-upgrade database.
+    const config = JSON.parse(
+      execFileSync(
+        "docker",
+        [
+          "compose",
+          "-p",
+          project,
+          "-f",
+          "docker-compose.yml",
+          "config",
+          "--format",
+          "json",
+        ],
+        { env, encoding: "utf8" },
+      ),
+    );
+    const [, probe] = config.services.postgres.healthcheck.test;
+    const health = () => compose("exec", "-T", "postgres", "sh", "-ec", probe);
+    const admin = (sql) =>
+      compose(
+        "exec",
+        "-T",
+        "postgres",
+        "psql",
+        "-U",
+        "postgres",
+        "-d",
+        "core_db",
         "-v",
-        process.cwd() +
-          "/services/" +
-          service +
-          "/coverage:/repo/services/" +
-          service +
-          "/coverage",
-        service,
-        "sh",
-        "-ec",
-        "pnpm run db:migrate && pnpm run test:" + mode,
-      ],
-      { env, stdio: "inherit" },
+        "ON_ERROR_STOP=1",
+        "-c",
+        sql,
+      );
+    health();
+    admin("DROP EXTENSION btree_gist");
+    assert.throws(
+      health,
+      /Command failed/,
+      "Missing extension must fail readiness",
     );
-  } else {
-    throw new Error(
-      "Expected infra, e2e, integration <service> or coverage <service>",
+    admin("CREATE EXTENSION btree_gist");
+    health();
+    for (const owner of services) {
+      sql(
+        owner,
+        owner,
+        "CREATE TABLE probe(id int); INSERT INTO probe VALUES (21)",
+      );
+      assert.throws(
+        () => sql(owner, owner, "SELECT 1", token()),
+        /password authentication failed/,
+      );
+      for (const db of services.filter((name) => name !== owner)) {
+        assert.throws(
+          () => sql(owner, db, "SELECT 1"),
+          /permission denied for database/,
+        );
+      }
+      console.log(
+        owner + ": DDL, credentials and cross-database isolation verified",
+      );
+    }
+    compose("up", "--force-recreate", "--wait", "postgres");
+    for (const owner of services)
+      assert.equal(sql(owner, owner, "SELECT id FROM probe"), "21");
+    console.log("Data survived PostgreSQL container replacement");
+  }
+
+  try {
+    if (mode === "infra") {
+      verify();
+    } else if (stack) {
+      runE2eWithDiagnostics({ compose, services: stack.services });
+    } else if (
+      ["integration", "coverage"].includes(mode) &&
+      services.includes(service)
+    ) {
+      compose("up", "--build", "--wait", "postgres", "mailpit");
+      execFileSync(
+        "docker",
+        [
+          "compose",
+          "-p",
+          project,
+          "-f",
+          "services/docker-compose.yml",
+          "-f",
+          "services/docker-compose.test.yml",
+          "run",
+          "--build",
+          "--no-deps",
+          "--rm",
+          "-e",
+          "NODE_ENV=test",
+          "-v",
+          process.cwd() +
+            "/services/" +
+            service +
+            "/coverage:/repo/services/" +
+            service +
+            "/coverage",
+          service,
+          "sh",
+          "-ec",
+          "pnpm run db:migrate && pnpm run test:" + mode,
+        ],
+        { env, stdio: "inherit" },
+      );
+    } else {
+      throw new Error(
+        "Expected infra, e2e, integration <service> or coverage <service>",
+      );
+    }
+  } finally {
+    compose(
+      "--profile",
+      "e2e",
+      "down",
+      "--volumes",
+      "--remove-orphans",
+      "--rmi",
+      "local",
     );
   }
-} finally {
-  compose(
-    "--profile",
-    "e2e",
-    "down",
-    "--volumes",
-    "--remove-orphans",
-    "--rmi",
-    "local",
-  );
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
+  runCli();
 }

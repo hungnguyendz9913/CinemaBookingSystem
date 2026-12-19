@@ -18,6 +18,10 @@ Client-rendered (`CSR`) React 19 SPA for **Cinema Booking System** built with Vi
   - `PublicShell` (`360`/`768`/`1280 px`) adapts navigation for Guest (`Phim`, `Tra cứu vé`, `Đăng nhập`) vs Customer (`Phim`, `Hồ sơ`, `Lịch sử vé`, `Đăng xuất`).
   - `OpsAdminShell` (`768`/`1280 px`) scopes sidebar entries strictly to Staff (1 item), Manager (3 items), and Admin (9 items, zero check-in links).
   - `SCR-SYS-01` handles `/forbidden`, unmatched `*`, `AUTH-10` loop prevention, and route error boundaries without leaking stack traces.
+- **Admin Movie Catalog (`FR-12`, `UC-17`, `BR-105`–`BR-107`, `DEC-01`, `DEC-06`):**
+  - `/admin/genres` (`SCR-ADM-06`): URL-synced genre search/pagination and inline entry form (`1–100` chars, case-insensitive `409 CONFLICT` feedback, no edit/delete per `BR-105`).
+  - `/admin/movies` (`SCR-ADM-07`): URL-synced search/genre/status filters (`active`/`archived`), `2:3` lazy poster thumbnails with fallback, status badges, no Delete buttons.
+  - `/admin/movies/new` & `/admin/movies/:movieId/edit` (`SCR-ADM-08`): shared Zod validation (`description` non-empty, `BR-107` duration notice, `2:3` poster preview with strict Cloudinary URL format), existing-genre multi-select, and `DEC-06` archive/restore confirmation dialog handling `409 CATALOG_IN_USE` (`OPERATIONS-03`).
 
 ## Environment Variables (`ARC-06`)
 
@@ -26,6 +30,7 @@ Only public `VITE_*` variables are read by the browser bundle; server secrets ar
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `VITE_API_BASE_URL` | `/api/v1` | Base path for Core API requests via same-origin proxy |
+| `VITE_CLOUDINARY_CLOUD_NAME` | `local-dev-cinema` | Public Cloudinary cloud name used for client poster URL validation & guidance |
 
 ## Scripts
 

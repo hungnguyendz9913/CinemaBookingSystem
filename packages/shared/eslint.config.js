@@ -11,6 +11,7 @@ export default [
       globals: {
         ...globals.es2023,
         TextEncoder: "readonly",
+        URL: "readonly",
       },
     },
     rules: {

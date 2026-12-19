@@ -807,17 +807,18 @@ keep their layouts (`BR-107`).
 **References:** FR-12; [UC-01](use-cases.md#uc-01--set-up-the-system),
 [UC-17](use-cases.md#uc-17--enter-genres-and-manage-movies).
 
-**Purpose and displayed information:** View paginated configured genres and enter a
-genre, matching the actor analysis's explicit genre-entry capability.
+**Purpose and displayed information:** View paginated configured genres, enter a
+genre, and rename an existing genre, matching the approved genre management
+scope (`BR-105`).
 
-**Inputs and available actions:** Enter a genre name, submit the entry, and view the
-paginated genre list. Invalid or duplicate entries receive feedback from the
-authoritative validation result. The name corresponds to the Genre entity in the Domain
-Model.
+**Inputs and available actions:** Enter a genre name, submit the entry, rename an
+existing genre via edit dialog, and view/search the paginated genre list. Invalid
+or duplicate entries receive feedback from the authoritative validation result.
+The name corresponds to the Genre entity in the Domain Model.
 
-**Validation and navigation:** Genre actions are limited to entry and listing
-(`BR-105`). Movie configuration and genre assignment are reachable through the
-Admin sidebar.
+**Validation and navigation:** Genre actions are limited to listing, entry, and
+renaming (`BR-105`; no delete/archive). Movie configuration and genre
+assignment are reachable through the Admin sidebar.
 
 **Presentation:** OperationsList with accessible contextual form
 

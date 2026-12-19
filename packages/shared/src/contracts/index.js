@@ -48,6 +48,17 @@ export function isClusterScopedRole(role) {
   );
 }
 
+export const CATALOG_STATUSES = Object.freeze({
+  ACTIVE: "active",
+  ARCHIVED: "archived",
+});
+
+/** @type {readonly ["active", "archived"]} */
+export const CATALOG_STATUS_LIST = Object.freeze([
+  CATALOG_STATUSES.ACTIVE,
+  CATALOG_STATUSES.ARCHIVED,
+]);
+
 export const ERROR_CODES = Object.freeze({
   BAD_REQUEST: "BAD_REQUEST",
   VALIDATION_ERROR: "VALIDATION_ERROR",

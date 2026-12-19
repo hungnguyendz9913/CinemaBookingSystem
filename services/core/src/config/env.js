@@ -17,6 +17,7 @@ const CORE_DEV_DEFAULT_CREDENTIALS = Object.freeze({
   S2S_ED25519_PRIVATE_KEY_DER_B64:
     "MC4CAQAwBQYDK2VwBCIEIOs7CkREfcTGfQsGyPWjq14nyS3kBJbTL/thakjIPmuW",
   NOTIFICATION_S2S_API_KEY: "local-dev-notification-s2s-api-key-04",
+  CLOUDINARY_CLOUD_NAME: "local-dev-cinema",
 });
 
 /**
@@ -207,6 +208,14 @@ const coreEnvSchema = z
       }),
     NOTIFICATION_SERVICE_URL: z.url(),
     NOTIFICATION_S2S_API_KEY: z.string().min(16),
+    CLOUDINARY_CLOUD_NAME: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9_-]{1,100}$/, {
+        message:
+          "Must be 1-100 alphanumeric, underscore, or hyphen characters",
+      })
+      .default(CORE_DEV_DEFAULT_CREDENTIALS.CLOUDINARY_CLOUD_NAME),
     RATE_LIMIT_GLOBAL_MAX: positiveIntWithDefault(
       RATE_LIMIT_DEFAULTS.RATE_LIMIT_GLOBAL_MAX,
     ),
@@ -306,6 +315,13 @@ const coreEnvSchema = z
           isKnownDevTextSecret(
             data.NOTIFICATION_S2S_API_KEY,
             CORE_DEV_DEFAULT_CREDENTIALS.NOTIFICATION_S2S_API_KEY,
+          ),
+        ],
+        [
+          "CLOUDINARY_CLOUD_NAME",
+          isKnownDevTextSecret(
+            data.CLOUDINARY_CLOUD_NAME,
+            CORE_DEV_DEFAULT_CREDENTIALS.CLOUDINARY_CLOUD_NAME,
           ),
         ],
       ];

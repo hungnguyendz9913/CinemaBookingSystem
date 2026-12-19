@@ -229,10 +229,10 @@ test.describe("Auth & Shell E2E Journeys (UC-02, UF-01, UF-02, UF-11)", () => {
       "Thể loại",
       "Phim",
       "Bảng giá",
-      "Combo",
-      "Người dùng",
+      "Combo bắp nước",
       "Suất chiếu",
       "Đặt chỗ",
+      "Người dùng",
       "Báo cáo",
     ]);
     await expect(adminSidebar.getByText(/check-?in|soát vé/i)).toHaveCount(0);

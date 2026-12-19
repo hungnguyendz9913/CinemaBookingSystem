@@ -290,6 +290,8 @@ describe("Screening room Core routes", () => {
 
   it("ADM-08 fails closed if the lookup is missing and restores independently from the parent", async () => {
     await db.transaction(async (trx) => {
+      // Shadow public.showtimes inside trx to simulate a broken/missing lookup now that showtimes exists.
+      await trx.raw("CREATE TEMP TABLE showtimes (invalid_lookup integer) ON COMMIT DROP");
       const [parent] = await trx("cinema_clusters").insert({ name: "Archived parent", location: "Local",
         is_active: false }).returning("*");
       const room = await insertRoom(trx, "Archived", parent.id, false);

@@ -306,13 +306,17 @@ describe("Seat-map Core routes", () => {
   it("room readiness follows real publications for backfilled and newly created rooms", async () => {
     const clusterId = DEMO_CLUSTERS[0].id;
     const migration = "202612170006_create_seat_maps.js";
+    const showtimesMigration = "202612190004_create_showtimes.js";
+    if (await db.schema.hasTable("showtimes")) {
+      await db.migrate.down({ name: showtimesMigration });
+    }
     await db.migrate.down({ name: migration });
     let existing;
     try {
       [existing] = await db("screening_rooms")
         .insert({ cinema_cluster_id: clusterId, name: "Existing before migration" }).returning("id");
     } finally {
-      await db.migrate.up({ name: migration });
+      await db.migrate.latest();
     }
     const latestId = await createRoom("New after migration");
     const list = () => request(app).get(roomsPath(clusterId)).set("Authorization", "Bearer " + adminToken);

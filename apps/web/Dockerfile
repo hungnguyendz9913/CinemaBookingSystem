@@ -15,6 +15,8 @@ RUN pnpm install --frozen-lockfile
 COPY apps/web/ apps/web/
 
 FROM workspace AS build
+ARG VITE_CLOUDINARY_CLOUD_NAME=local-dev-cinema
+ENV VITE_CLOUDINARY_CLOUD_NAME=${VITE_CLOUDINARY_CLOUD_NAME}
 RUN pnpm --filter ./apps/web run build
 
 FROM nginx:alpine

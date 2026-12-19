@@ -174,7 +174,7 @@ the boundary described in §9. [Screen specification](screen-specification.md#9-
 | `SCR-ADM-03` | `UC-16`, `FR-11`, `BR-106/107` | `ADM-03/05` |
 | `SCR-ADM-04` | `UC-16`, `FR-11`, `BR-106/107` | `ADM-03/06/07/08` |
 | `SCR-ADM-05` | `UC-16/10`, `FR-03/11`, `BR-01/07/15/87/88/107` | `ADM-09/10` |
-| `SCR-ADM-06` | `UC-17`, `FR-12`, `BR-105` | `ADM-11/12` |
+| `SCR-ADM-06` | `UC-17`, `FR-12`, `BR-105` | `ADM-11/12/12B` |
 | `SCR-ADM-07` | `UC-17`, `FR-12`, `BR-106` | `ADM-11/13` |
 | `SCR-ADM-08` | `UC-17`, `FR-12`, `BR-105–107` | `ADM-11/14/15/16` |
 | `SCR-ADM-09` | `UC-18`, `FR-13`, `BR-18–20/81–83` | `ADM-17` |
@@ -355,19 +355,22 @@ MoviePatch = optional fields from MovieCreate + {status?: CatalogStatus}
 
 | ID | Operation | Request | Success response | Validation and example |
 | --- | --- | --- | --- | --- |
-| `ADM-11` | `GET /admin/genres` | Page/search | `200 Page<Genre>` | Also supplies options for movie editing. Example `?q=drama` finds matching names. |
-| `ADM-12` | `POST /admin/genres` | `{name: string}` | `201 Genre` | Nonempty trimmed name, max 100. Duplicate name gives `409`. Example `{name:"Drama"}`. |
-| `ADM-13` | `GET /admin/movies` | Page/search, `genreId?: Id`, `status?: CatalogStatus` | `200 Page<AdminMovie>` | Sort by title, then ID. Example `?genreId={genreId}&status=archived`. |
+| `ADM-11` | `GET /admin/genres` | Page/search | `200 Page<Genre>` | Accent-insensitive FTS/substring search ranked by relevance when `q` is given (default `name ASC, id ASC`). Also supplies options for movie editing. Example `?q=hanh%20dong` finds matching names. |
+| `ADM-12` | `POST /admin/genres` | `{name: string}` | `201 Genre` | Nonempty normalized name (`1–100` chars, must contain a letter/number). Case-insensitive duplicate name gives `409`. Example `{name:"Drama"}`. |
+| `ADM-12B` | `PATCH /admin/genres/{genreId}` | Path ID, `{name: string}` | `200 Genre` | Renames an existing genre using the same normalization and `409` duplicate check (`404` if missing). Example `{name:"Khoa học viễn tưởng"}`. |
+| `ADM-13` | `GET /admin/movies` | Page/search, `genreId?: Id`, `status?: CatalogStatus` | `200 Page<AdminMovie>` | Accent-insensitive FTS/substring search ranked by relevance when `q` is given (default `title ASC, id ASC`). Example `?genreId={genreId}&status=archived`. |
 | `ADM-14` | `POST /admin/movies` | `MovieCreate` | `201 AdminMovie` | Example `{title:"River",description:"A journey",durationMinutes:105,genreIds:[]}`. |
-| `ADM-15` | `GET /admin/movies/{movieId}` | Path ID | `200 AdminMovie` | Include the archive state and assigned genre IDs. |
-| `ADM-16` | `PATCH /admin/movies/{movieId}` | Path ID, `MoviePatch` | `200 AdminMovie` | Example `{posterUrl:null}` clears the poster. `{status:"archived"}` returns `409` when live showtimes exist. |
+| `ADM-15` | `GET /admin/movies/{movieId}` | Path ID | `200 AdminMovie` | Include the archive state and expanded `genres` (each with `id` and `name`). |
+| `ADM-16` | `PATCH /admin/movies/{movieId}` | Path ID, `MoviePatch` | `200 AdminMovie` | Example `{posterUrl:null}` clears the poster. `{status:"archived"}` from `active` returns `409` when live showtimes exist; repeating current status is idempotent `200`. |
 
-Genres permit listing and creation under `BR-105`. Validate positive integer
-duration, title length up to 255 and existing unique genre IDs. A non-null
-poster URL must use the configured Cloudinary HTTPS host, account and
-image delivery path, include a version segment (`v` followed by digits)
-and an image public ID, and fit 500 characters. Reject other origins,
-accounts and unversioned paths with `422`. The poster upload remains in Cloudinary's Media Library.
+Genres permit listing, creation, and renaming under `BR-105` (no archive/delete). Validate positive integer
+duration, nonempty trimmed title (up to 255), nonempty trimmed description, and
+existing unique genre IDs. A non-null poster URL must use the configured
+Cloudinary HTTPS host, account and image delivery path, include a version
+segment (`v` followed by digits) immediately followed by an image public ID (no
+transformation segments, queries or fragments), and fit 500 characters. Reject
+other origins, accounts, unversioned paths and transformation segments with
+`422`. The poster upload remains in Cloudinary's Media Library.
 Editing duration applies to new scheduling and preserves existing intervals.
 Archiving keeps historical records and prevents selection for public discovery
 and new scheduling. [UC-17](use-cases.md#uc-17--enter-genres-and-manage-movies) ·
@@ -1286,7 +1289,7 @@ Cache-Control: no-store
 
 #### ADM-12 — `POST /admin/genres`
 
-**Headers** Admin. **Applicable errors** `422 VALIDATION_ERROR` for invalid or missing fields. `409 CONFLICT` for a duplicate genre name.
+**Headers** Admin. **Applicable errors** `422 VALIDATION_ERROR` for invalid or missing fields. `409 CONFLICT` for a case-insensitive duplicate genre name.
 
 ```http
 POST /api/v1/admin/genres HTTP/1.1
@@ -1302,6 +1305,26 @@ Content-Type: application/json
 Cache-Control: no-store
 
 {"id":"00000000-0000-4000-8000-000000000003","name":"Drama"}
+```
+
+#### ADM-12B — `PATCH /admin/genres/{genreId}`
+
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing genre. `422 VALIDATION_ERROR` for invalid or missing `name` or invalid `genreId`. `409 CONFLICT` for a case-insensitive duplicate genre name.
+
+```http
+PATCH /api/v1/admin/genres/00000000-0000-4000-8000-000000000003 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <admin access token>
+
+{"name":"  chính   kịch "}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"id":"00000000-0000-4000-8000-000000000003","name":"Chính kịch"}
 ```
 
 #### ADM-13 — `GET /admin/movies`
@@ -1323,7 +1346,7 @@ Cache-Control: no-store
 
 #### ADM-14 — `POST /admin/movies`
 
-**Headers** Admin. **Applicable errors** `422 VALIDATION_ERROR` for an invalid title, duration, poster URL or nonexistent genre reference.
+**Headers** Admin. **Applicable errors** `422 VALIDATION_ERROR` for an invalid title, empty description, duration, poster URL or nonexistent genre reference.
 
 ```http
 POST /api/v1/admin/movies HTTP/1.1
@@ -1373,7 +1396,7 @@ Cache-Control: no-store
 
 #### ADM-16 — `PATCH /admin/movies/{movieId}`
 
-**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing record. `422 VALIDATION_ERROR` for invalid fields or genre references. `409 CATALOG_IN_USE` when archiving would affect an `on_sale` or `started` showtime.
+**Headers** Admin. **Applicable errors** `404 RESOURCE_NOT_FOUND` for a missing record. `422 VALIDATION_ERROR` for invalid fields or genre references. `409 CATALOG_IN_USE` when archiving from `active` would affect an `on_sale` or `started` showtime (repeating the current status is idempotent `200 OK`).
 
 ```http
 PATCH /api/v1/admin/movies/00000000-0000-4000-8000-000000000001 HTTP/1.1
