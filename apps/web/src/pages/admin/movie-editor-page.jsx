@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import {
@@ -10,6 +11,7 @@ import { Alert } from "../../components/ui/alert.jsx";
 import { Badge } from "../../components/ui/badge.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Card } from "../../components/ui/card.jsx";
+import { Dialog } from "../../components/ui/dialog.jsx";
 import { Skeleton } from "../../components/ui/skeleton.jsx";
 import { Toast } from "../../components/ui/toast.jsx";
 import {
@@ -43,6 +45,19 @@ export function AdminMovieEditorPage({ mode }) {
   const [archiveDialogTarget, setArchiveDialogTarget] = useState(
     /** @type {"active" | "archived" | null} */ (null),
   );
+  const [isFormDirty, setIsFormDirty] = useState(false);
+  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
+
+  const isSaving =
+    createMovieMutation.isPending || updateMovieMutation.isPending;
+
+  function handleRequestBack() {
+    if (isFormDirty && !isSaving) {
+      setConfirmLeaveOpen(true);
+      return;
+    }
+    navigate("/admin/movies");
+  }
 
   async function handleFormSubmit(payload) {
     setLifecycleAlert(null);
@@ -143,24 +158,56 @@ export function AdminMovieEditorPage({ mode }) {
 
   return (
     <section aria-labelledby="admin-movie-editor-heading" className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--primary)]">
-            SCR-ADM-08 · Cấu hình phim
-          </p>
-          <div className="flex flex-wrap items-center gap-3">
-            <h1
-              id="admin-movie-editor-heading"
-              className="text-2xl font-bold text-[var(--foreground)] md:text-[28px]"
+      <nav
+        aria-label="Đường dẫn"
+        className="flex flex-wrap items-center justify-between gap-2 text-sm"
+      >
+        <ol className="flex items-center gap-1.5 text-[var(--muted-foreground)]">
+          <li>
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={handleRequestBack}
+              className="rounded font-medium hover:text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
             >
-              {isEdit ? `Chỉnh sửa: ${movie?.title ?? ""}` : "Thêm phim mới"}
-            </h1>
-            {isEdit && movie && (
-              <Badge variant={isArchived ? "warning" : "success"}>
-                {isArchived ? "Đã lưu trữ" : "Đang hoạt động"}
-              </Badge>
-            )}
-          </div>
+              Phim
+            </button>
+          </li>
+          <li aria-hidden="true">/</li>
+          <li
+            className="font-semibold text-[var(--foreground)]"
+            aria-current="page"
+          >
+            {isEdit ? "Chỉnh sửa phim" : "Thêm phim mới"}
+          </li>
+        </ol>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="compact"
+          disabled={isSaving}
+          onClick={handleRequestBack}
+          className="whitespace-nowrap"
+        >
+          <ArrowLeft aria-hidden="true" className="h-4 w-4 shrink-0" />
+          Quay lại danh sách
+        </Button>
+      </nav>
+
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1
+            id="admin-movie-editor-heading"
+            className="text-2xl font-bold text-[var(--foreground)] md:text-[28px]"
+          >
+            {isEdit ? `Chỉnh sửa: ${movie?.title ?? ""}` : "Thêm phim mới"}
+          </h1>
+          {isEdit && movie && (
+            <Badge variant={isArchived ? "warning" : "success"}>
+              {isArchived ? "Đã lưu trữ" : "Đang hoạt động"}
+            </Badge>
+          )}
         </div>
 
         {isEdit && movie && (
@@ -197,9 +244,36 @@ export function AdminMovieEditorPage({ mode }) {
         mode={mode}
         initialMovie={movie}
         onSubmitPayload={handleFormSubmit}
-        onBackToList={() => navigate("/admin/movies")}
-        isBusy={
-          createMovieMutation.isPending || updateMovieMutation.isPending
+        onBackToList={handleRequestBack}
+        onDirtyChange={setIsFormDirty}
+        isBusy={isSaving}
+      />
+
+      <Dialog
+        open={confirmLeaveOpen}
+        onClose={() => setConfirmLeaveOpen(false)}
+        title="Rời khỏi biểu mẫu?"
+        description="Bạn có thay đổi chưa được lưu. Nếu rời khỏi trang, các thay đổi hiện tại sẽ bị mất."
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setConfirmLeaveOpen(false)}
+            >
+              Ở lại chỉnh sửa
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                setConfirmLeaveOpen(false);
+                navigate("/admin/movies");
+              }}
+            >
+              Rời trang
+            </Button>
+          </>
         }
       />
 

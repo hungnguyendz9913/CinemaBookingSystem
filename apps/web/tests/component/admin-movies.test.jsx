@@ -251,6 +251,14 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
     });
 
     expect(await screen.findByText(/cloudinary media library/i)).toBeInTheDocument();
+    expect(screen.queryByText(/scr-adm-08/i)).not.toBeInTheDocument();
+    const breadcrumb = screen.getByRole("navigation", { name: /đường dẫn/i });
+    expect(within(breadcrumb).getByRole("button", { name: "Phim" })).toBeInTheDocument();
+    expect(within(breadcrumb).getByText("Thêm phim mới")).toBeInTheDocument();
+    const topBackBtn = screen.getByRole("button", { name: /quay lại danh sách/i });
+    expect(topBackBtn).toBeInTheDocument();
+    expect(screen.getByText(/thể loại có sẵn \(chọn nhiều\)/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^hủy$/i })).toBeInTheDocument();
     expect(screen.getByText(/br-107/i)).toBeInTheDocument();
 
     const titleInput = screen.getByLabelText(/tên phim/i);
@@ -282,6 +290,17 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
     expect(
       requestAuthorized.mock.calls.filter(([, o]) => o?.method === "POST"),
     ).toHaveLength(0);
+
+    // Dirty form guard (COMMON-09) via header back button & footer Hủy
+    await user.click(screen.getByRole("button", { name: /^hủy$/i }));
+    const leaveDialog = await screen.findByRole("dialog", {
+      name: /rời khỏi biểu mẫu/i,
+    });
+    expect(leaveDialog).toBeInTheDocument();
+    await user.click(
+      within(leaveDialog).getByRole("button", { name: /ở lại chỉnh sửa/i }),
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     // Fix client values -> server 422 maps to title field while preserving inputs (COMMON-06)
     await user.clear(descInput);
@@ -367,7 +386,9 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
     });
     const actionCheckbox = screen.getByRole("checkbox", { name: "Action" });
     expect(dramaCheckbox).toBeChecked();
+    expect(dramaCheckbox.closest("label")?.className).toContain("border-[var(--primary)]");
     expect(actionCheckbox).not.toBeChecked();
+    expect(actionCheckbox.closest("label")?.className).not.toContain("border-[var(--primary)]");
 
     // Update only title -> PATCH sends only { title }
     const titleInput = screen.getByLabelText(/tên phim/i);
@@ -381,10 +402,9 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
 
     // Archive dialog cancel makes zero API calls
     await user.click(screen.getByRole("button", { name: /lưu trữ phim/i }));
-    expect(
-      await screen.findByRole("dialog"),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^hủy$/i }));
+    const archiveDialog = await screen.findByRole("dialog");
+    expect(archiveDialog).toBeInTheDocument();
+    await user.click(within(archiveDialog).getByRole("button", { name: /^hủy$/i }));
     expect(patchCalls).toHaveLength(1);
 
     // Archive confirm -> 409 CATALOG_IN_USE displays OPERATIONS-03 alert and keeps active

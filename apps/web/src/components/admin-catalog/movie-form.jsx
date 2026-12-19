@@ -11,7 +11,6 @@ import {
 import { Alert } from "../ui/alert.jsx";
 import { Button } from "../ui/button.jsx";
 import { Card } from "../ui/card.jsx";
-import { Dialog } from "../ui/dialog.jsx";
 import { Input } from "../ui/input.jsx";
 import { Label } from "../ui/label.jsx";
 import { Textarea } from "../ui/textarea.jsx";
@@ -38,6 +37,7 @@ function areIdArraysEqual(a, b) {
  *   },
  *   onSubmitPayload: (payload: Record<string, unknown>) => Promise<unknown>,
  *   onBackToList: () => void,
+ *   onDirtyChange?: (dirty: boolean) => void,
  *   isBusy?: boolean,
  * }} props
  */
@@ -46,6 +46,7 @@ export function MovieForm({
   initialMovie,
   onSubmitPayload,
   onBackToList,
+  onDirtyChange,
   isBusy = false,
 }) {
   const cloudName = getCloudinaryCloudName();
@@ -54,7 +55,6 @@ export function MovieForm({
       null
     ),
   );
-  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
 
   const initialValues = useMemo(
     () => ({
@@ -76,6 +76,7 @@ export function MovieForm({
     register,
     control,
     handleSubmit,
+    reset,
     setError,
     formState: { errors, isSubmitting, isDirty },
   } = useForm({
@@ -101,6 +102,10 @@ export function MovieForm({
     },
     defaultValues: initialValues,
   });
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
 
   useEffect(() => {
     if (!isDirty) return undefined;
@@ -178,6 +183,12 @@ export function MovieForm({
 
     try {
       await onSubmitPayload(payload);
+      if (mode === "edit") {
+        reset({
+          ...values,
+          posterUrl: normalizedPoster ?? "",
+        });
+      }
     } catch (err) {
       if (err?.code === ERROR_CODES.VALIDATION_ERROR && Array.isArray(err?.details)) {
         let mappedAny = false;
@@ -206,14 +217,6 @@ export function MovieForm({
         }),
       );
     }
-  }
-
-  function handleBackClick() {
-    if (isDirty && !submitting) {
-      setConfirmLeaveOpen(true);
-      return;
-    }
-    onBackToList();
   }
 
   return (
@@ -315,7 +318,7 @@ export function MovieForm({
           </div>
 
           <div className="space-y-1.5">
-            <Label>Thể loại phim</Label>
+            <Label>Thể loại có sẵn (Chọn nhiều)</Label>
             <Controller
               control={control}
               name="genreIds"
@@ -378,19 +381,21 @@ export function MovieForm({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4">
+          <div className="flex flex-col-reverse gap-2.5 border-t border-[var(--border-subtle)] pt-4 sm:flex-row sm:justify-end">
             <Button
               type="button"
               variant="outline"
               disabled={submitting}
-              onClick={handleBackClick}
+              onClick={onBackToList}
+              className="w-full sm:w-auto"
             >
-              Quay lại danh sách
+              Hủy
             </Button>
             <Button
               type="submit"
               loading={submitting}
               loadingLabel={mode === "create" ? "Đang tạo..." : "Đang lưu..."}
+              className="w-full sm:w-auto"
             >
               {mode === "create" ? "Tạo phim" : "Lưu thay đổi"}
             </Button>
@@ -399,45 +404,22 @@ export function MovieForm({
       </Card>
 
       <aside aria-label="Xem trước poster phim" className="space-y-3">
-        <Card className="space-y-3">
-          <h2 className="text-sm font-bold text-[var(--foreground)]">
-            Xem trước poster (tỉ lệ 2:3)
-          </h2>
+        <Card className="flex items-center gap-4 lg:block lg:space-y-3">
           <PosterPreview
             posterUrl={watchedPosterUrl}
             title={watchedTitle}
-            className="mx-auto max-w-[220px]"
+            className="w-24 shrink-0 lg:mx-auto lg:w-full lg:max-w-[220px]"
           />
+          <div className="min-w-0 space-y-1 lg:text-center">
+            <h2 className="text-sm font-bold text-[var(--foreground)]">
+              Xem trước poster (tỉ lệ 2:3)
+            </h2>
+            <p className="text-xs text-[var(--muted-foreground)]">
+              Khung xem trước tự cập nhật khi nhập URL Cloudinary hợp lệ.
+            </p>
+          </div>
         </Card>
       </aside>
-
-      <Dialog
-        open={confirmLeaveOpen}
-        onClose={() => setConfirmLeaveOpen(false)}
-        title="Rời khỏi biểu mẫu?"
-        description="Bạn có thay đổi chưa được lưu. Nếu rời khỏi trang, các thay đổi hiện tại sẽ bị mất."
-        footer={
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setConfirmLeaveOpen(false)}
-            >
-              Ở lại chỉnh sửa
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => {
-                setConfirmLeaveOpen(false);
-                onBackToList();
-              }}
-            >
-              Rời trang
-            </Button>
-          </>
-        }
-      />
     </div>
   );
 }

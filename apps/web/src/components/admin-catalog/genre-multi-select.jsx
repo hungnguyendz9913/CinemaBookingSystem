@@ -125,7 +125,11 @@ export function GenreMultiSelect({
             return (
               <label
                 key={genre.id}
-                className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-sm hover:bg-[var(--muted)]"
+                className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-sm transition-colors ${
+                  checked
+                    ? "border-[var(--primary)] bg-[var(--error-bg)] text-[var(--foreground)]"
+                    : "border-[var(--border-subtle)] bg-[var(--card)] hover:bg-[var(--muted)]"
+                }`}
               >
                 <input
                   type="checkbox"
