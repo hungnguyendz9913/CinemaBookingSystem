@@ -1,22 +1,24 @@
 ## Why
 
-Admin needs a keyboard-accessible editor for arranging seats and reviewing publication conflicts. This covers #32 (T-032-05) under #27, doc/requirement.md FR-11 and doc/use-cases.md UC-16.
+The Admin room list and editor already link to SCR-ADM-05. Completing that destination lets Admin configure an empty room or publish a revision of its physical seating plan in the same setup journey (#32/T-032-05, FR-11, supporting FR-03, UC-16, BP-01 and UF-08).
 
 ## What Changes
 
-- Load and edit a room layout.
-- Validate seat geometry and discard changes.
-- Publish safely and recover from conflicts.
-- Connect the Admin UI to ADM-09/10 for SCR-ADM-05 under doc/api-design.md §5.1 and doc/business-rules.md BR-01/07/15/87/88/107.
+- Add the protected room seat-map route in apps/web, with room context, a Vietnamese map legend and a keyboard-accessible property panel based on the supplied desktop reference.
+- Build and revise rows, physical slots, labels, segments, aisles and complete Couple pairs in a local draft. Provide an explicit path from an empty room to its first valid layout.
+- Preview the version impact, confirm publication and recover from validation failures, concurrent saves or a lost response using ADM-09/10 (doc/api-design.md §§2.1, 5.1, 11.3).
+- Replace the reference image’s active-showtime warning with BR-107 version semantics. A revision applies to new showtimes. All existing showtimes, including drafts, keep their layout.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `seat-map-editor`: Edit seat maps in the Admin UI.
+- `seat-map-editor`: Author, validate and publish room seat layouts in the Admin web application.
 
 ### Modified Capabilities
 
+None.
+
 ## Impact
 
-Develop with §5.1 fixtures alongside T-032-03. Use the T-032-04 room link and real T-032-03 publication for acceptance. Reuse #20 authorization and #21 CI. Scope ends at venue configuration. Scheduling, customer reservations, pricing and payment belong to separate issues.
+T-032-04 supplies room navigation. T-032-03 supplies the Core contracts and shared validation. The web authorized request helper needs to forward the publication key. Acceptance covers a real Admin journey on Compose. Booking, pricing, seat availability, service events and the #36 scheduling implementation remain outside this change.
