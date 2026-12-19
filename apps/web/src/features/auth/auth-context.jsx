@@ -54,6 +54,16 @@ export function AuthSessionProvider({
     activeUserRef.current = state.user ?? null;
   }, [state]);
 
+  const dispatchState = useCallback(
+    /** @param {{ type: string, payload?: any }} action */
+    (action) => {
+      stateRef.current = authReducer(stateRef.current, action);
+      activeUserRef.current = stateRef.current.user ?? null;
+      dispatch(action);
+    },
+    [],
+  );
+
   const applyAuthenticatedSession = useCallback(
     /**
      * @param {any} session
@@ -78,11 +88,10 @@ export function AuthSessionProvider({
         sessionGenerationRef.current += 1;
         queryClient.clear();
       }
-      activeUserRef.current = nextUser;
-      dispatch({ type: AUTH_ACTIONS.AUTHENTICATED, payload: session });
+      dispatchState({ type: AUTH_ACTIONS.AUTHENTICATED, payload: session });
       return true;
     },
-    [queryClient],
+    [dispatchState, queryClient],
   );
 
   const clearPrivateState = useCallback(
@@ -94,19 +103,19 @@ export function AuthSessionProvider({
       accessTokenRef.current = null;
       queryClient.clear();
       if (reason === "origin_forbidden") {
-        dispatch({ type: AUTH_ACTIONS.ORIGIN_FORBIDDEN });
+        dispatchState({ type: AUTH_ACTIONS.ORIGIN_FORBIDDEN });
       } else if (reason === "logout") {
-        dispatch({ type: AUTH_ACTIONS.LOGGED_OUT });
+        dispatchState({ type: AUTH_ACTIONS.LOGGED_OUT });
       } else if (reason === "logout_failed") {
-        dispatch({ type: AUTH_ACTIONS.LOGOUT_FAILED });
+        dispatchState({ type: AUTH_ACTIONS.LOGOUT_FAILED });
       } else {
-        dispatch({
+        dispatchState({
           type: AUTH_ACTIONS.UNAUTHENTICATED,
           payload: { reason },
         });
       }
     },
-    [queryClient],
+    [dispatchState, queryClient],
   );
 
   const coordinatorRef = useRef(null);
@@ -139,7 +148,7 @@ export function AuthSessionProvider({
     }
 
     const requestGeneration = sessionGenerationRef.current;
-    dispatch({ type: AUTH_ACTIONS.CHECK_START });
+    dispatchState({ type: AUTH_ACTIONS.CHECK_START });
 
     try {
       const renewed = await getCoordinator().refreshOnce({
@@ -173,7 +182,7 @@ export function AuthSessionProvider({
       clearPrivateState("refresh_failed");
       return null;
     }
-  }, [applyAuthenticatedSession, authApi, clearPrivateState, getCoordinator]);
+  }, [applyAuthenticatedSession, authApi, clearPrivateState, dispatchState, getCoordinator]);
 
   // Guard against React 19 StrictMode double-effect on initial mount so only one /refresh runs.
   const bootstrapStartedRef = useRef(false);
@@ -259,8 +268,8 @@ export function AuthSessionProvider({
   );
 
   const clearLastReason = useCallback(() => {
-    dispatch({ type: AUTH_ACTIONS.CLEAR_REASON });
-  }, []);
+    dispatchState({ type: AUTH_ACTIONS.CLEAR_REASON });
+  }, [dispatchState]);
 
   const value = useMemo(
     () => ({
