@@ -75,6 +75,9 @@ components:
             - "AUTH_ORIGIN_FORBIDDEN"
             - "RESOURCE_NOT_FOUND"
             - "CONFLICT"
+            - "LAYOUT_VERSION_CONFLICT"
+            - "IDEMPOTENCY_CONFLICT"
+            - "OPERATION_PENDING"
             - "CATALOG_IN_USE"
             - "PAYLOAD_TOO_LARGE"
             - "RATE_LIMIT_EXCEEDED"
@@ -420,6 +423,149 @@ components:
             - "archived"
       additionalProperties: false
       minProperties: 1
+    SeatMapLayout:
+      type: "object"
+      properties:
+        roomId:
+          type: "string"
+          format: "uuid"
+        currentVersion:
+          type:
+            - "integer"
+            - "null"
+          minimum: 1
+          maximum: 2147483647
+        seats:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              rowLabel:
+                type: "string"
+                minLength: 1
+                maxLength: 10
+              seatNumber:
+                type: "integer"
+                minimum: -2147483648
+                maximum: 2147483647
+              label:
+                type: "string"
+                minLength: 1
+                maxLength: 20
+              segmentIndex:
+                type: "integer"
+                minimum: 0
+                maximum: 2147483647
+              segmentOrder:
+                type: "integer"
+                minimum: 0
+                maximum: 2147483647
+              gridX:
+                type: "integer"
+                minimum: 0
+                maximum: 2147483647
+              gridY:
+                type: "integer"
+                minimum: 0
+                maximum: 2147483647
+              seatType:
+                type: "string"
+                enum:
+                  - "regular"
+                  - "vip"
+                  - "couple"
+              coupleGroup:
+                type:
+                  - "string"
+                  - "null"
+                minLength: 1
+                maxLength: 30
+            required:
+              - "rowLabel"
+              - "seatNumber"
+              - "label"
+              - "segmentIndex"
+              - "segmentOrder"
+              - "gridX"
+              - "gridY"
+              - "seatType"
+              - "coupleGroup"
+            additionalProperties: false
+      required:
+        - "roomId"
+        - "currentVersion"
+        - "seats"
+      additionalProperties: false
+    PublishSeatMap:
+      type: "object"
+      properties:
+        expectedVersion:
+          type:
+            - "integer"
+            - "null"
+          minimum: 1
+          maximum: 2147483647
+        seats:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              rowLabel:
+                type: "string"
+                minLength: 1
+                maxLength: 10
+              seatNumber:
+                type: "integer"
+                minimum: -2147483648
+                maximum: 2147483647
+              label:
+                type: "string"
+                minLength: 1
+                maxLength: 20
+              segmentIndex:
+                type: "integer"
+                minimum: 0
+                maximum: 2147483647
+              segmentOrder:
+                type: "integer"
+                minimum: 0
+                maximum: 2147483647
+              gridX:
+                type: "integer"
+                minimum: 0
+                maximum: 2147483647
+              gridY:
+                type: "integer"
+                minimum: 0
+                maximum: 2147483647
+              seatType:
+                type: "string"
+                enum:
+                  - "regular"
+                  - "vip"
+                  - "couple"
+              coupleGroup:
+                type:
+                  - "string"
+                  - "null"
+                minLength: 1
+                maxLength: 30
+            required:
+              - "rowLabel"
+              - "seatNumber"
+              - "label"
+              - "segmentIndex"
+              - "segmentOrder"
+              - "gridX"
+              - "gridY"
+              - "seatType"
+              - "coupleGroup"
+            additionalProperties: false
+          minItems: 1
+      required:
+        - "expectedVersion"
+        - "seats"
+      additionalProperties: false
   parameters: {}
 paths:
   "/health":
@@ -1389,6 +1535,197 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         409:
           description: "CONFLICT for a duplicate room name. CATALOG_IN_USE when a showtime is on sale or in progress."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/rooms/{roomId}/seat-map":
+    get:
+      tags:
+        - "Cinema configuration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "getRoomSeatMap"
+      summary: "Read the current seat map (ADM-09)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "roomId"
+          in: "path"
+      responses:
+        200:
+          description: "The current layout. Before first publication currentVersion is null and seats is empty."
+          content:
+            "application/json":
+              example:
+                roomId: "00000000-0000-4000-8000-000000000004"
+                currentVersion: 2
+                seats:
+                  - rowLabel: "A"
+                    seatNumber: 5
+                    label: "A5"
+                    segmentIndex: 0
+                    segmentOrder: 0
+                    gridX: 0
+                    gridY: 0
+                    seatType: "regular"
+                    coupleGroup: null
+              schema:
+                "$ref": "#/components/schemas/SeatMapLayout"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Screening room not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/rooms/{roomId}/seat-map/versions":
+    post:
+      tags:
+        - "Cinema configuration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "publishRoomSeatMap"
+      summary: "Publish a seat-map version (ADM-10)"
+      description: "Use null expectedVersion for first publication. Authorized identical retries within 24 hours replay the original outcome."
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "roomId"
+          in: "path"
+        - schema:
+            type: "string"
+            pattern: "^[A-Za-z0-9_-]{16,128}$"
+          required: true
+          name: "Idempotency-Key"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            example:
+              expectedVersion: 2
+              seats:
+                - rowLabel: "A"
+                  seatNumber: 5
+                  label: "A5"
+                  segmentIndex: 0
+                  segmentOrder: 0
+                  gridX: 0
+                  gridY: 0
+                  seatType: "regular"
+                  coupleGroup: null
+            schema:
+              "$ref": "#/components/schemas/PublishSeatMap"
+      responses:
+        201:
+          description: "Published layout or original successful result for an identical replay."
+          content:
+            "application/json":
+              example:
+                roomId: "00000000-0000-4000-8000-000000000004"
+                currentVersion: 3
+                seats:
+                  - rowLabel: "A"
+                    seatNumber: 5
+                    label: "A5"
+                    segmentIndex: 0
+                    segmentOrder: 0
+                    gridX: 0
+                    gridY: 0
+                    seatType: "regular"
+                    coupleGroup: null
+              schema:
+                "$ref": "#/components/schemas/SeatMapLayout"
+        400:
+          description: "Missing or invalid Idempotency-Key, invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Screening room not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "LAYOUT_VERSION_CONFLICT for a stale version, IDEMPOTENCY_CONFLICT for a changed replay, or OPERATION_PENDING for an in-flight duplicate."
+          headers:
+            Retry-After:
+              description: "Seconds to wait on OPERATION_PENDING."
+              schema:
+                type: "integer"
+                minimum: 1
           content:
             "application/json":
               schema:

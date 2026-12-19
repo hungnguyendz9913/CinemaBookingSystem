@@ -25,6 +25,9 @@ import {
   screeningRoomPatchSchema,
   screeningRoomSchema,
   verifyEmailRequestSchema,
+  publishSeatMapSchema,
+  seatMapIdempotencyKeySchema,
+  seatMapLayoutSchema,
 } from "@cinema-booking-system/shared/schemas";
 
 let zodExtended = false;
@@ -549,6 +552,63 @@ export function buildCoreOpenApiDocument() {
         content: { "application/json": { schema: room, example: exampleRoom } },
       },
       409: jsonError("CONFLICT for a duplicate room name. CATALOG_IN_USE when a showtime is on sale or in progress."),
+    },
+  });
+
+  const seatMapLayout = registerSharedSchema(registry, "SeatMapLayout", seatMapLayoutSchema);
+  const publishSeatMap = registerSharedSchema(registry, "PublishSeatMap", publishSeatMapSchema);
+  const seatMapPath = roomDetailPath + "/seat-map";
+  const exampleSeats = [{
+    rowLabel: "A", seatNumber: 5, label: "A5", segmentIndex: 0, segmentOrder: 0,
+    gridX: 0, gridY: 0, seatType: "regular", coupleGroup: null,
+  }];
+  const exampleLayout = { roomId: exampleRoom.id, currentVersion: 2, seats: exampleSeats };
+
+  registry.registerPath({
+    ...clusterCommon,
+    method: "get",
+    path: seatMapPath,
+    operationId: "getRoomSeatMap",
+    summary: "Read the current seat map (ADM-09)",
+    request: { params: screeningRoomParamsSchema },
+    responses: {
+      ...roomErrors,
+      200: {
+        description: "The current layout. Before first publication currentVersion is null and seats is empty.",
+        content: { "application/json": { schema: seatMapLayout, example: exampleLayout } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    ...clusterCommon,
+    method: "post",
+    path: seatMapPath + "/versions",
+    operationId: "publishRoomSeatMap",
+    summary: "Publish a seat-map version (ADM-10)",
+    description: "Use null expectedVersion for first publication. Authorized identical retries within 24 hours replay the original outcome.",
+    request: {
+      params: screeningRoomParamsSchema,
+      headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }),
+      body: {
+        required: true,
+        content: {
+          "application/json": { schema: publishSeatMap, example: { expectedVersion: 2, seats: exampleSeats } },
+        },
+      },
+    },
+    responses: {
+      ...roomErrors,
+      ...clusterWriteErrors,
+      400: jsonError("Missing or invalid Idempotency-Key, invalid Content-Type or malformed JSON."),
+      201: {
+        description: "Published layout or original successful result for an identical replay.",
+        content: { "application/json": { schema: seatMapLayout, example: { ...exampleLayout, currentVersion: 3 } } },
+      },
+      409: {
+        ...jsonError("LAYOUT_VERSION_CONFLICT for a stale version, IDEMPOTENCY_CONFLICT for a changed replay, or OPERATION_PENDING for an in-flight duplicate."),
+        headers: { "Retry-After": { description: "Seconds to wait on OPERATION_PENDING.", schema: { type: "integer", minimum: 1 } } },
+      },
     },
   });
 
