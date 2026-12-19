@@ -225,6 +225,20 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
           },
         },
         {
+          path: "movies/new",
+          lazy: async () => {
+            const mod = await import("./chunks/admin-routes.jsx");
+            return { Component: mod.AdminMovieNewRoute };
+          },
+        },
+        {
+          path: "movies/:movieId/edit",
+          lazy: async () => {
+            const mod = await import("./chunks/admin-routes.jsx");
+            return { Component: mod.AdminMovieEditRoute };
+          },
+        },
+        {
           path: "prices",
           lazy: async () => {
             const mod = await import("./chunks/admin-routes.jsx");

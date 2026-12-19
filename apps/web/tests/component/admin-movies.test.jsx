@@ -1,0 +1,402 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
+import { PosterPreview } from "../../src/components/admin-catalog/poster-preview.jsx";
+import { ApiError } from "../../src/features/auth/api.js";
+import { AuthSessionProvider } from "../../src/features/auth/auth-context.jsx";
+import { createAppRoutes } from "../../src/routes/router.jsx";
+
+const ADMIN_STATE = {
+  status: /** @type {const} */ ("authenticated"),
+  accessToken: "admin-access-token",
+  expiresAt: Date.now() + 600_000,
+  user: {
+    id: "aaaa4444-4444-4444-8444-444444444444",
+    email: "admin@cinema.local",
+    fullName: "Phạm Quản Trị",
+    role: ROLES.ADMIN,
+    cinemaClusterId: null,
+  },
+  lastReason: null,
+  refreshBlocked: false,
+};
+
+const GENRE_DRAMA = {
+  id: "bbbb1111-1111-4111-8111-111111111111",
+  name: "Drama",
+};
+const GENRE_ACTION = {
+  id: "bbbb2222-2222-4222-8222-222222222222",
+  name: "Action",
+};
+const MOVIE_ID = "cccc1111-1111-4111-8111-111111111111";
+const VALID_POSTER =
+  "https://res.cloudinary.com/local-dev-cinema/image/upload/v1734567890/posters/river.jpg";
+
+function renderAdminMoviesRoute({
+  initialEntries = ["/admin/movies"],
+  requestAuthorized,
+}) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const router = createMemoryRouter(createAppRoutes(), { initialEntries });
+  const mockAuthApi = {
+    login: vi.fn(),
+    register: vi.fn(),
+    resendVerification: vi.fn(),
+    verifyEmail: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn().mockResolvedValue(undefined),
+    requestAuthorized,
+  };
+
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <AuthSessionProvider
+        initialState={ADMIN_STATE}
+        authApi={mockAuthApi}
+        skipBootstrap={true}
+      >
+        <RouterProvider router={router} />
+      </AuthSessionProvider>
+    </QueryClientProvider>,
+  );
+
+  return { ...view, router };
+}
+
+describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
+  it("PosterPreview renders 2:3 lazy image with alt and switches to fallback placeholder on empty or onError", () => {
+    const { rerender } = render(
+      <PosterPreview posterUrl={null} title="River" />,
+    );
+    expect(screen.getByText(/chưa có poster/i)).toBeInTheDocument();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+
+    rerender(<PosterPreview posterUrl={VALID_POSTER} title="River" />);
+    const img = screen.getByRole("img", { name: /poster phim river/i });
+    expect(img).toHaveAttribute("loading", "lazy");
+    expect(img.closest("div")).toHaveClass("aspect-[2/3]");
+
+    fireEvent.error(img);
+    expect(screen.getByText(/không tải được poster/i)).toBeInTheDocument();
+  });
+
+  it("SCR-ADM-07 renders CatalogStatus copy (M-09), status/genre filters (M-08), zero Delete buttons, and empty/error states", async () => {
+    const user = userEvent.setup();
+    let mode = "populated";
+    const requestAuthorized = vi.fn().mockImplementation(async (path) => {
+      if (path.startsWith("/admin/genres")) {
+        return {
+          items: [GENRE_DRAMA, GENRE_ACTION],
+          page: 1,
+          pageSize: 50,
+          totalItems: 2,
+        };
+      }
+      if (path.startsWith("/admin/movies")) {
+        if (mode === "error") {
+          throw new ApiError({
+            status: 500,
+            code: ERROR_CODES.INTERNAL_ERROR,
+            message: "Server error",
+          });
+        }
+        if (mode === "empty") {
+          return { items: [], page: 1, pageSize: 20, totalItems: 0 };
+        }
+        const url = new URL(`http://test.local${path}`);
+        const status = url.searchParams.get("status");
+        const items =
+          status === "archived"
+            ? [
+                {
+                  id: MOVIE_ID,
+                  title: "Archived Film",
+                  posterUrl: null,
+                  genres: [GENRE_DRAMA],
+                  description: "Old film",
+                  durationMinutes: 95,
+                  status: "archived",
+                },
+              ]
+            : [
+                {
+                  id: MOVIE_ID,
+                  title: "River",
+                  posterUrl: VALID_POSTER,
+                  genres: [GENRE_DRAMA],
+                  description: "A journey",
+                  durationMinutes: 105,
+                  status: "active",
+                },
+              ];
+        return { items, page: 1, pageSize: 20, totalItems: items.length };
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const { router } = renderAdminMoviesRoute({ requestAuthorized });
+
+    // M-09 fixed copy
+    expect(
+      await screen.findByText(
+        /danh sách phim đang hoạt động và đã lưu trữ trong kho phim/i,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/đang chiếu, sắp chiếu/i)).not.toBeInTheDocument();
+
+    expect(await screen.findByText("River")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("table")).getByText("Đang hoạt động"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /xóa phim/i }),
+    ).not.toBeInTheDocument();
+
+    // Filter by status=archived (M-08) -> updates URL
+    const statusSelect = screen.getByLabelText(/trạng thái/i);
+    await user.selectOptions(statusSelect, "archived");
+    expect(await screen.findByText("Archived Film")).toBeInTheDocument();
+    expect(router.state.location.search).toContain("status=archived");
+
+    // Filtered no-match vs error retry
+    mode = "empty";
+    await user.selectOptions(statusSelect, "active");
+    expect(
+      await screen.findByText(/không tìm thấy phim phù hợp/i),
+    ).toBeInTheDocument();
+
+    mode = "error";
+    await user.click(screen.getByRole("button", { name: /xóa bộ lọc/i }));
+    expect(
+      await screen.findByText(/không thể tải danh sách phim/i),
+    ).toBeInTheDocument();
+
+    mode = "populated";
+    await user.click(screen.getByRole("button", { name: /thử lại/i }));
+    expect(await screen.findByText("River")).toBeInTheDocument();
+  });
+
+  it("SCR-ADM-08 MovieForm validates empty description (M-04), duration <= 0, and poster transformation segment (M-07), maps 422 details, and handles timeout (COMMON-13)", async () => {
+    const user = userEvent.setup();
+    let submitBehavior = "validation422";
+    const requestAuthorized = vi.fn().mockImplementation(async (path, opts) => {
+      if (path.startsWith("/admin/genres")) {
+        return {
+          items: [GENRE_DRAMA, GENRE_ACTION],
+          page: 1,
+          pageSize: 50,
+          totalItems: 2,
+        };
+      }
+      if (path === "/admin/movies" && opts?.method === "POST") {
+        if (submitBehavior === "validation422") {
+          throw new ApiError({
+            status: 422,
+            code: ERROR_CODES.VALIDATION_ERROR,
+            message: "Validation failed",
+            details: [{ field: "title", message: "Tên phim không hợp lệ" }],
+          });
+        }
+        if (submitBehavior === "networkError") {
+          throw new ApiError({
+            status: 0,
+            code: "NETWORK_ERROR",
+            message: "Network timeout",
+          });
+        }
+      }
+      throw new Error(`Unexpected call: ${path}`);
+    });
+
+    renderAdminMoviesRoute({
+      initialEntries: ["/admin/movies/new"],
+      requestAuthorized,
+    });
+
+    expect(await screen.findByText(/cloudinary media library/i)).toBeInTheDocument();
+    expect(screen.getByText(/br-107/i)).toBeInTheDocument();
+
+    const titleInput = screen.getByLabelText(/tên phim/i);
+    const descInput = screen.getByLabelText(/mô tả phim/i);
+    const durationInput = screen.getByLabelText(/thời lượng/i);
+    const posterInput = screen.getByLabelText(/url poster/i);
+    const submitBtn = screen.getByRole("button", { name: /tạo phim/i });
+
+    // M-04 empty/whitespace description, duration <= 0, M-07 transformation segment rejected locally
+    await user.type(titleInput, "Dòng Sông");
+    await user.type(descInput, "   ");
+    await user.clear(durationInput);
+    await user.type(durationInput, "0");
+    await user.type(
+      posterInput,
+      "https://res.cloudinary.com/local-dev-cinema/image/upload/c_fill,w_300/v1734567890/posters/river.jpg",
+    );
+    await user.click(submitBtn);
+
+    expect(
+      await screen.findByText(/vui lòng nhập mô tả phim/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/thời lượng phim phải là số nguyên dương/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/không chứa transformation/i),
+    ).toBeInTheDocument();
+    expect(
+      requestAuthorized.mock.calls.filter(([, o]) => o?.method === "POST"),
+    ).toHaveLength(0);
+
+    // Fix client values -> server 422 maps to title field while preserving inputs (COMMON-06)
+    await user.clear(descInput);
+    await user.type(descInput, "Câu chuyện miền Tây");
+    await user.clear(durationInput);
+    await user.type(durationInput, "105");
+    await user.clear(posterInput);
+    await user.type(posterInput, VALID_POSTER);
+    await user.click(submitBtn);
+
+    expect(
+      await screen.findByText(/vui lòng nhập tên phim/i),
+    ).toBeInTheDocument();
+    expect(descInput).toHaveValue("Câu chuyện miền Tây");
+
+    // Timeout / network failure enters COMMON-13 without claiming success
+    submitBehavior = "networkError";
+    await user.click(submitBtn);
+    expect(
+      await screen.findByText(/chưa xác nhận được kết quả lưu/i),
+    ).toBeInTheDocument();
+  });
+
+  it("SCR-ADM-08 edit mode prefills genres.map(id) (M-05), sends only changed fields on PATCH, handles Archive dialog + 409 CATALOG_IN_USE (M-08/M-10) + restore", async () => {
+    const user = userEvent.setup();
+    let currentMovie = {
+      id: MOVIE_ID,
+      title: "River",
+      posterUrl: VALID_POSTER,
+      genres: [GENRE_DRAMA],
+      description: "A return to the river",
+      durationMinutes: 105,
+      status: "active",
+    };
+    let archiveMode = "conflict";
+    const patchCalls = [];
+
+    const requestAuthorized = vi.fn().mockImplementation(async (path, opts) => {
+      if (path.startsWith("/admin/genres")) {
+        return {
+          items: [GENRE_DRAMA, GENRE_ACTION],
+          page: 1,
+          pageSize: 50,
+          totalItems: 2,
+        };
+      }
+      if (path === `/admin/movies/${MOVIE_ID}` && (!opts?.method || opts.method === "GET")) {
+        return { ...currentMovie };
+      }
+      if (path === `/admin/movies/${MOVIE_ID}` && opts?.method === "PATCH") {
+        patchCalls.push(opts.body);
+        if (opts.body.status === "archived" && archiveMode === "conflict") {
+          throw new ApiError({
+            status: 409,
+            code: ERROR_CODES.CATALOG_IN_USE,
+            message: "Phim đang có suất chiếu mở bán hoặc đang chiếu.",
+          });
+        }
+        currentMovie = {
+          ...currentMovie,
+          ...opts.body,
+          genres:
+            opts.body.genreIds !== undefined
+              ? [GENRE_DRAMA, GENRE_ACTION].filter((g) =>
+                  opts.body.genreIds.includes(g.id),
+                )
+              : currentMovie.genres,
+        };
+        return { ...currentMovie };
+      }
+      throw new Error(`Unexpected call: ${path}`);
+    });
+
+    renderAdminMoviesRoute({
+      initialEntries: [`/admin/movies/${MOVIE_ID}/edit`],
+      requestAuthorized,
+    });
+
+    // Wait for prefill (M-05)
+    expect(await screen.findByDisplayValue("River")).toBeInTheDocument();
+    const dramaCheckbox = await screen.findByRole("checkbox", {
+      name: "Drama",
+    });
+    const actionCheckbox = screen.getByRole("checkbox", { name: "Action" });
+    expect(dramaCheckbox).toBeChecked();
+    expect(actionCheckbox).not.toBeChecked();
+
+    // Update only title -> PATCH sends only { title }
+    const titleInput = screen.getByLabelText(/tên phim/i);
+    await user.clear(titleInput);
+    await user.type(titleInput, "River Extended");
+    await user.click(screen.getByRole("button", { name: /lưu thay đổi/i }));
+
+    await waitFor(() => {
+      expect(patchCalls).toContainEqual({ title: "River Extended" });
+    });
+
+    // Archive dialog cancel makes zero API calls
+    await user.click(screen.getByRole("button", { name: /lưu trữ phim/i }));
+    expect(
+      await screen.findByRole("dialog"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^hủy$/i }));
+    expect(patchCalls).toHaveLength(1);
+
+    // Archive confirm -> 409 CATALOG_IN_USE displays OPERATIONS-03 alert and keeps active
+    await user.click(screen.getByRole("button", { name: /lưu trữ phim/i }));
+    await user.click(screen.getByRole("button", { name: /xác nhận lưu trữ/i }));
+    expect(
+      await screen.findByText(/không thể lưu trữ phim vì đang có suất chiếu mở bán/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Đang hoạt động")).toBeInTheDocument();
+
+    // Archive confirm succeeds when allowed -> badge changes to Đã lưu trữ, then restore succeeds
+    archiveMode = "allow";
+    await user.click(screen.getByRole("button", { name: /lưu trữ phim/i }));
+    await user.click(screen.getByRole("button", { name: /xác nhận lưu trữ/i }));
+    expect(await screen.findByText("Đã lưu trữ")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /khôi phục phim/i }));
+    await user.click(screen.getByRole("button", { name: /xác nhận khôi phục/i }));
+    expect(await screen.findByText("Đang hoạt động")).toBeInTheDocument();
+  });
+
+  it("SCR-ADM-08 renders safe COMMON-12 not-found state when movieId does not exist", async () => {
+    const requestAuthorized = vi.fn().mockImplementation(async (path) => {
+      if (path.startsWith("/admin/genres")) {
+        return { items: [], page: 1, pageSize: 50, totalItems: 0 };
+      }
+      if (path.startsWith("/admin/movies/")) {
+        throw new ApiError({
+          status: 404,
+          code: ERROR_CODES.RESOURCE_NOT_FOUND,
+          message: "Không tìm thấy phim.",
+        });
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    renderAdminMoviesRoute({
+      initialEntries: [`/admin/movies/${MOVIE_ID}/edit`],
+      requestAuthorized,
+    });
+
+    expect(
+      await screen.findByText(/không tìm thấy phim yêu cầu/i),
+    ).toBeInTheDocument();
+  });
+});

@@ -1,0 +1,142 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { useAuthSession } from "../auth/auth-context.jsx";
+import { createAdminCatalogApi } from "./api.js";
+
+export const adminCatalogKeys = {
+  all: ["admin"],
+  genres: (params) => ["admin", "genres", params],
+  genreOptions: (params) => ["admin", "genre-options", params],
+  movies: (params) => ["admin", "movies", params],
+  movie: (movieId) => ["admin", "movie", movieId],
+};
+
+function useAdminCatalogApi() {
+  const { authorizedRequest } = useAuthSession();
+  return useMemo(
+    () => createAdminCatalogApi(authorizedRequest),
+    [authorizedRequest],
+  );
+}
+
+/**
+ * Query paginated Admin genres (`ADM-11`).
+ * @param {{ q?: string, page?: number, pageSize?: number }} params
+ */
+export function useGenres({ q = "", page = 1, pageSize = 20 } = {}) {
+  const api = useAdminCatalogApi();
+  const normalized = { q: q.trim(), page, pageSize };
+
+  return useQuery({
+    queryKey: adminCatalogKeys.genres(normalized),
+    queryFn: () => api.listGenres(normalized),
+  });
+}
+
+/**
+ * Query paginated genres for filter / multi-select option pickers (`ADM-11`).
+ * @param {{ q?: string, page?: number, pageSize?: number }} [params]
+ */
+export function useGenreOptions({ q = "", page = 1, pageSize = 50 } = {}) {
+  const api = useAdminCatalogApi();
+  const normalized = { q: q.trim(), page, pageSize };
+
+  return useQuery({
+    queryKey: adminCatalogKeys.genreOptions(normalized),
+    queryFn: () => api.listGenres(normalized),
+  });
+}
+
+/**
+ * Create a new movie genre (`ADM-12`) and invalidate cached genre lists.
+ */
+export function useCreateGenre() {
+  const api = useAdminCatalogApi();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    /** @param {{ name: string }} payload */
+    mutationFn: (payload) => api.createGenre(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "genres"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "genre-options"] });
+    },
+  });
+}
+
+/**
+ * Query paginated Admin movies (`ADM-13`).
+ * @param {{ q?: string, genreId?: string, status?: string, page?: number, pageSize?: number }} params
+ */
+export function useAdminMovies({
+  q = "",
+  genreId = "",
+  status = "",
+  page = 1,
+  pageSize = 20,
+} = {}) {
+  const api = useAdminCatalogApi();
+  const normalized = {
+    q: q.trim(),
+    genreId: genreId || undefined,
+    status: status || undefined,
+    page,
+    pageSize,
+  };
+
+  return useQuery({
+    queryKey: adminCatalogKeys.movies(normalized),
+    queryFn: () => api.listMovies(normalized),
+  });
+}
+
+/**
+ * Query a single Admin movie detail (`ADM-15`).
+ * @param {string | undefined} movieId
+ */
+export function useAdminMovie(movieId) {
+  const api = useAdminCatalogApi();
+
+  return useQuery({
+    queryKey: adminCatalogKeys.movie(movieId),
+    queryFn: () => api.getMovie(/** @type {string} */ (movieId)),
+    enabled: Boolean(movieId),
+  });
+}
+
+/**
+ * Create a new movie (`ADM-14`) and invalidate cached Admin movie lists.
+ */
+export function useCreateMovie() {
+  const api = useAdminCatalogApi();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    /** @param {Record<string, unknown>} payload */
+    mutationFn: (payload) => api.createMovie(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "movies"] });
+    },
+  });
+}
+
+/**
+ * Patch, archive, or restore a movie (`ADM-16`) and invalidate list + detail caches.
+ * @param {string} movieId
+ */
+export function useUpdateMovie(movieId) {
+  const api = useAdminCatalogApi();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    /** @param {Record<string, unknown>} patch */
+    mutationFn: (patch) => api.patchMovie(movieId, patch),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(adminCatalogKeys.movie(movieId), updated);
+      queryClient.invalidateQueries({ queryKey: ["admin", "movies"] });
+      queryClient.invalidateQueries({
+        queryKey: adminCatalogKeys.movie(movieId),
+      });
+    },
+  });
+}
