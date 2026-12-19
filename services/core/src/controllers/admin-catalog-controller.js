@@ -26,6 +26,18 @@ export function createAdminCatalogController({ genreService, movieService }) {
     },
 
     /**
+     * @param {import("express").Request & { validatedParams?: { genreId: string } }} req
+     * @param {import("express").Response} res
+     */
+    async patchGenre(req, res) {
+      const genre = await genreService.updateGenre(
+        /** @type {{ genreId: string }} */ (req.validatedParams).genreId,
+        req.body,
+      );
+      res.status(200).json(genre);
+    },
+
+    /**
      * @param {import("express").Request & { validatedQuery?: any }} req
      * @param {import("express").Response} res
      */

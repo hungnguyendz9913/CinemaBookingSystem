@@ -85,69 +85,106 @@ export function createGenreService({ genreRepository }) {
      * @param {{ name: string }} input
      */
     async createGenre({ name }) {
-      const rawName = typeof name === "string" ? name : "";
-      if (hasControlCharacters(rawName)) {
-        throw new AppError({
-          statusCode: 422,
-          code: ERROR_CODES.VALIDATION_ERROR,
-          message: "Request validation failed",
-          details: [
-            {
-              field: "name",
-              message: "Genre name must not contain control characters",
-            },
-          ],
-        });
-      }
-
-      const normalizedName = normalizeGenreName(rawName);
-      if (normalizedName.length === 0 || normalizedName.length > 100) {
-        throw new AppError({
-          statusCode: 422,
-          code: ERROR_CODES.VALIDATION_ERROR,
-          message: "Request validation failed",
-          details: [
-            {
-              field: "name",
-              message: "Genre name must be between 1 and 100 characters",
-            },
-          ],
-        });
-      }
-
-      if (!/[\p{L}\p{N}]/u.test(normalizedName)) {
-        throw new AppError({
-          statusCode: 422,
-          code: ERROR_CODES.VALIDATION_ERROR,
-          message: "Request validation failed",
-          details: [
-            {
-              field: "name",
-              message: "Genre name must contain at least one letter or number",
-            },
-          ],
-        });
-      }
-
+      const normalizedName = validateAndNormalizeGenreName(name);
       try {
         const created = await genreRepository.create(normalizedName);
         return toGenreDto(created);
       } catch (err) {
         if (/** @type {any} */ (err)?.code === "23505") {
+          throw createDuplicateGenreError();
+        }
+        throw err;
+      }
+    },
+
+    /**
+     * Rename an existing genre (`ADM-12B`, updated `BR-105`).
+     * @param {string} genreId
+     * @param {{ name: string }} input
+     */
+    async updateGenre(genreId, { name }) {
+      const normalizedName = validateAndNormalizeGenreName(name);
+      try {
+        const updated = await genreRepository.updateName(
+          genreId,
+          normalizedName,
+        );
+        if (!updated) {
           throw new AppError({
-            statusCode: 409,
-            code: ERROR_CODES.CONFLICT,
-            message: "Thể loại phim đã tồn tại.",
-            details: [
-              {
-                field: "name",
-                message: "Tên thể loại này đã tồn tại.",
-              },
-            ],
+            statusCode: 404,
+            code: ERROR_CODES.RESOURCE_NOT_FOUND,
+            message: "Không tìm thấy thể loại.",
           });
+        }
+        return toGenreDto(updated);
+      } catch (err) {
+        if (/** @type {any} */ (err)?.code === "23505") {
+          throw createDuplicateGenreError();
         }
         throw err;
       }
     },
   };
+}
+
+function validateAndNormalizeGenreName(name) {
+  const rawName = typeof name === "string" ? name : "";
+  if (hasControlCharacters(rawName)) {
+    throw new AppError({
+      statusCode: 422,
+      code: ERROR_CODES.VALIDATION_ERROR,
+      message: "Request validation failed",
+      details: [
+        {
+          field: "name",
+          message: "Genre name must not contain control characters",
+        },
+      ],
+    });
+  }
+
+  const normalizedName = normalizeGenreName(rawName);
+  if (normalizedName.length === 0 || normalizedName.length > 100) {
+    throw new AppError({
+      statusCode: 422,
+      code: ERROR_CODES.VALIDATION_ERROR,
+      message: "Request validation failed",
+      details: [
+        {
+          field: "name",
+          message: "Genre name must be between 1 and 100 characters",
+        },
+      ],
+    });
+  }
+
+  if (!/[\p{L}\p{N}]/u.test(normalizedName)) {
+    throw new AppError({
+      statusCode: 422,
+      code: ERROR_CODES.VALIDATION_ERROR,
+      message: "Request validation failed",
+      details: [
+        {
+          field: "name",
+          message: "Genre name must contain at least one letter or number",
+        },
+      ],
+    });
+  }
+
+  return normalizedName;
+}
+
+function createDuplicateGenreError() {
+  return new AppError({
+    statusCode: 409,
+    code: ERROR_CODES.CONFLICT,
+    message: "Thể loại phim đã tồn tại.",
+    details: [
+      {
+        field: "name",
+        message: "Tên thể loại này đã tồn tại.",
+      },
+    ],
+  });
 }

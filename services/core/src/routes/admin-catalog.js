@@ -6,6 +6,7 @@ import {
   createMovieCreateRequestSchema,
   createMoviePatchRequestSchema,
   genreCreateRequestSchema,
+  genrePatchRequestSchema,
 } from "@cinema-booking-system/shared/schemas";
 import { z } from "zod";
 import { createAdminCatalogController } from "../controllers/admin-catalog-controller.js";
@@ -25,6 +26,10 @@ import { createMovieService } from "../services/movie-service.js";
 
 const movieIdParamSchema = z.strictObject({
   movieId: z.uuid(),
+});
+
+const genreIdParamSchema = z.strictObject({
+  genreId: z.uuid(),
 });
 
 /**
@@ -82,6 +87,15 @@ export function createAdminCatalogRouter({ db, config }) {
     requireJsonContentType,
     validateBody(genreCreateRequestSchema),
     controller.createGenre,
+  );
+
+  router.patch(
+    "/api/v1/admin/genres/:genreId",
+    ...requireAdmin,
+    validateParams(genreIdParamSchema),
+    requireJsonContentType,
+    validateBody(genrePatchRequestSchema),
+    controller.patchGenre,
   );
 
   router.get(

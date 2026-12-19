@@ -204,6 +204,10 @@ export const genreCreateRequestSchema = z.strictObject({
   name: genreNameSchema,
 });
 
+export const genrePatchRequestSchema = z.strictObject({
+  name: genreNameSchema,
+});
+
 export const adminGenreListQuerySchema = createListQuerySchema();
 
 export const movieTitleSchema = createSingleLineTextSchema("Movie title", 255);

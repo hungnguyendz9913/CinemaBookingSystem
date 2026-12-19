@@ -19,6 +19,16 @@ const GENRE_ID_2 = "bbbb2222-2222-4222-8222-222222222222";
 const MOVIE_ID_1 = "cccc1111-1111-4111-8111-111111111111";
 
 describe("Core genre service & DTO unit tests", () => {
+  function createGenreRepoMock(overrides = {}) {
+    return {
+      list: vi.fn(),
+      create: vi.fn(),
+      updateName: vi.fn(),
+      findExistingIds: vi.fn(),
+      ...overrides,
+    };
+  }
+
   it("toGenreDto returns strictly { id, name } and omits created_at", () => {
     const dto = toGenreDto(
       /** @type {any} */ ({
@@ -36,14 +46,12 @@ describe("Core genre service & DTO unit tests", () => {
   });
 
   it("listGenres returns normalized Page<Genre> with totalItems and builds FTS + accent-folded search params", async () => {
-    const repo = {
+    const repo = createGenreRepoMock({
       list: vi.fn().mockResolvedValue({
         items: [{ id: GENRE_ID_1, name: "Drama", created_at: new Date() }],
         totalItems: 1,
       }),
-      create: vi.fn(),
-      findExistingIds: vi.fn(),
-    };
+    });
     const service = createGenreService({ genreRepository: repo });
     const result = await service.listGenres({ page: 1, pageSize: 10, q: "dr%" });
 
@@ -86,26 +94,22 @@ describe("Core genre service & DTO unit tests", () => {
   });
 
   it("listGenres returns empty page when no genres match", async () => {
-    const repo = {
+    const repo = createGenreRepoMock({
       list: vi.fn().mockResolvedValue({ items: [], totalItems: 0 }),
-      create: vi.fn(),
-      findExistingIds: vi.fn(),
-    };
+    });
     const service = createGenreService({ genreRepository: repo });
     const result = await service.listGenres({ page: 2, pageSize: 10 });
     expect(result).toEqual({ items: [], page: 2, pageSize: 10, totalItems: 0 });
   });
 
   it("createGenre normalizes whitespace, stray edge punctuation, and Vietnamese Sentence case while preserving acronyms", async () => {
-    const repo = {
-      list: vi.fn(),
+    const repo = createGenreRepoMock({
       create: vi.fn().mockImplementation(async (name) => ({
         id: GENRE_ID_1,
         name,
         created_at: new Date(),
       })),
-      findExistingIds: vi.fn(),
-    };
+    });
     const service = createGenreService({ genreRepository: repo });
 
     const sciFi = await service.createGenre({ name: "  Sci-Fi  " });
@@ -124,11 +128,9 @@ describe("Core genre service & DTO unit tests", () => {
       code: "23505",
       constraint: "uq_genres_lower_name",
     });
-    const repo = {
-      list: vi.fn(),
+    const repo = createGenreRepoMock({
       create: vi.fn().mockRejectedValue(pgUniqueErr),
-      findExistingIds: vi.fn(),
-    };
+    });
     const service = createGenreService({ genreRepository: repo });
 
     await expect(service.createGenre({ name: "drama" })).rejects.toMatchObject({
@@ -139,22 +141,16 @@ describe("Core genre service & DTO unit tests", () => {
 
   it("createGenre rethrows unexpected database errors unmodified", async () => {
     const dbErr = new Error("connection lost");
-    const repo = {
-      list: vi.fn(),
+    const repo = createGenreRepoMock({
       create: vi.fn().mockRejectedValue(dbErr),
-      findExistingIds: vi.fn(),
-    };
+    });
     const service = createGenreService({ genreRepository: repo });
 
     await expect(service.createGenre({ name: "Drama" })).rejects.toBe(dbErr);
   });
 
   it("createGenre rejects empty trimmed name with 422 VALIDATION_ERROR", async () => {
-    const repo = {
-      list: vi.fn(),
-      create: vi.fn(),
-      findExistingIds: vi.fn(),
-    };
+    const repo = createGenreRepoMock();
     const service = createGenreService({ genreRepository: repo });
 
     await expect(service.createGenre({ name: "   " })).rejects.toMatchObject({
@@ -162,6 +158,52 @@ describe("Core genre service & DTO unit tests", () => {
       code: ERROR_CODES.VALIDATION_ERROR,
     });
     expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it("updateGenre normalizes name, throws 404 when missing, and maps 23505 to 409 CONFLICT", async () => {
+    const repo = {
+      list: vi.fn(),
+      create: vi.fn(),
+      updateName: vi
+        .fn()
+        .mockResolvedValueOnce({ id: GENRE_ID_1, name: "Chính kịch" })
+        .mockResolvedValueOnce(null)
+        .mockRejectedValueOnce(
+          Object.assign(new Error("duplicate key"), {
+            code: "23505",
+            constraint: "uq_genres_lower_name",
+          }),
+        ),
+      findExistingIds: vi.fn(),
+    };
+    const service = createGenreService({ genreRepository: repo });
+
+    const updated = await service.updateGenre(GENRE_ID_1, {
+      name: "  chính   kịch ",
+    });
+    expect(repo.updateName).toHaveBeenCalledWith(GENRE_ID_1, "Chính kịch");
+    expect(updated).toEqual({ id: GENRE_ID_1, name: "Chính kịch" });
+
+    await expect(
+      service.updateGenre(GENRE_ID_2, { name: "Kinh dị" }),
+    ).rejects.toMatchObject({
+      statusCode: 404,
+      code: ERROR_CODES.RESOURCE_NOT_FOUND,
+    });
+
+    await expect(
+      service.updateGenre(GENRE_ID_1, { name: "drama" }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: ERROR_CODES.CONFLICT,
+    });
+
+    await expect(
+      service.updateGenre(GENRE_ID_1, { name: "---" }),
+    ).rejects.toMatchObject({
+      statusCode: 422,
+      code: ERROR_CODES.VALIDATION_ERROR,
+    });
   });
 });
 

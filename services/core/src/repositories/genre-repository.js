@@ -84,7 +84,7 @@ export function createGenreRepository(db) {
     },
 
     /**
-     * Insert a new genre row preserving display casing; PostgreSQL `uq_genres_lower_name` enforces uniqueness.
+     * Insert a new genre row preserving normalized name; PostgreSQL `uq_genres_lower_name` enforces uniqueness.
      * @param {string} name
      */
     async create(name) {
@@ -92,6 +92,19 @@ export function createGenreRepository(db) {
         .insert({ name })
         .returning(["id", "name"]);
       return row;
+    },
+
+    /**
+     * Rename an existing genre row; returns `null` when `id` does not exist.
+     * @param {string} id
+     * @param {string} name
+     */
+    async updateName(id, name) {
+      const [row] = await db("genres")
+        .where({ id })
+        .update({ name })
+        .returning(["id", "name"]);
+      return row ?? null;
     },
 
     /**

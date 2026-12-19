@@ -109,6 +109,14 @@ describe("Core Admin Genres API integration (ADM-11, ADM-12)", () => {
         .send({ name: "Drama" });
       expect(forbiddenPost.status).toBe(403);
       expect(forbiddenPost.body.code).toBe(ERROR_CODES.AUTH_FORBIDDEN);
+
+      const forbiddenPatch = await request(app)
+        .patch("/api/v1/admin/genres/bbbb1111-1111-4111-8111-111111111111")
+        .set("Authorization", `Bearer ${token}`)
+        .set("Content-Type", "application/json")
+        .send({ name: "Drama" });
+      expect(forbiddenPatch.status).toBe(403);
+      expect(forbiddenPatch.body.code).toBe(ERROR_CODES.AUTH_FORBIDDEN);
     }
   });
 
@@ -277,5 +285,78 @@ describe("Core Admin Genres API integration (ADM-11, ADM-12)", () => {
       .send({ name: "<script>alert(1)</script>" });
     expect(xss.status).toBe(201);
     expect(xss.body.name).toBe("<script>alert(1)</script>");
+  });
+
+  it("ADM-12B renames existing genre, updates search_text & linked movies, enforces 404/409/422, and allows self-casing updates", async () => {
+    const [g1] = await db("genres")
+      .insert({ name: "Hành động" })
+      .returning(["id", "name"]);
+    await db("genres").insert({ name: "Tâm lý" });
+    const [movie] = await db("movies")
+      .insert({
+        title: "Test Rename Movie",
+        description: "Desc",
+        duration_minutes: 100,
+      })
+      .returning(["id"]);
+    await db("movie_genres").insert({ movie_id: movie.id, genre_id: g1.id });
+
+    const renamed = await request(app)
+      .patch(`/api/v1/admin/genres/${g1.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .set("Content-Type", "application/json")
+      .send({ name: "  hành   động 3D " });
+    expect(renamed.status).toBe(200);
+    expect(renamed.headers["cache-control"]).toBe("no-store");
+    expect(renamed.body).toEqual({ id: g1.id, name: "Hành động 3D" });
+
+    // Linked movie detail automatically reflects renamed genre
+    const movieRes = await request(app)
+      .get(`/api/v1/admin/movies/${movie.id}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(movieRes.status).toBe(200);
+    expect(movieRes.body.genres).toEqual([
+      { id: g1.id, name: "Hành động 3D" },
+    ]);
+
+    // Searchable via updated accent-folded FTS search_text
+    const searchRes = await request(app)
+      .get("/api/v1/admin/genres?q=3d")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(searchRes.status).toBe(200);
+    expect(searchRes.body.items.map((g) => g.name)).toEqual(["Hành động 3D"]);
+
+    // Duplicate against another genre (case-insensitive) -> 409 CONFLICT
+    const dup = await request(app)
+      .patch(`/api/v1/admin/genres/${g1.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .set("Content-Type", "application/json")
+      .send({ name: "tâm lý" });
+    expect(dup.status).toBe(409);
+    expect(dup.body.code).toBe(ERROR_CODES.CONFLICT);
+
+    // Nonexistent UUID -> 404 RESOURCE_NOT_FOUND
+    const missing = await request(app)
+      .patch("/api/v1/admin/genres/bbbb9999-9999-4999-8999-999999999999")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .set("Content-Type", "application/json")
+      .send({ name: "Kinh dị" });
+    expect(missing.status).toBe(404);
+    expect(missing.body.code).toBe(ERROR_CODES.RESOURCE_NOT_FOUND);
+
+    // Invalid UUID or invalid body -> 422 VALIDATION_ERROR
+    const badUuid = await request(app)
+      .patch("/api/v1/admin/genres/not-a-uuid")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .set("Content-Type", "application/json")
+      .send({ name: "Kinh dị" });
+    expect(badUuid.status).toBe(422);
+
+    const badBody = await request(app)
+      .patch(`/api/v1/admin/genres/${g1.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .set("Content-Type", "application/json")
+      .send({});
+    expect(badBody.status).toBe(422);
   });
 });

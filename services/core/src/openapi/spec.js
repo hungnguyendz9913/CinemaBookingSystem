@@ -19,6 +19,7 @@ import {
   createMoviePatchRequestSchema,
   errorEnvelopeSchema,
   genreCreateRequestSchema,
+  genrePatchRequestSchema,
   genreSchema,
   healthResponseSchema,
   loginRequestSchema,
@@ -139,6 +140,11 @@ export function buildCoreOpenApiDocument() {
     registry,
     "GenreCreateRequest",
     genreCreateRequestSchema,
+  );
+  const GenrePatchRequest = registerSharedSchema(
+    registry,
+    "GenrePatchRequest",
+    genrePatchRequestSchema,
   );
   const GenrePage = registerSharedSchema(
     registry,
@@ -682,6 +688,10 @@ export function buildCoreOpenApiDocument() {
     movieId: z.uuid(),
   });
 
+  const genreIdParamsSchema = z.object({
+    genreId: z.uuid(),
+  });
+
   registry.registerPath({
     method: "get",
     path: "/api/v1/admin/genres",
@@ -734,6 +744,40 @@ export function buildCoreOpenApiDocument() {
       409: jsonError("Duplicate genre name (case-insensitive CONFLICT)."),
       413: jsonError("Request payload exceeds configured limit."),
       422: jsonError("Genre validation failed."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "patch",
+    path: "/api/v1/admin/genres/{genreId}",
+    operationId: "updateAdminGenre",
+    tags: ["Admin Catalog"],
+    summary: "Rename a movie genre (ADM-12B, BR-105)",
+    description:
+      "Renames an existing genre using normalized formatting while enforcing case-insensitive uniqueness.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      params: genreIdParamsSchema,
+      body: {
+        required: true,
+        description: "Genre rename payload.",
+        content: { "application/json": { schema: GenrePatchRequest } },
+      },
+    },
+    responses: {
+      200: {
+        description: "Genre renamed.",
+        content: { "application/json": { schema: Genre } },
+      },
+      400: jsonError("Invalid Content-Type or malformed JSON."),
+      401: jsonError("Missing or invalid access token."),
+      403: jsonError("Caller does not hold the admin role (AUTH_FORBIDDEN)."),
+      404: jsonError("Genre not found."),
+      409: jsonError("Duplicate genre name (case-insensitive CONFLICT)."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Genre ID or payload validation failed."),
       429: jsonError("Global IP rate limit exceeded."),
       500: jsonError("Unexpected internal server error."),
     },

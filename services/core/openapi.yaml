@@ -244,6 +244,16 @@ components:
       required:
         - "name"
       additionalProperties: false
+    GenrePatchRequest:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 100
+      required:
+        - "name"
+      additionalProperties: false
     GenrePage:
       type: "object"
       properties:
@@ -2127,6 +2137,90 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         422:
           description: "Genre validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/genres/{genreId}":
+    patch:
+      operationId: "updateAdminGenre"
+      tags:
+        - "Admin Catalog"
+      summary: "Rename a movie genre (ADM-12B, BR-105)"
+      description: "Renames an existing genre using normalized formatting while enforcing case-insensitive uniqueness."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "genreId"
+          in: "path"
+      requestBody:
+        required: true
+        description: "Genre rename payload."
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/GenrePatchRequest"
+      responses:
+        200:
+          description: "Genre renamed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Genre"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing or invalid access token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Caller does not hold the admin role (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Genre not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Duplicate genre name (case-insensitive CONFLICT)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Genre ID or payload validation failed."
           content:
             "application/json":
               schema:

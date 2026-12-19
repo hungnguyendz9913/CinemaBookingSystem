@@ -9,6 +9,7 @@ import {
   createPosterUrlSchema,
   errorEnvelopeSchema,
   genreCreateRequestSchema,
+  genrePatchRequestSchema,
   genreSchema,
   isValidCloudinaryPosterUrl,
   pageSchema,
@@ -174,6 +175,18 @@ describe("packages/shared admin catalog schemas (ADM-11..ADM-16)", () => {
       id: VALID_UUID_2,
       name: "Drama",
     });
+    expect(
+      genrePatchRequestSchema.parse({ name: "  chính   kịch " }),
+    ).toEqual({
+      name: "Chính kịch",
+    });
+    expect(genrePatchRequestSchema.safeParse({}).success).toBe(false);
+    expect(
+      genrePatchRequestSchema.safeParse({ name: "---" }).success,
+    ).toBe(false);
+    expect(
+      genrePatchRequestSchema.safeParse({ name: "Drama", extra: 1 }).success,
+    ).toBe(false);
   });
 
   it("adminGenreListQuerySchema enforces page/pageSize bounds, trimmed q, and strict keys", () => {
