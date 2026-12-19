@@ -1,0 +1,95 @@
+import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
+import { AppError } from "../errors/app-error.js";
+
+/**
+ * Escape `%`, `_`, and `\` wildcards for parameterized PostgreSQL `ILIKE ... ESCAPE '\\'` queries.
+ * @param {string} value
+ * @returns {string}
+ */
+export function escapeLikePattern(value) {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+
+/**
+ * Map a `genres` DB row to the allowlisted `Genre` DTO (`SEC-08`).
+ * @param {{ id: string, name: string }} row
+ * @returns {{ id: string, name: string }}
+ */
+export function toGenreDto(row) {
+  return {
+    id: row.id,
+    name: row.name,
+  };
+}
+
+/**
+ * Domain service for Admin genre listing and creation (`ADM-11`, `ADM-12`, `BR-105`, `M-03`).
+ * @param {{
+ *   genreRepository: ReturnType<import("../repositories/genre-repository.js").createGenreRepository>,
+ * }} deps
+ */
+export function createGenreService({ genreRepository }) {
+  return {
+    /**
+     * @param {{ page?: number, pageSize?: number, q?: string }} [query]
+     */
+    async listGenres({ page = 1, pageSize = 20, q } = {}) {
+      const qPattern =
+        typeof q === "string" && q.length > 0
+          ? `%${escapeLikePattern(q)}%`
+          : undefined;
+      const { items, totalItems } = await genreRepository.list({
+        page,
+        pageSize,
+        qPattern,
+      });
+
+      return {
+        items: items.map(toGenreDto),
+        page,
+        pageSize,
+        totalItems,
+      };
+    },
+
+    /**
+     * @param {{ name: string }} input
+     */
+    async createGenre({ name }) {
+      const trimmedName = typeof name === "string" ? name.trim() : "";
+      if (trimmedName.length === 0 || trimmedName.length > 100) {
+        throw new AppError({
+          statusCode: 422,
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: "Request validation failed",
+          details: [
+            {
+              field: "name",
+              message: "Genre name must be between 1 and 100 characters",
+            },
+          ],
+        });
+      }
+
+      try {
+        const created = await genreRepository.create(trimmedName);
+        return toGenreDto(created);
+      } catch (err) {
+        if (/** @type {any} */ (err)?.code === "23505") {
+          throw new AppError({
+            statusCode: 409,
+            code: ERROR_CODES.CONFLICT,
+            message: "Thể loại phim đã tồn tại.",
+            details: [
+              {
+                field: "name",
+                message: "Tên thể loại này đã tồn tại.",
+              },
+            ],
+          });
+        }
+        throw err;
+      }
+    },
+  };
+}

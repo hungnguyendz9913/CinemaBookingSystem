@@ -2,6 +2,11 @@ import knex from "knex";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createKnexConfig } from "../../knexfile.js";
 import { DEMO_CLUSTERS, seed } from "../../src/db/seeds/01_roles_and_demo_users.js";
+import {
+  DEMO_GENRES,
+  DEMO_MOVIES,
+  seed as seedCatalog,
+} from "../../src/db/seeds/02_catalog.js";
 
 describe("Core DB migrations, seed idempotency & schema constraints", () => {
   /** @type {import("knex").Knex} */
@@ -34,6 +39,9 @@ describe("Core DB migrations, seed idempotency & schema constraints", () => {
         "account_tokens",
         "refresh_tokens",
         "core_outbox_events",
+        "genres",
+        "movies",
+        "movie_genres",
       ]),
     );
 
@@ -150,5 +158,59 @@ describe("Core DB migrations, seed idempotency & schema constraints", () => {
         status: "unknown_status",
       }),
     ).rejects.toThrow(/chk_core_outbox_status/);
+  });
+
+  it("enforces catalog constraints (uq_genres_lower_name M-03, duration > 0, ON DELETE RESTRICT M-02) and idempotent 02_catalog seed", async () => {
+    const prev = process.env.DEMO_SEED_ENABLED;
+    process.env.DEMO_SEED_ENABLED = "true";
+    try {
+      await seedCatalog(db);
+      await seedCatalog(db);
+
+      const genres = await db("genres").select("id", "name").orderBy("name");
+      expect(genres.length).toBeGreaterThanOrEqual(DEMO_GENRES.length);
+
+      const movies = await db("movies").select("id", "title");
+      expect(movies.length).toBeGreaterThanOrEqual(DEMO_MOVIES.length);
+    } finally {
+      if (prev === undefined) delete process.env.DEMO_SEED_ENABLED;
+      else process.env.DEMO_SEED_ENABLED = prev;
+    }
+
+    const [drama] = await db("genres")
+      .insert({ name: "TestCaseDrama" })
+      .returning(["id", "name"]);
+    expect(drama.name).toBe("TestCaseDrama");
+
+    // M-03: case-insensitive duplicate blocked by uq_genres_lower_name
+    await expect(
+      db("genres").insert({ name: "testcasedrama" }),
+    ).rejects.toThrow(/uq_genres_lower_name/);
+
+    // duration_minutes > 0 check
+    await expect(
+      db("movies").insert({
+        title: "Invalid Duration",
+        description: "Desc",
+        duration_minutes: 0,
+      }),
+    ).rejects.toThrow(/chk_movies_duration_positive/);
+
+    // M-02: ON DELETE RESTRICT on both movies and genres referenced by movie_genres
+    const [movie] = await db("movies")
+      .insert({
+        title: "Restrict Check Movie",
+        description: "Desc",
+        duration_minutes: 100,
+      })
+      .returning(["id"]);
+    await db("movie_genres").insert({ movie_id: movie.id, genre_id: drama.id });
+
+    await expect(db("movies").where({ id: movie.id }).del()).rejects.toThrow(
+      /fk_movie_genres_movie/,
+    );
+    await expect(db("genres").where({ id: drama.id }).del()).rejects.toThrow(
+      /fk_movie_genres_genre/,
+    );
   });
 });

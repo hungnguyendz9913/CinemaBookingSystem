@@ -5,17 +5,24 @@ import {
 } from "@asteasolutions/zod-to-openapi";
 import { z } from "zod";
 import {
+  adminMovieSchema,
   authMessageResponseSchema,
   authSessionResponseSchema,
+  catalogStatusSchema,
   cinemaClusterCreateSchema,
   cinemaClusterListQuerySchema,
   cinemaClusterPageSchema,
   cinemaClusterParamsSchema,
   cinemaClusterPatchSchema,
   cinemaClusterSchema,
+  createMovieCreateRequestSchema,
+  createMoviePatchRequestSchema,
   errorEnvelopeSchema,
+  genreCreateRequestSchema,
+  genreSchema,
   healthResponseSchema,
   loginRequestSchema,
+  pageSchema,
   registerRequestSchema,
   resendVerificationRequestSchema,
   screeningRoomCreateSchema,
@@ -70,6 +77,18 @@ export function buildCoreOpenApiDocument() {
     },
   );
 
+  const bearerAuth = registry.registerComponent(
+    "securitySchemes",
+    "BearerAuth",
+    {
+      type: "http",
+      scheme: "bearer",
+      bearerFormat: "JWT",
+      description:
+        "Short-lived 15-minute HS256 access token held in memory (`SEC-01`).",
+    },
+  );
+
   const HealthResponse = registerSharedSchema(
     registry,
     "HealthResponse",
@@ -109,6 +128,42 @@ export function buildCoreOpenApiDocument() {
     registry,
     "AuthSessionResponse",
     authSessionResponseSchema,
+  );
+  const CatalogStatus = registerSharedSchema(
+    registry,
+    "CatalogStatus",
+    catalogStatusSchema,
+  );
+  const Genre = registerSharedSchema(registry, "Genre", genreSchema);
+  const GenreCreateRequest = registerSharedSchema(
+    registry,
+    "GenreCreateRequest",
+    genreCreateRequestSchema,
+  );
+  const GenrePage = registerSharedSchema(
+    registry,
+    "GenrePage",
+    pageSchema(genreSchema),
+  );
+  const AdminMovie = registerSharedSchema(
+    registry,
+    "AdminMovie",
+    adminMovieSchema,
+  );
+  const MovieCreateRequest = registerSharedSchema(
+    registry,
+    "MovieCreateRequest",
+    createMovieCreateRequestSchema("cloud"),
+  );
+  const MoviePatchRequest = registerSharedSchema(
+    registry,
+    "MoviePatchRequest",
+    createMoviePatchRequestSchema("cloud"),
+  );
+  const AdminMoviePage = registerSharedSchema(
+    registry,
+    "AdminMoviePage",
+    pageSchema(adminMovieSchema),
   );
 
   const originHeadersSchema = z.object({
@@ -612,6 +667,194 @@ export function buildCoreOpenApiDocument() {
     },
   });
 
+  const adminGenresQuerySchema = z.object({
+    page: z.number().int().min(1).default(1).optional(),
+    pageSize: z.number().int().min(1).max(100).default(20).optional(),
+    q: z.string().min(1).max(100).optional(),
+  });
+
+  const adminMoviesQuerySchema = adminGenresQuerySchema.extend({
+    genreId: z.uuid().optional(),
+    status: CatalogStatus.optional(),
+  });
+
+  const movieIdParamsSchema = z.object({
+    movieId: z.uuid(),
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/admin/genres",
+    operationId: "listAdminGenres",
+    tags: ["Admin Catalog"],
+    summary: "List and search genres (ADM-11, BR-105)",
+    description:
+      "Returns a paginated list of movie genres sorted by name ascending, then ID, with optional case-insensitive substring filter `q`.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      query: adminGenresQuerySchema,
+    },
+    responses: {
+      200: {
+        description: "Paginated genre list.",
+        content: { "application/json": { schema: GenrePage } },
+      },
+      401: jsonError("Missing or invalid access token."),
+      403: jsonError("Caller does not hold the admin role (AUTH_FORBIDDEN)."),
+      422: jsonError("Unsupported filter, sort, or pagination bound."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/admin/genres",
+    operationId: "createAdminGenre",
+    tags: ["Admin Catalog"],
+    summary: "Create a movie genre (ADM-12, BR-105, M-03)",
+    description:
+      "Creates a new genre with trimmed name preserving original casing while enforcing case-insensitive uniqueness.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      body: {
+        required: true,
+        description: "Genre creation payload.",
+        content: { "application/json": { schema: GenreCreateRequest } },
+      },
+    },
+    responses: {
+      201: {
+        description: "Genre created.",
+        content: { "application/json": { schema: Genre } },
+      },
+      400: jsonError("Invalid Content-Type or malformed JSON."),
+      401: jsonError("Missing or invalid access token."),
+      403: jsonError("Caller does not hold the admin role (AUTH_FORBIDDEN)."),
+      409: jsonError("Duplicate genre name (case-insensitive CONFLICT)."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Genre validation failed."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/admin/movies",
+    operationId: "listAdminMovies",
+    tags: ["Admin Catalog"],
+    summary: "List, search, and filter admin movies (ADM-13, BR-106)",
+    description:
+      "Returns paginated AdminMovie records sorted by title ascending, then ID, supporting optional `q`, `genreId`, and `status` filters.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      query: adminMoviesQuerySchema,
+    },
+    responses: {
+      200: {
+        description: "Paginated admin movie list.",
+        content: { "application/json": { schema: AdminMoviePage } },
+      },
+      401: jsonError("Missing or invalid access token."),
+      403: jsonError("Caller does not hold the admin role (AUTH_FORBIDDEN)."),
+      422: jsonError("Unsupported filter, sort, or pagination bound."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/admin/movies",
+    operationId: "createAdminMovie",
+    tags: ["Admin Catalog"],
+    summary: "Create a movie (ADM-14, BR-105, M-04, M-07)",
+    description:
+      "Creates an active movie with validated metadata, unique existing genreIds, and an optional versioned Cloudinary HTTPS poster URL.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      body: {
+        required: true,
+        description: "Movie creation payload.",
+        content: { "application/json": { schema: MovieCreateRequest } },
+      },
+    },
+    responses: {
+      201: {
+        description: "Movie created.",
+        content: { "application/json": { schema: AdminMovie } },
+      },
+      400: jsonError("Invalid Content-Type or malformed JSON."),
+      401: jsonError("Missing or invalid access token."),
+      403: jsonError("Caller does not hold the admin role (AUTH_FORBIDDEN)."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Movie field, genreIds, or posterUrl validation failed."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/admin/movies/{movieId}",
+    operationId: "getAdminMovie",
+    tags: ["Admin Catalog"],
+    summary: "Get movie detail for admin (ADM-15, M-05)",
+    description:
+      "Returns active or archived AdminMovie detail including assigned genres and status.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      params: movieIdParamsSchema,
+    },
+    responses: {
+      200: {
+        description: "Movie detail.",
+        content: { "application/json": { schema: AdminMovie } },
+      },
+      401: jsonError("Missing or invalid access token."),
+      403: jsonError("Caller does not hold the admin role (AUTH_FORBIDDEN)."),
+      404: jsonError("Movie not found (RESOURCE_NOT_FOUND)."),
+      422: jsonError("Invalid movieId parameter."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "patch",
+    path: "/api/v1/admin/movies/{movieId}",
+    operationId: "patchAdminMovie",
+    tags: ["Admin Catalog"],
+    summary: "Update, archive, or restore a movie (ADM-16, BR-106, BR-107, M-06)",
+    description:
+      "Applies partial updates, clears posterUrl on null, replaces genre associations, handles idempotent archive/restore state repeats, and rejects archiving when live showtimes exist (409 CATALOG_IN_USE).",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      params: movieIdParamsSchema,
+      body: {
+        required: true,
+        description: "Non-empty partial movie update payload.",
+        content: { "application/json": { schema: MoviePatchRequest } },
+      },
+    },
+    responses: {
+      200: {
+        description: "Updated movie detail.",
+        content: { "application/json": { schema: AdminMovie } },
+      },
+      400: jsonError("Invalid Content-Type or malformed JSON."),
+      401: jsonError("Missing or invalid access token."),
+      403: jsonError("Caller does not hold the admin role (AUTH_FORBIDDEN)."),
+      404: jsonError("Movie not found (RESOURCE_NOT_FOUND)."),
+      409: jsonError("Live on_sale or started showtime blocks archiving (CATALOG_IN_USE)."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Empty PATCH or invalid field/genreIds/posterUrl."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
   const generator = new OpenApiGeneratorV31(registry.definitions);
   return generator.generateDocument({
     openapi: "3.1.0",
@@ -647,6 +890,10 @@ export function buildCoreOpenApiDocument() {
       {
         name: "Cinema configuration",
         description: "Admin operations for cinema clusters.",
+      },
+      {
+        name: "Admin Catalog",
+        description: "Admin-only movie genre and movie catalog management (ADM-11 through ADM-16).",
       },
     ],
   });

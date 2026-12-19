@@ -46,6 +46,7 @@ const env = {
   NOTIFICATION_S2S_API_KEY: s2sApiKey,
   CORE_S2S_API_KEY_HASH: createHash("sha256").update(s2sApiKey).digest("hex"),
   EMAIL_FROM: "no-reply@cinema.local",
+  CLOUDINARY_CLOUD_NAME: "cinema-test",
 };
 for (const name of services) env[name.toUpperCase() + "_DB_PASSWORD"] = token();
 

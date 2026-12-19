@@ -17,6 +17,14 @@ Primary public backend service for authentication, session lifecycle, RBAC/singl
   - `scopeToCinema` / `getScopedClusterFilter` / `assertClusterAccess` — Server-derived cluster isolation for `staff`/`manager` returning `404 RESOURCE_NOT_FOUND` on foreign clusters (`BR-92`).
 - **Transactional Outbox Relay (`src/workers/outbox-worker.js`):**
   - Claims `core_outbox_events` with `FOR UPDATE SKIP LOCKED` + `60s` lease, decrypts AES-256-GCM payload, signs `Ed25519` S2S JWT (`exp <= 60s`) + `X-API-Key`, retries up to `6` attempts within proof `expires_at`, and scrubs sensitive payload on terminal outcomes.
+- **Admin Movie Catalog API (`/api/v1/admin/*`, `ADM-11`–`ADM-16`, `BR-105`–`BR-107`):**
+  - `GET /api/v1/admin/genres` — Admin-only paginated genre list (`name ASC, id ASC`) with escaped case-insensitive `q` filter and `Cache-Control: no-store`.
+  - `POST /api/v1/admin/genres` — Admin-only genre creation preserving trimmed display casing while enforcing case-insensitive uniqueness (`uq_genres_lower_name`, `409 CONFLICT`).
+  - `GET /api/v1/admin/movies` — Admin-only paginated movie list (`title ASC, id ASC`) with `q`, `genreId`, `status` filters and batched genre loading (`PERF-01`).
+  - `POST /api/v1/admin/movies` — Admin-only movie creation validating `description` (`trim().min(1)`), positive int32 duration, unique existing `genreIds`, and versioned HTTPS Cloudinary `posterUrl` (`CLOUDINARY_CLOUD_NAME`, no transformation segments).
+  - `GET /api/v1/admin/movies/:movieId` — Admin-only movie detail for active or archived movies (`404 RESOURCE_NOT_FOUND` when absent).
+  - `PATCH /api/v1/admin/movies/:movieId` — Admin-only partial updates, `posterUrl: null` clearing, `genreIds` replacement, idempotent repeated archive/restore (`200 OK`), and `409 CATALOG_IN_USE` guard when live `on_sale`/`started` showtimes exist (`showtimes` table integration check pending Venue/Showtime migrations).
+- **Database Tables (`core_db`):** `roles`, `cinema_clusters`, `users`, `account_tokens`, `refresh_tokens`, `core_outbox_events`, `genres`, `movies`, `movie_genres` (`ON DELETE RESTRICT` on both FKs).
 - **OpenAPI 3.1 Contract & Docs:** Serves `/openapi.json` and Swagger UI at `/docs`, validated against `openapi.yaml` via Redocly CLI (`check:openapi`).
 
 ## Environment Variables
@@ -39,6 +47,7 @@ Validated fail-fast on startup in `src/config/env.js`:
 | `OUTBOX_ENCRYPTION_KEY` | Distinct 256-bit hex AES-GCM key (`<keyId>:<64-hex>`) for `core_outbox_events` |
 | `S2S_ED25519_KEY_ID`, `S2S_ED25519_PRIVATE_KEY` | Core S2S Ed25519 signing identity |
 | `NOTIFICATION_SERVICE_URL`, `NOTIFICATION_S2S_API_KEY` | Internal Notification service base URL and shared API key |
+| `CLOUDINARY_CLOUD_NAME` | Configured Cloudinary cloud name for Admin movie poster URL validation (defaults to `local-dev-cinema` outside production) |
 
 ## Scripts
 

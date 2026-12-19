@@ -18,6 +18,8 @@ tags:
     description: "Customer registration, email verification, credential sign-in, single-use refresh rotation, and logout."
   - name: "Cinema configuration"
     description: "Admin operations for cinema clusters."
+  - name: "Admin Catalog"
+    description: "Admin-only movie genre and movie catalog management (ADM-11 through ADM-16)."
 components:
   securitySchemes:
     RefreshCookieAuth:
@@ -25,6 +27,11 @@ components:
       in: "cookie"
       name: "refresh_token"
       description: "Single-use opaque refresh token in HttpOnly, SameSite=Strict, Path=/api/v1/auth cookie (SEC-02)."
+    BearerAuth:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+      description: "Short-lived 15-minute HS256 access token held in memory (`SEC-01`)."
     AdminBearerAuth:
       type: "http"
       scheme: "bearer"
@@ -208,6 +215,249 @@ components:
         - "accessToken"
         - "expiresInSeconds"
         - "user"
+    CatalogStatus:
+      type: "string"
+      enum:
+        - "active"
+        - "archived"
+    Genre:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 100
+      required:
+        - "id"
+        - "name"
+      additionalProperties: false
+    GenreCreateRequest:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 100
+      required:
+        - "name"
+      additionalProperties: false
+    GenrePage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                format: "uuid"
+              name:
+                type: "string"
+                minLength: 1
+                maxLength: 100
+            required:
+              - "id"
+              - "name"
+            additionalProperties: false
+        page:
+          type: "integer"
+          minimum: 1
+        pageSize:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: "integer"
+          minimum: 0
+      required:
+        - "items"
+        - "page"
+        - "pageSize"
+        - "totalItems"
+    AdminMovie:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        title:
+          type: "string"
+          minLength: 1
+          maxLength: 255
+        posterUrl:
+          type:
+            - "string"
+            - "null"
+        genres:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                format: "uuid"
+              name:
+                type: "string"
+                minLength: 1
+                maxLength: 100
+            required:
+              - "id"
+              - "name"
+            additionalProperties: false
+        description:
+          type: "string"
+          minLength: 1
+        durationMinutes:
+          type: "integer"
+          minimum: 1
+          maximum: 2147483647
+        status:
+          type: "string"
+          enum:
+            - "active"
+            - "archived"
+      required:
+        - "id"
+        - "title"
+        - "posterUrl"
+        - "genres"
+        - "description"
+        - "durationMinutes"
+        - "status"
+      additionalProperties: false
+    MovieCreateRequest:
+      type: "object"
+      properties:
+        title:
+          type: "string"
+          minLength: 1
+          maxLength: 255
+        description:
+          type: "string"
+          minLength: 1
+        durationMinutes:
+          type: "integer"
+          minimum: 1
+          maximum: 2147483647
+        genreIds:
+          type: "array"
+          items:
+            type: "string"
+            format: "uuid"
+        posterUrl:
+          type:
+            - "string"
+            - "null"
+      required:
+        - "title"
+        - "description"
+        - "durationMinutes"
+        - "genreIds"
+      additionalProperties: false
+    MoviePatchRequest:
+      type: "object"
+      properties:
+        title:
+          type: "string"
+          minLength: 1
+          maxLength: 255
+        description:
+          type: "string"
+          minLength: 1
+        durationMinutes:
+          type: "integer"
+          minimum: 1
+          maximum: 2147483647
+        genreIds:
+          type: "array"
+          items:
+            type: "string"
+            format: "uuid"
+        posterUrl:
+          type:
+            - "string"
+            - "null"
+        status:
+          type: "string"
+          enum:
+            - "active"
+            - "archived"
+      additionalProperties: false
+    AdminMoviePage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                format: "uuid"
+              title:
+                type: "string"
+                minLength: 1
+                maxLength: 255
+              posterUrl:
+                type:
+                  - "string"
+                  - "null"
+              genres:
+                type: "array"
+                items:
+                  type: "object"
+                  properties:
+                    id:
+                      type: "string"
+                      format: "uuid"
+                    name:
+                      type: "string"
+                      minLength: 1
+                      maxLength: 100
+                  required:
+                    - "id"
+                    - "name"
+                  additionalProperties: false
+              description:
+                type: "string"
+                minLength: 1
+              durationMinutes:
+                type: "integer"
+                minimum: 1
+                maximum: 2147483647
+              status:
+                type: "string"
+                enum:
+                  - "active"
+                  - "archived"
+            required:
+              - "id"
+              - "title"
+              - "posterUrl"
+              - "genres"
+              - "description"
+              - "durationMinutes"
+              - "status"
+            additionalProperties: false
+        page:
+          type: "integer"
+          minimum: 1
+        pageSize:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: "integer"
+          minimum: 0
+      required:
+        - "items"
+        - "page"
+        - "pageSize"
+        - "totalItems"
     CinemaCluster:
       type: "object"
       properties:
@@ -1744,6 +1994,431 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         429:
           description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/genres":
+    get:
+      operationId: "listAdminGenres"
+      tags:
+        - "Admin Catalog"
+      summary: "List and search genres (ADM-11, BR-105)"
+      description: "Returns a paginated list of movie genres sorted by name ascending, then ID, with optional case-insensitive substring filter `q`."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "integer"
+            minimum: 1
+            default: 1
+          required: false
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            default: 20
+          required: false
+          name: "pageSize"
+          in: "query"
+        - schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
+          required: false
+          name: "q"
+          in: "query"
+      responses:
+        200:
+          description: "Paginated genre list."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/GenrePage"
+        401:
+          description: "Missing or invalid access token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Caller does not hold the admin role (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Unsupported filter, sort, or pagination bound."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: "createAdminGenre"
+      tags:
+        - "Admin Catalog"
+      summary: "Create a movie genre (ADM-12, BR-105, M-03)"
+      description: "Creates a new genre with trimmed name preserving original casing while enforcing case-insensitive uniqueness."
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        description: "Genre creation payload."
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/GenreCreateRequest"
+      responses:
+        201:
+          description: "Genre created."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Genre"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing or invalid access token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Caller does not hold the admin role (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Duplicate genre name (case-insensitive CONFLICT)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Genre validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/movies":
+    get:
+      operationId: "listAdminMovies"
+      tags:
+        - "Admin Catalog"
+      summary: "List, search, and filter admin movies (ADM-13, BR-106)"
+      description: "Returns paginated AdminMovie records sorted by title ascending, then ID, supporting optional `q`, `genreId`, and `status` filters."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "integer"
+            minimum: 1
+            default: 1
+          required: false
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            default: 20
+          required: false
+          name: "pageSize"
+          in: "query"
+        - schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
+          required: false
+          name: "q"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: false
+          name: "genreId"
+          in: "query"
+        - schema:
+            "$ref": "#/components/schemas/CatalogStatus"
+          required: false
+          name: "status"
+          in: "query"
+      responses:
+        200:
+          description: "Paginated admin movie list."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AdminMoviePage"
+        401:
+          description: "Missing or invalid access token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Caller does not hold the admin role (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Unsupported filter, sort, or pagination bound."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: "createAdminMovie"
+      tags:
+        - "Admin Catalog"
+      summary: "Create a movie (ADM-14, BR-105, M-04, M-07)"
+      description: "Creates an active movie with validated metadata, unique existing genreIds, and an optional versioned Cloudinary HTTPS poster URL."
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        description: "Movie creation payload."
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/MovieCreateRequest"
+      responses:
+        201:
+          description: "Movie created."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AdminMovie"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing or invalid access token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Caller does not hold the admin role (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Movie field, genreIds, or posterUrl validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/movies/{movieId}":
+    get:
+      operationId: "getAdminMovie"
+      tags:
+        - "Admin Catalog"
+      summary: "Get movie detail for admin (ADM-15, M-05)"
+      description: "Returns active or archived AdminMovie detail including assigned genres and status."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "movieId"
+          in: "path"
+      responses:
+        200:
+          description: "Movie detail."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AdminMovie"
+        401:
+          description: "Missing or invalid access token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Caller does not hold the admin role (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Movie not found (RESOURCE_NOT_FOUND)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid movieId parameter."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    patch:
+      operationId: "patchAdminMovie"
+      tags:
+        - "Admin Catalog"
+      summary: "Update, archive, or restore a movie (ADM-16, BR-106, BR-107, M-06)"
+      description: "Applies partial updates, clears posterUrl on null, replaces genre associations, handles idempotent archive/restore state repeats, and rejects archiving when live showtimes exist (409 CATALOG_IN_USE)."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "movieId"
+          in: "path"
+      requestBody:
+        required: true
+        description: "Non-empty partial movie update payload."
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/MoviePatchRequest"
+      responses:
+        200:
+          description: "Updated movie detail."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AdminMovie"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing or invalid access token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Caller does not hold the admin role (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Movie not found (RESOURCE_NOT_FOUND)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Live on_sale or started showtime blocks archiving (CATALOG_IN_USE)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Empty PATCH or invalid field/genreIds/posterUrl."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
           content:
             "application/json":
               schema:
