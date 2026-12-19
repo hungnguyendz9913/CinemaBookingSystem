@@ -46,6 +46,7 @@ export function AuthSessionProvider({
   const [state, dispatch] = useReducer(authReducer, initialState);
 
   const stateRef = useRef(state);
+  const accessTokenRef = useRef(initialState.accessToken);
   const activeUserRef = useRef(initialState.user ?? null);
   const sessionGenerationRef = useRef(0);
   useEffect(() => {
@@ -70,6 +71,9 @@ export function AuthSessionProvider({
         return false;
       }
       const nextUser = session.user ?? null;
+      // Protected queries may start as their route mounts. Make the new
+      // credential available before dispatch and before cache observers run.
+      accessTokenRef.current = session.accessToken;
       if (hasAuthIdentityChanged(activeUserRef.current, nextUser)) {
         sessionGenerationRef.current += 1;
         queryClient.clear();
@@ -87,6 +91,7 @@ export function AuthSessionProvider({
         sessionGenerationRef.current += 1;
       }
       activeUserRef.current = null;
+      accessTokenRef.current = null;
       queryClient.clear();
       if (reason === "origin_forbidden") {
         dispatch({ type: AUTH_ACTIONS.ORIGIN_FORBIDDEN });
@@ -138,7 +143,7 @@ export function AuthSessionProvider({
 
     try {
       const renewed = await getCoordinator().refreshOnce({
-        staleAccessToken: current.accessToken,
+        staleAccessToken: accessTokenRef.current,
         refreshFn: (params = {}) => authApi.refresh({ signal: params.signal }),
       });
       if (!renewed || requestGeneration !== sessionGenerationRef.current) {
@@ -215,7 +220,7 @@ export function AuthSessionProvider({
   const authorizedRequest = useCallback(
     async (path, options = {}) => {
       const requestGeneration = sessionGenerationRef.current;
-      const token = stateRef.current.accessToken;
+      const token = accessTokenRef.current;
       try {
         return await authApi.requestAuthorized(path, options, token);
       } catch (err) {

@@ -7,12 +7,27 @@ import { z } from "zod";
 import {
   authMessageResponseSchema,
   authSessionResponseSchema,
+  cinemaClusterCreateSchema,
+  cinemaClusterListQuerySchema,
+  cinemaClusterPageSchema,
+  cinemaClusterParamsSchema,
+  cinemaClusterPatchSchema,
+  cinemaClusterSchema,
   errorEnvelopeSchema,
   healthResponseSchema,
   loginRequestSchema,
   registerRequestSchema,
   resendVerificationRequestSchema,
+  screeningRoomCreateSchema,
+  screeningRoomListQuerySchema,
+  screeningRoomPageSchema,
+  screeningRoomParamsSchema,
+  screeningRoomPatchSchema,
+  screeningRoomSchema,
   verifyEmailRequestSchema,
+  publishSeatMapSchema,
+  seatMapIdempotencyKeySchema,
+  seatMapLayoutSchema,
 } from "@cinema-booking-system/shared/schemas";
 
 let zodExtended = false;
@@ -316,6 +331,287 @@ export function buildCoreOpenApiDocument() {
     },
   });
 
+  const adminBearer = registry.registerComponent("securitySchemes", "AdminBearerAuth", {
+    type: "http",
+    scheme: "bearer",
+    bearerFormat: "JWT",
+    description: "Core access token for a user with the Admin role.",
+  });
+  const cluster = registerSharedSchema(registry, "CinemaCluster", cinemaClusterSchema);
+  const clusterPage = registerSharedSchema(registry, "CinemaClusterPage", cinemaClusterPageSchema);
+  const createCluster = registerSharedSchema(registry, "CinemaClusterCreate", cinemaClusterCreateSchema);
+  const patchCluster = registerSharedSchema(registry, "CinemaClusterPatch", cinemaClusterPatchSchema);
+  const clusterPath = "/api/v1/admin/cinema-clusters";
+  const clusterDetailPath = clusterPath + "/{clusterId}";
+  const exampleCluster = {
+    id: "00000000-0000-4000-8000-000000000002",
+    name: "Riverside",
+    location: "District 7",
+    status: "active",
+  };
+  const clusterCommon = {
+    tags: ["Cinema configuration"],
+    security: [{ [adminBearer.name]: [] }],
+  };
+  const clusterErrors = {
+    401: jsonError("Missing, invalid or revoked credentials."),
+    403: jsonError("Admin role required."),
+    422: jsonError("Request validation failed."),
+    429: jsonError("Rate limit exceeded."),
+    500: jsonError("Unexpected internal server error."),
+  };
+  const clusterDetailErrors = {
+    ...clusterErrors,
+    404: jsonError("Cinema cluster not found."),
+  };
+  const clusterWriteErrors = {
+    400: jsonError("Invalid Content-Type or malformed JSON."),
+    413: jsonError("Request payload exceeds configured limit."),
+  };
+  registry.registerPath({
+    ...clusterCommon,
+    method: "get",
+    path: clusterPath,
+    operationId: "listCinemaClusters",
+    summary: "List cinema clusters (ADM-01)",
+    description: "Matching clusters ordered by name then ID. Omit status to include both archive states.",
+    request: { query: cinemaClusterListQuerySchema },
+    responses: {
+      ...clusterErrors,
+      200: {
+        description: "A page of cinema clusters.",
+        content: {
+          "application/json": {
+            schema: clusterPage,
+            example: { items: [exampleCluster], page: 1, pageSize: 20, totalItems: 1 },
+          },
+        },
+      },
+    },
+  });
+  registry.registerPath({
+    ...clusterCommon,
+    method: "post",
+    path: clusterPath,
+    operationId: "createCinemaCluster",
+    summary: "Create a cinema cluster (ADM-02)",
+    request: {
+      body: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: createCluster, example: { name: exampleCluster.name, location: exampleCluster.location },
+          },
+        },
+      },
+    },
+    responses: {
+      ...clusterErrors,
+      ...clusterWriteErrors,
+      201: {
+        description: "Created an active cluster.",
+        content: { "application/json": { schema: cluster, example: exampleCluster } },
+      },
+    },
+  });
+  registry.registerPath({
+    ...clusterCommon,
+    method: "get",
+    path: clusterDetailPath,
+    operationId: "getCinemaCluster",
+    summary: "Read a cinema cluster (ADM-03)",
+    request: { params: cinemaClusterParamsSchema },
+    responses: {
+      ...clusterDetailErrors,
+      200: {
+        description: "An active or archived cluster.",
+        content: { "application/json": { schema: cluster, example: exampleCluster } },
+      },
+    },
+  });
+  registry.registerPath({
+    ...clusterCommon,
+    method: "patch",
+    path: clusterDetailPath,
+    operationId: "updateCinemaCluster",
+    summary: "Edit, archive or restore a cinema cluster (ADM-04)",
+    request: {
+      params: cinemaClusterParamsSchema,
+      body: {
+        required: true,
+        content: { "application/json": { schema: patchCluster, example: { status: "archived" } } },
+      },
+    },
+    responses: {
+      ...clusterDetailErrors,
+      ...clusterWriteErrors,
+      200: {
+        description: "Updated cinema cluster.",
+        content: { "application/json": { schema: cluster, example: { ...exampleCluster, status: "archived" } } },
+      },
+      409: jsonError("CATALOG_IN_USE when a showtime is on sale or in progress."),
+    },
+  });
+
+  const room = registerSharedSchema(registry, "ScreeningRoom", screeningRoomSchema);
+  const roomPage = registerSharedSchema(registry, "ScreeningRoomPage", screeningRoomPageSchema);
+  const createRoom = registerSharedSchema(registry, "ScreeningRoomCreate", screeningRoomCreateSchema);
+  const patchRoom = registerSharedSchema(registry, "ScreeningRoomPatch", screeningRoomPatchSchema);
+  const roomCollectionPath = clusterDetailPath + "/rooms";
+  const roomDetailPath = "/api/v1/admin/rooms/{roomId}";
+  const exampleRoom = {
+    id: "00000000-0000-4000-8000-000000000004",
+    cinemaClusterId: exampleCluster.id,
+    name: "Room 1",
+    status: "active",
+    currentLayoutVersion: 2,
+    schedulable: true,
+  };
+  const unpublishedRoom = { ...exampleRoom, currentLayoutVersion: null, schedulable: false };
+  const roomErrors = { ...clusterErrors, 404: jsonError("Screening room not found.") };
+  registry.registerPath({
+    ...clusterCommon,
+    method: "get",
+    path: roomCollectionPath,
+    operationId: "listScreeningRooms",
+    summary: "List screening rooms (ADM-05)",
+    description: "Rooms of the specified cluster ordered by name then ID. Omit status to include both archive states.",
+    request: { params: cinemaClusterParamsSchema, query: screeningRoomListQuerySchema },
+    responses: {
+      ...clusterDetailErrors,
+      200: {
+        description: "A page of screening rooms.",
+        content: {
+          "application/json": {
+            schema: roomPage,
+            example: { items: [exampleRoom], page: 1, pageSize: 20, totalItems: 1 },
+          },
+        },
+      },
+    },
+  });
+
+  registry.registerPath({
+    ...clusterCommon,
+    method: "post",
+    path: roomCollectionPath,
+    operationId: "createScreeningRoom",
+    summary: "Create a screening room (ADM-06)",
+    request: {
+      params: cinemaClusterParamsSchema,
+      body: {
+        required: true,
+        content: { "application/json": { schema: createRoom, example: { name: exampleRoom.name } } },
+      },
+    },
+    responses: {
+      ...clusterDetailErrors,
+      ...clusterWriteErrors,
+      201: {
+        description: "Created an active room without a published layout.",
+        content: { "application/json": { schema: room, example: unpublishedRoom } },
+      },
+      409: jsonError("CONFLICT when the name already exists in this cluster."),
+    },
+  });
+
+  registry.registerPath({
+    ...clusterCommon,
+    method: "get",
+    path: roomDetailPath,
+    operationId: "getScreeningRoom",
+    summary: "Read a screening room (ADM-07)",
+    request: { params: screeningRoomParamsSchema },
+    responses: {
+      ...roomErrors,
+      200: {
+        description: "Room with its stored parent and effective scheduling readiness.",
+        content: { "application/json": { schema: room, example: exampleRoom } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    ...clusterCommon,
+    method: "patch",
+    path: roomDetailPath,
+    operationId: "updateScreeningRoom",
+    summary: "Edit, archive or restore a screening room (ADM-08)",
+    request: {
+      params: screeningRoomParamsSchema,
+      body: {
+        required: true,
+        content: { "application/json": { schema: patchRoom, example: { status: "active" } } },
+      },
+    },
+    responses: {
+      ...roomErrors,
+      ...clusterWriteErrors,
+      200: {
+        description: "Updated room. The parent cluster remains fixed.",
+        content: { "application/json": { schema: room, example: exampleRoom } },
+      },
+      409: jsonError("CONFLICT for a duplicate room name. CATALOG_IN_USE when a showtime is on sale or in progress."),
+    },
+  });
+
+  const seatMapLayout = registerSharedSchema(registry, "SeatMapLayout", seatMapLayoutSchema);
+  const publishSeatMap = registerSharedSchema(registry, "PublishSeatMap", publishSeatMapSchema);
+  const seatMapPath = roomDetailPath + "/seat-map";
+  const exampleSeats = [{
+    rowLabel: "A", seatNumber: 5, label: "A5", segmentIndex: 0, segmentOrder: 0,
+    gridX: 0, gridY: 0, seatType: "regular", coupleGroup: null,
+  }];
+  const exampleLayout = { roomId: exampleRoom.id, currentVersion: 2, seats: exampleSeats };
+
+  registry.registerPath({
+    ...clusterCommon,
+    method: "get",
+    path: seatMapPath,
+    operationId: "getRoomSeatMap",
+    summary: "Read the current seat map (ADM-09)",
+    request: { params: screeningRoomParamsSchema },
+    responses: {
+      ...roomErrors,
+      200: {
+        description: "The current layout. Before first publication currentVersion is null and seats is empty.",
+        content: { "application/json": { schema: seatMapLayout, example: exampleLayout } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    ...clusterCommon,
+    method: "post",
+    path: seatMapPath + "/versions",
+    operationId: "publishRoomSeatMap",
+    summary: "Publish a seat-map version (ADM-10)",
+    description: "Use null expectedVersion for first publication. Authorized identical retries within 24 hours replay the original outcome.",
+    request: {
+      params: screeningRoomParamsSchema,
+      headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }),
+      body: {
+        required: true,
+        content: {
+          "application/json": { schema: publishSeatMap, example: { expectedVersion: 2, seats: exampleSeats } },
+        },
+      },
+    },
+    responses: {
+      ...roomErrors,
+      ...clusterWriteErrors,
+      400: jsonError("Missing or invalid Idempotency-Key, invalid Content-Type or malformed JSON."),
+      201: {
+        description: "Published layout or original successful result for an identical replay.",
+        content: { "application/json": { schema: seatMapLayout, example: { ...exampleLayout, currentVersion: 3 } } },
+      },
+      409: {
+        ...jsonError("LAYOUT_VERSION_CONFLICT for a stale version, IDEMPOTENCY_CONFLICT for a changed replay, or OPERATION_PENDING for an in-flight duplicate."),
+        headers: { "Retry-After": { description: "Seconds to wait on OPERATION_PENDING.", schema: { type: "integer", minimum: 1 } } },
+      },
+    },
+  });
+
   const generator = new OpenApiGeneratorV31(registry.definitions);
   return generator.generateDocument({
     openapi: "3.1.0",
@@ -347,6 +643,10 @@ export function buildCoreOpenApiDocument() {
       {
         name: "Authentication",
         description: "Customer registration, email verification, credential sign-in, single-use refresh rotation, and logout.",
+      },
+      {
+        name: "Cinema configuration",
+        description: "Admin operations for cinema clusters.",
       },
     ],
   });
