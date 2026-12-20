@@ -15,9 +15,10 @@ services:
     build:
       context: .
       dockerfile: e2e/Dockerfile
-    networks: [cinema_net]
+    # Use Web's loopback interface so Chromium accepts Secure checkout cookies.
+    network_mode: "service:web"
     environment:
-      BASE_URL: http://cinema-web:3000
+      BASE_URL: http://localhost:3000
       MAILPIT_URL: http://mailpit:8025
       CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-local-dev-cinema}
       VITE_CLOUDINARY_CLOUD_NAME: ${VITE_CLOUDINARY_CLOUD_NAME:-local-dev-cinema}
