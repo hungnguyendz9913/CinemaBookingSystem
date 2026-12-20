@@ -34,18 +34,32 @@ test.describe("Public Movie & Showtime Discovery E2E (UC-06, SCR-PUB-01, SCR-PUB
     await expect(page.getByText("Phim Lưu Trữ Mùa Cũ")).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
 
-    // Autocomplete >= 2 unaccented chars + keyboard Escape
+    // Pagination across seeded active catalog (15 active movies -> 2 pages at pageSize=12)
+    await page.getByRole("button", { name: /trang sau/i }).click();
+    await expect(page).toHaveURL(/page=2/);
+    await expect(page.getByText("Cuộc Đua Xuyên Đêm")).toBeVisible();
+    await page.getByRole("button", { name: /trang trước/i }).click();
+    await expect(page).toHaveURL(/\/(\?page=1)?$/);
+
+    // Autocomplete >= 2 unaccented chars + keyboard Escape + selecting suggestion navigates to SCR-PUB-02
     const combobox = page.getByRole("combobox", {
       name: /tìm phim hoặc rạp chiếu/i,
     });
     await combobox.fill("Dong Song");
     const listbox = page.getByRole("listbox", {
-      name: /gợi ý phim và suất chiếu/i,
+      name: /gợi ý phim/i,
     });
     await expect(listbox).toBeVisible();
     await expect(listbox.getByText(/Dòng Sông Ký Ức/).first()).toBeVisible();
     await combobox.press("Escape");
     await expect(listbox).toHaveCount(0);
+
+    await combobox.fill("Quận 1");
+    await expect(listbox).toBeVisible();
+    await listbox.getByRole("option", { name: /Dòng Sông Ký Ức/i }).first().click();
+    await expect(page).toHaveURL(new RegExp(`/movies/${ACTIVE_MOVIE_1_ID}$`));
+    await page.getByRole("link", { name: /quay lại danh sách/i }).click();
+    await expect(page).toHaveURL(/\/$/);
     await combobox.fill("");
 
     // Combined showtime filters + sort switch on desktop
@@ -69,6 +83,15 @@ test.describe("Public Movie & Showtime Discovery E2E (UC-06, SCR-PUB-01, SCR-PUB
     ).toBeVisible();
     await expect(page.getByText(/112 phút/)).toBeVisible();
 
+    // Long movie description expands via Xem thêm and collapses via Thu gọn
+    const expandBtn = page.getByRole("button", { name: /xem thêm/i });
+    await expect(expandBtn).toBeVisible();
+    await expandBtn.click();
+    const collapseBtn = page.getByRole("button", { name: /thu gọn/i });
+    await expect(collapseBtn).toBeVisible();
+    await collapseBtn.click();
+    await expect(page.getByRole("button", { name: /xem thêm/i })).toBeVisible();
+
     await page.getByRole("link", { name: /quay lại danh sách/i }).click();
     await expect(page).toHaveURL(/format=imax/);
     await expect(page).toHaveURL(/timeSlot=evening/);
@@ -84,6 +107,12 @@ test.describe("Public Movie & Showtime Discovery E2E (UC-06, SCR-PUB-01, SCR-PUB
       .getByRole("button", { name: /ngừng mở bán/i })
       .first();
     await expect(disabledShowtime).toBeDisabled();
+
+    // Showtime schedule pagination on SCR-PUB-02 (25 public showtimes -> 2 pages at pageSize=20)
+    await page.getByRole("button", { name: /trang sau/i }).click();
+    await expect(page).toHaveURL(/page=2/);
+    await page.getByRole("button", { name: /trang trước/i }).click();
+    await expect(page).toHaveURL(new RegExp(`/movies/${ACTIVE_MOVIE_1_ID}(\\?page=1)?$`));
 
     const bookableLink = page.locator(
       `a[href="/showtimes/${BOOKABLE_SHOWTIME_ID}/seats"]`,

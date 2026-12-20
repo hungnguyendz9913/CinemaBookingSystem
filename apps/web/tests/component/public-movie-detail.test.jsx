@@ -126,6 +126,11 @@ describe("B11: SCR-PUB-02 movie detail, COMMON-12 & preserved Back navigation", 
     expect(screen.queryByText(/khởi chiếu/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/phân loại/i)).not.toBeInTheDocument();
 
+    // Short description renders without Xem thêm toggle
+    expect(
+      screen.queryByRole("button", { name: /xem thêm/i }),
+    ).not.toBeInTheDocument();
+
     // Back link restores prior SCR-PUB-01 query parameters
     const backLink = screen.getByRole("link", { name: /quay lại danh sách/i });
     expect(backLink).toHaveAttribute("href", "/?q=dao&format=2d&page=2");
@@ -134,6 +139,62 @@ describe("B11: SCR-PUB-02 movie detail, COMMON-12 & preserved Back navigation", 
       expect(router.state.location.pathname).toBe("/");
       expect(router.state.location.search).toBe("?q=dao&format=2d&page=2");
     });
+  });
+
+  it("B11: collapses long movie description with Xem thêm / Thu gọn toggle", async () => {
+    const longTailMarker = "ĐOẠN KẾT ĐẦY CẢM XÚC CHỈ HIỆN KHI MỞ RỘNG.";
+    const longDescription = [
+      "Hành trình trở về vùng sông nước miền Tây sau nhiều năm xa cách đưa nhân vật chính đi qua những bến phà cũ, con rạch nhỏ và khu chợ nổi rộn ràng tiếng rao mỗi sớm mai.",
+      "Giữa nhịp sống đang đổi thay từng ngày, những lá thư tay hoen màu thời gian và giai điệu đờn ca tài tử vang lên bên hiên nhà đã đánh thức lại ký ức tuổi thơ tưởng chừng bị lãng quên suốt hai thập kỷ.",
+      `Cuộc hội ngộ bất ngờ với người bạn thuở thiếu thời mở ra nhiều bí mật gia đình chưa từng được kể, dẫn tới ${longTailMarker}`,
+    ].join("\n\n");
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes(`/movies/${MOVIE_ID}`)) {
+        return new Response(
+          JSON.stringify({ ...MOVIE_DETAIL, description: longDescription }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      }
+      if (url.includes("/cinema-clusters")) {
+        return new Response(
+          JSON.stringify({ items: [], page: 1, pageSize: 100, totalItems: 0 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ items: [], page: 1, pageSize: 20, totalItems: 0 }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    renderAppRoute({ initialEntries: [`/movies/${MOVIE_ID}`] });
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { level: 1, name: "Đào, Phở và Piano" }),
+      ).toBeInTheDocument();
+    });
+
+    const expandButton = screen.getByRole("button", { name: /xem thêm/i });
+    expect(expandButton).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(new RegExp(longTailMarker))).not.toBeInTheDocument();
+
+    fireEvent.click(expandButton);
+    const collapseButton = screen.getByRole("button", { name: /thu gọn/i });
+    expect(collapseButton).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(new RegExp(longTailMarker))).toBeInTheDocument();
+
+    fireEvent.click(collapseButton);
+    expect(screen.getByRole("button", { name: /xem thêm/i })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.queryByText(new RegExp(longTailMarker))).not.toBeInTheDocument();
   });
 
   it("B11: renders COMMON-12 state with link back to / when movie returns 404 RESOURCE_NOT_FOUND", async () => {

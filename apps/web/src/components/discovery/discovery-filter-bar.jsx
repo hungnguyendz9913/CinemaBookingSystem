@@ -148,6 +148,7 @@ function DiscoveryFilterFields({
  *     sort?: string,
  *   },
  *   showSort?: boolean,
+ *   embedded?: boolean,
  *   hasActiveFilters: boolean,
  *   onChange: (patch: Record<string, string>) => void,
  *   onReset: () => void,
@@ -157,6 +158,7 @@ export function DiscoveryFilterBar({
   clusters,
   values,
   showSort = true,
+  embedded = false,
   hasActiveFilters,
   onChange,
   onReset,
@@ -179,7 +181,13 @@ export function DiscoveryFilterBar({
   }
 
   return (
-    <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--card)] p-4 shadow-xs">
+    <div
+      className={
+        embedded
+          ? "space-y-3"
+          : "space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--card)] p-4 shadow-xs"
+      }
+    >
       {/* Mobile trigger row (< 768px) */}
       <div className="flex flex-wrap items-center justify-between gap-2 md:hidden">
         <Button

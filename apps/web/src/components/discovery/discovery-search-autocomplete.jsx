@@ -2,6 +2,7 @@ import { Search, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useNavigate } from "react-router";
 import { useMovieSuggestions } from "../../features/discovery/hooks.js";
+import { groupMovieSuggestions } from "../../features/discovery/suggestions.js";
 import { mapDiscoveryApiError } from "../../features/discovery/validation-messages.js";
 import { renderHighlightedMatch } from "../../lib/search-highlight.jsx";
 import { Alert } from "../ui/alert.jsx";
@@ -10,8 +11,10 @@ import { Button } from "../ui/button.jsx";
 import { Input } from "../ui/input.jsx";
 
 /**
- * Public movie & showtime autocomplete combobox (`SCR-PUB-01`, `PUB-02`, `COMMON-11`).
- * Queries `PUB-02` only when trimmed input reaches 2+ characters, while explicit submit supports 1–100 chars (`PUB-01`).
+ * Public movie search autocomplete combobox (`SCR-PUB-01`, `PUB-02`, `COMMON-11`).
+ * Queries `PUB-02` only when trimmed input reaches 2+ characters, groups raw responses by `movieId`,
+ * and routes every selected suggestion to `/movies/:movieId` (`SCR-PUB-02`), while explicit submit
+ * supports 1–100 chars on `PUB-01`.
  * @param {{
  *   initialQuery?: string,
  *   filters?: {
@@ -21,7 +24,6 @@ import { Input } from "../ui/input.jsx";
  *     timeSlot?: string,
  *   },
  *   fromSearch?: string,
- *   isOperationalView?: boolean,
  *   onSubmitSearch: (trimmedQuery: string) => void,
  * }} props
  */
@@ -29,7 +31,6 @@ export function DiscoverySearchAutocomplete({
   initialQuery = "",
   filters = {},
   fromSearch = "",
-  isOperationalView = false,
   onSubmitSearch,
 }) {
   const inputId = useId();
@@ -70,7 +71,7 @@ export function DiscoverySearchAutocomplete({
     { enabled: debouncedQuery.length >= 2 },
   );
 
-  const suggestions = suggestionsQuery.data?.items ?? [];
+  const suggestions = groupMovieSuggestions(suggestionsQuery.data?.items);
   const showDropdown =
     dropdownOpen && debouncedQuery.length >= 2 && suggestions.length > 0;
 
@@ -85,19 +86,14 @@ export function DiscoverySearchAutocomplete({
 
   /**
    * @param {{
-   *   kind: "movie" | "showtime",
-   *   id: string,
    *   movieId: string,
-   *   label: string,
+   *   title: string,
+   *   subLabel: string | null,
    * }} item
    */
   function handleSelectSuggestion(item) {
     setDropdownOpen(false);
     setActiveIndex(-1);
-    if (item.kind === "showtime" && !isOperationalView) {
-      navigate(`/showtimes/${item.id}/seats`);
-      return;
-    }
     navigate(`/movies/${item.movieId}`, {
       state: { fromSearch },
     });
@@ -196,7 +192,7 @@ export function DiscoverySearchAutocomplete({
                 setActiveIndex(-1);
               }}
               onKeyDown={handleKeyDown}
-              placeholder="Tìm tên phim hoặc cụm rạp (tối thiểu 2 ký tự để gợi ý)..."
+              placeholder="Tìm tên phim hoặc rạp chiếu..."
               className="pl-9 pr-10"
             />
             {draft.length > 0 && (
@@ -223,17 +219,15 @@ export function DiscoverySearchAutocomplete({
             <ul
               id={listboxId}
               role="listbox"
-              aria-label="Gợi ý phim và suất chiếu"
+              aria-label="Gợi ý phim"
               className="absolute left-0 right-0 top-full z-30 mt-1 max-h-80 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--card)] py-1 shadow-lg"
             >
               {suggestions.map((item, idx) => {
                 const isActive = idx === activeIndex;
-                const kindLabel =
-                  item.kind === "showtime" ? "Suất chiếu" : "Phim";
 
                 return (
                   <li
-                    key={`${item.kind}-${item.id}`}
+                    key={item.movieId}
                     id={`${listboxId}-opt-${idx}`}
                     role="option"
                     aria-selected={isActive}
@@ -245,14 +239,18 @@ export function DiscoverySearchAutocomplete({
                         : "text-[var(--foreground)] hover:bg-[var(--muted)]"
                     }`}
                   >
-                    <span className="min-w-0 truncate">
-                      {renderHighlightedMatch(item.label, debouncedQuery)}
-                    </span>
-                    <Badge
-                      variant={item.kind === "showtime" ? "info" : "neutral"}
-                      className="shrink-0"
-                    >
-                      {kindLabel}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium">
+                        {renderHighlightedMatch(item.title, debouncedQuery)}
+                      </p>
+                      {item.subLabel && (
+                        <p className="truncate text-xs text-[var(--muted-foreground)]">
+                          {renderHighlightedMatch(item.subLabel, debouncedQuery)}
+                        </p>
+                      )}
+                    </div>
+                    <Badge variant="neutral" className="shrink-0">
+                      Phim
                     </Badge>
                   </li>
                 );

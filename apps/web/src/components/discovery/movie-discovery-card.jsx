@@ -1,4 +1,3 @@
-import { Clock } from "lucide-react";
 import { Link } from "react-router";
 import { formatCinemaTime } from "@cinema-booking-system/shared/formatters";
 import { cn } from "../../lib/cn.js";
@@ -42,7 +41,7 @@ export function MovieDiscoveryCard({
 
   return (
     <Card className="flex h-full flex-col overflow-hidden p-4">
-      <div className="flex flex-col gap-4 sm:flex-row md:flex-col">
+      <div className="flex flex-1 flex-col gap-4 sm:flex-row md:flex-col">
         <Link
           to={detailPath}
           state={detailState}
@@ -51,7 +50,7 @@ export function MovieDiscoveryCard({
           <PosterImage posterUrl={movie.posterUrl} title={movie.title} />
         </Link>
 
-        <div className="flex flex-1 flex-col justify-between gap-3">
+        <div className="flex flex-1 flex-col gap-3">
           <div className="space-y-2.5">
             <h2 className="text-lg font-semibold leading-snug text-[var(--foreground)]">
               <Link
@@ -74,11 +73,10 @@ export function MovieDiscoveryCard({
             )}
           </div>
 
-          <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
-              <Clock aria-hidden="true" className="h-3.5 w-3.5" />
-              <span>Suất chiếu sắp tới</span>
-            </div>
+          <div className="mt-auto space-y-2 border-t border-[var(--border-subtle)] pt-3">
+            {previewShowtimes.length > 0 && (
+              <span className="sr-only">Suất chiếu sắp tới</span>
+            )}
 
             {previewShowtimes.length === 0 ? (
               <p className="text-sm text-[var(--muted-foreground)]">
@@ -139,7 +137,7 @@ export function MovieDiscoveryCard({
             <Link
               to={detailPath}
               state={detailState}
-              className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--card)] px-4 py-2 text-sm font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+              className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
             >
               Xem chi tiết
             </Link>

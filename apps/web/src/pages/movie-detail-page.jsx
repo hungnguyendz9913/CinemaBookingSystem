@@ -1,4 +1,5 @@
 import { ArrowLeft, Calendar, Clock } from "lucide-react";
+import { useId, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { ROLES } from "@cinema-booking-system/shared/contracts";
 import {
@@ -72,6 +73,88 @@ function groupShowtimesByDateAndRoom(items) {
       showtimes: value.showtimes,
     })),
   }));
+}
+
+const DESCRIPTION_PREVIEW_MAX_CHARS = 280;
+const DESCRIPTION_PREVIEW_MAX_LINES = 4;
+
+/**
+ * Determine whether a movie description exceeds preview limits and needs expand/collapse controls.
+ * @param {string} description
+ * @returns {boolean}
+ */
+function isCollapsibleDescription(description) {
+  if (typeof description !== "string") {
+    return false;
+  }
+  return (
+    description.length > DESCRIPTION_PREVIEW_MAX_CHARS ||
+    description.split(/\r?\n/).length > DESCRIPTION_PREVIEW_MAX_LINES
+  );
+}
+
+/**
+ * Trim a long movie description cleanly to a word/line boundary for collapsed preview.
+ * @param {string} description
+ * @returns {string}
+ */
+function buildCollapsedDescription(description) {
+  const lines = description.split(/\r?\n/);
+  let preview =
+    lines.length > DESCRIPTION_PREVIEW_MAX_LINES
+      ? lines.slice(0, DESCRIPTION_PREVIEW_MAX_LINES).join("\n")
+      : description;
+
+  if (preview.length > DESCRIPTION_PREVIEW_MAX_CHARS) {
+    const sliced = preview.slice(0, DESCRIPTION_PREVIEW_MAX_CHARS);
+    const lastSpace = sliced.lastIndexOf(" ");
+    preview = (lastSpace > 180 ? sliced.slice(0, lastSpace) : sliced).trimEnd();
+  }
+
+  return `${preview.replace(/[.,;:!?\s]+$/u, "")}...`;
+}
+
+/**
+ * Render movie synopsis with automatic collapse and accessible Xem thêm / Thu gọn toggle
+ * when content exceeds preview limits (`SCR-PUB-02`).
+ * @param {{ description: string }} props
+ */
+function MovieDescription({ description }) {
+  const descriptionId = useId();
+  const [expanded, setExpanded] = useState(false);
+
+  const collapsible = isCollapsibleDescription(description);
+  const isExpanded = !collapsible || expanded;
+  const displayedText = isExpanded
+    ? description
+    : buildCollapsedDescription(description);
+
+  return (
+    <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-4">
+      <h2 className="text-sm font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
+        Nội dung phim
+      </h2>
+      <p
+        id={descriptionId}
+        className="max-w-3xl whitespace-pre-line text-base leading-relaxed text-[var(--foreground)]"
+      >
+        {displayedText}
+      </p>
+      {collapsible && (
+        <div>
+          <button
+            type="button"
+            aria-expanded={isExpanded}
+            aria-controls={descriptionId}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex min-h-11 items-center rounded-md px-1 text-sm font-semibold text-[var(--primary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+          >
+            {isExpanded ? "Thu gọn" : "Xem thêm"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -244,14 +327,7 @@ export function MovieDetailPage() {
                 </ul>
               )}
 
-              <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-4">
-                <h2 className="text-sm font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
-                  Nội dung phim
-                </h2>
-                <p className="whitespace-pre-line text-base leading-relaxed text-[var(--foreground)]">
-                  {movie.description}
-                </p>
-              </div>
+              <MovieDescription key={movie.id} description={movie.description} />
             </div>
           </Card>
 

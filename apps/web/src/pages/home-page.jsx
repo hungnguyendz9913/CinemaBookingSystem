@@ -4,7 +4,6 @@ import { DiscoveryFilterBar } from "../components/discovery/discovery-filter-bar
 import { DiscoverySearchAutocomplete } from "../components/discovery/discovery-search-autocomplete.jsx";
 import { MovieDiscoveryCard } from "../components/discovery/movie-discovery-card.jsx";
 import { Alert } from "../components/ui/alert.jsx";
-import { Badge } from "../components/ui/badge.jsx";
 import { Button } from "../components/ui/button.jsx";
 import { Card } from "../components/ui/card.jsx";
 import { EmptyState } from "../components/ui/empty-state.jsx";
@@ -72,19 +71,12 @@ export function HomePage() {
 
   return (
     <section aria-labelledby="home-heading" className="space-y-6">
-      <div className="space-y-2">
-        <Badge variant="neutral">Đang chiếu &amp; Lịch chiếu</Badge>
-        <h1
-          id="home-heading"
-          className="text-[28px] font-bold leading-tight text-[var(--foreground)] md:text-[32px]"
-        >
-          Khám phá phim và suất chiếu
-        </h1>
-        <p className="max-w-2xl text-base text-[var(--muted-foreground)]">
-          Tìm kiếm phim, lọc theo rạp, ngày, định dạng và khung giờ để chọn suất
-          chiếu phù hợp.
-        </p>
-      </div>
+      <h1
+        id="home-heading"
+        className="text-[28px] font-bold leading-tight text-[var(--foreground)] md:text-[32px]"
+      >
+        Khám phá phim và suất chiếu
+      </h1>
 
       {isOperational && user && (
         <Alert
@@ -103,7 +95,7 @@ export function HomePage() {
         </Alert>
       )}
 
-      <div className="space-y-3">
+      <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--card)] p-4 shadow-xs">
         <DiscoverySearchAutocomplete
           initialQuery={state.q}
           filters={{
@@ -113,31 +105,33 @@ export function HomePage() {
             timeSlot: state.timeSlot,
           }}
           fromSearch={location.search}
-          isOperationalView={isOperational}
           onSubmitSearch={(nextQ) => applyStatePatch({ q: nextQ })}
         />
 
-        <DiscoveryFilterBar
-          clusters={clusters}
-          values={{
-            cinemaClusterId: state.cinemaClusterId,
-            date: state.date,
-            format: state.format,
-            timeSlot: state.timeSlot,
-            sort: state.sort,
-          }}
-          showSort={true}
-          hasActiveFilters={activeFilters}
-          onChange={applyStatePatch}
-          onReset={handleResetAll}
-        />
+        <div className="border-t border-[var(--border-subtle)] pt-3">
+          <DiscoveryFilterBar
+            clusters={clusters}
+            values={{
+              cinemaClusterId: state.cinemaClusterId,
+              date: state.date,
+              format: state.format,
+              timeSlot: state.timeSlot,
+              sort: state.sort,
+            }}
+            showSort={true}
+            embedded={true}
+            hasActiveFilters={activeFilters}
+            onChange={applyStatePatch}
+            onReset={handleResetAll}
+          />
+        </div>
       </div>
 
       {moviesQuery.isLoading ? (
         <div
           aria-label="Đang tải danh sách phim"
           aria-busy="true"
-          className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+          className="grid grid-cols-1 gap-4 md:grid-cols-[repeat(auto-fill,minmax(270px,1fr))]"
         >
           {Array.from({ length: 6 }).map((_, index) => (
             <Card key={index} className="space-y-3 p-4">
@@ -192,7 +186,7 @@ export function HomePage() {
         )
       ) : (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-[repeat(auto-fill,minmax(270px,1fr))]">
             {items.map((movie) => (
               <MovieDiscoveryCard
                 key={movie.id}

@@ -59,6 +59,25 @@ const MOVIE_ALPHA = {
   ],
 };
 
+const MOVIE_BETA = {
+  id: "cccc2222-2222-4222-8222-222222222222",
+  title: "Biệt Đội Ánh Sáng",
+  posterUrl: null,
+  genres: [{ id: "bbbb3333-3333-4333-8333-333333333333", name: "Hành động" }],
+  upcomingShowtimes: [
+    {
+      id: "94444444-4444-4444-8444-444444444444",
+      movieId: "cccc2222-2222-4222-8222-222222222222",
+      movieTitle: "Biệt Đội Ánh Sáng",
+      cinema: { id: "11111111-1111-4111-8111-111111111111", name: "Cinema Quận 1" },
+      roomName: "Phòng 02",
+      scheduledStart: "2026-12-21T11:00:00.000Z", // 18:00 ICT
+      format: "3d",
+      bookable: true,
+    },
+  ],
+};
+
 function LocationStateEcho() {
   const location = useLocation();
   return (
@@ -117,9 +136,19 @@ describe("B8: MovieDiscoveryCard & PosterImage fallback", () => {
       `/showtimes/${MOVIE_ALPHA.upcomingShowtimes[2].id}/seats`,
     );
 
-    // Detail link navigates with state.fromSearch
+    // Detail link navigates with state.fromSearch and uses primary red button styling
     const detailLink = screen.getByRole("link", { name: /xem chi tiết/i });
     expect(detailLink).toHaveAttribute("href", `/movies/${MOVIE_ALPHA.id}`);
+    expect(detailLink.className).toContain("bg-[var(--primary)]");
+    expect(detailLink.className).toContain("text-[var(--primary-foreground)]");
+    const cardInnerRow = detailLink.closest(".sm\\:flex-row");
+    expect(cardInnerRow).not.toBeNull();
+    expect(cardInnerRow.className).toContain("flex-1");
+    const showtimeLabel = screen.getByText(/suất chiếu sắp tới/i);
+    expect(showtimeLabel.className).toContain("sr-only");
+    expect(
+      showtimeLabel.closest("div.border-t")?.className,
+    ).toContain("mt-auto");
     fireEvent.click(detailLink);
     expect(screen.getByTestId("detail-echo")).toHaveTextContent(
       `/movies/${MOVIE_ALPHA.id}:{"fromSearch":"?format=2d&page=2"}`,
@@ -174,7 +203,6 @@ describe("B9: DiscoverySearchAutocomplete (PUB-02 & COMMON-11)", () => {
   });
 
   function renderAutocomplete({
-    isOperationalView = false,
     fromSearch = "?format=2d",
     onSubmitSearch = vi.fn(),
   } = {}) {
@@ -193,23 +221,18 @@ describe("B9: DiscoverySearchAutocomplete (PUB-02 & COMMON-11)", () => {
                   initialQuery=""
                   filters={{ format: "2d" }}
                   fromSearch={fromSearch}
-                  isOperationalView={isOperationalView}
                   onSubmitSearch={onSubmitSearch}
                 />
               }
             />
             <Route path="/movies/:movieId" element={<LocationStateEcho />} />
-            <Route
-              path="/showtimes/:showtimeId/seats"
-              element={<LocationStateEcho />}
-            />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>,
     );
   }
 
-  it("B9: skips PUB-02 for < 2 trimmed chars, fetches after debounce for >= 2 chars, and supports keyboard navigation for movie & showtime suggestions", async () => {
+  it("B9: skips PUB-02 for < 2 trimmed chars, groups movie & showtime suggestions by movieId with Phim badges, and supports keyboard navigation", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -228,6 +251,13 @@ describe("B9: DiscoverySearchAutocomplete (PUB-02 & COMMON-11)", () => {
               label: "Đào, Phở và Piano — Cinema Quận 1 (09:30 · 2D)",
               showtime: MOVIE_ALPHA.upcomingShowtimes[0],
             },
+            {
+              kind: "showtime",
+              id: MOVIE_BETA.upcomingShowtimes[0].id,
+              movieId: MOVIE_BETA.id,
+              label: "Biệt Đội Ánh Sáng — Cinema Quận 1 (18:00 · 3D)",
+              showtime: MOVIE_BETA.upcomingShowtimes[0],
+            },
           ],
         }),
         {
@@ -241,6 +271,10 @@ describe("B9: DiscoverySearchAutocomplete (PUB-02 & COMMON-11)", () => {
     renderAutocomplete({ onSubmitSearch });
 
     const combobox = screen.getByRole("combobox");
+    expect(combobox).toHaveAttribute(
+      "placeholder",
+      "Tìm tên phim hoặc rạp chiếu...",
+    );
     // 1 char (plus spaces) -> must NOT call PUB-02
     fireEvent.change(combobox, { target: { value: " D " } });
     await new Promise((resolve) => setTimeout(resolve, 260));
@@ -263,10 +297,16 @@ describe("B9: DiscoverySearchAutocomplete (PUB-02 & COMMON-11)", () => {
     await waitFor(() => {
       expect(screen.getByRole("listbox")).toBeInTheDocument();
     });
-    expect(screen.getByText("Phim")).toBeInTheDocument();
-    expect(screen.getByText("Suất chiếu")).toBeInTheDocument();
+    // 3 raw suggestions sharing MOVIE_ALPHA merge into 2 unique movie options
+    const options = screen.getAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(options[0]).toHaveTextContent("Đào, Phở và Piano");
+    expect(options[0]).toHaveTextContent("Cinema Quận 1");
+    expect(options[1]).toHaveTextContent("Biệt Đội Ánh Sáng");
+    expect(screen.getAllByText("Phim")).toHaveLength(2);
+    expect(screen.queryByText("Suất chiếu")).not.toBeInTheDocument();
 
-    // ArrowDown twice -> second option (showtime), ArrowUp once -> first option (movie), Escape closes, reopen & navigate
+    // ArrowDown twice -> second option (MOVIE_BETA), Escape closes, reopen & ArrowDown -> MOVIE_ALPHA detail
     fireEvent.keyDown(combobox, { key: "ArrowDown" });
     fireEvent.keyDown(combobox, { key: "ArrowDown" });
     expect(combobox).toHaveAttribute("aria-activedescendant");
@@ -285,25 +325,9 @@ describe("B9: DiscoverySearchAutocomplete (PUB-02 & COMMON-11)", () => {
     );
   });
 
-  it("B9: clicking a showtime suggestion navigates Guest/Customer to seat selection and operational roles to movie detail, and renders COMMON-11 on 429", async () => {
+  it("B9: clicking a showtime-matched suggestion navigates to movie detail (SCR-PUB-02), and renders COMMON-11 on 429", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            items: [
-              {
-                kind: "showtime",
-                id: MOVIE_ALPHA.upcomingShowtimes[0].id,
-                movieId: MOVIE_ALPHA.id,
-                label: "Đào, Phở và Piano — Cinema Quận 1 (09:30 · 2D)",
-                showtime: MOVIE_ALPHA.upcomingShowtimes[0],
-              },
-            ],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-      )
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -337,37 +361,25 @@ describe("B9: DiscoverySearchAutocomplete (PUB-02 & COMMON-11)", () => {
         ),
       );
 
-    // Guest / Customer -> /showtimes/:id/seats
-    const guestView = renderAutocomplete({ isOperationalView: false });
+    // Clicking a showtime-matched movie option routes to /movies/:movieId (SCR-PUB-02)
+    const firstView = renderAutocomplete();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "Quận 1" } });
     await waitFor(() => {
       expect(screen.getByRole("option")).toBeInTheDocument();
     });
     fireEvent.click(screen.getByRole("option"));
     expect(screen.getByTestId("detail-echo")).toHaveTextContent(
-      `/showtimes/${MOVIE_ALPHA.upcomingShowtimes[0].id}/seats`,
+      `/movies/${MOVIE_ALPHA.id}:{"fromSearch":"?format=2d"}`,
     );
-    guestView.unmount();
-
-    // Operational role -> /movies/:movieId
-    const staffView = renderAutocomplete({ isOperationalView: true });
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Quận 1 B" } });
-    await waitFor(() => {
-      expect(screen.getByRole("option")).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByRole("option"));
-    expect(screen.getByTestId("detail-echo")).toHaveTextContent(
-      `/movies/${MOVIE_ALPHA.id}`,
-    );
-    staffView.unmount();
+    firstView.unmount();
 
     // 429 RATE_LIMIT_EXCEEDED -> COMMON-11 notice with retry-after wait duration
-    renderAutocomplete({ isOperationalView: false });
+    renderAutocomplete();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "Quận 1 C" } });
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(/15 giây/);
     });
-    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -457,6 +469,24 @@ describe("B10: SCR-PUB-01 HomePage filters, sort, pagination, Mobile Filter Shee
     await waitFor(() => {
       expect(screen.getByText("Đào, Phở và Piano")).toBeInTheDocument();
     });
+    expect(
+      screen.getByRole("heading", { level: 1, name: /khám phá phim và suất chiếu/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/đang chiếu & lịch chiếu/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/tìm kiếm phim, lọc theo rạp/i),
+    ).not.toBeInTheDocument();
+
+    const searchForm = screen.getByRole("search");
+    const controlsCard = searchForm.closest("div.rounded-xl.border");
+    expect(controlsCard).not.toBeNull();
+    expect(controlsCard?.contains(screen.getByLabelText(/^rạp$/i))).toBe(true);
+
+    const grid = screen.getByText("Đào, Phở và Piano").closest("div.grid");
+    expect(grid?.className).toContain("grid-cols-1");
+    expect(grid?.className).toContain(
+      "md:grid-cols-[repeat(auto-fill,minmax(270px,1fr))]",
+    );
 
     // All filters unset initially; timeSlot reflects DB-REV-01
     const cinemaSelect = screen.getByLabelText(/^rạp$/i);
