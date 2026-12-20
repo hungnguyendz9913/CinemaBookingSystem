@@ -187,4 +187,137 @@ describe("Core public discovery service unit tests (PUB-01 B1)", () => {
       totalItems: 0,
     });
   });
+
+  it("B3: listSuggestions builds normalized search params, prioritizes movie before showtime up to limit, and formats ICT labels", async () => {
+    const { createPublicDiscoveryService } = await loadPublicDiscoveryService();
+    const scheduledStart = new Date("2026-12-25T12:30:00.000Z"); // 19:30 ICT
+
+    const repo = createRepositoryMock({
+      listSuggestions: vi.fn().mockResolvedValue({
+        movies: [
+          {
+            id: MOVIE_ID_1,
+            title: "Đào, Phở và Piano",
+          },
+        ],
+        showtimes: [
+          {
+            id: SHOWTIME_ID_1,
+            movie_id: MOVIE_ID_1,
+            movie_title: "Đào, Phở và Piano",
+            cinema_id: CINEMA_ID_1,
+            cinema_name: "Cinema Quận 1",
+            room_name: "Phòng 01",
+            scheduled_start: scheduledStart,
+            format: "2d",
+            bookable: true,
+          },
+          {
+            id: "92222222-2222-4222-8222-222222222222",
+            movie_id: MOVIE_ID_1,
+            movie_title: "Đào, Phở và Piano",
+            cinema_id: CINEMA_ID_1,
+            cinema_name: "Cinema Quận 1",
+            room_name: "Phòng 02",
+            scheduled_start: new Date("2026-12-25T14:00:00.000Z"),
+            format: "imax",
+            bookable: true,
+          },
+        ],
+      }),
+    });
+
+    const service = createPublicDiscoveryService({
+      publicDiscoveryRepository: repo,
+    });
+    const result = await service.listSuggestions({
+      q: "  Đào Phở  ",
+      limit: 2,
+      cinemaClusterId: CINEMA_ID_1,
+      format: "2d",
+    });
+
+    expect(repo.listSuggestions).toHaveBeenCalledWith({
+      search: expect.objectContaining({
+        rawTrimmed: "Đào Phở",
+        normalizedQuery: "dao pho",
+        tsQueryText: "dao:* & pho:*",
+      }),
+      limit: 2,
+      cinemaClusterId: CINEMA_ID_1,
+      date: undefined,
+      format: "2d",
+      timeSlot: undefined,
+    });
+
+    expect(result).toEqual({
+      items: [
+        {
+          kind: "movie",
+          id: MOVIE_ID_1,
+          movieId: MOVIE_ID_1,
+          label: "Đào, Phở và Piano",
+          showtime: null,
+        },
+        {
+          kind: "showtime",
+          id: SHOWTIME_ID_1,
+          movieId: MOVIE_ID_1,
+          label: "Đào, Phở và Piano — Cinema Quận 1 (19:30 · 2D)",
+          showtime: {
+            id: SHOWTIME_ID_1,
+            movieId: MOVIE_ID_1,
+            movieTitle: "Đào, Phở và Piano",
+            cinema: { id: CINEMA_ID_1, name: "Cinema Quận 1" },
+            roomName: "Phòng 01",
+            scheduledStart: "2026-12-25T12:30:00.000Z",
+            format: "2d",
+            bookable: true,
+          },
+        },
+      ],
+    });
+  });
+
+  it("B4: listPublicCinemaClusters forwards pagination/q and maps allowlisted CinemaOption DTOs ({ id, name } only)", async () => {
+    const { createPublicDiscoveryService } = await loadPublicDiscoveryService();
+    const repo = createRepositoryMock({
+      listPublicCinemaClusters: vi.fn().mockResolvedValue({
+        items: [
+          {
+            id: CINEMA_ID_1,
+            name: "Cinema Quận 1",
+            location: "123 Lê Lợi",
+            is_active: true,
+            created_at: new Date(),
+          },
+        ],
+        totalItems: 1,
+      }),
+    });
+
+    const service = createPublicDiscoveryService({
+      publicDiscoveryRepository: repo,
+    });
+    const result = await service.listPublicCinemaClusters({
+      page: 1,
+      pageSize: 10,
+      q: "Quận 1",
+    });
+
+    expect(repo.listPublicCinemaClusters).toHaveBeenCalledWith({
+      page: 1,
+      pageSize: 10,
+      q: "Quận 1",
+    });
+    expect(result).toEqual({
+      items: [{ id: CINEMA_ID_1, name: "Cinema Quận 1" }],
+      page: 1,
+      pageSize: 10,
+      totalItems: 1,
+    });
+    expect("location" in result.items[0]).toBe(false);
+    expect("is_active" in result.items[0]).toBe(false);
+    expect("created_at" in result.items[0]).toBe(false);
+  });
 });

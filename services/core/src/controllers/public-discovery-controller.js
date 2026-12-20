@@ -16,5 +16,28 @@ export function createPublicDiscoveryController({ publicDiscoveryService }) {
       res.setHeader("Cache-Control", "no-store");
       res.status(200).json(result);
     },
+
+    /**
+     * @param {import("express").Request} req
+     * @param {import("express").Response} res
+     */
+    async listSuggestions(req, res) {
+      const query = /** @type {any} */ (req).validatedQuery ?? {};
+      const result = await publicDiscoveryService.listSuggestions(query);
+      res.setHeader("Cache-Control", "no-store");
+      res.status(200).json(result);
+    },
+
+    /**
+     * @param {import("express").Request} req
+     * @param {import("express").Response} res
+     */
+    async listCinemaClusters(req, res) {
+      const query = /** @type {any} */ (req).validatedQuery ?? {};
+      const result =
+        await publicDiscoveryService.listPublicCinemaClusters(query);
+      res.setHeader("Cache-Control", "no-store");
+      res.status(200).json(result);
+    },
   };
 }

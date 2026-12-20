@@ -73,7 +73,7 @@ export function createApp({ config, db, logger, extraRoutes }) {
   app.use("/docs", swaggerUi.serve, swaggerUi.setup(openApiDocument));
   app.use(rateLimiters.globalIpLimiter);
   app.use(createAuthRouter({ db, config, rateLimiters }));
-  app.use(createPublicDiscoveryRouter({ db }));
+  app.use(createPublicDiscoveryRouter({ db, rateLimiters }));
   app.use("/api/v1/admin", createAdminScreeningRoomRouter({ db, config }));
   app.use("/api/v1/admin/cinema-clusters", createAdminCinemaClusterRouter({ db, config }));
   app.use(createAdminCatalogRouter({ db, config }));

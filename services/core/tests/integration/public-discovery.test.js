@@ -672,4 +672,189 @@ describe("Core Public Discovery API integration (PUB-01..PUB-05)", () => {
       );
     });
   });
+
+  describe("B3: PUB-02 GET /api/v1/movies/suggestions autocomplete & rate-limit", () => {
+    it("B3: prioritizes matching movies before upcoming on_sale showtimes (matching title or cinema) within limit and active filters", async () => {
+      const byTitle = await request(app)
+        .get(`/api/v1/movies/suggestions?q=${encodeURIComponent("Beta")}&limit=5`)
+        .expect(200);
+
+      expect(byTitle.headers["cache-control"]).toBe("no-store");
+      expect(byTitle.body.items.length).toBeGreaterThanOrEqual(2);
+      expect(byTitle.body.items[0]).toEqual({
+        kind: "movie",
+        id: movies.beta,
+        movieId: movies.beta,
+        label: "Beta River",
+        showtime: null,
+      });
+      expect(byTitle.body.items[1]).toMatchObject({
+        kind: "showtime",
+        movieId: movies.beta,
+        showtime: {
+          movieId: movies.beta,
+          movieTitle: "Beta River",
+          bookable: true,
+        },
+      });
+      expect(byTitle.body.items[1].label).toContain("Beta River");
+
+      // Match by cinema cluster name, capped by limit=2, excluding archived/draft/past
+      const byCinema = await request(app)
+        .get(
+          `/api/v1/movies/suggestions?q=${encodeURIComponent("Discovery Active")}&limit=2`,
+        )
+        .expect(200);
+      expect(byCinema.body.items).toHaveLength(2);
+      expect(byCinema.body.items.every((i) => i.kind === "showtime")).toBe(
+        true,
+      );
+      expect(
+        byCinema.body.items.every(
+          (i) =>
+            i.showtime?.cinema?.name === "Discovery Active Cinema" &&
+            i.showtime?.bookable === true,
+        ),
+      ).toBe(true);
+
+      // Archived movie must never appear in suggestions
+      const archivedRes = await request(app)
+        .get(
+          `/api/v1/movies/suggestions?q=${encodeURIComponent("Archived Shadow")}`,
+        )
+        .expect(200);
+      expect(archivedRes.body.items).toEqual([]);
+    });
+
+    it("B3: validates q (2-100 trimmed), limit (1-10), and rejects unsupported query fields with 422", async () => {
+      const missingQ = await request(app)
+        .get("/api/v1/movies/suggestions")
+        .expect(422);
+      expect(missingQ.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+
+      const shortQ = await request(app)
+        .get(`/api/v1/movies/suggestions?q=${encodeURIComponent(" a ")}`)
+        .expect(422);
+      expect(shortQ.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+
+      const longQ = await request(app)
+        .get(`/api/v1/movies/suggestions?q=${"a".repeat(101)}`)
+        .expect(422);
+      expect(longQ.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+
+      const badLimit = await request(app)
+        .get("/api/v1/movies/suggestions?q=Beta&limit=11")
+        .expect(422);
+      expect(badLimit.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+
+      const withSort = await request(app)
+        .get("/api/v1/movies/suggestions?q=Beta&sort=title")
+        .expect(422);
+      expect(withSort.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+    });
+
+    it("B3: enforces dedicated suggestionsIpLimiter returning 429 RATE_LIMIT_EXCEEDED with Retry-After (M-04)", async () => {
+      const limitedConfig = parseEnv({
+        ...config,
+        CORS_ALLOWED_ORIGINS: config.CORS_ALLOWED_ORIGINS.join(","),
+        COOKIE_SECURE: String(config.COOKIE_SECURE),
+        DEMO_SEED_ENABLED: String(config.DEMO_SEED_ENABLED),
+        RATE_LIMIT_SUGGESTIONS_MAX: "2",
+      });
+      const limitedApp = createApp({
+        config: limitedConfig,
+        db,
+        logger: createLogger({ level: "silent" }),
+      });
+
+      await request(limitedApp)
+        .get("/api/v1/movies/suggestions?q=Beta")
+        .expect(200);
+      await request(limitedApp)
+        .get("/api/v1/movies/suggestions?q=Alpha")
+        .expect(200);
+
+      const blocked = await request(limitedApp)
+        .get("/api/v1/movies/suggestions?q=Gamma")
+        .expect(429);
+      expect(blocked.body.code).toBe(ERROR_CODES.RATE_LIMIT_EXCEEDED);
+      expect(Number(blocked.headers["retry-after"])).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  describe("B4: PUB-03 GET /api/v1/cinema-clusters", () => {
+    const b4ClusterIds = [];
+    let specialClusterId;
+
+    beforeAll(async () => {
+      const [special] = await db("cinema_clusters")
+        .insert({
+          name: "Discovery 100%_Special",
+          location: "Hidden Street",
+          is_active: true,
+        })
+        .returning("id");
+      specialClusterId = special.id;
+      b4ClusterIds.push(specialClusterId);
+    });
+
+    afterAll(async () => {
+      if (b4ClusterIds.length > 0) {
+        await db("cinema_clusters").whereIn("id", b4ClusterIds).del();
+      }
+    });
+
+    it("B4: returns active cinema clusters sorted by name ASC, id ASC with allowlisted { id, name } DTOs and wildcard-escaped q (M-05, SEC-08)", async () => {
+      const res = await request(app)
+        .get("/api/v1/cinema-clusters?page=1&pageSize=50")
+        .expect(200);
+
+      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(res.body.items.length).toBeGreaterThanOrEqual(3);
+
+      const names = res.body.items.map((c) => c.name);
+      expect(names).not.toContain("Discovery Archived Cinema");
+      expect(names).toContain("Discovery Active Cinema");
+      expect(names).toContain("Discovery 100%_Special");
+
+      // Sorted by name ASC, id ASC
+      expect(names.indexOf("Cinema Quận 1")).toBeLessThan(
+        names.indexOf("Cinema Thủ Đức"),
+      );
+      expect(names.indexOf("Discovery 100%_Special")).toBeLessThan(
+        names.indexOf("Discovery Active Cinema"),
+      );
+
+      // Strict allowlist { id, name } only
+      for (const item of res.body.items) {
+        expect(Object.keys(item).sort()).toEqual(["id", "name"]);
+      }
+
+      // Wildcard characters % and _ in q are escaped literally (M-05)
+      const escapedSearch = await request(app)
+        .get(`/api/v1/cinema-clusters?q=${encodeURIComponent("100%_")}`)
+        .expect(200);
+      expect(escapedSearch.body.totalItems).toBe(1);
+      expect(escapedSearch.body.items).toEqual([
+        { id: specialClusterId, name: "Discovery 100%_Special" },
+      ]);
+    });
+
+    it("B4: rejects unsupported filters, sort, or pageSize > 100 with 422", async () => {
+      const badSize = await request(app)
+        .get("/api/v1/cinema-clusters?pageSize=101")
+        .expect(422);
+      expect(badSize.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+
+      const withStatus = await request(app)
+        .get("/api/v1/cinema-clusters?status=active")
+        .expect(422);
+      expect(withStatus.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+
+      const withSort = await request(app)
+        .get("/api/v1/cinema-clusters?sort=name")
+        .expect(422);
+      expect(withSort.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+    });
+  });
 });

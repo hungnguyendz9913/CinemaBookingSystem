@@ -3,7 +3,11 @@ import {
   parseCalendarDateParts,
   resolveTimeSlotWindow,
 } from "@cinema-booking-system/shared/domain";
-import { applyCatalogSearchFilter } from "./catalog-search-sql.js";
+import {
+  applyCatalogSearchFilter,
+  applyCatalogSearchOrdering,
+} from "./catalog-search-sql.js";
+import { escapeLikePattern } from "../services/catalog-search.js";
 import { loadGenresByMovieIds } from "./movie-genres-loader.js";
 
 /**
@@ -33,7 +37,7 @@ function resolveCalendarDateBounds(dateStr) {
  * }} filters
  * @param {string} [showtimeAlias]
  * @param {string} [clusterAlias]
- * @returns {{ sql: string, bindings: any[] }}
+ * @returns {{ sql: string, andSql: string, bindings: any[] }}
  */
 function buildShowtimeFilterClause(
   { cinemaClusterId, date, format, timeSlot },
@@ -84,9 +88,30 @@ function buildShowtimeFilterClause(
   }
 
   return {
-    sql: clauses.length > 0 ? `AND ${clauses.join(" AND ")}` : "",
+    sql: clauses.length > 0 ? clauses.join(" AND ") : "",
+    andSql: clauses.length > 0 ? `AND ${clauses.join(" AND ")}` : "",
     bindings,
   };
+}
+
+/**
+ * Constrain a `movies as m` query so at least one single publicly visible showtime satisfies `showtimeClause`.
+ * @param {import("knex").Knex.QueryBuilder} qb
+ * @param {{ andSql: string, bindings: any[] }} showtimeClause
+ */
+function applyPublicShowtimeExistsFilter(qb, showtimeClause) {
+  qb.whereRaw(
+    `EXISTS (
+      SELECT 1
+      FROM showtimes s
+      JOIN screening_rooms sr ON sr.id = s.screening_room_id AND sr.is_active = TRUE
+      JOIN cinema_clusters cc ON cc.id = sr.cinema_cluster_id AND cc.is_active = TRUE
+      WHERE s.movie_id = m.id
+        AND s.status IN ('on_sale', 'started', 'completed')
+        ${showtimeClause.andSql}
+    )`,
+    showtimeClause.bindings,
+  );
 }
 
 /**
@@ -147,7 +172,7 @@ export function createPublicDiscoveryRepository(db) {
         WHERE s.movie_id = ANY(?::uuid[])
           AND s.status = 'on_sale'
           AND s.scheduled_start > clock_timestamp()
-          ${filterClause.sql}
+          ${filterClause.andSql}
       ) ranked
       WHERE ranked.rn <= 3
       ORDER BY ranked.scheduled_start ASC, ranked.id ASC
@@ -207,18 +232,7 @@ export function createPublicDiscoveryRepository(db) {
           search,
         });
         if (hasShowtimeFilters) {
-          qb.whereRaw(
-            `EXISTS (
-              SELECT 1
-              FROM showtimes s
-              JOIN screening_rooms sr ON sr.id = s.screening_room_id AND sr.is_active = TRUE
-              JOIN cinema_clusters cc ON cc.id = sr.cinema_cluster_id AND cc.is_active = TRUE
-              WHERE s.movie_id = m.id
-                AND s.status IN ('on_sale', 'started', 'completed')
-                ${showtimeClause.sql}
-            )`,
-            showtimeClause.bindings,
-          );
+          applyPublicShowtimeExistsFilter(qb, showtimeClause);
         }
       };
 
@@ -250,7 +264,7 @@ export function createPublicDiscoveryRepository(db) {
               WHERE s.movie_id = m.id
                 AND s.status = 'on_sale'
                 AND s.scheduled_start > clock_timestamp()
-                ${showtimeClause.sql}
+                ${showtimeClause.andSql}
             ) AS next_showtime_start`,
             showtimeClause.bindings,
           ),
@@ -273,6 +287,141 @@ export function createPublicDiscoveryRepository(db) {
         })),
         totalItems,
       };
+    },
+
+    /**
+     * Fetch prioritized `movie` and upcoming `on_sale` `showtime` suggestions (`PUB-02`, `M-03`, `M-05`).
+     * @param {{
+     *   search?: import("./catalog-search-sql.js").CatalogSearchParams,
+     *   limit: number,
+     *   cinemaClusterId?: string,
+     *   date?: string,
+     *   format?: string,
+     *   timeSlot?: string,
+     * }} params
+     */
+    async listSuggestions({
+      search,
+      limit,
+      cinemaClusterId,
+      date,
+      format,
+      timeSlot,
+    }) {
+      if (!search) {
+        return { movies: [], showtimes: [] };
+      }
+
+      const showtimeFilters = { cinemaClusterId, date, format, timeSlot };
+      const hasShowtimeFilters = Boolean(
+        cinemaClusterId || date || format || timeSlot,
+      );
+      const showtimeClause = buildShowtimeFilterClause(
+        showtimeFilters,
+        "s",
+        "cc",
+      );
+
+      const movieQuery = db("movies as m")
+        .where("m.is_active", true)
+        .select("m.id", "m.title");
+      applyCatalogSearchFilter(movieQuery, {
+        column: "m.title",
+        searchTextColumn: "m.search_text",
+        search,
+      });
+      if (hasShowtimeFilters) {
+        applyPublicShowtimeExistsFilter(movieQuery, showtimeClause);
+      }
+      applyCatalogSearchOrdering(movieQuery, {
+        column: "m.title",
+        searchTextColumn: "m.search_text",
+        tieBreakers: [
+          { column: "m.title", order: "asc" },
+          { column: "m.id", order: "asc" },
+        ],
+        search,
+      });
+
+      const movies = await movieQuery.limit(limit);
+      const remaining = limit - movies.length;
+      if (remaining <= 0) {
+        return { movies, showtimes: [] };
+      }
+
+      const showtimesQuery = db("showtimes as s")
+        .join("movies as m", "m.id", "s.movie_id")
+        .join("screening_rooms as sr", "sr.id", "s.screening_room_id")
+        .join("cinema_clusters as cc", "cc.id", "sr.cinema_cluster_id")
+        .where("m.is_active", true)
+        .where("sr.is_active", true)
+        .where("cc.is_active", true)
+        .where("s.status", "on_sale")
+        .whereRaw("s.scheduled_start > clock_timestamp()")
+        .where(function whereTitleOrCinemaMatch() {
+          applyCatalogSearchFilter(this, {
+            column: "m.title",
+            searchTextColumn: "m.search_text",
+            search,
+          });
+          this.orWhereRaw("cc.name ILIKE ? ESCAPE '\\'", [search.rawPattern]);
+        });
+
+      if (showtimeClause.sql) {
+        showtimesQuery.whereRaw(showtimeClause.sql, showtimeClause.bindings);
+      }
+
+      const showtimes = await showtimesQuery
+        .select(
+          "s.id",
+          "s.movie_id",
+          "m.title as movie_title",
+          "cc.id as cinema_id",
+          "cc.name as cinema_name",
+          "sr.name as room_name",
+          "s.scheduled_start",
+          "s.format",
+          db.raw("TRUE AS bookable"),
+        )
+        .orderBy([
+          { column: "s.scheduled_start", order: "asc" },
+          { column: "s.id", order: "asc" },
+        ])
+        .limit(remaining);
+
+      return { movies, showtimes };
+    },
+
+    /**
+     * List active public cinema clusters ordered by `name ASC, id ASC` (`PUB-03`, `M-05`, `BR-106`).
+     * @param {{ page: number, pageSize: number, q?: string }} params
+     */
+    async listPublicCinemaClusters({ page, pageSize, q }) {
+      const baseQuery = db("cinema_clusters").where("is_active", true);
+      if (q) {
+        baseQuery.whereRaw("name ILIKE ? ESCAPE '\\'", [
+          `%${escapeLikePattern(q)}%`,
+        ]);
+      }
+
+      const countRow = await baseQuery.clone().count({ total: "*" }).first();
+      const totalItems = Number(countRow?.total ?? 0);
+
+      if (totalItems === 0 || (page - 1) * pageSize >= totalItems) {
+        return { items: [], totalItems };
+      }
+
+      const items = await baseQuery
+        .clone()
+        .select("id", "name")
+        .orderBy([
+          { column: "name", order: "asc" },
+          { column: "id", order: "asc" },
+        ])
+        .limit(pageSize)
+        .offset((page - 1) * pageSize);
+
+      return { items, totalItems };
     },
   };
 }
