@@ -1057,3 +1057,243 @@ describe("AuthSessionProvider — logout coordination, stale refresh discarding,
     ]);
   });
 });
+
+const showtimeApi = "/operations/showtimes";
+const showtimeId = "11111111-1111-4111-8111-111111111142";
+const showtimeDetail = {
+  id: showtimeId,
+  movie: { id: "11111111-1111-4111-8111-111111111143", title: "Mai" },
+  cinema: { id: DEMO_USERS.manager.cinemaClusterId, name: "Cụm rạp Quận 1" },
+  room: { id: "11111111-1111-4111-8111-111111111144", name: "Phòng 01" },
+  scheduledStart: "2027-06-20T12:30:00Z",
+  scheduledEnd: "2027-06-20T14:41:00Z",
+  status: "draft",
+  format: "2d",
+  canEdit: true,
+  editableFields: ["movieId", "roomId", "scheduledStart", "format"],
+  allowedActions: ["open_sales"],
+  blocks: [],
+};
+
+function showtimePage(items) {
+  return { items, page: 1, pageSize: 20, totalItems: items.length };
+}
+
+describe("Showtime operations — SCR-OPS-01 through SCR-OPS-03", () => {
+  it("keeps date filters when Staff returns from scoped read-only details", async () => {
+    const user = userEvent.setup();
+    const { mockApi, router } = renderApp({
+      initialEntries: [showtimeApi + "?dateFrom=2027-06-20&dateTo=2027-06-20"],
+      initialAuthState: authedState(DEMO_USERS.staff),
+      authApi: {
+        requestAuthorized: vi.fn((path) => Promise.resolve(path.includes(showtimeId)
+          ? { ...showtimeDetail, canEdit: false, allowedActions: [] }
+          : showtimePage([showtimeDetail]))),
+      },
+    });
+    await screen.findByRole("heading", { name: /danh sách suất chiếu/i });
+    expect(screen.queryByRole("link", { name: /tạo suất chiếu/i })).toBeNull();
+    expect(await screen.findByRole("link", { name: "Soát vé" })).toBeInTheDocument();
+    expect(mockApi.requestAuthorized.mock.calls[0][0]).toContain("dateFrom=2027-06-20");
+    await user.click(screen.getByRole("link", { name: "Chi tiết" }));
+    await screen.findByRole("heading", { name: /Mai — Phòng 01/ });
+    expect(screen.queryByRole("link", { name: /chỉnh sửa/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mở bán" })).toBeNull();
+    await user.click(screen.getByRole("link", { name: /quay lại danh sách/i }));
+    await screen.findByRole("heading", { name: /danh sách suất chiếu/i });
+    expect(router.state.location.search).toContain("dateTo=2027-06-20");
+  });
+
+  it("preserves Manager scheduling input after overlap and opens saved draft detail", async () => {
+    const user = userEvent.setup();
+    const writes = vi.fn()
+      .mockRejectedValueOnce({ status: 409, code: "SHOWTIME_OVERLAP" })
+      .mockResolvedValueOnce(showtimeDetail);
+    renderApp({
+      initialEntries: [showtimeApi + "/new"],
+      initialAuthState: authedState(DEMO_USERS.manager),
+      authApi: {
+        requestAuthorized: vi.fn((path, options) => {
+          if (options.method === "POST") return writes(options.body);
+          if (path.includes("type=movie")) return Promise.resolve(showtimePage([
+            { id: showtimeDetail.movie.id, label: "Mai", cinemaClusterId: null },
+          ]));
+          if (path.includes("type=room")) return Promise.resolve(showtimePage([
+            { id: showtimeDetail.room.id, label: "Phòng 01", cinemaClusterId: showtimeDetail.cinema.id },
+          ]));
+          return Promise.resolve(showtimeDetail);
+        }),
+      },
+    });
+    await screen.findByRole("option", { name: "Mai" });
+    const save = screen.getByRole("button", { name: /lưu suất chiếu/i });
+    await user.click(save);
+    expect(screen.getByLabelText("Phim")).toHaveAttribute("aria-invalid", "true");
+    expect(writes).not.toHaveBeenCalled();
+    await user.selectOptions(screen.getByLabelText("Phim"), showtimeDetail.movie.id);
+    await user.selectOptions(screen.getByLabelText("Phòng chiếu"), showtimeDetail.room.id);
+    await user.type(screen.getByLabelText(/ngày và giờ bắt đầu/i), "2027-06-20T19:30");
+    await user.click(save);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/trùng lịch/i);
+    expect(screen.getByLabelText("Phim")).toHaveValue(showtimeDetail.movie.id);
+    expect(screen.getByLabelText(/ngày và giờ bắt đầu/i)).toHaveValue("2027-06-20T19:30");
+    expect(writes).toHaveBeenLastCalledWith({
+      movieId: showtimeDetail.movie.id, roomId: showtimeDetail.room.id,
+      format: "2d", scheduledStart: "2027-06-20T12:30:00.000Z",
+    });
+    await user.click(save);
+    expect(await screen.findByRole("heading", { name: /Mai — Phòng 01/ })).toBeInTheDocument();
+  });
+
+  it("returns a list-origin edit to the previously filtered list on cancel", async () => {
+    const user = userEvent.setup();
+    const filters = "?status=draft";
+    const { router } = renderApp({
+      initialEntries: [showtimeApi + filters],
+      initialAuthState: authedState(DEMO_USERS.manager),
+      authApi: {
+        requestAuthorized: vi.fn((path) => {
+          if (path.includes(showtimeId)) return Promise.resolve(showtimeDetail);
+          const items = path.includes("showtime-options") ? [] : [showtimeDetail];
+          return Promise.resolve(showtimePage(items));
+        }),
+      },
+    });
+    await user.click(await screen.findByRole("link", { name: "Chỉnh sửa" }));
+    await user.click(await screen.findByRole("button", { name: "Hủy" }));
+    await screen.findByRole("heading", { name: /danh sách suất chiếu/i });
+    expect(router.state.location.search).toBe(filters);
+  });
+
+  it.each(["breadcrumb", "cancel", "browser back"])(
+    "guards dirty showtime navigation via %s",
+    async (exit) => {
+      const user = userEvent.setup();
+      const filters = "?status=draft";
+      const { router } = renderApp({
+        initialEntries: [showtimeApi + filters],
+        initialAuthState: authedState(DEMO_USERS.manager),
+        authApi: {
+          requestAuthorized: vi.fn(async (path) => {
+            if (path.includes(showtimeId)) return showtimeDetail;
+            return showtimePage(
+              path.includes("showtime-options") ? [] : [showtimeDetail],
+            );
+          }),
+        },
+      });
+      await user.click(await screen.findByRole("link", { name: "Chỉnh sửa" }));
+      const format = await screen.findByLabelText("Định dạng chiếu");
+      await user.selectOptions(format, "3d");
+
+      const leave = () => {
+        if (exit === "browser back") return act(() => router.navigate(-1));
+        const main = within(screen.getByRole("main"));
+        return user.click(
+          exit === "breadcrumb"
+            ? main.getByRole("link", { name: "Suất chiếu" })
+            : main.getByRole("button", { name: "Hủy" }),
+        );
+      };
+      await leave();
+      const dialog = await screen.findByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: "Ở lại" }));
+      expect(dialog).not.toBeInTheDocument();
+      expect(format).toHaveValue("3d");
+
+      await leave();
+      await user.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: "Bỏ thay đổi",
+        }),
+      );
+      await screen.findByRole("heading", { name: /danh sách suất chiếu/i });
+      expect(router.state.location.search).toBe(filters);
+    },
+  );
+
+  it("identifies same-named scheduling rooms by cinema for Admin", async () => {
+    const first = showtimeDetail.cinema;
+    const second = { id: "11111111-1111-4111-8111-111111111155", name: "Cụm rạp Quận 5" };
+    renderApp({
+      initialEntries: [showtimeApi + "/new"],
+      initialAuthState: authedState(DEMO_USERS.admin),
+      authApi: {
+        requestAuthorized: vi.fn((path) => {
+          let items = [];
+          if (path.includes("cinema-clusters")) items = [first, second];
+          if (path.includes("type=room")) items = [
+            { id: showtimeDetail.room.id, label: "Phòng 01", cinemaClusterId: first.id },
+            { id: "11111111-1111-4111-8111-111111111156", label: "Phòng 01", cinemaClusterId: second.id },
+          ];
+          return Promise.resolve(showtimePage(items));
+        }),
+      },
+    });
+    expect(await screen.findByRole("option", { name: "Phòng 01 — Cụm rạp Quận 1" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Phòng 01 — Cụm rạp Quận 5" })).toBeInTheDocument();
+  });
+
+  it("confirms a Core-provided action and refreshes eligibility after a stale transition", async () => {
+    const user = userEvent.setup();
+    const read = vi.fn()
+      .mockResolvedValueOnce(showtimeDetail)
+      .mockResolvedValue({
+        ...showtimeDetail, status: "on_sale", allowedActions: [],
+        blocks: [{ target: "start", reason: "too_early" }],
+      });
+    const write = vi.fn().mockRejectedValue({ status: 409, code: "INVALID_SHOWTIME_TRANSITION" });
+    renderApp({
+      initialEntries: [showtimeApi + "/" + showtimeId],
+      initialAuthState: authedState(DEMO_USERS.manager),
+      authApi: {
+        requestAuthorized: vi.fn((_path, options) => options.method === "POST" ? write(options) : read()),
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Mở bán" }));
+    const confirmation = screen.getByRole("dialog", { name: /mở bán/i });
+    expect(write).not.toHaveBeenCalled();
+    await user.click(within(confirmation).getByRole("button", { name: "Xác nhận" }));
+    expect(await screen.findByText(/trạng thái suất chiếu đã thay đổi/i)).toBeInTheDocument();
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      body: { action: "open_sales" }, idempotencyKey: expect.any(String),
+    }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Mở bán" })).toBeNull());
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes current detail after replaying an uncertain lifecycle result over HTTP", async () => {
+    const user = userEvent.setup();
+    const read = vi.fn()
+      .mockResolvedValueOnce(showtimeDetail)
+      .mockResolvedValue({ ...showtimeDetail, status: "started", canEdit: false, allowedActions: [] });
+    const write = vi.fn()
+      .mockRejectedValueOnce({ status: 0, code: "NETWORK_ERROR" })
+      .mockResolvedValue({ ...showtimeDetail, status: "on_sale", allowedActions: [] });
+    renderApp({
+      initialEntries: [showtimeApi + "/" + showtimeId],
+      initialAuthState: authedState(DEMO_USERS.manager),
+      authApi: {
+        requestAuthorized: vi.fn((_path, options) => options.method === "POST" ? write(options) : read()),
+      },
+    });
+    const openSales = await screen.findByRole("button", { name: "Mở bán" });
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    try {
+      await user.click(openSales);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const dialog = screen.getByRole("dialog", { name: /mở bán/i });
+    const confirm = within(dialog).getByRole("button", { name: "Xác nhận" });
+    await user.click(confirm);
+    await within(dialog).findByRole("alert");
+    await user.click(confirm);
+    expect(await screen.findByText("Đang chiếu", { exact: true })).toBeInTheDocument();
+    expect(write.mock.calls[0][0].idempotencyKey).toMatch(
+      /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+    );
+    expect(write.mock.calls[0][0].idempotencyKey).toBe(write.mock.calls[1][0].idempotencyKey);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+});

@@ -117,9 +117,10 @@ function runCli() {
     // Multiple Playwright suites sign in as shared demo accounts and drive high UI traffic from one IP in a single run.
     ...(mode === "e2e"
       ? {
-          RATE_LIMIT_GLOBAL_MAX: "600",
+          RATE_LIMIT_GLOBAL_MAX: "1000",
           RATE_LIMIT_LOGIN_IP_MAX: "100",
           RATE_LIMIT_LOGIN_ACCOUNT_MAX: "50",
+          RATE_LIMIT_REFRESH_IP_MAX: "240",
         }
       : {}),
   };

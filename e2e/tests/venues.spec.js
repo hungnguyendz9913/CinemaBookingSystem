@@ -1,9 +1,14 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import {
   DEMO_PASSWORD,
   expectNoHorizontalOverflow,
   signInViaUi,
 } from "./helpers/auth-ui.js";
+import {
+  adminFixtureHeaders,
+  publishSchedulingRoom,
+} from "./helpers/showtime-fixtures.js";
 
 test("Manager cannot open a venue editor", async ({ page }) => {
   await signInViaUi(page, {
@@ -38,8 +43,10 @@ for (const width of [1280, 768]) {
     await search.fill(name);
     await search.press("Enter");
     await expect(page).toHaveURL(/q=/);
-    await expect(link("Sửa")).toHaveCount(1);
-    await link("Sửa").click();
+    await page
+      .getByRole("row", { name: new RegExp(name) })
+      .getByRole("link", { name: "Sửa", exact: true })
+      .click();
     await page.getByLabel(/Địa điểm/).fill("Quận 1");
     await button("Lưu cụm rạp").click();
     await expect(page.getByRole("cell", { name: "Quận 1" })).toBeVisible();
@@ -69,13 +76,74 @@ for (const width of [1280, 768]) {
   });
 }
 
-// #36 supplies isolated fixtures keyed by reference state, each with clusterId and roomId.
-const fixtures = JSON.parse(process.env.VENUE_SHOWTIME_FIXTURES ?? "{}");
+/**
+ * @param {import("@playwright/test").APIRequestContext} request
+ * @param {string} origin
+ * @param {string} state
+ */
+async function createArchiveFixture(request, origin, state) {
+  const headers = await adminFixtureHeaders(request, origin);
+  const cluster = await request.post("/api/v1/admin/cinema-clusters", {
+    headers,
+    data: { name: "Archive test " + randomUUID(), location: "Quận 1" },
+  });
+  expect(cluster.status()).toBe(201);
+  const { id: clusterId } = await cluster.json();
+  const { id: roomId } = await publishSchedulingRoom(request, headers, clusterId);
+  if (state === "free") return { clusterId, roomId };
+
+  const options = await request.get(
+    "/api/v1/operations/showtime-options?type=movie",
+    { headers },
+  );
+  expect(options.ok()).toBe(true);
+  const {
+    items: [movie],
+  } = await options.json();
+  expect(movie).toBeDefined();
+  const leadTime = state === "started" ? 5_000 : 3_600_000;
+  const showtime = await request.post("/api/v1/operations/showtimes", {
+    headers,
+    data: {
+      movieId: movie.id,
+      roomId,
+      format: "2d",
+      scheduledStart: new Date(Date.now() + leadTime).toISOString(),
+    },
+  });
+  expect(showtime.status()).toBe(201);
+  if (state === "draft") return { clusterId, roomId };
+
+  const { id } = await showtime.json();
+  const path = "/api/v1/operations/showtimes/" + id;
+  /** @param {"open_sales" | "start"} action */
+  const transition = (action) =>
+    request.post(path + "/transitions", {
+      headers: { ...headers, "Idempotency-Key": randomUUID() },
+      data: { action },
+    });
+  expect((await transition("open_sales")).status()).toBe(200);
+  if (state === "started") {
+    await expect
+      .poll(async () => {
+        const detail = await request.get(path, { headers });
+        expect(detail.ok()).toBe(true);
+        return (await detail.json()).allowedActions;
+      })
+      .toContain("start");
+    expect((await transition("start")).status()).toBe(200);
+  }
+  return { clusterId, roomId };
+}
+
 for (const state of ["free", "draft", "on_sale", "started"]) {
   for (const kind of ["cluster", "room"]) {
-    test("BR-106 " + kind + " " + state, async ({ page }) => {
-      test.skip(!fixtures[state], "Requires #36 showtime fixtures");
-      const { clusterId, roomId } = fixtures[state];
+    test("BR-106 " + kind + " " + state, async ({ page, request, baseURL }) => {
+      const { clusterId, roomId } = await createArchiveFixture(
+        request,
+        new URL(baseURL).origin,
+        state,
+      );
       await signInViaUi(page, {
         email: "admin@cinema.local",
         password: DEMO_PASSWORD,
@@ -99,7 +167,9 @@ for (const state of ["free", "draft", "on_sale", "started"]) {
       } else {
         expect(result.status()).toBe(200);
         await page.goto(child);
-        await expect(page.getByText("Chưa thể xếp lịch")).toBeVisible();
+        await expect(
+          page.getByText("Chưa thể xếp lịch", { exact: true }),
+        ).toBeVisible();
         if (kind === "cluster") await expect(action("Lưu trữ")).toBeVisible();
         await page.goto(target);
         await action("Khôi phục").click();
