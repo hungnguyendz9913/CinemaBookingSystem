@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Link,
   useBeforeUnload,
+  useBlocker,
   useLocation,
   useNavigate,
   useParams,
@@ -10,6 +11,7 @@ import {
 import { Alert } from "../../components/ui/alert.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Card } from "../../components/ui/card.jsx";
+import { Confirm } from "../../components/ui/confirm-dialog.jsx";
 import { Input } from "../../components/ui/input.jsx";
 import {
   blockLabels,
@@ -132,6 +134,7 @@ function EditorForm({ detail, listReturn, returnTo }) {
   const client = useQueryClient();
   const [initial] = useState(() => initialValues(detail));
   const [values, setValues] = useState(initial);
+  const saved = useRef(false);
   const [validation, setValidation] = useState(
     /** @type {Record<string, string | undefined>} */ ({}),
   );
@@ -151,12 +154,13 @@ function EditorForm({ detail, listReturn, returnTo }) {
         method: detail ? "PATCH" : "POST",
         body,
       }),
-    onSuccess(saved) {
-      const path = showtimesPath + "/" + saved.id;
+    onSuccess(record) {
+      const path = showtimesPath + "/" + record.id;
       void client.invalidateQueries({
         queryKey: ["showtime-operations", user.id],
       });
-      client.setQueryData(["showtime-operations", user.id, path], saved);
+      client.setQueryData(["showtime-operations", user.id, path], record);
+      saved.current = true;
       void navigate(path, {
         state: { listSearch: state?.listSearch, saved: true },
         replace: true,
@@ -171,8 +175,16 @@ function EditorForm({ detail, listReturn, returnTo }) {
     },
   });
 
+  const blocker = useBlocker(() => dirty && !saved.current);
+  useEffect(() => {
+    if (save.isPending && blocker.state === "blocked") blocker.reset();
+  }, [blocker, save.isPending]);
+
   useBeforeUnload((event) => {
-    if (dirty && !save.isSuccess) event.preventDefault();
+    if (dirty && !saved.current) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
   });
 
   function update(event) {
@@ -336,11 +348,7 @@ function EditorForm({ detail, listReturn, returnTo }) {
           <Button
             variant="outline"
             disabled={save.isPending}
-            onClick={() => {
-              if (!dirty || window.confirm("Hủy các thay đổi chưa lưu?")) {
-                void navigate(returnTo ?? listReturn, { state });
-              }
-            }}
+            onClick={() => void navigate(returnTo ?? listReturn, { state })}
           >
             Hủy
           </Button>
@@ -354,6 +362,15 @@ function EditorForm({ detail, listReturn, returnTo }) {
           </Button>
         </div>
       </form>
+      {!save.isPending && blocker.state === "blocked" && (
+        <Confirm
+          confirmLabel="Bỏ thay đổi"
+          onCancel={blocker.reset}
+          onConfirm={blocker.proceed}
+        >
+          Bạn có thay đổi chưa lưu. Bạn có muốn rời trang và bỏ các thay đổi này?
+        </Confirm>
+      )}
     </Card>
   );
 }

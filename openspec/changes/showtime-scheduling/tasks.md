@@ -32,6 +32,20 @@ For each behavior, record the test names, exact command and observed RED failure
 - [x] 5.1 Generate Core OpenAPI and compare all six operations with API design §§5.4 and 11. Run OpenAPI lint and confirm a second generation produces no changes.
 - [ ] 5.2 On an isolated database upgraded from the merged foundation, run migrations and load the approved test fixture or demo seed. Verify the three screens and six endpoints against the final dependency schema, then run the project checks below and confirm the required CI check passes.
 
+## 6. Unsaved showtime editor changes — PR #52
+
+- [x] 6.1 RED — Reproduce dirty breadcrumb, cancel and browser-back navigation in the Web component suite and reproduce the breadcrumb exit in Chromium. Add breadcrumb discard and Escape coverage to the Compose Manager journey. Follow `doc/ui-states.md` COMMON-09 and `doc/screen-specification.md` SCR-OPS-02.
+- [x] 6.2 GREEN — Use the shared confirmation for in-app exits. Rerun the component and local Chromium checks for keeping edits, discarding them to the intended destination and saving directly to detail.
+- [x] 6.3 REFACTOR — Rerun Web regressions and the Compose browser journey after reviewing focus, route state and save handling. The guard is UI behavior covered by component and browser tests.
+
+### Unsaved showtime editor evidence
+
+- Component RED — `pnpm --filter ./apps/web exec vitest run tests/component/shells-and-guards.test.jsx -t 'guards dirty showtime navigation'` failed all three cases. Breadcrumb and browser back navigated to the list without a dialog. Cancel called `window.confirm`, and the expected shared dialog was absent.
+- Browser RED — `pnpm run test:e2e` stopped before Playwright because the Docker CLI could not reach a Linux engine in WSL. A local Chromium check against Vite with fixture API responses (`CINEMA_PR52_CHROMIUM="$HOME/.cache/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell" node /tmp/cinema-pr52-browser.cjs`) reached the dirty create form and reproduced the breadcrumb returning to the list without a dialog.
+- GREEN — `pnpm --filter ./apps/web exec vitest run tests/component/shells-and-guards.test.jsx -t 'guards dirty showtime navigation|preserves Manager scheduling input|returns a list-origin edit'` passed all five cases, including save after overlap and clean cancel. The same local Chromium check passed initial safe-button focus, Escape, focus return, retained edits and explicit discard.
+- REFACTOR — `VITEST_MAX_WORKERS=2 pnpm run test:unit` passed 198 Web, 148 Core, 81 Shared and 31 Notification tests. Web and E2E lint and typecheck passed. Web build, bundle check and the local Chromium check passed after review. No API behavior changed.
+- Compose regression — After Docker Desktop's Linux engine restarted, `pnpm run test:e2e` reached the stack but Core timed out at its healthcheck while runtime pnpm was fetching dependencies. `PATH=/tmp/cinema-pr52-compose-tools:$PATH pnpm run test:e2e` passed all 19 tests on a fresh Compose stack, including the Manager/Staff journey with breadcrumb discard, Escape and focus restoration. The temporary wrapper starts Core and Notification with the installed Knex and Node executables and runs the installed Playwright CLI directly.
+
 ### Verification commands
 
 | Scope | Command |

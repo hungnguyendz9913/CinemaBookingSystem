@@ -1161,6 +1161,53 @@ describe("Showtime operations — SCR-OPS-01 through SCR-OPS-03", () => {
     expect(router.state.location.search).toBe(filters);
   });
 
+  it.each(["breadcrumb", "cancel", "browser back"])(
+    "guards dirty showtime navigation via %s",
+    async (exit) => {
+      const user = userEvent.setup();
+      const filters = "?status=draft";
+      const { router } = renderApp({
+        initialEntries: [showtimeApi + filters],
+        initialAuthState: authedState(DEMO_USERS.manager),
+        authApi: {
+          requestAuthorized: vi.fn(async (path) => {
+            if (path.includes(showtimeId)) return showtimeDetail;
+            return showtimePage(
+              path.includes("showtime-options") ? [] : [showtimeDetail],
+            );
+          }),
+        },
+      });
+      await user.click(await screen.findByRole("link", { name: "Chỉnh sửa" }));
+      const format = await screen.findByLabelText("Định dạng chiếu");
+      await user.selectOptions(format, "3d");
+
+      const leave = () => {
+        if (exit === "browser back") return act(() => router.navigate(-1));
+        const main = within(screen.getByRole("main"));
+        return user.click(
+          exit === "breadcrumb"
+            ? main.getByRole("link", { name: "Suất chiếu" })
+            : main.getByRole("button", { name: "Hủy" }),
+        );
+      };
+      await leave();
+      const dialog = await screen.findByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: "Ở lại" }));
+      expect(dialog).not.toBeInTheDocument();
+      expect(format).toHaveValue("3d");
+
+      await leave();
+      await user.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: "Bỏ thay đổi",
+        }),
+      );
+      await screen.findByRole("heading", { name: /danh sách suất chiếu/i });
+      expect(router.state.location.search).toBe(filters);
+    },
+  );
+
   it("identifies same-named scheduling rooms by cinema for Admin", async () => {
     const first = showtimeDetail.cinema;
     const second = { id: "11111111-1111-4111-8111-111111111155", name: "Cụm rạp Quận 5" };

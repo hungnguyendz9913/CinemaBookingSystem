@@ -30,7 +30,26 @@ test("Manager schedules and opens sales and Staff sees the same showtime read-on
     email: "manager.q1@cinema.local",
     password: DEMO_PASSWORD,
   });
-  await page.getByRole("link", { name: /tạo suất chiếu mới/i }).click();
+  const create = page.getByRole("link", { name: /tạo suất chiếu mới/i });
+  await create.click();
+
+  const format = page.getByLabel("Định dạng chiếu");
+  const breadcrumb = page
+    .getByRole("main")
+    .getByRole("link", { name: "Suất chiếu", exact: true });
+  const leaveDialog = page.getByRole("dialog", { name: /thay đổi chưa lưu/i });
+  await format.selectOption("3d");
+  await breadcrumb.click();
+  await expect(leaveDialog).toBeVisible();
+  await expect(leaveDialog.getByRole("button", { name: "Ở lại" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(leaveDialog).toHaveCount(0);
+  await expect(breadcrumb).toBeFocused();
+  await expect(format).toHaveValue("3d");
+  await breadcrumb.click();
+  await leaveDialog.getByRole("button", { name: "Bỏ thay đổi" }).click();
+  await create.click();
+  await expect(format).toHaveValue("2d");
 
   const movie = page.getByLabel("Phim", { exact: true });
   const room = page.getByLabel("Phòng chiếu", { exact: true });

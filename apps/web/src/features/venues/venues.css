@@ -220,15 +220,6 @@
 .venue input[aria-invalid="true"] {
   border-color: var(--destructive);
 }
-.venue dialog {
-  margin: auto;
-  max-width: min(440px, 90vw);
-  padding: 24px;
-  overflow-wrap: anywhere;
-}
-.venue dialog::backdrop {
-  background: #0f172a80;
-}
 @media (min-width: 1280px) {
   main:has(.venue) {
     padding-top: 32px;
