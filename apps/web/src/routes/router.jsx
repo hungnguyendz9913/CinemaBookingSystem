@@ -9,6 +9,7 @@ import {
 import { WorkspacePlaceholderPage } from "../pages/workspace-placeholder-page.jsx";
 import {
   GuestOnlyRoute,
+  PublicBookingRoute,
   RequireAuth,
   RouteLoadingFallback,
 } from "./guards.jsx";
@@ -28,6 +29,28 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
       HydrateFallback: RouteLoadingFallback,
       children: [
         { index: true, Component: HomePage },
+        {
+          path: "movies/:movieId",
+          lazy: async () => {
+            const mod = await import("../pages/movie-detail-page.jsx");
+            return { Component: mod.MovieDetailPage };
+          },
+        },
+        {
+          path: "showtimes/:showtimeId/seats",
+          element: <PublicBookingRoute />,
+          children: [
+            {
+              index: true,
+              lazy: async () => {
+                const mod = await import(
+                  "../pages/seat-selection-placeholder-page.jsx"
+                );
+                return { Component: mod.SeatSelectionPlaceholderPage };
+              },
+            },
+          ],
+        },
         {
           path: "booking-lookup",
           element: (

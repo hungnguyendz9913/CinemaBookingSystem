@@ -1,0 +1,353 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
+import { AuthSessionProvider } from "../../src/features/auth/auth-context.jsx";
+import { createAppRoutes } from "../../src/routes/router.jsx";
+
+const MOVIE_ID = "cccc1111-1111-4111-8111-111111111111";
+
+const MOVIE_DETAIL = {
+  id: MOVIE_ID,
+  title: "Đào, Phở và Piano",
+  posterUrl:
+    "https://res.cloudinary.com/local-dev-cinema/image/upload/v1734567890/posters/dao-pho.jpg",
+  genres: [
+    { id: "bbbb1111-1111-4111-8111-111111111111", name: "Tâm lý" },
+    { id: "bbbb2222-2222-4222-8222-222222222222", name: "Lịch sử" },
+  ],
+  description: "Câu chuyện <script>alert('xss')</script> tại Hà Nội mùa đông.",
+  durationMinutes: 100,
+};
+
+/**
+ * @param {{
+ *   initialEntries?: import("react-router").InitialEntry[],
+ *   initialAuthState?: import("../../src/features/auth/auth-reducer.js").AuthState,
+ * }} [options]
+ */
+function renderAppRoute({
+  initialEntries = [`/movies/${MOVIE_ID}`],
+  initialAuthState = {
+    status: /** @type {const} */ ("unauthenticated"),
+    accessToken: null,
+    expiresAt: null,
+    user: null,
+    lastReason: null,
+    refreshBlocked: false,
+  },
+} = {}) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const router = createMemoryRouter(createAppRoutes(), { initialEntries });
+  const mockAuthApi = {
+    login: vi.fn(),
+    register: vi.fn(),
+    resendVerification: vi.fn(),
+    verifyEmail: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn().mockResolvedValue(undefined),
+    requestAuthorized: vi.fn(),
+  };
+
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <AuthSessionProvider
+        initialState={initialAuthState}
+        authApi={mockAuthApi}
+        skipBootstrap={true}
+      >
+        <RouterProvider router={router} />
+      </AuthSessionProvider>
+    </QueryClientProvider>,
+  );
+
+  return { ...view, router };
+}
+
+describe("B11: SCR-PUB-02 movie detail, COMMON-12 & preserved Back navigation", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("B11: renders MovieDetail with 2:3 poster, duration, XSS-safe description, omits uncontracted placeholders, and preserves SCR-PUB-01 filters on Back", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes(`/movies/${MOVIE_ID}`)) {
+        return new Response(JSON.stringify(MOVIE_DETAIL), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/cinema-clusters")) {
+        return new Response(
+          JSON.stringify({ items: [], page: 1, pageSize: 100, totalItems: 0 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ items: [], page: 1, pageSize: 20, totalItems: 0 }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const { router } = renderAppRoute({
+      initialEntries: [
+        {
+          pathname: `/movies/${MOVIE_ID}`,
+          state: { fromSearch: "?q=dao&format=2d&page=2" },
+        },
+      ],
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { level: 1, name: "Đào, Phở và Piano" }),
+      ).toBeInTheDocument();
+    });
+
+    const img = screen.getByRole("img", { name: /đào, phở và piano/i });
+    expect(img).toHaveAttribute("loading", "lazy");
+    expect(img.closest("div")).toHaveClass("aspect-[2/3]");
+
+    expect(screen.getByText("Tâm lý")).toBeInTheDocument();
+    expect(screen.getByText("Lịch sử")).toBeInTheDocument();
+    expect(screen.getByText(/100 phút/)).toBeInTheDocument();
+
+    // Description rendered safely as text (never executes/injects script tag)
+    expect(
+      screen.getByText(/Câu chuyện <script>alert\('xss'\)<\/script> tại Hà Nội mùa đông\./),
+    ).toBeInTheDocument();
+    expect(document.querySelector("script")).toBeNull();
+
+    // No uncontracted release-date or age-rating placeholders (M-06)
+    expect(screen.queryByText(/khởi chiếu/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/phân loại/i)).not.toBeInTheDocument();
+
+    // Back link restores prior SCR-PUB-01 query parameters
+    const backLink = screen.getByRole("link", { name: /quay lại danh sách/i });
+    expect(backLink).toHaveAttribute("href", "/?q=dao&format=2d&page=2");
+    fireEvent.click(backLink);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/");
+      expect(router.state.location.search).toBe("?q=dao&format=2d&page=2");
+    });
+  });
+
+  it("B11: renders COMMON-12 state with link back to / when movie returns 404 RESOURCE_NOT_FOUND", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          code: ERROR_CODES.RESOURCE_NOT_FOUND,
+          message: "Movie not found",
+          requestId: "req-404",
+        }),
+        { status: 404, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    renderAppRoute({
+      initialEntries: [`/movies/${MOVIE_ID}`],
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/không tìm thấy nội dung/i)).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText(/phim không tồn tại hoặc đã ngừng chiếu/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /về trang chủ/i }),
+    ).toHaveAttribute("href", "/");
+  });
+});
+
+describe("B12: SCR-PUB-02 showtimes filtering, grouping, CHECKOUT-07, SCR-BKG-01 placeholder & role boundary", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const CLUSTERS = [
+    { id: "11111111-1111-4111-8111-111111111111", name: "Cinema Quận 1" },
+    { id: "22222222-2222-4222-8222-222222222222", name: "Cinema Thủ Đức" },
+  ];
+
+  const SHOWTIME_OPEN = "91111111-1111-4111-8111-111111111111";
+  const SHOWTIME_CLOSED = "92222222-2222-4222-8222-222222222222";
+  const SHOWTIME_DAY2 = "93333333-3333-4333-8333-333333333333";
+
+  const SHOWTIMES = [
+    {
+      id: SHOWTIME_OPEN,
+      movieId: MOVIE_ID,
+      movieTitle: "Đào, Phở và Piano",
+      cinema: CLUSTERS[0],
+      roomName: "Phòng 01",
+      scheduledStart: "2026-12-21T02:30:00.000Z", // 21/12/2026 09:30 ICT
+      format: "2d",
+      bookable: true,
+    },
+    {
+      id: SHOWTIME_CLOSED,
+      movieId: MOVIE_ID,
+      movieTitle: "Đào, Phở và Piano",
+      cinema: CLUSTERS[0],
+      roomName: "Phòng 01",
+      scheduledStart: "2026-12-21T01:00:00.000Z", // 21/12/2026 08:00 ICT (past cutoff)
+      format: "2d",
+      bookable: false,
+    },
+    {
+      id: SHOWTIME_DAY2,
+      movieId: MOVIE_ID,
+      movieTitle: "Đào, Phở và Piano",
+      cinema: CLUSTERS[1],
+      roomName: "Phòng IMAX",
+      scheduledStart: "2026-12-22T15:30:00.000Z", // 22/12/2026 22:30 ICT
+      format: "imax",
+      bookable: true,
+    },
+  ];
+
+  function mockMovieAndShowtimes({ showtimes = SHOWTIMES, totalItems = showtimes.length } = {}) {
+    return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes(`/movies/${MOVIE_ID}`)) {
+        return new Response(JSON.stringify(MOVIE_DETAIL), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/cinema-clusters")) {
+        return new Response(
+          JSON.stringify({ items: CLUSTERS, page: 1, pageSize: 100, totalItems: 2 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          items: showtimes,
+          page: url.includes("page=2") ? 2 : 1,
+          pageSize: 20,
+          totalItems,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+  }
+
+  it("B12: groups PUB-05 showtimes by cinema-local Date -> Cluster - Room (Format), supports 4 filters + pagination, enforces CHECKOUT-07 disabled state, and navigates bookable showtimes to SCR-BKG-01", async () => {
+    const fetchSpy = mockMovieAndShowtimes({ totalItems: 25 });
+    const { router } = renderAppRoute({
+      initialEntries: [`/movies/${MOVIE_ID}?page=2`],
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("21/12/2026")).toBeInTheDocument();
+    });
+    expect(screen.getByText("22/12/2026")).toBeInTheDocument();
+    expect(screen.getByText(/Cinema Quận 1 — Phòng 01 \(2D\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Cinema Thủ Đức — Phòng IMAX \(IMAX\)/i)).toBeInTheDocument();
+
+    // All 4 showtime filters present, date unset by default, no Sort control
+    const cinemaSelect = screen.getByLabelText(/^rạp$/i);
+    const dateInput = screen.getByLabelText(/^ngày$/i);
+    const formatSelect = screen.getByLabelText(/^định dạng$/i);
+    const timeSlotSelect = screen.getByLabelText(/^khung giờ$/i);
+    expect(dateInput).toHaveValue("");
+    expect(screen.queryByLabelText(/^sắp xếp$/i)).not.toBeInTheDocument();
+    expect(
+      within(timeSlotSelect).getByRole("option", { name: /22:00–05:00/i }),
+    ).toBeInTheDocument();
+
+    // Disabled non-bookable showtime (CHECKOUT-07)
+    const closedButton = screen.getByRole("button", {
+      name: /08:00.*(?:quá giờ|ngừng mở bán)/i,
+    });
+    expect(closedButton).toBeDisabled();
+
+    // Filtering resets page=1 and updates PUB-05 query
+    fireEvent.change(cinemaSelect, { target: { value: CLUSTERS[0].id } });
+    fireEvent.change(formatSelect, { target: { value: "2d" } });
+    await waitFor(() => {
+      expect(router.state.location.search).toContain(`cinemaClusterId=${CLUSTERS[0].id}`);
+      expect(router.state.location.search).toContain("format=2d");
+      expect(router.state.location.search).not.toContain("page=2");
+    });
+
+    expect(
+      fetchSpy.mock.calls.some(([url]) =>
+        String(url).includes("/showtimes?") &&
+        String(url).includes(`movieId=${MOVIE_ID}`) &&
+        String(url).includes("format=2d"),
+      ),
+    ).toBe(true);
+
+    // Bookable showtime link navigates to /showtimes/:showtimeId/seats (SCR-BKG-01 placeholder)
+    const openLink = await screen.findByRole("link", {
+      name: /09:30.*đặt vé/i,
+    });
+    expect(openLink).toHaveAttribute(
+      "href",
+      `/showtimes/${SHOWTIME_OPEN}/seats`,
+    );
+    fireEvent.click(openLink);
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(
+        `/showtimes/${SHOWTIME_OPEN}/seats`,
+      );
+      expect(screen.getByText("SCR-BKG-01")).toBeInTheDocument();
+      expect(screen.getByText(new RegExp(SHOWTIME_OPEN))).toBeInTheDocument();
+    });
+  });
+
+  it("B12: renders read-only schedule without booking links for operational roles and blocks direct access to /showtimes/:showtimeId/seats", async () => {
+    mockMovieAndShowtimes();
+    const staffAuth = {
+      status: /** @type {const} */ ("authenticated"),
+      accessToken: "staff-token",
+      expiresAt: Date.now() + 600_000,
+      user: {
+        id: "bbbb1111-1111-4111-8111-111111111111",
+        email: "staff@cinema.local",
+        fullName: "Nhân Viên Quầy",
+        role: ROLES.STAFF,
+        cinemaClusterId: CLUSTERS[0].id,
+      },
+      lastReason: null,
+      refreshBlocked: false,
+    };
+
+    const detailView = renderAppRoute({
+      initialEntries: [`/movies/${MOVIE_ID}`],
+      initialAuthState: staffAuth,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("21/12/2026")).toBeInTheDocument();
+    });
+    expect(screen.getByText(/chỉ xem công khai/i)).toBeInTheDocument();
+    const showtimesSection = screen.getByRole("region", {
+      name: /lịch suất chiếu/i,
+    });
+    expect(within(showtimesSection).queryByText(/đặt vé/i)).not.toBeInTheDocument();
+    expect(within(showtimesSection).getByText(/09:30.*mở bán/i)).toBeInTheDocument();
+
+    for (const link of screen.getAllByRole("link")) {
+      expect(link.getAttribute("href")).not.toMatch(/\/showtimes\/.*\/seats/);
+    }
+    detailView.unmount();
+
+    // Direct entry to /showtimes/:id/seats by staff redirects to /forbidden
+    const { router } = renderAppRoute({
+      initialEntries: [`/showtimes/${SHOWTIME_OPEN}/seats`],
+      initialAuthState: staffAuth,
+    });
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/forbidden");
+    });
+  });
+});
