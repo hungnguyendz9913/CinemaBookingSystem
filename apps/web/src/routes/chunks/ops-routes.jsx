@@ -1,15 +1,5 @@
 import { WorkspacePlaceholderPage } from "../../pages/workspace-placeholder-page.jsx";
 
-export function OpsShowtimesRoute() {
-  return (
-    <WorkspacePlaceholderPage
-      screenId="SCR-OPS-01"
-      title="Quản lý suất chiếu"
-      description="Danh sách suất chiếu trong phạm vi cụm rạp được phân quyền."
-    />
-  );
-}
-
 export function OpsCheckInRoute() {
   return (
     <WorkspacePlaceholderPage

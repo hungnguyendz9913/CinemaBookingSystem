@@ -9,6 +9,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { publishSeatMapSchema } from "@cinema-booking-system/shared/schemas";
 import { Confirm } from "../../components/ui/confirm-dialog.jsx";
+import { createIdempotencyKey } from "../../lib/idempotency-key.js";
 import { Info, Keyboard, Link2, Minus, Plus, Unlink2 } from "lucide-react";
 import {
   addRow,
@@ -22,7 +23,6 @@ import {
   identifySlots,
   physicalSlots,
   renameRow,
-  publicationKey,
 } from "./model.js";
 import { SeatGrid } from "./map.jsx";
 
@@ -153,7 +153,7 @@ export function Editor({ room, cluster, layout, path, request }) {
     if (locked.current || waitUntil) return;
     const attempt = intent ?? {
       body: structuredClone(payload),
-      idempotencyKey: publicationKey(),
+      idempotencyKey: createIdempotencyKey(),
       time: now,
     };
     if (now - attempt.time >= 86400000) {

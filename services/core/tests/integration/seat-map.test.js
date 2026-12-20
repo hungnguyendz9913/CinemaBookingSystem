@@ -308,6 +308,8 @@ describe("Seat-map Core routes", () => {
     const migration = "202612170006_create_seat_maps.js";
     const showtimesMigration = "202612190004_create_showtimes.js";
     if (await db.schema.hasTable("showtimes")) {
+      await db.migrate.down({ name: "202612190006_create_showtime_transition_replays.js" });
+      await db.migrate.down({ name: "202612190005_create_showtime_booking_tables.js" });
       await db.migrate.down({ name: showtimesMigration });
     }
     await db.migrate.down({ name: migration });

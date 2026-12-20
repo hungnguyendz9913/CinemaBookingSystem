@@ -411,6 +411,8 @@ describe("Core DB migrations, seed idempotency & schema constraints", () => {
 
     // Verify clean down(knex) rollback for 202612190004_create_showtimes.js and restore via migrate.latest()
     try {
+      await db.migrate.down({ name: "202612190006_create_showtime_transition_replays.js" });
+      await db.migrate.down({ name: "202612190005_create_showtime_booking_tables.js" });
       await db.migrate.down({
         name: "202612190004_create_showtimes.js",
       });

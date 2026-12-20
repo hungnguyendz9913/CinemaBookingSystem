@@ -323,9 +323,10 @@ under proposed BR-59. Invalid transitions leave the showtime unchanged.
 initiation/confirmation, cancellation, and check-in are denied even if status
 remains `on_sale`. Pending bookings expire; late unused successful payments are
 reversed via BP-06. The timestamp alone does not automatically set `started`.
-The upstream rules do not establish an early-start prohibition or all command
-timing guards. Dedicated audience-list viewing is not restricted to the check-in
-window. Completed showtimes cannot reopen under the proposed policy.
+[API Design §5.4](api-design.md#54-showtime-operations) allows opening sales
+before scheduled start, starting at or after scheduled start, and completing at
+or after scheduled end. Dedicated audience-list viewing sits outside the
+check-in time window. Completed showtimes cannot reopen.
 
 **Outcome and state handoff:** SH-01–SH-04 express the lifecycle. BP-03/BP-04 and
 BP-08 supply booking and check-in transitions; start/cutoff expiry uses BK-03,
@@ -563,7 +564,7 @@ The following items track open process details and the approved policies they bu
 | Booking-code protection | BR-102–BR-103 | Code summary is limited. Verify a booking-scoped email OTP for QR or cancellation. |
 | Couple ticket count | Domain Model (`1 : 0..1`) and Business Rules (`BR-29`) | Confirmed as **1 Ticket (1 QR code) per Couple Seat Selection pair** across booking, delivery, cancellation, and check-in. |
 | Configuration changes/removal and genre scope | UC-16–UC-19; BR-105–BR-108 | DEC-01 and DEC-06 define genre entry/listing, archive/restore, seat-map revisions and checkout behavior for archived combos. |
-| Lifecycle command timing | State Analysis section 8/11 | Confirm stricter open/start/end command guards if needed; scheduled-time cutoff is independent of manual lifecycle progression. |
+| Lifecycle command timing | State Models §§8 and 11; API Design §5.4 | Scheduled-start eligibility cutoff applies independently of the manual lifecycle commands. |
 | Extension configuration | System Architecture §6.6 and §12.2 | Configure VNPAY Sandbox, the Gemini API and Google OAuth in the demo and exercise provider acceptance tests. |
 
 The five mandatory success processes, their responsible participants, and their

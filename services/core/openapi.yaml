@@ -14,6 +14,8 @@ servers:
 tags:
   - name: "Operations"
     description: "Service health and readiness endpoints."
+  - name: "Showtime operations"
+    description: "Scoped showtime reads and scheduling options."
   - name: "Authentication"
     description: "Customer registration, email verification, credential sign-in, single-use refresh rotation, and logout."
   - name: "Cinema configuration"
@@ -826,6 +828,243 @@ components:
         - "expectedVersion"
         - "seats"
       additionalProperties: false
+    OpsShowtimePage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                format: "uuid"
+              movie:
+                type: "object"
+                properties:
+                  id:
+                    type: "string"
+                    format: "uuid"
+                  title:
+                    type: "string"
+                required:
+                  - "id"
+                  - "title"
+              cinema:
+                type: "object"
+                properties:
+                  id:
+                    type: "string"
+                    format: "uuid"
+                  name:
+                    type: "string"
+                required:
+                  - "id"
+                  - "name"
+              room:
+                type: "object"
+                properties:
+                  id:
+                    type: "string"
+                    format: "uuid"
+                  name:
+                    type: "string"
+                required:
+                  - "id"
+                  - "name"
+              scheduledStart:
+                type: "string"
+                format: "date-time"
+              scheduledEnd:
+                type: "string"
+                format: "date-time"
+              format:
+                type: "string"
+                enum:
+                  - "2d"
+                  - "3d"
+                  - "imax"
+              status:
+                type: "string"
+                enum:
+                  - "draft"
+                  - "on_sale"
+                  - "started"
+                  - "completed"
+            required:
+              - "id"
+              - "movie"
+              - "cinema"
+              - "room"
+              - "scheduledStart"
+              - "scheduledEnd"
+              - "format"
+              - "status"
+        page:
+          type: "integer"
+          minimum: 1
+        pageSize:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: "integer"
+          minimum: 0
+      required:
+        - "items"
+        - "page"
+        - "pageSize"
+        - "totalItems"
+    OpsShowtimeDetail:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        movie:
+          type: "object"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            title:
+              type: "string"
+          required:
+            - "id"
+            - "title"
+        cinema:
+          type: "object"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            name:
+              type: "string"
+          required:
+            - "id"
+            - "name"
+        room:
+          type: "object"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            name:
+              type: "string"
+          required:
+            - "id"
+            - "name"
+        scheduledStart:
+          type: "string"
+          format: "date-time"
+        scheduledEnd:
+          type: "string"
+          format: "date-time"
+        format:
+          type: "string"
+          enum:
+            - "2d"
+            - "3d"
+            - "imax"
+        status:
+          type: "string"
+          enum:
+            - "draft"
+            - "on_sale"
+            - "started"
+            - "completed"
+        canEdit:
+          type: "boolean"
+        allowedActions:
+          type: "array"
+          items:
+            type: "string"
+            enum:
+              - "open_sales"
+              - "start"
+              - "complete"
+        editableFields:
+          type: "array"
+          items:
+            type: "string"
+            enum:
+              - "movieId"
+              - "roomId"
+              - "scheduledStart"
+              - "format"
+        blocks:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              target:
+                type: "string"
+                enum:
+                  - "edit"
+                  - "open_sales"
+                  - "start"
+                  - "complete"
+              reason:
+                type: "string"
+                enum:
+                  - "archived_reference"
+                  - "protected_booking"
+                  - "seat_history"
+                  - "invalid_state"
+                  - "too_early"
+                  - "cutoff"
+                  - "invalid_layout"
+            required:
+              - "target"
+              - "reason"
+      required:
+        - "id"
+        - "movie"
+        - "cinema"
+        - "room"
+        - "scheduledStart"
+        - "scheduledEnd"
+        - "format"
+        - "status"
+        - "canEdit"
+        - "allowedActions"
+    SchedulingOptionPage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                format: "uuid"
+              label:
+                type: "string"
+              cinemaClusterId:
+                type:
+                  - "string"
+                  - "null"
+                format: "uuid"
+            required:
+              - "id"
+              - "label"
+              - "cinemaClusterId"
+        page:
+          type: "integer"
+          minimum: 1
+        pageSize:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: "integer"
+          minimum: 0
+      required:
+        - "items"
+        - "page"
+        - "pageSize"
+        - "totalItems"
   parameters: {}
 paths:
   "/health":
@@ -2507,6 +2746,553 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         422:
           description: "Empty PATCH or invalid field/genreIds/posterUrl."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/operations/showtimes":
+    get:
+      operationId: "listOperationalShowtimes"
+      tags:
+        - "Showtime operations"
+      summary: "List operational showtimes (OPS-01)"
+      description: "Staff and Managers see their assigned cinema cluster. Admins may filter by cluster. Local dates in Asia/Ho_Chi_Minh are inclusive. Results sort by scheduled start, then ID."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 90071992547409
+            default: 1
+          required: false
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            default: 20
+          required: false
+          name: "pageSize"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "uuid"
+            description: "Admin-only cinema cluster filter."
+          required: false
+          description: "Admin-only cinema cluster filter."
+          name: "cinemaClusterId"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "date"
+          required: false
+          name: "dateFrom"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "date"
+          required: false
+          name: "dateTo"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: false
+          name: "movieId"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: false
+          name: "roomId"
+          in: "query"
+        - schema:
+            type: "string"
+            enum:
+              - "draft"
+              - "on_sale"
+              - "started"
+              - "completed"
+          required: false
+          name: "status"
+          in: "query"
+      responses:
+        200:
+          description: "Scoped page of showtimes. Cache-Control: no-store."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/OpsShowtimePage"
+        401:
+          description: "Missing, invalid, expired or revoked access token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Role, cinema assignment or query scope is not permitted."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid or unsupported query parameters."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: "createOperationalShowtime"
+      tags:
+        - "Showtime operations"
+      summary: "Create a draft showtime (OPS-02)"
+      description: "Manager or Admin only. Derives the cinema from the room and pins its current usable layout. An overlapping room interval returns SHOWTIME_OVERLAP."
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                movieId:
+                  type: "string"
+                  format: "uuid"
+                roomId:
+                  type: "string"
+                  format: "uuid"
+                scheduledStart:
+                  type: "string"
+                  format: "date-time"
+                format:
+                  type: "string"
+                  enum:
+                    - "2d"
+                    - "3d"
+                    - "imax"
+              required:
+                - "movieId"
+                - "roomId"
+                - "scheduledStart"
+                - "format"
+              additionalProperties: false
+      responses:
+        201:
+          description: "Draft created."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/OpsShowtimeDetail"
+        400:
+          description: "Malformed JSON or unsupported Content-Type."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid, expired or revoked access token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Role, cinema assignment or query scope is not permitted."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Showtime or catalog reference is missing or outside the caller's cinema scope."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Schedule, configuration, lifecycle or idempotency conflict."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request body exceeds the configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid or unsupported query parameters."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/operations/showtime-options":
+    get:
+      operationId: "listShowtimeSchedulingOptions"
+      tags:
+        - "Showtime operations"
+      summary: "List movie or room options for scheduling (OPS-05)"
+      description: "Manager or Admin access. Results sort by label, then ID. Only active movies and rooms with an active parent and a usable current layout are included. The cinema filter applies to Admin room requests only."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 90071992547409
+            default: 1
+          required: false
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            default: 20
+          required: false
+          name: "pageSize"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "uuid"
+            description: "Admin-only cinema cluster filter."
+          required: false
+          description: "Admin-only cinema cluster filter."
+          name: "cinemaClusterId"
+          in: "query"
+        - schema:
+            type: "string"
+            enum:
+              - "movie"
+              - "room"
+          required: true
+          name: "type"
+          in: "query"
+        - schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
+            description: "Trimmed, case-insensitive label substring."
+          required: false
+          description: "Trimmed, case-insensitive label substring."
+          name: "q"
+          in: "query"
+      responses:
+        200:
+          description: "Page of eligible scheduling options. Cache-Control: no-store."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/SchedulingOptionPage"
+        401:
+          description: "Missing, invalid, expired or revoked access token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Role, cinema assignment or query scope is not permitted."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid or unsupported query parameters."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/operations/showtimes/{showtimeId}":
+    get:
+      operationId: "getOperationalShowtime"
+      tags:
+        - "Showtime operations"
+      summary: "Read a scoped showtime (OPS-03)"
+      description: "Staff receive a read-only summary. Manager and Admin responses include editableFields and blocks. A showtime outside the caller’s scope returns 404."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "showtimeId"
+          in: "path"
+      responses:
+        200:
+          description: "Current showtime and command eligibility."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/OpsShowtimeDetail"
+        401:
+          description: "Missing, invalid, expired or revoked access token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Role, cinema assignment or query scope is not permitted."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Showtime or catalog reference is missing or outside the caller's cinema scope."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid or unsupported query parameters."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    patch:
+      operationId: "updateOperationalShowtime"
+      tags:
+        - "Showtime operations"
+      summary: "Edit a showtime schedule (OPS-04)"
+      description: "Manager or Admin only. Protected bookings, overlapping room intervals, archived configuration and room moves that would invalidate seat history return 409."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "showtimeId"
+          in: "path"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                movieId:
+                  type: "string"
+                  format: "uuid"
+                roomId:
+                  type: "string"
+                  format: "uuid"
+                scheduledStart:
+                  type: "string"
+                  format: "date-time"
+                format:
+                  type: "string"
+                  enum:
+                    - "2d"
+                    - "3d"
+                    - "imax"
+              additionalProperties: false
+      responses:
+        200:
+          description: "Edited showtime and command eligibility."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/OpsShowtimeDetail"
+        400:
+          description: "Malformed JSON or unsupported Content-Type."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid, expired or revoked access token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Role, cinema assignment or query scope is not permitted."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Showtime or catalog reference is missing or outside the caller's cinema scope."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Schedule, configuration, lifecycle or idempotency conflict."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request body exceeds the configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid or unsupported query parameters."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/operations/showtimes/{showtimeId}/transitions":
+    post:
+      operationId: "transitionOperationalShowtime"
+      tags:
+        - "Showtime operations"
+      summary: "Advance a showtime lifecycle (OPS-06)"
+      description: "Manager or Admin only. A successful replay returns the original response for the same actor, showtime, key and action within 24 hours."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "showtimeId"
+          in: "path"
+        - schema:
+            type: "string"
+            pattern: "^[A-Za-z0-9_-]{16,128}$"
+          required: true
+          name: "Idempotency-Key"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                action:
+                  type: "string"
+                  enum:
+                    - "open_sales"
+                    - "start"
+                    - "complete"
+              required:
+                - "action"
+              additionalProperties: false
+      responses:
+        200:
+          description: "Updated showtime and command eligibility."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/OpsShowtimeDetail"
+        400:
+          description: "Malformed JSON or unsupported Content-Type."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid, expired or revoked access token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Role, cinema assignment or query scope is not permitted."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Showtime or catalog reference is missing or outside the caller's cinema scope."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Schedule, configuration, lifecycle or idempotency conflict."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request body exceeds the configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid or unsupported query parameters."
           content:
             "application/json":
               schema:

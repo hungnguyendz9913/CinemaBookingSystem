@@ -125,10 +125,33 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
         {
           path: "showtimes",
           lazy: async () => {
-            const mod = await import("./chunks/ops-routes.jsx");
-            return { Component: mod.OpsShowtimesRoute };
+            const { ShowtimeList } =
+              await import("../features/showtimes/list.jsx");
+            return { Component: ShowtimeList };
           },
         },
+        {
+          path: "showtimes/:showtimeId",
+          lazy: async () => {
+            const { ShowtimeDetail } =
+              await import("../features/showtimes/detail.jsx");
+            return { Component: ShowtimeDetail };
+          },
+        },
+        ...["showtimes/new", "showtimes/:showtimeId/edit"].map((path) => ({
+          path,
+          element: <RequireAuth allowedRoles={[ROLES.MANAGER, ROLES.ADMIN]} />,
+          children: [
+            {
+              index: true,
+              lazy: async () => {
+                const { ShowtimeEditor } =
+                  await import("../features/showtimes/editor.jsx");
+                return { Component: ShowtimeEditor };
+              },
+            },
+          ],
+        })),
         {
           path: "showtimes/:showtimeId/check-in",
           element: <RequireAuth allowedRoles={[ROLES.STAFF, ROLES.MANAGER]} />,
