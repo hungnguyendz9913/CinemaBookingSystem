@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
 
 const MOVIE_ID_1 = "cccc1111-1111-4111-8111-111111111111";
 const CINEMA_ID_1 = "11111111-1111-4111-8111-111111111111";
@@ -319,5 +320,192 @@ describe("Core public discovery service unit tests (PUB-01 B1)", () => {
     expect("location" in result.items[0]).toBe(false);
     expect("is_active" in result.items[0]).toBe(false);
     expect("created_at" in result.items[0]).toBe(false);
+  });
+
+  it("B6: listPublicShowtimes forwards filters/pagination and maps allowlisted ShowtimeCard DTOs preserving bookable cutoff", async () => {
+    const { createPublicDiscoveryService } = await loadPublicDiscoveryService();
+    const SHOWTIME_ID_2 = "92222222-2222-4222-8222-222222222222";
+    const repo = createRepositoryMock({
+      listPublicShowtimes: vi.fn().mockResolvedValue({
+        items: [
+          {
+            id: SHOWTIME_ID_1,
+            movie_id: MOVIE_ID_1,
+            movie_title: "Đào, Phở và Piano",
+            cinema_id: CINEMA_ID_1,
+            cinema_name: "Cinema Quận 1",
+            room_name: "Phòng 01",
+            scheduled_start: new Date("2026-12-27T15:30:00.000Z"),
+            format: "imax",
+            bookable: true,
+            status: "on_sale",
+            seat_map_version_id: "should-not-leak",
+          },
+          {
+            id: SHOWTIME_ID_2,
+            movie_id: MOVIE_ID_1,
+            movie_title: "Đào, Phở và Piano",
+            cinema_id: CINEMA_ID_1,
+            cinema_name: "Cinema Quận 1",
+            room_name: "Phòng 02",
+            scheduled_start: new Date("2026-12-26T10:00:00.000Z"),
+            format: "2d",
+            bookable: false,
+            status: "completed",
+          },
+        ],
+        totalItems: 2,
+      }),
+    });
+
+    const service = createPublicDiscoveryService({
+      publicDiscoveryRepository: repo,
+    });
+    const result = await service.listPublicShowtimes({
+      movieId: MOVIE_ID_1,
+      cinemaClusterId: CINEMA_ID_1,
+      date: "2026-12-27",
+      format: "imax",
+      timeSlot: "late",
+    });
+
+    expect(repo.listPublicShowtimes).toHaveBeenCalledWith({
+      page: 1,
+      pageSize: 20,
+      movieId: MOVIE_ID_1,
+      cinemaClusterId: CINEMA_ID_1,
+      date: "2026-12-27",
+      format: "imax",
+      timeSlot: "late",
+    });
+    expect(result).toEqual({
+      items: [
+        {
+          id: SHOWTIME_ID_1,
+          movieId: MOVIE_ID_1,
+          movieTitle: "Đào, Phở và Piano",
+          cinema: { id: CINEMA_ID_1, name: "Cinema Quận 1" },
+          roomName: "Phòng 01",
+          scheduledStart: "2026-12-27T15:30:00.000Z",
+          format: "imax",
+          bookable: true,
+        },
+        {
+          id: SHOWTIME_ID_2,
+          movieId: MOVIE_ID_1,
+          movieTitle: "Đào, Phở và Piano",
+          cinema: { id: CINEMA_ID_1, name: "Cinema Quận 1" },
+          roomName: "Phòng 02",
+          scheduledStart: "2026-12-26T10:00:00.000Z",
+          format: "2d",
+          bookable: false,
+        },
+      ],
+      page: 1,
+      pageSize: 20,
+      totalItems: 2,
+    });
+    expect("status" in result.items[0]).toBe(false);
+    expect("seat_map_version_id" in result.items[0]).toBe(false);
+  });
+
+  it("B5: getPublicMovieById returns allowlisted MovieDetail DTO for active movie", async () => {
+    const { createPublicDiscoveryService } = await loadPublicDiscoveryService();
+    const repo = createRepositoryMock({
+      findPublicMovieById: vi.fn().mockResolvedValue({
+        id: MOVIE_ID_1,
+        title: "Đào, Phở và Piano",
+        poster_url: null,
+        description: "Historical drama",
+        duration_minutes: 100,
+        is_active: true,
+        status: "active",
+        genres: [{ id: GENRE_ID_1, name: "Tâm lý", created_at: new Date() }],
+      }),
+    });
+
+    const service = createPublicDiscoveryService({
+      publicDiscoveryRepository: repo,
+    });
+    const detail = await service.getPublicMovieById(MOVIE_ID_1);
+
+    expect(repo.findPublicMovieById).toHaveBeenCalledWith(MOVIE_ID_1);
+    expect(detail).toEqual({
+      id: MOVIE_ID_1,
+      title: "Đào, Phở và Piano",
+      posterUrl: null,
+      genres: [{ id: GENRE_ID_1, name: "Tâm lý" }],
+      description: "Historical drama",
+      durationMinutes: 100,
+    });
+    expect("is_active" in detail).toBe(false);
+    expect("status" in detail).toBe(false);
+  });
+
+  it("B5: getPublicMovieById throws 404 RESOURCE_NOT_FOUND when repository returns null", async () => {
+    const { createPublicDiscoveryService } = await loadPublicDiscoveryService();
+    const repo = createRepositoryMock({
+      findPublicMovieById: vi.fn().mockResolvedValue(null),
+    });
+
+    const service = createPublicDiscoveryService({
+      publicDiscoveryRepository: repo,
+    });
+
+    await expect(service.getPublicMovieById(MOVIE_ID_1)).rejects.toMatchObject({
+      statusCode: 404,
+      code: ERROR_CODES.RESOURCE_NOT_FOUND,
+    });
+  });
+
+  it("B7: toShowtimeCardDto normalizes ISO strings and listPublicShowtimes handles default empty args", async () => {
+    const { createPublicDiscoveryService, toShowtimeCardDto } =
+      await loadPublicDiscoveryService();
+    const card = toShowtimeCardDto({
+      id: SHOWTIME_ID_1,
+      movie_id: MOVIE_ID_1,
+      movie_title: "River",
+      cinema_id: CINEMA_ID_1,
+      cinema_name: "Riverside",
+      room_name: "Room 1",
+      scheduled_start: "2026-12-20T12:00:00+00:00",
+      format: "2d",
+      bookable: false,
+    });
+
+    expect(card).toEqual({
+      id: SHOWTIME_ID_1,
+      movieId: MOVIE_ID_1,
+      movieTitle: "River",
+      cinema: { id: CINEMA_ID_1, name: "Riverside" },
+      roomName: "Room 1",
+      scheduledStart: "2026-12-20T12:00:00.000Z",
+      format: "2d",
+      bookable: false,
+    });
+
+    const repo = createRepositoryMock({
+      listPublicShowtimes: vi.fn().mockResolvedValue({ items: [], totalItems: 0 }),
+    });
+    const service = createPublicDiscoveryService({
+      publicDiscoveryRepository: repo,
+    });
+    const emptyPage = await service.listPublicShowtimes();
+
+    expect(repo.listPublicShowtimes).toHaveBeenCalledWith({
+      page: 1,
+      pageSize: 20,
+      movieId: undefined,
+      cinemaClusterId: undefined,
+      date: undefined,
+      format: undefined,
+      timeSlot: undefined,
+    });
+    expect(emptyPage).toEqual({
+      items: [],
+      page: 1,
+      pageSize: 20,
+      totalItems: 0,
+    });
   });
 });

@@ -114,11 +114,47 @@ function applyPublicShowtimeExistsFilter(qb, showtimeClause) {
   );
 }
 
+const SHOWTIME_CARD_COLUMNS = [
+  "s.id",
+  "s.movie_id",
+  "m.title as movie_title",
+  "cc.id as cinema_id",
+  "cc.name as cinema_name",
+  "sr.name as room_name",
+  "s.scheduled_start",
+  "s.format",
+];
+
 /**
  * Knex repository for public movie & showtime discovery (`PUB-01`–`PUB-05`, `PERF-01`, `M-01`).
  * @param {import("knex").Knex} db
  */
 export function createPublicDiscoveryRepository(db) {
+  /**
+   * Build base query for publicly visible showtimes tied to active movies, rooms, and clusters.
+   * @param {{
+   *   cinemaClusterId?: string,
+   *   date?: string,
+   *   format?: string,
+   *   timeSlot?: string,
+   * }} filters
+   */
+  function buildActiveShowtimeBaseQuery(filters) {
+    const showtimeClause = buildShowtimeFilterClause(filters, "s", "cc");
+    const query = db("showtimes as s")
+      .join("movies as m", "m.id", "s.movie_id")
+      .join("screening_rooms as sr", "sr.id", "s.screening_room_id")
+      .join("cinema_clusters as cc", "cc.id", "sr.cinema_cluster_id")
+      .where("m.is_active", true)
+      .where("sr.is_active", true)
+      .where("cc.is_active", true);
+
+    if (showtimeClause.sql) {
+      query.whereRaw(showtimeClause.sql, showtimeClause.bindings);
+    }
+
+    return query;
+  }
   /**
    * Batch-load up to 3 upcoming public `on_sale` showtimes per movie matching active filters (`PERF-01`, `M-01`).
    * @param {string[]} movieIds
@@ -349,13 +385,7 @@ export function createPublicDiscoveryRepository(db) {
         return { movies, showtimes: [] };
       }
 
-      const showtimesQuery = db("showtimes as s")
-        .join("movies as m", "m.id", "s.movie_id")
-        .join("screening_rooms as sr", "sr.id", "s.screening_room_id")
-        .join("cinema_clusters as cc", "cc.id", "sr.cinema_cluster_id")
-        .where("m.is_active", true)
-        .where("sr.is_active", true)
-        .where("cc.is_active", true)
+      const showtimesQuery = buildActiveShowtimeBaseQuery(showtimeFilters)
         .where("s.status", "on_sale")
         .whereRaw("s.scheduled_start > clock_timestamp()")
         .where(function whereTitleOrCinemaMatch() {
@@ -367,22 +397,8 @@ export function createPublicDiscoveryRepository(db) {
           this.orWhereRaw("cc.name ILIKE ? ESCAPE '\\'", [search.rawPattern]);
         });
 
-      if (showtimeClause.sql) {
-        showtimesQuery.whereRaw(showtimeClause.sql, showtimeClause.bindings);
-      }
-
       const showtimes = await showtimesQuery
-        .select(
-          "s.id",
-          "s.movie_id",
-          "m.title as movie_title",
-          "cc.id as cinema_id",
-          "cc.name as cinema_name",
-          "sr.name as room_name",
-          "s.scheduled_start",
-          "s.format",
-          db.raw("TRUE AS bookable"),
-        )
+        .select(...SHOWTIME_CARD_COLUMNS, db.raw("TRUE AS bookable"))
         .orderBy([
           { column: "s.scheduled_start", order: "asc" },
           { column: "s.id", order: "asc" },
@@ -417,6 +433,83 @@ export function createPublicDiscoveryRepository(db) {
         .orderBy([
           { column: "name", order: "asc" },
           { column: "id", order: "asc" },
+        ])
+        .limit(pageSize)
+        .offset((page - 1) * pageSize);
+
+      return { items, totalItems };
+    },
+
+    /**
+     * Find an active public movie with ordered genres by ID (`PUB-04`, `BR-106`, `PERF-01`).
+     * @param {string} movieId
+     */
+    async findPublicMovieById(movieId) {
+      const movie = await db("movies")
+        .where({ id: movieId, is_active: true })
+        .first("id", "title", "poster_url", "description", "duration_minutes");
+
+      if (!movie) {
+        return null;
+      }
+
+      const genresByMovieId = await loadGenresByMovieIds(db, [movie.id]);
+      return {
+        ...movie,
+        genres: genresByMovieId.get(movie.id) ?? [],
+      };
+    },
+
+    /**
+     * List publicly visible showtimes ordered by `scheduled_start ASC, id ASC` (`PUB-05`, `AD-02`, `BR-56`, `BR-106`, `M-01`, `M-02`).
+     * @param {{
+     *   page: number,
+     *   pageSize: number,
+     *   movieId?: string,
+     *   cinemaClusterId?: string,
+     *   date?: string,
+     *   format?: string,
+     *   timeSlot?: string,
+     * }} params
+     */
+    async listPublicShowtimes({
+      page,
+      pageSize,
+      movieId,
+      cinemaClusterId,
+      date,
+      format,
+      timeSlot,
+    }) {
+      const baseQuery = buildActiveShowtimeBaseQuery({
+        cinemaClusterId,
+        date,
+        format,
+        timeSlot,
+      }).whereIn("s.status", ["on_sale", "started", "completed"]);
+
+      if (movieId) {
+        baseQuery.where("s.movie_id", movieId);
+      }
+
+      const countRow = await baseQuery.clone().count({ total: "*" }).first();
+      const totalItems = Number(countRow?.total ?? 0);
+
+      if (totalItems === 0 || (page - 1) * pageSize >= totalItems) {
+        return { items: [], totalItems };
+      }
+
+      const items = await baseQuery
+        .clone()
+        .select(
+          ...SHOWTIME_CARD_COLUMNS,
+          db.raw(
+            "(s.status = 'on_sale' AND clock_timestamp() < s.scheduled_start) AS bookable",
+          ),
+        )
+        .orderBy([
+          { column: "s.scheduled_start", order: "asc" },
+          { column: "s.id", order: "asc" },
         ])
         .limit(pageSize)
         .offset((page - 1) * pageSize);

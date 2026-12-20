@@ -1,5 +1,9 @@
-import { DISCOVERY_SORT_OPTIONS } from "@cinema-booking-system/shared/contracts";
+import {
+  DISCOVERY_SORT_OPTIONS,
+  ERROR_CODES,
+} from "@cinema-booking-system/shared/contracts";
 import { formatCinemaTime } from "@cinema-booking-system/shared/formatters";
+import { AppError } from "../errors/app-error.js";
 import { buildCatalogSearchParams } from "./catalog-search.js";
 import { toGenreDto } from "./genre-service.js";
 
@@ -50,6 +54,24 @@ export function toShowtimeCardDto(row) {
 }
 
 /**
+ * Map shared base movie card fields (`id`, `title`, `posterUrl`, `genres`).
+ * @param {{
+ *   id: string,
+ *   title: string,
+ *   poster_url?: string | null,
+ *   genres?: Array<{ id: string, name: string }>,
+ * }} row
+ */
+function toMovieCardFields(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    posterUrl: row.poster_url ?? null,
+    genres: (row.genres ?? []).map(toGenreDto),
+  };
+}
+
+/**
  * Map a movie row with genres and up to 3 upcoming showtimes to `DiscoveryMovie` (`SEC-08`).
  * @param {{
  *   id: string,
@@ -61,13 +83,29 @@ export function toShowtimeCardDto(row) {
  */
 export function toDiscoveryMovieDto(row) {
   return {
-    id: row.id,
-    title: row.title,
-    posterUrl: row.poster_url ?? null,
-    genres: (row.genres ?? []).map(toGenreDto),
+    ...toMovieCardFields(row),
     upcomingShowtimes: (row.upcomingShowtimes ?? [])
       .slice(0, 3)
       .map(toShowtimeCardDto),
+  };
+}
+
+/**
+ * Map a movie row with genres to the allowlisted `MovieDetail` DTO (`PUB-04`, `SEC-08`).
+ * @param {{
+ *   id: string,
+ *   title: string,
+ *   poster_url?: string | null,
+ *   genres?: Array<{ id: string, name: string }>,
+ *   description: string,
+ *   duration_minutes: number,
+ * }} row
+ */
+export function toMovieDetailDto(row) {
+  return {
+    ...toMovieCardFields(row),
+    description: row.description,
+    durationMinutes: row.duration_minutes,
   };
 }
 
@@ -196,6 +234,63 @@ export function createPublicDiscoveryService({ publicDiscoveryRepository }) {
 
       return {
         items: items.map(toCinemaOptionDto),
+        page,
+        pageSize,
+        totalItems,
+      };
+    },
+
+    /**
+     * Load public movie details or throw 404 RESOURCE_NOT_FOUND for missing/archived movies (`PUB-04`, `BR-106`).
+     * @param {string} movieId
+     */
+    async getPublicMovieById(movieId) {
+      const movie = await publicDiscoveryRepository.findPublicMovieById(movieId);
+      if (!movie) {
+        throw new AppError({
+          statusCode: 404,
+          code: ERROR_CODES.RESOURCE_NOT_FOUND,
+          message: "Movie not found",
+        });
+      }
+
+      return toMovieDetailDto(movie);
+    },
+
+    /**
+     * List publicly visible showtimes with filters and `bookable` availability (`PUB-05`, `BR-56`, `SEC-08`).
+     * @param {{
+     *   page?: number,
+     *   pageSize?: number,
+     *   movieId?: string,
+     *   cinemaClusterId?: string,
+     *   date?: string,
+     *   format?: string,
+     *   timeSlot?: string,
+     * }} [query]
+     */
+    async listPublicShowtimes({
+      page = 1,
+      pageSize = 20,
+      movieId,
+      cinemaClusterId,
+      date,
+      format,
+      timeSlot,
+    } = {}) {
+      const { items, totalItems } =
+        await publicDiscoveryRepository.listPublicShowtimes({
+          page,
+          pageSize,
+          movieId,
+          cinemaClusterId,
+          date,
+          format,
+          timeSlot,
+        });
+
+      return {
+        items: items.map(toShowtimeCardDto),
         page,
         pageSize,
         totalItems,

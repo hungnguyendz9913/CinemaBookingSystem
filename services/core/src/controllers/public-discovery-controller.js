@@ -13,7 +13,6 @@ export function createPublicDiscoveryController({ publicDiscoveryService }) {
     async listMovies(req, res) {
       const query = /** @type {any} */ (req).validatedQuery ?? {};
       const result = await publicDiscoveryService.listPublicMovies(query);
-      res.setHeader("Cache-Control", "no-store");
       res.status(200).json(result);
     },
 
@@ -24,7 +23,6 @@ export function createPublicDiscoveryController({ publicDiscoveryService }) {
     async listSuggestions(req, res) {
       const query = /** @type {any} */ (req).validatedQuery ?? {};
       const result = await publicDiscoveryService.listSuggestions(query);
-      res.setHeader("Cache-Control", "no-store");
       res.status(200).json(result);
     },
 
@@ -36,7 +34,26 @@ export function createPublicDiscoveryController({ publicDiscoveryService }) {
       const query = /** @type {any} */ (req).validatedQuery ?? {};
       const result =
         await publicDiscoveryService.listPublicCinemaClusters(query);
-      res.setHeader("Cache-Control", "no-store");
+      res.status(200).json(result);
+    },
+
+    /**
+     * @param {import("express").Request} req
+     * @param {import("express").Response} res
+     */
+    async getMovieDetail(req, res) {
+      const { movieId } = /** @type {any} */ (req).validatedParams ?? req.params;
+      const result = await publicDiscoveryService.getPublicMovieById(movieId);
+      res.status(200).json(result);
+    },
+
+    /**
+     * @param {import("express").Request} req
+     * @param {import("express").Response} res
+     */
+    async listShowtimes(req, res) {
+      const query = /** @type {any} */ (req).validatedQuery ?? {};
+      const result = await publicDiscoveryService.listPublicShowtimes(query);
       res.status(200).json(result);
     },
   };
