@@ -62,3 +62,30 @@ Per `FR-13`, `UC-18`, `SCR-ADM-09`, `SCR-ADM-10`, `OPERATIONS-01`–`04`, `COMMO
 #### Scenario: SCR-ADM-10 creates and edits price tables with validation, snapshot notice, and preview
 - **WHEN** an Admin opens `/admin/prices/new` or `/admin/prices/:priceTableId/edit`
 - **THEN** the form displays labelled Vietnamese inputs, `BR-24`/`BR-84` snapshot-preservation notice, live VND formatting, adjacent client and server validation errors preserving input, unsaved-change cancel guard, post-save `OPERATIONS-03` conflict warnings, and server resolution preview
+
+#### Scenario: An Admin cannot verify creation immediately (COMMON-13)
+- **WHEN** ADM-18 times out, loses its response, returns an incomplete 201 body or returns a server error
+- **THEN** SCR-ADM-10 retains the attempted values, blocks another submission and offers a fresh ADM-17 check
+- **AND** an empty result, incomplete scans, failed reads and multiple matching records keep submission blocked and allow a fresh check after reload
+- **AND** a single matching record can be inspected without claiming the attempt created it
+
+#### Scenario: Conflict warnings cannot be computed
+- **WHEN** the warning query fails after an ADM-18 insert or ADM-20 update
+- **THEN** Core rolls back the write and a later successful create persists only one new row
+
+#### Scenario: Keep unresolved creates separate from new work
+- **WHEN** ADM-18 has an unknown outcome and a fresh ADM-17 scan finds one matching record
+- **THEN** the Admin can inspect it, but reloading the tab still prevents a repeat submission
+- **AND** even after empty scans the Admin can start a distinct create without clearing any unresolved submission, including when the distinct create succeeds
+
+#### Scenario: Reject unverified detail responses
+- **WHEN** ADM-20 has an unknown outcome and ADM-19 returns an incomplete record or a different UUID
+- **THEN** the editor retains the entered values and blocks repeat writes until a valid detail response confirms the current state
+
+#### Scenario: Preserve editor identity and protect pending values
+- **WHEN** an Admin opens an editor through a mixed-case UUID
+- **THEN** loading, editing and checking the saved record use the same canonical UUID
+- **AND** a cluster UUID entered with different casing still matches the same unresolved create and stored row
+- **WHEN** a mutation is pending or the result remains unknown
+- **THEN** the submitted values remain visible but cannot be edited until a definitive response or successful reconciliation
+- **AND** starting a separate create unlocks a blank form without changing any unresolved submission

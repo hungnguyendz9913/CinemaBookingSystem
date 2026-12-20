@@ -30,7 +30,10 @@ Upstream dependencies `#32` (`ADM-01` cinema clusters, `screening_rooms`, `seat_
 - Express 5 safety: store parsed query/params on `req.validatedQuery` / `req.validatedParams` in `validateQuery` / `validateParams` middlewares rather than mutating Express 5's getter-only `req.query`.
 
 ### 2. Database Schema & Timezone-Safe Date Handling (`database-design.md §§2.4, 5.1, 6.1`)
-- Migration `202612190005_create_pricing_and_combos.js` creates `price_tables`, `holiday_dates`, and `concession_combos` with exact column names, types, `ON DELETE RESTRICT` FKs, `CHECK` constraints (`regular/vip/couple/unit_price >= 0`, enum checks, `valid_from <= valid_to`), and filter/sort indexes (`PERF-01`).
+- Migration `202612190007_create_pricing_and_combos.js` creates `price_tables`, `holiday_dates`, and `concession_combos` with exact column names, types, `ON DELETE RESTRICT` FKs, `CHECK` constraints (`regular/vip/couple/unit_price >= 0`, enum checks, `valid_from <= valid_to`), and filter/sort indexes (`PERF-01`).
+- After #52 creates the booking tables, the pricing migration adds the nullable FK from `seat_selections.price_table_id` to `price_tables.id` with `ON DELETE RESTRICT` (database design §§1.4 and 2.5). Rollback locks seat selections within the migration transaction and rejects any non-null price reference with SQLSTATE 23503 before dropping the constraint or tables. The operator must preserve historical references. The migration never clears them. When no references remain, rollback preserves booking rows and snapshot amounts.
+- ADM-18 and ADM-20 validate references, write the row, read conflicts and construct the response DTO in one Knex transaction. A warning read failure rolls back the write. A response lost after commit still requires COMMON-13 reconciliation.
+- SCR-ADM-10 and SCR-ADM-12 validate successful mutation responses against the shared PriceTable and Combo schemas. Missing or truncated bodies, network errors, timeouts and HTTP 5xx keep the attempt unresolved under COMMON-13. Each editor saves its validated create form in separate per-Admin session storage when available. It falls back to in-memory protection when storage is unavailable. A fresh ADM-17 or ADM-21 scan can identify a candidate for inspection, but cannot attribute it to this request. Zero matches can precede a late commit. Zero or multiple matches, inconsistent pages and failed reads keep submission blocked and allow another check. Neither ADM-18 nor ADM-22 has an approved idempotency key. This guard cannot enforce exactly-once execution across independent clients.
 - SQL queries serialize PostgreSQL `DATE` columns via `to_char(valid_from, 'YYYY-MM-DD')` / `to_char(valid_to, 'YYYY-MM-DD')` and `to_char(holiday_date, 'YYYY-MM-DD')` to eliminate `node-postgres` local-timezone `Date` shift bugs across container/OS timezones.
 - Idempotent seed `03_pricing_and_combos.js` runs only when `DEMO_SEED_ENABLED=true && NODE_ENV !== 'production'` (`OPS-04`), inserts conflict-free Vietnamese sample price tables (priorities `0, 10, 15, 20, 30`), Vietnam holiday dates, and active + archived concession combos using `ON CONFLICT ... DO NOTHING` so subsequent seed reruns preserve Admin edits to seeded demo records.
 
@@ -61,3 +64,31 @@ Upstream dependencies `#32` (`ADM-01` cinema clusters, `screening_rooms`, `seat_
 
 - **Docker daemon availability in local environment:** Isolated PostgreSQL integration, coverage, and Playwright E2E scripts (`scripts/isolated.js`) require a running Docker daemon. If Docker Desktop is stopped during execution, unit/component/lint/typecheck/build/OpenAPI/bundle checks run locally while Docker-dependent gates must be explicitly reported as blocked per `openspec/config.yaml`.
 - **Parallel migration coordination (`#32`, `#36`):** Only `price_tables`, `holiday_dates`, and `concession_combos` are created in our migration to avoid schema conflicts with `#32` (`screening_rooms`) and `#36` (`showtimes`).
+
+### Integration verification with #52 and #55
+
+The E2E container shares the Web network namespace and reaches Nginx at `http://localhost:3000`. Chromium can use the Secure guest checkout cookie specified in API design §6. Mailpit keeps its Compose service URL. The application environment matrix and the existing #52 rate limits stay unchanged. This test setup introduces no client-accessible credentials. The older root README used `web` while Compose used `cinema-web`. The current E2E instructions use the actual loopback URL.
+
+### Recovery in the Admin editors (COMMON-08, COMMON-13)
+
+A matching list row can predate a create request. An empty scan can race a commit. Neither result proves delivery. Before POST, both editors save the validated form in session storage by Admin and resource. An unavailable storage backend falls back to memory for this page lifetime. Existing single-form entries remain readable. Only a definitive response removes the corresponding attempt. A fresh form permits a distinct submission and checks all unresolved submissions using the same normalized comparison as reconciliation. This protection is local to the tab. ADM-18 and ADM-22 define no server idempotency key.
+
+The web API adapter validates detail GET and PATCH results against the shared DTO and requested UUID before returning data to the cache or editor. A malformed or unrelated response cannot authorize a form reset. A valid refresh synchronizes the current record without attributing a concurrent change to the original request.
+
+### Editor identity and field interaction
+
+SCR-ADM-10 and SCR-ADM-12 normalize route and response UUIDs before synchronizing the form. Cluster UUID comparison also ignores case for earlier session entries. A different UUID is still a different record. This does not change API validation or PostgreSQL storage.
+
+During a write or an unknown outcome, text and date fields are read-only so focus and inspection remain available. Selects, the checkbox and the manual cluster control are disabled. Recovery controls remain outside this lock. This prevents an unsubmitted edit from being lost when starting another record or refreshing authoritative state (COMMON-08, COMMON-09, COMMON-13 and OPERATIONS-04).
+
+### Combo status changes with a draft
+
+The SCR-ADM-12 archive and restore actions submit only status. On a confirmed ADM-24 result or a valid ADM-23 recovery, the editor sets the latest server record as the React Hook Form baseline. It reapplies only dirty fields that still differ. This keeps concurrent updates to untouched fields, clears obsolete dirty flags and preserves the COMMON-09 navigation guard. Content saves continue to use the complete authoritative response (COMMON-08). A failed verification leaves the submitted action locked (COMMON-13). Draft preservation applies to the mounted form.
+
+Figma frame 10-21841 shows the name, VND amount, preview, historical price notice and Cancel/Save actions. The optional description follows the combo DTO, and the saved-record actions follow screen-specification.md SCR-ADM-12. The recovery message explains when edits remain unsaved. No new dialog or page layout is required.
+
+### UUID identity in Core booking quotes
+
+API design lines 42, 506–507 and 583–586 define UUIDs, checkout quantities, uniqueness and removal. The database enforces one selection per booking and combo (database design line 862). Both the service and standalone engine validate selections with the shared UUID schema before using IDs. Lowercase comparison prevents duplicate spellings from becoming separate lines. Uniqueness is checked before removing zero quantities. The service passes only positive canonical IDs to the repository. The engine also protects direct callers. Cluster matching and table conflict checks use UUID value equality and retain null wildcards.
+
+This change adds no endpoint, migration or UI behavior. The pricing helper supplies validated quote lines for #41. It does not mutate booking snapshots or change the #55 reservation flow.
