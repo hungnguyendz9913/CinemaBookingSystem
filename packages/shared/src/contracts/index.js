@@ -59,6 +59,60 @@ export const CATALOG_STATUS_LIST = Object.freeze([
   CATALOG_STATUSES.ARCHIVED,
 ]);
 
+export const SHOWTIME_STATUSES = Object.freeze({
+  DRAFT: "draft",
+  ON_SALE: "on_sale",
+  STARTED: "started",
+  COMPLETED: "completed",
+});
+
+/** @type {readonly ["draft", "on_sale", "started", "completed"]} */
+export const SHOWTIME_STATUS_LIST = Object.freeze([
+  SHOWTIME_STATUSES.DRAFT,
+  SHOWTIME_STATUSES.ON_SALE,
+  SHOWTIME_STATUSES.STARTED,
+  SHOWTIME_STATUSES.COMPLETED,
+]);
+
+export const SHOWTIME_FORMATS = Object.freeze({
+  TWO_D: "2d",
+  THREE_D: "3d",
+  IMAX: "imax",
+});
+
+/** @type {readonly ["2d", "3d", "imax"]} */
+export const SHOWTIME_FORMAT_LIST = Object.freeze([
+  SHOWTIME_FORMATS.TWO_D,
+  SHOWTIME_FORMATS.THREE_D,
+  SHOWTIME_FORMATS.IMAX,
+]);
+
+export const TIME_SLOTS = Object.freeze({
+  MORNING: "morning",
+  AFTERNOON: "afternoon",
+  EVENING: "evening",
+  LATE: "late",
+});
+
+/** @type {readonly ["morning", "afternoon", "evening", "late"]} */
+export const TIME_SLOT_LIST = Object.freeze([
+  TIME_SLOTS.MORNING,
+  TIME_SLOTS.AFTERNOON,
+  TIME_SLOTS.EVENING,
+  TIME_SLOTS.LATE,
+]);
+
+export const DISCOVERY_SORT_OPTIONS = Object.freeze({
+  NEXT_SHOWTIME: "nextShowtime",
+  TITLE: "title",
+});
+
+/** @type {readonly ["nextShowtime", "title"]} */
+export const DISCOVERY_SORT_OPTION_LIST = Object.freeze([
+  DISCOVERY_SORT_OPTIONS.NEXT_SHOWTIME,
+  DISCOVERY_SORT_OPTIONS.TITLE,
+]);
+
 export const ERROR_CODES = Object.freeze({
   BAD_REQUEST: "BAD_REQUEST",
   VALIDATION_ERROR: "VALIDATION_ERROR",
