@@ -114,9 +114,10 @@ function runCli() {
     EMAIL_FROM: "no-reply@cinema.local",
     CLOUDINARY_CLOUD_NAME: "cinema-test",
     VITE_CLOUDINARY_CLOUD_NAME: "cinema-test",
-    // Multiple Playwright suites sign in as shared demo accounts in a single 15m window.
+    // Multiple Playwright suites sign in as shared demo accounts and drive high UI traffic from one IP in a single run.
     ...(mode === "e2e"
       ? {
+          RATE_LIMIT_GLOBAL_MAX: "600",
           RATE_LIMIT_LOGIN_IP_MAX: "100",
           RATE_LIMIT_LOGIN_ACCOUNT_MAX: "50",
         }

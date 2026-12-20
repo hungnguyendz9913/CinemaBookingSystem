@@ -37,6 +37,8 @@ for (const width of [1280, 768]) {
     const search = page.getByLabel("Tìm kiếm cụm rạp");
     await search.fill(name);
     await search.press("Enter");
+    await expect(page).toHaveURL(/q=/);
+    await expect(link("Sửa")).toHaveCount(1);
     await link("Sửa").click();
     await page.getByLabel(/Địa điểm/).fill("Quận 1");
     await button("Lưu cụm rạp").click();
