@@ -25,6 +25,7 @@ import {
 import {
   hasActiveShowtimeFilters,
   parseShowtimeFilterSearchParams,
+  resolveDiscoveryBackSearch,
   updateShowtimeFilterSearchParams,
 } from "../features/discovery/url-state.js";
 import { mapDiscoveryApiError } from "../features/discovery/validation-messages.js";
@@ -172,12 +173,9 @@ export function MovieDetailPage() {
       user?.role === ROLES.MANAGER ||
       user?.role === ROLES.ADMIN);
 
-  const rawFromSearch =
-    typeof location.state?.fromSearch === "string"
-      ? location.state.fromSearch
-      : "";
-  const backToListUrl = rawFromSearch.startsWith("?")
-    ? `/${rawFromSearch}`
+  const preservedFromSearch = resolveDiscoveryBackSearch(location.state);
+  const backToListUrl = preservedFromSearch
+    ? `/${preservedFromSearch}`
     : "/";
 
   const showtimeState = parseShowtimeFilterSearchParams(searchParams);
@@ -215,11 +213,15 @@ export function MovieDetailPage() {
 
   /** @param {Partial<typeof showtimeState>} patch */
   function applyShowtimePatch(patch) {
-    setSearchParams(updateShowtimeFilterSearchParams(searchParams, patch));
+    setSearchParams(updateShowtimeFilterSearchParams(searchParams, patch), {
+      state: { fromSearch: preservedFromSearch },
+    });
   }
 
   function handleResetShowtimeFilters() {
-    setSearchParams(new URLSearchParams());
+    setSearchParams(new URLSearchParams(), {
+      state: { fromSearch: preservedFromSearch },
+    });
   }
 
   return (

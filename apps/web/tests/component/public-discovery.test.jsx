@@ -385,6 +385,7 @@ describe("B9: DiscoverySearchAutocomplete (PUB-02 & COMMON-11)", () => {
 
 describe("B10: SCR-PUB-01 HomePage filters, sort, pagination, Mobile Filter Sheet & UI states", () => {
   afterEach(() => {
+    window.sessionStorage.clear();
     vi.restoreAllMocks();
   });
 

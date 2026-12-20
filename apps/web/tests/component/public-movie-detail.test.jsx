@@ -69,6 +69,7 @@ function renderAppRoute({
 
 describe("B11: SCR-PUB-02 movie detail, COMMON-12 & preserved Back navigation", () => {
   afterEach(() => {
+    window.sessionStorage.clear();
     vi.restoreAllMocks();
   });
 
@@ -131,13 +132,94 @@ describe("B11: SCR-PUB-02 movie detail, COMMON-12 & preserved Back navigation", 
       screen.queryByRole("button", { name: /xem thêm/i }),
     ).not.toBeInTheDocument();
 
-    // Back link restores prior SCR-PUB-01 query parameters
+    // Back link preserves fromSearch across showtime filter/reset interactions and after reload
+    fireEvent.change(screen.getByLabelText(/^định dạng$/i), {
+      target: { value: "2d" },
+    });
+    await waitFor(() => {
+      expect(router.state.location.search).toContain("format=2d");
+    });
+    fireEvent.click(screen.getAllByRole("button", { name: /xóa bộ lọc/i })[0]);
+    await waitFor(() => {
+      expect(router.state.location.search).toBe("");
+    });
+
     const backLink = screen.getByRole("link", { name: /quay lại danh sách/i });
     expect(backLink).toHaveAttribute("href", "/?q=dao&format=2d&page=2");
     fireEvent.click(backLink);
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/");
       expect(router.state.location.search).toBe("?q=dao&format=2d&page=2");
+    });
+  });
+
+  it("B11: restores SCR-PUB-01 search and filter history via sessionStorage after reloading SCR-PUB-02", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes(`/movies/${MOVIE_ID}`)) {
+        return new Response(JSON.stringify(MOVIE_DETAIL), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/cinema-clusters")) {
+        return new Response(
+          JSON.stringify({ items: [], page: 1, pageSize: 100, totalItems: 0 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/movies?")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: MOVIE_ID,
+                title: MOVIE_DETAIL.title,
+                posterUrl: MOVIE_DETAIL.posterUrl,
+                genres: MOVIE_DETAIL.genres,
+                upcomingShowtimes: [],
+              },
+            ],
+            page: 2,
+            pageSize: 12,
+            totalItems: 15,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ items: [], page: 1, pageSize: 20, totalItems: 0 }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    // 1. User searches/filters on SCR-PUB-01 then navigates to detail
+    const firstVisit = renderAppRoute({
+      initialEntries: ["/?q=dao&format=imax&page=2"],
+    });
+    await waitFor(() => {
+      expect(screen.getByText(MOVIE_DETAIL.title)).toBeInTheDocument();
+    });
+    firstVisit.unmount();
+
+    // 2. Simulates hard reload on /movies/:movieId where location.state is null
+    const reloadedVisit = renderAppRoute({
+      initialEntries: [`/movies/${MOVIE_ID}`],
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { level: 1, name: MOVIE_DETAIL.title }),
+      ).toBeInTheDocument();
+    });
+
+    const backLink = screen.getByRole("link", { name: /quay lại danh sách/i });
+    expect(backLink).toHaveAttribute("href", "/?q=dao&format=imax&page=2");
+    fireEvent.click(backLink);
+    await waitFor(() => {
+      expect(reloadedVisit.router.state.location.pathname).toBe("/");
+      expect(reloadedVisit.router.state.location.search).toBe(
+        "?q=dao&format=imax&page=2",
+      );
     });
   });
 
@@ -227,6 +309,7 @@ describe("B11: SCR-PUB-02 movie detail, COMMON-12 & preserved Back navigation", 
 
 describe("B12: SCR-PUB-02 showtimes filtering, grouping, CHECKOUT-07, SCR-BKG-01 placeholder & role boundary", () => {
   afterEach(() => {
+    window.sessionStorage.clear();
     vi.restoreAllMocks();
   });
 

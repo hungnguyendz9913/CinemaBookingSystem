@@ -171,3 +171,73 @@ export function hasActiveShowtimeFilters(state) {
     state.cinemaClusterId || state.date || state.format || state.timeSlot,
   );
 }
+
+const DISCOVERY_SEARCH_STORAGE_KEY = "cbs:discovery:lastSearch";
+
+function getSessionStorageSafe() {
+  try {
+    if (typeof window !== "undefined" && window.sessionStorage) {
+      return window.sessionStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Persist the latest `SCR-PUB-01` query string (`?q=...`) for the current browser tab,
+ * clearing stored state when discovery returns to unfiltered `/`.
+ * @param {string} search
+ */
+export function saveDiscoverySearchHistory(search) {
+  const storage = getSessionStorageSafe();
+  if (!storage) {
+    return;
+  }
+  try {
+    if (typeof search === "string" && search.startsWith("?") && search.length > 1) {
+      storage.setItem(DISCOVERY_SEARCH_STORAGE_KEY, search);
+    } else {
+      storage.removeItem(DISCOVERY_SEARCH_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota/privacy mode errors
+  }
+}
+
+/**
+ * Read persisted `SCR-PUB-01` query string fallback for the current browser tab.
+ * @returns {string}
+ */
+export function readDiscoverySearchHistory() {
+  const storage = getSessionStorageSafe();
+  if (!storage) {
+    return "";
+  }
+  try {
+    const raw = storage.getItem(DISCOVERY_SEARCH_STORAGE_KEY);
+    return typeof raw === "string" && raw.startsWith("?") && raw.length > 1
+      ? raw
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Resolve the preserved `SCR-PUB-01` query string for Back navigation from `SCR-PUB-02`,
+ * preferring explicit `location.state.fromSearch` and falling back to tab `sessionStorage`
+ * when route state was dropped (e.g., hard page reload).
+ * @param {{ fromSearch?: unknown } | null | undefined} locationState
+ * @returns {string}
+ */
+export function resolveDiscoveryBackSearch(locationState) {
+  if (typeof locationState?.fromSearch === "string") {
+    return locationState.fromSearch.startsWith("?") &&
+      locationState.fromSearch.length > 1
+      ? locationState.fromSearch
+      : "";
+  }
+  return readDiscoverySearchHistory();
+}

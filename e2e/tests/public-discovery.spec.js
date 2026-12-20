@@ -92,6 +92,10 @@ test.describe("Public Movie & Showtime Discovery E2E (UC-06, SCR-PUB-01, SCR-PUB
     await collapseBtn.click();
     await expect(page.getByRole("button", { name: /xem thêm/i })).toBeVisible();
 
+    // Filtering showtimes and reloading SCR-PUB-02 still preserves SCR-PUB-01 search/filter history on Back
+    await page.getByLabel(/^định dạng$/i).selectOption("imax");
+    await expect(page).toHaveURL(/format=imax/);
+    await page.reload();
     await page.getByRole("link", { name: /quay lại danh sách/i }).click();
     await expect(page).toHaveURL(/format=imax/);
     await expect(page).toHaveURL(/timeSlot=evening/);

@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { ROLES } from "@cinema-booking-system/shared/contracts";
 import { DiscoveryFilterBar } from "../components/discovery/discovery-filter-bar.jsx";
@@ -18,6 +19,7 @@ import {
 import {
   hasActiveDiscoveryFilters,
   parseDiscoverySearchParams,
+  saveDiscoverySearchHistory,
   updateDiscoverySearchParams,
 } from "../features/discovery/url-state.js";
 import { mapDiscoveryApiError } from "../features/discovery/validation-messages.js";
@@ -38,6 +40,10 @@ export function HomePage() {
 
   const state = parseDiscoverySearchParams(searchParams);
   const activeFilters = hasActiveDiscoveryFilters(state);
+
+  useEffect(() => {
+    saveDiscoverySearchHistory(location.search);
+  }, [location.search]);
 
   const clustersQuery = usePublicCinemaClusters();
   const moviesQuery = usePublicMovies({
