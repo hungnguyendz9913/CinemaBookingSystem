@@ -1358,5 +1358,58 @@ describe("Core Public Discovery API integration (PUB-01..PUB-05)", () => {
         .expect(200);
       expect(verifyAlpha.body.id).toBe(movies.alpha);
     });
+
+    it("B7: uses expected PostgreSQL indexes on PUB-01 and PUB-05 queries under EXPLAIN ANALYZE (PERF-01, PERF-06)", async () => {
+      const explainLines = async (trx, sql, bindings = []) => {
+        const res = await trx.raw(`EXPLAIN (ANALYZE, BUFFERS false) ${sql}`, bindings);
+        return res.rows.map((row) => row["QUERY PLAN"]).join("\n");
+      };
+
+      await db.transaction(async (trx) => {
+        await trx.raw("SET LOCAL enable_seqscan = off");
+
+        const ftsPlan = await explainLines(
+          trx,
+          `SELECT id, title FROM movies
+           WHERE to_tsvector('simple', search_text) @@ to_tsquery('simple', ?)`,
+          ["alpha:*"],
+        );
+        expect(ftsPlan).toMatch(/idx_movies_search_tsv/);
+
+        const titleSortPlan = await explainLines(
+          trx,
+          `SELECT id, title FROM movies
+           WHERE is_active = TRUE
+           ORDER BY title ASC, id ASC
+           LIMIT 20`,
+        );
+        expect(titleSortPlan).toMatch(/idx_movies_active_title_id/);
+
+        const showtimeByMoviePlan = await explainLines(
+          trx,
+          `SELECT s.id, s.scheduled_start
+           FROM showtimes s
+           WHERE s.movie_id = ?::uuid
+             AND s.status IN ('on_sale', 'started', 'completed')
+           ORDER BY s.scheduled_start ASC, s.id ASC
+           LIMIT 20`,
+          [movies.alpha],
+        );
+        expect(showtimeByMoviePlan).toMatch(/idx_showtimes_movie_start/);
+
+        const showtimeStatusWindowPlan = await explainLines(
+          trx,
+          `SELECT s.id, s.scheduled_start
+           FROM showtimes s
+           WHERE s.status IN ('on_sale', 'started', 'completed')
+             AND s.scheduled_start >= ?
+             AND s.scheduled_start < ?
+           ORDER BY s.scheduled_start ASC, s.id ASC
+           LIMIT 20`,
+          [new Date(Date.now() - 86400_000), new Date(Date.now() + 7 * 86400_000)],
+        );
+        expect(showtimeStatusWindowPlan).toMatch(/idx_showtimes_status_start/);
+      });
+    });
   });
 });

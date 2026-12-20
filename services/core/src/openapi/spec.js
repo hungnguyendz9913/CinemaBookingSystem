@@ -25,9 +25,12 @@ import {
   genreSchema,
   healthResponseSchema,
   loginRequestSchema,
+  movieDetailSchema,
   pageSchema,
   publicCinemaClustersQuerySchema,
+  publicMovieIdParamSchema,
   publicMoviesQuerySchema,
+  publicShowtimesQuerySchema,
   publicSuggestionsQuerySchema,
   registerRequestSchema,
   resendVerificationRequestSchema,
@@ -37,6 +40,7 @@ import {
   screeningRoomParamsSchema,
   screeningRoomPatchSchema,
   screeningRoomSchema,
+  showtimeCardSchema,
   suggestionSchema,
   verifyEmailRequestSchema,
   publishSeatMapSchema,
@@ -196,6 +200,21 @@ export function buildCoreOpenApiDocument() {
     registry,
     "DiscoveryMoviePage",
     pageSchema(DiscoveryMovie),
+  );
+  const MovieDetail = registerSharedSchema(
+    registry,
+    "MovieDetail",
+    movieDetailSchema,
+  );
+  const ShowtimeCard = registerSharedSchema(
+    registry,
+    "ShowtimeCard",
+    showtimeCardSchema,
+  );
+  const ShowtimeCardPage = registerSharedSchema(
+    registry,
+    "ShowtimeCardPage",
+    pageSchema(ShowtimeCard),
   );
   const Suggestion = registerSharedSchema(
     registry,
@@ -981,6 +1000,20 @@ export function buildCoreOpenApiDocument() {
     name: "Riverside",
   };
 
+  const exampleMovieDetail = {
+    id: "00000000-0000-4000-8000-000000000001",
+    title: "River",
+    posterUrl: null,
+    genres: [
+      {
+        id: "00000000-0000-4000-8000-000000000003",
+        name: "Drama",
+      },
+    ],
+    description: "A return to the river",
+    durationMinutes: 105,
+  };
+
   registry.registerPath({
     method: "get",
     path: "/api/v1/movies",
@@ -1080,6 +1113,70 @@ export function buildCoreOpenApiDocument() {
     },
   });
 
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/movies/{movieId}",
+    tags: ["Public Discovery"],
+    security: [],
+    operationId: "getPublicMovieById",
+    summary: "Get public movie details (PUB-04)",
+    description:
+      "Returns active movie details (excluding private catalog flags). Archived or nonexistent movies return 404 RESOURCE_NOT_FOUND.",
+    request: {
+      params: publicMovieIdParamSchema,
+    },
+    responses: {
+      200: {
+        description: "Public movie detail.",
+        headers: noStoreHeaders,
+        content: {
+          "application/json": {
+            schema: MovieDetail,
+            example: exampleMovieDetail,
+          },
+        },
+      },
+      404: jsonError("Movie not found or archived (RESOURCE_NOT_FOUND)."),
+      422: jsonError("Malformed movieId UUID path parameter."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/showtimes",
+    tags: ["Public Discovery"],
+    security: [],
+    operationId: "listPublicShowtimes",
+    summary: "List and filter publicly visible showtimes (PUB-05)",
+    description:
+      "Returns paginated publicly visible showtimes sorted by scheduledStart ASC, id ASC. Excludes draft showtimes and archived movies, rooms, or clusters while computing bookable = (status = 'on_sale' AND clock_timestamp() < scheduled_start).",
+    request: {
+      query: publicShowtimesQuerySchema,
+    },
+    responses: {
+      200: {
+        description: "Paginated publicly visible showtimes.",
+        headers: noStoreHeaders,
+        content: {
+          "application/json": {
+            schema: ShowtimeCardPage,
+            example: {
+              items: [examplePublicShowtime],
+              page: 1,
+              pageSize: 20,
+              totalItems: 1,
+            },
+          },
+        },
+      },
+      422: jsonError("Invalid movieId/cinemaClusterId, date, format, timeSlot, unsupported query parameter, or out-of-range pagination."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
   const generator = new OpenApiGeneratorV31(registry.definitions);
   return generator.generateDocument({
     openapi: "3.1.0",
@@ -1114,7 +1211,7 @@ export function buildCoreOpenApiDocument() {
       },
       {
         name: "Public Discovery",
-        description: "Public movie discovery, autocomplete suggestions, and active cinema cluster options (PUB-01 through PUB-03).",
+        description: "Public movie discovery, autocomplete suggestions, active cinema cluster options, movie details, and showtime availability (PUB-01 through PUB-05).",
       },
       {
         name: "Cinema configuration",

@@ -17,7 +17,7 @@ tags:
   - name: "Authentication"
     description: "Customer registration, email verification, credential sign-in, single-use refresh rotation, and logout."
   - name: "Public Discovery"
-    description: "Public movie discovery, autocomplete suggestions, and active cinema cluster options (PUB-01 through PUB-03)."
+    description: "Public movie discovery, autocomplete suggestions, active cinema cluster options, movie details, and showtime availability (PUB-01 through PUB-05)."
   - name: "Cinema configuration"
     description: "Admin operations for cinema clusters."
   - name: "Admin Catalog"
@@ -605,6 +605,125 @@ components:
           type: "array"
           items:
             "$ref": "#/components/schemas/DiscoveryMovie"
+        page:
+          type: "integer"
+          minimum: 1
+        pageSize:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: "integer"
+          minimum: 0
+      required:
+        - "items"
+        - "page"
+        - "pageSize"
+        - "totalItems"
+    MovieDetail:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        title:
+          type: "string"
+          minLength: 1
+          maxLength: 255
+        posterUrl:
+          type:
+            - "string"
+            - "null"
+        genres:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                format: "uuid"
+              name:
+                type: "string"
+                minLength: 1
+                maxLength: 100
+            required:
+              - "id"
+              - "name"
+            additionalProperties: false
+        description:
+          type: "string"
+          minLength: 1
+        durationMinutes:
+          type: "integer"
+          minimum: 1
+          maximum: 2147483647
+      required:
+        - "id"
+        - "title"
+        - "posterUrl"
+        - "genres"
+        - "description"
+        - "durationMinutes"
+      additionalProperties: false
+    ShowtimeCard:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        movieId:
+          type: "string"
+          format: "uuid"
+        movieTitle:
+          type: "string"
+          minLength: 1
+          maxLength: 255
+        cinema:
+          type: "object"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            name:
+              type: "string"
+              minLength: 1
+              maxLength: 150
+          required:
+            - "id"
+            - "name"
+          additionalProperties: false
+        roomName:
+          type: "string"
+          minLength: 1
+          maxLength: 100
+        scheduledStart:
+          type: "string"
+          format: "date-time"
+        format:
+          type: "string"
+          enum:
+            - "2d"
+            - "3d"
+            - "imax"
+        bookable:
+          type: "boolean"
+      required:
+        - "id"
+        - "movieId"
+        - "movieTitle"
+        - "cinema"
+        - "roomName"
+        - "scheduledStart"
+        - "format"
+        - "bookable"
+      additionalProperties: false
+    ShowtimeCardPage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/ShowtimeCard"
         page:
           type: "integer"
           minimum: 1
@@ -3032,6 +3151,174 @@ paths:
                 "$ref": "#/components/schemas/CinemaOptionPage"
         422:
           description: "Unsupported query parameter or out-of-range pagination (pageSize max 100)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/movies/{movieId}":
+    get:
+      tags:
+        - "Public Discovery"
+      security: []
+      operationId: "getPublicMovieById"
+      summary: "Get public movie details (PUB-04)"
+      description: "Returns active movie details (excluding private catalog flags). Archived or nonexistent movies return 404 RESOURCE_NOT_FOUND."
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "movieId"
+          in: "path"
+      responses:
+        200:
+          description: "Public movie detail."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+          content:
+            "application/json":
+              example:
+                id: "00000000-0000-4000-8000-000000000001"
+                title: "River"
+                posterUrl: null
+                genres:
+                  - id: "00000000-0000-4000-8000-000000000003"
+                    name: "Drama"
+                description: "A return to the river"
+                durationMinutes: 105
+              schema:
+                "$ref": "#/components/schemas/MovieDetail"
+        404:
+          description: "Movie not found or archived (RESOURCE_NOT_FOUND)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Malformed movieId UUID path parameter."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/showtimes":
+    get:
+      tags:
+        - "Public Discovery"
+      security: []
+      operationId: "listPublicShowtimes"
+      summary: "List and filter publicly visible showtimes (PUB-05)"
+      description: "Returns paginated publicly visible showtimes sorted by scheduledStart ASC, id ASC. Excludes draft showtimes and archived movies, rooms, or clusters while computing bookable = (status = 'on_sale' AND clock_timestamp() < scheduled_start)."
+      parameters:
+        - schema:
+            type: "integer"
+            minimum: 1
+          required: false
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+          required: false
+          name: "pageSize"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: false
+          name: "movieId"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: false
+          name: "cinemaClusterId"
+          in: "query"
+        - schema:
+            type: "string"
+            pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+          required: false
+          name: "date"
+          in: "query"
+        - schema:
+            type: "string"
+            enum:
+              - "2d"
+              - "3d"
+              - "imax"
+          required: false
+          name: "format"
+          in: "query"
+        - schema:
+            type: "string"
+            enum:
+              - "morning"
+              - "afternoon"
+              - "evening"
+              - "late"
+          required: false
+          name: "timeSlot"
+          in: "query"
+      responses:
+        200:
+          description: "Paginated publicly visible showtimes."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+          content:
+            "application/json":
+              example:
+                items:
+                  - id: "00000000-0000-4000-8000-000000000005"
+                    movieId: "00000000-0000-4000-8000-000000000001"
+                    movieTitle: "River"
+                    cinema:
+                      id: "00000000-0000-4000-8000-000000000002"
+                      name: "Riverside"
+                    roomName: "Room 1"
+                    scheduledStart: "2026-12-20T12:00:00Z"
+                    format: "2d"
+                    bookable: true
+                page: 1
+                pageSize: 20
+                totalItems: 1
+              schema:
+                "$ref": "#/components/schemas/ShowtimeCardPage"
+        422:
+          description: "Invalid movieId/cinemaClusterId, date, format, timeSlot, unsupported query parameter, or out-of-range pagination."
           content:
             "application/json":
               schema:
