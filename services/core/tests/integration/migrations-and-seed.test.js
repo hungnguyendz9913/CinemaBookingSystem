@@ -503,6 +503,7 @@ describe("Core DB migrations, seed idempotency & schema constraints", () => {
         .whereIn("s.id", [...DEMO_SHOWTIME_IDS])
         .select(
           "s.id",
+          "s.movie_id",
           "s.format",
           "s.status",
           "s.scheduled_start",
