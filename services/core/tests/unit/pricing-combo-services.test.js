@@ -89,6 +89,9 @@ describe("pricing-service unit tests", () => {
     const row2 = makePriceRow({ id: TABLE_2, name: "Weekend B", priority: 10 });
 
     const repo = {
+      transaction(work) {
+        return work(this);
+      },
       listPriceTables: vi.fn().mockResolvedValue({ rows: [row1], totalItems: 1 }),
       listAllActivePriceTables: vi.fn().mockResolvedValue([row1, row2]),
       listActiveHolidayDates: vi.fn().mockResolvedValue([]),
@@ -123,6 +126,9 @@ describe("pricing-service unit tests", () => {
 
   it("throws 404 RESOURCE_NOT_FOUND when previewShowtimeId does not exist", async () => {
     const repo = {
+      transaction(work) {
+        return work(this);
+      },
       listPriceTables: vi.fn().mockResolvedValue({ rows: [], totalItems: 0 }),
       listAllActivePriceTables: vi.fn().mockResolvedValue([]),
       listActiveHolidayDates: vi.fn().mockResolvedValue([]),
@@ -148,6 +154,9 @@ describe("pricing-service unit tests", () => {
 
   it("throws 422 VALIDATION_ERROR on create/update when criteria.cinemaClusterId does not exist", async () => {
     const repo = {
+      transaction(work) {
+        return work(this);
+      },
       listPriceTables: vi.fn(),
       listAllActivePriceTables: vi.fn().mockResolvedValue([]),
       listActiveHolidayDates: vi.fn().mockResolvedValue([]),
@@ -203,6 +212,9 @@ describe("pricing-service unit tests", () => {
 
   it("throws 404 RESOURCE_NOT_FOUND on get/update of missing price table", async () => {
     const repo = {
+      transaction(work) {
+        return work(this);
+      },
       listPriceTables: vi.fn(),
       listAllActivePriceTables: vi.fn().mockResolvedValue([]),
       listActiveHolidayDates: vi.fn(),
@@ -232,6 +244,9 @@ describe("pricing-service unit tests", () => {
     const bumped = makePriceRow({ id: TABLE_1, name: "Rule A", priority: 20 });
 
     const repo = {
+      transaction(work) {
+        return work(this);
+      },
       listPriceTables: vi.fn(),
       listAllActivePriceTables: vi
         .fn()
@@ -271,8 +286,12 @@ describe("pricing-service unit tests", () => {
 
   it("exposes reusable resolvePricingForShowtime and quoteBookingPricing for downstream booking (#41)", async () => {
     const table = makePriceRow({ id: TABLE_1, priority: 10 });
-    const comboRow = makeComboRow({ id: COMBO_1, unit_price_vnd: 50000 });
+    const id = "abcdefab-1111-4111-8111-111111111111";
+    const comboRow = makeComboRow({ id, unit_price_vnd: 50000 });
     const priceTableRepository = {
+      transaction(work) {
+        return work(this);
+      },
       listPriceTables: vi.fn(),
       listAllActivePriceTables: vi.fn().mockResolvedValue([table]),
       listActiveHolidayDates: vi.fn().mockResolvedValue([]),
@@ -307,11 +326,31 @@ describe("pricing-service unit tests", () => {
     const quote = await service.quoteBookingPricing({
       showtimeId: SHOWTIME_1,
       seats: [{ unitId: "u1", seatLabels: ["A1"], seatType: "regular" }],
-      concessionRequests: [{ comboId: COMBO_1, quantity: 2 }],
+      concessionRequests: [{ comboId: id.toUpperCase(), quantity: 2 }],
     });
     expect(quote.seatSubtotalVnd).toBe(90000);
     expect(quote.concessionSubtotalVnd).toBe(100000);
     expect(quote.totalVnd).toBe(190000);
+    expect(concessionComboRepository.findCombosByIds).toHaveBeenCalledWith([
+      id,
+    ]);
+    concessionComboRepository.findCombosByIds.mockClear();
+    for (const comboId of [id.toUpperCase(), "invalid"]) {
+      await expect(
+        service.quoteBookingPricing({
+          showtimeId: SHOWTIME_1,
+          seats: [],
+          concessionRequests: [
+            { comboId: id, quantity: 1 },
+            { comboId, quantity: 1 },
+          ],
+        }),
+      ).rejects.toMatchObject({
+        statusCode: 422,
+        code: ERROR_CODES.VALIDATION_ERROR,
+      });
+    }
+    expect(concessionComboRepository.findCombosByIds).not.toHaveBeenCalled();
   });
 });
 

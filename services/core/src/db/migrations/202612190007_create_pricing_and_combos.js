@@ -80,12 +80,31 @@ export async function up(knex) {
     CREATE INDEX idx_concession_combos_status_name
       ON concession_combos (is_active, name, id);
   `);
+  // #52 leaves this nullable reference to the migration that owns price_tables.
+  await knex.schema.alterTable("seat_selections", (table) => {
+    table.foreign("price_table_id").references("price_tables.id").onDelete("RESTRICT");
+  });
 }
 
 /**
  * @param {import("knex").Knex} knex
  */
 export async function down(knex) {
+  // Knex runs this migration in a transaction. Block concurrent seat writes
+  // until the reference check and DDL finish together.
+  await knex.raw(`
+    LOCK TABLE seat_selections IN ACCESS EXCLUSIVE MODE;
+    DO $guard$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM seat_selections WHERE price_table_id IS NOT NULL) THEN
+        RAISE EXCEPTION 'Cannot roll back pricing: seat selections still reference price tables'
+          USING ERRCODE = '23503';
+      END IF;
+    END $guard$;
+  `);
+  await knex.schema.alterTable("seat_selections", (table) => {
+    table.dropForeign("price_table_id");
+  });
   await knex.raw(`DROP TABLE IF EXISTS concession_combos;`);
   await knex.raw(`DROP TABLE IF EXISTS holiday_dates;`);
   await knex.raw(`DROP TABLE IF EXISTS price_tables;`);

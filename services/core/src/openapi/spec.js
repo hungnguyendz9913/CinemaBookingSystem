@@ -93,7 +93,8 @@ export function buildCoreOpenApiDocument() {
     zodExtended = true;
   }
 
-  const registry = new OpenAPIRegistry();
+  const pricingRoutes = new OpenAPIRegistry();
+  const registry = new OpenAPIRegistry([pricingRoutes]);
 
   const refreshCookieAuth = registry.registerComponent(
     "securitySchemes",
@@ -928,166 +929,6 @@ export function buildCoreOpenApiDocument() {
     },
   });
 
-  const showtimeStatus = z.enum(["draft", "on_sale", "started", "completed"]);
-  const showtimeName = z.object({ id: z.uuid(), name: z.string() });
-  const showtimeSummary = z.object({
-    id: z.uuid(),
-    movie: z.object({ id: z.uuid(), title: z.string() }),
-    cinema: showtimeName,
-    room: showtimeName,
-    scheduledStart: z.iso.datetime(),
-    scheduledEnd: z.iso.datetime(),
-    format: z.enum(["2d", "3d", "imax"]),
-    status: showtimeStatus,
-  });
-  const showtimePage = registerSharedSchema(registry, "OpsShowtimePage", pageSchema(showtimeSummary));
-  const showtimeDetail = registerSharedSchema(registry, "OpsShowtimeDetail", showtimeSummary.extend({
-    canEdit: z.boolean(),
-    allowedActions: showtimeTransitionSchema.shape.action.array(),
-    editableFields: z.array(z.enum(["movieId", "roomId", "scheduledStart", "format"])).optional(),
-    blocks: z.array(z.object({
-      target: z.enum(["edit", "open_sales", "start", "complete"]),
-      reason: z.enum(["archived_reference", "protected_booking", "seat_history", "invalid_state", "too_early", "cutoff", "invalid_layout"]),
-    })).optional(),
-  }));
-  const schedulingOptionPage = registerSharedSchema(registry, "SchedulingOptionPage", pageSchema(z.object({
-    id: z.uuid(),
-    label: z.string(),
-    cinemaClusterId: z.uuid().nullable(),
-  })));
-  const showtimePagination = z.object({
-    page: z.int().min(1).max(Math.floor(Number.MAX_SAFE_INTEGER / 100)).default(1),
-    pageSize: z.int().min(1).max(100).default(20),
-    cinemaClusterId: z.uuid().optional().describe("Admin-only cinema cluster filter."),
-  });
-  const showtimeReadErrors = {
-    401: jsonError("Missing, invalid, expired or revoked access token."),
-    403: jsonError("Role, cinema assignment or query scope is not permitted."),
-    422: jsonError("Invalid or unsupported query parameters."),
-    429: jsonError("Global IP rate limit exceeded."),
-    500: jsonError("Unexpected internal server error."),
-  };
-
-  registry.registerPath({
-    method: "get",
-    path: "/api/v1/operations/showtimes",
-    operationId: "listOperationalShowtimes",
-    tags: ["Showtime operations"],
-    summary: "List operational showtimes (OPS-01)",
-    description:
-      "Staff and Managers see their assigned cinema cluster. Admins may filter by cluster. Local dates in Asia/Ho_Chi_Minh are inclusive. Results sort by scheduled start, then ID.",
-    security: [{ [bearerAuth.name]: [] }],
-    request: { query: showtimePagination.extend({
-      dateFrom: z.iso.date().optional(),
-      dateTo: z.iso.date().optional(),
-      movieId: z.uuid().optional(),
-      roomId: z.uuid().optional(),
-      status: showtimeStatus.optional(),
-    }) },
-    responses: {
-      200: {
-        description: "Scoped page of showtimes. Cache-Control: no-store.",
-        content: { "application/json": { schema: showtimePage } },
-      },
-      ...showtimeReadErrors,
-    },
-  });
-
-  registry.registerPath({
-    method: "get",
-    path: "/api/v1/operations/showtime-options",
-    operationId: "listShowtimeSchedulingOptions",
-    tags: ["Showtime operations"],
-    summary: "List movie or room options for scheduling (OPS-05)",
-    description:
-      "Manager or Admin access. Results sort by label, then ID. Only active movies and rooms with an active parent and a usable current layout are included. The cinema filter applies to Admin room requests only.",
-    security: [{ [bearerAuth.name]: [] }],
-    request: { query: showtimePagination.extend({
-      type: z.enum(["movie", "room"]),
-      q: z.string().min(1).max(100).optional().describe("Trimmed, case-insensitive label substring."),
-    }) },
-    responses: {
-      200: {
-        description: "Page of eligible scheduling options. Cache-Control: no-store.",
-        content: { "application/json": { schema: schedulingOptionPage } },
-      },
-      ...showtimeReadErrors,
-    },
-  });
-
-  const showtimeWrites = {
-    ...showtimeReadErrors,
-    400: jsonError("Malformed JSON or unsupported Content-Type."),
-    404: jsonError("Showtime or catalog reference is missing or outside the caller's cinema scope."),
-    409: jsonError("Schedule, configuration, lifecycle or idempotency conflict."),
-    413: jsonError("Request body exceeds the configured limit."),
-  };
-  const detailPath = "/api/v1/operations/showtimes/{showtimeId}";
-  const detailResponse = (description) => ({
-    description,
-    content: { "application/json": { schema: showtimeDetail } },
-  });
-  const requiredShowtimeBody = (schema) => ({
-    required: true,
-    content: { "application/json": { schema } },
-  });
-
-  registry.registerPath({
-    method: "post",
-    path: "/api/v1/operations/showtimes",
-    operationId: "createOperationalShowtime",
-    tags: ["Showtime operations"],
-    summary: "Create a draft showtime (OPS-02)",
-    description: "Manager or Admin only. Derives the cinema from the room and pins its current usable layout. An overlapping room interval returns SHOWTIME_OVERLAP.",
-    security: [{ [bearerAuth.name]: [] }],
-    request: { body: requiredShowtimeBody(showtimeWriteSchema) },
-    responses: { 201: detailResponse("Draft created."), ...showtimeWrites },
-  });
-
-  registry.registerPath({
-    method: "get",
-    path: detailPath,
-    operationId: "getOperationalShowtime",
-    tags: ["Showtime operations"],
-    summary: "Read a scoped showtime (OPS-03)",
-    description: "Staff receive a read-only summary. Manager and Admin responses include editableFields and blocks. A showtime outside the caller’s scope returns 404.",
-    security: [{ [bearerAuth.name]: [] }],
-    request: { params: showtimeParamsSchema },
-    responses: {
-      200: detailResponse("Current showtime and command eligibility."),
-      ...showtimeReadErrors,
-      404: showtimeWrites[404],
-    },
-  });
-
-  registry.registerPath({
-    method: "patch",
-    path: detailPath,
-    operationId: "updateOperationalShowtime",
-    tags: ["Showtime operations"],
-    summary: "Edit a showtime schedule (OPS-04)",
-    description: "Manager or Admin only. Protected bookings, overlapping room intervals, archived configuration and room moves that would invalidate seat history return 409.",
-    security: [{ [bearerAuth.name]: [] }],
-    request: { params: showtimeParamsSchema, body: requiredShowtimeBody(showtimePatchSchema) },
-    responses: { 200: detailResponse("Edited showtime and command eligibility."), ...showtimeWrites },
-  });
-
-  registry.registerPath({
-    method: "post",
-    path: detailPath + "/transitions",
-    operationId: "transitionOperationalShowtime",
-    tags: ["Showtime operations"],
-    summary: "Advance a showtime lifecycle (OPS-06)",
-    description: "Manager or Admin only. A successful replay returns the original response for the same actor, showtime, key and action within 24 hours.",
-    security: [{ [bearerAuth.name]: [] }],
-    request: {
-      params: showtimeParamsSchema,
-      headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }),
-      body: requiredShowtimeBody(showtimeTransitionSchema),
-    },
-    responses: { 200: detailResponse("Updated showtime and command eligibility."), ...showtimeWrites },
-  });
-
   const PriceTableWrite = registerSharedSchema(
     registry,
     "PriceTableWrite",
@@ -1145,9 +986,6 @@ export function buildCoreOpenApiDocument() {
     q: z.string().min(1).max(100).optional(),
     status: catalogStatusSchema.optional(),
   });
-
-  // Keep ADM-17 through ADM-24 together without changing the shared schema order.
-  const pricingRoutes = new OpenAPIRegistry();
 
   pricingRoutes.registerPath({
     method: "get",
@@ -1408,10 +1246,167 @@ export function buildCoreOpenApiDocument() {
     },
   });
 
-  const generator = new OpenApiGeneratorV31([
-    ...pricingRoutes.definitions,
-    ...registry.definitions,
-  ]);
+  const showtimeStatus = z.enum(["draft", "on_sale", "started", "completed"]);
+  const showtimeName = z.object({ id: z.uuid(), name: z.string() });
+  const showtimeSummary = z.object({
+    id: z.uuid(),
+    movie: z.object({ id: z.uuid(), title: z.string() }),
+    cinema: showtimeName,
+    room: showtimeName,
+    scheduledStart: z.iso.datetime(),
+    scheduledEnd: z.iso.datetime(),
+    format: z.enum(["2d", "3d", "imax"]),
+    status: showtimeStatus,
+  });
+  const showtimePage = registerSharedSchema(registry, "OpsShowtimePage", pageSchema(showtimeSummary));
+  const showtimeDetail = registerSharedSchema(registry, "OpsShowtimeDetail", showtimeSummary.extend({
+    canEdit: z.boolean(),
+    allowedActions: showtimeTransitionSchema.shape.action.array(),
+    editableFields: z.array(z.enum(["movieId", "roomId", "scheduledStart", "format"])).optional(),
+    blocks: z.array(z.object({
+      target: z.enum(["edit", "open_sales", "start", "complete"]),
+      reason: z.enum(["archived_reference", "protected_booking", "seat_history", "invalid_state", "too_early", "cutoff", "invalid_layout"]),
+    })).optional(),
+  }));
+  const schedulingOptionPage = registerSharedSchema(registry, "SchedulingOptionPage", pageSchema(z.object({
+    id: z.uuid(),
+    label: z.string(),
+    cinemaClusterId: z.uuid().nullable(),
+  })));
+  const showtimePagination = z.object({
+    page: z.int().min(1).max(Math.floor(Number.MAX_SAFE_INTEGER / 100)).default(1),
+    pageSize: z.int().min(1).max(100).default(20),
+    cinemaClusterId: z.uuid().optional().describe("Admin-only cinema cluster filter."),
+  });
+  const showtimeReadErrors = {
+    401: jsonError("Missing, invalid, expired or revoked access token."),
+    403: jsonError("Role, cinema assignment or query scope is not permitted."),
+    422: jsonError("Invalid or unsupported query parameters."),
+    429: jsonError("Global IP rate limit exceeded."),
+    500: jsonError("Unexpected internal server error."),
+  };
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/operations/showtimes",
+    operationId: "listOperationalShowtimes",
+    tags: ["Showtime operations"],
+    summary: "List operational showtimes (OPS-01)",
+    description:
+      "Staff and Managers see their assigned cinema cluster. Admins may filter by cluster. Local dates in Asia/Ho_Chi_Minh are inclusive. Results sort by scheduled start, then ID.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: { query: showtimePagination.extend({
+      dateFrom: z.iso.date().optional(),
+      dateTo: z.iso.date().optional(),
+      movieId: z.uuid().optional(),
+      roomId: z.uuid().optional(),
+      status: showtimeStatus.optional(),
+    }) },
+    responses: {
+      200: {
+        description: "Scoped page of showtimes. Cache-Control: no-store.",
+        content: { "application/json": { schema: showtimePage } },
+      },
+      ...showtimeReadErrors,
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/operations/showtime-options",
+    operationId: "listShowtimeSchedulingOptions",
+    tags: ["Showtime operations"],
+    summary: "List movie or room options for scheduling (OPS-05)",
+    description:
+      "Manager or Admin access. Results sort by label, then ID. Only active movies and rooms with an active parent and a usable current layout are included. The cinema filter applies to Admin room requests only.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: { query: showtimePagination.extend({
+      type: z.enum(["movie", "room"]),
+      q: z.string().min(1).max(100).optional().describe("Trimmed, case-insensitive label substring."),
+    }) },
+    responses: {
+      200: {
+        description: "Page of eligible scheduling options. Cache-Control: no-store.",
+        content: { "application/json": { schema: schedulingOptionPage } },
+      },
+      ...showtimeReadErrors,
+    },
+  });
+
+  const showtimeWrites = {
+    ...showtimeReadErrors,
+    400: jsonError("Malformed JSON or unsupported Content-Type."),
+    404: jsonError("Showtime or catalog reference is missing or outside the caller's cinema scope."),
+    409: jsonError("Schedule, configuration, lifecycle or idempotency conflict."),
+    413: jsonError("Request body exceeds the configured limit."),
+  };
+  const detailPath = "/api/v1/operations/showtimes/{showtimeId}";
+  const detailResponse = (description) => ({
+    description,
+    content: { "application/json": { schema: showtimeDetail } },
+  });
+  const requiredShowtimeBody = (schema) => ({
+    required: true,
+    content: { "application/json": { schema } },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/operations/showtimes",
+    operationId: "createOperationalShowtime",
+    tags: ["Showtime operations"],
+    summary: "Create a draft showtime (OPS-02)",
+    description: "Manager or Admin only. Derives the cinema from the room and pins its current usable layout. An overlapping room interval returns SHOWTIME_OVERLAP.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: { body: requiredShowtimeBody(showtimeWriteSchema) },
+    responses: { 201: detailResponse("Draft created."), ...showtimeWrites },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: detailPath,
+    operationId: "getOperationalShowtime",
+    tags: ["Showtime operations"],
+    summary: "Read a scoped showtime (OPS-03)",
+    description: "Staff receive a read-only summary. Manager and Admin responses include editableFields and blocks. A showtime outside the caller’s scope returns 404.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: { params: showtimeParamsSchema },
+    responses: {
+      200: detailResponse("Current showtime and command eligibility."),
+      ...showtimeReadErrors,
+      404: showtimeWrites[404],
+    },
+  });
+
+  registry.registerPath({
+    method: "patch",
+    path: detailPath,
+    operationId: "updateOperationalShowtime",
+    tags: ["Showtime operations"],
+    summary: "Edit a showtime schedule (OPS-04)",
+    description: "Manager or Admin only. Protected bookings, overlapping room intervals, archived configuration and room moves that would invalidate seat history return 409.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: { params: showtimeParamsSchema, body: requiredShowtimeBody(showtimePatchSchema) },
+    responses: { 200: detailResponse("Edited showtime and command eligibility."), ...showtimeWrites },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: detailPath + "/transitions",
+    operationId: "transitionOperationalShowtime",
+    tags: ["Showtime operations"],
+    summary: "Advance a showtime lifecycle (OPS-06)",
+    description: "Manager or Admin only. A successful replay returns the original response for the same actor, showtime, key and action within 24 hours.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      params: showtimeParamsSchema,
+      headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }),
+      body: requiredShowtimeBody(showtimeTransitionSchema),
+    },
+    responses: { 200: detailResponse("Updated showtime and command eligibility."), ...showtimeWrites },
+  });
+
+  const generator = new OpenApiGeneratorV31(registry.definitions);
   return generator.generateDocument({
     openapi: "3.1.0",
     info: {

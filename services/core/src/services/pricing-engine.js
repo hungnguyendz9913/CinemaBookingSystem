@@ -8,6 +8,8 @@ import {
   TIME_SLOTS,
 } from "@cinema-booking-system/shared/contracts";
 import { VIETNAM_TIME_ZONE } from "@cinema-booking-system/shared/formatters";
+import { comboIdParamSchema } from "@cinema-booking-system/shared/schemas";
+import { z } from "zod";
 import { AppError } from "../errors/app-error.js";
 
 const vnPartsFormatter = new Intl.DateTimeFormat("en-CA", {
@@ -68,8 +70,10 @@ export function comparePriceTablesForOrder(a, b) {
   if (a.name !== b.name) {
     return a.name < b.name ? -1 : 1;
   }
-  if (a.id !== b.id) {
-    return a.id < b.id ? -1 : 1;
+  const left = a.id.toLowerCase();
+  const right = b.id.toLowerCase();
+  if (left !== right) {
+    return left < right ? -1 : 1;
   }
   return 0;
 }
@@ -173,7 +177,7 @@ export function doesPriceTableMatchContext(table, context) {
   const { criteria } = table;
   if (
     criteria.cinemaClusterId !== null &&
-    criteria.cinemaClusterId !== context.cinemaClusterId
+    criteria.cinemaClusterId.toLowerCase() !== context.cinemaClusterId.toLowerCase()
   ) {
     return false;
   }
@@ -234,7 +238,7 @@ function inclusiveDateRangesOverlap(fromA, toA, fromB, toB) {
  * @returns {boolean}
  */
 export function doPriceTablesConflict(tableA, tableB) {
-  if (tableA.id === tableB.id) return false;
+  if (tableA.id.toLowerCase() === tableB.id.toLowerCase()) return false;
   if (!tableA.active || !tableB.active) return false;
   if (tableA.priority !== tableB.priority) return false;
 
@@ -242,7 +246,10 @@ export function doPriceTablesConflict(tableA, tableB) {
   const b = tableB.criteria;
 
   return (
-    nullableDimensionIntersects(a.cinemaClusterId, b.cinemaClusterId) &&
+    nullableDimensionIntersects(
+      a.cinemaClusterId?.toLowerCase() ?? null,
+      b.cinemaClusterId?.toLowerCase() ?? null,
+    ) &&
     nullableDimensionIntersects(a.format, b.format) &&
     nullableDimensionIntersects(a.dayType, b.dayType) &&
     nullableDimensionIntersects(a.timeSlot, b.timeSlot) &&
@@ -359,6 +366,49 @@ export function getUnitPriceForSeatType(prices, seatType) {
   });
 }
 
+const selectionsSchema = comboIdParamSchema
+  .extend({ quantity: z.int().min(0).max(INT32_BOUNDS.MAX) })
+  .array();
+
+/**
+ * Validate BKG-05 before lookup or pricing, including IDs marked for removal.
+ * @param {ReadonlyArray<{ comboId: string, quantity: number }>} requests
+ */
+export function normalizeConcessionRequests(requests) {
+  const result = selectionsSchema.safeParse(requests);
+  if (!result.success) {
+    throw new AppError({
+      statusCode: 422,
+      code: ERROR_CODES.VALIDATION_ERROR,
+      message: "Invalid concession selection.",
+      details: [
+        {
+          field: "concessions",
+          message:
+            "Expected combo UUIDs and nonnegative 32-bit integer quantities",
+        },
+      ],
+    });
+  }
+  const seen = new Set();
+  const selections = [];
+  for (const entry of result.data) {
+    const comboId = entry.comboId.toLowerCase();
+    if (seen.has(comboId)) {
+      throw new AppError({
+        statusCode: 422,
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: "Each combo may appear only once.",
+        details: [{ field: "concessions", message: "Duplicate combo ID" }],
+      });
+    }
+    seen.add(comboId);
+    if (entry.quantity > 0)
+      selections.push({ comboId, quantity: entry.quantity });
+  }
+  return selections;
+}
+
 /**
  * Reusable server-side booking quote calculation (`BR-20`, `BR-22`–`BR-24`, `BR-81`–`BR-84`, `BR-108`).
  * Returns deeply frozen integer VND snapshot line items so subsequent admin configuration changes
@@ -381,6 +431,7 @@ export function calculateBookingPriceQuote({
   holidayDates = [],
   concessionCombos = [],
 }) {
+  const selections = normalizeConcessionRequests(concessionRequests);
   const resolution = resolveTicketPricing({
     showtime,
     activePriceTables,
@@ -430,29 +481,13 @@ export function calculateBookingPriceQuote({
     });
   });
 
-  const comboById = new Map(concessionCombos.map((combo) => [combo.id, combo]));
+  const comboById = new Map(
+    concessionCombos.map((combo) => [combo.id.toLowerCase(), combo]),
+  );
   let concessionSubtotalVnd = 0;
   const concessionLines = [];
 
-  for (const request of concessionRequests) {
-    if (request.quantity === 0) {
-      continue;
-    }
-    if (
-      !Number.isInteger(request.quantity) ||
-      request.quantity < 0 ||
-      request.quantity > INT32_BOUNDS.MAX
-    ) {
-      throw new AppError({
-        statusCode: 422,
-        code: ERROR_CODES.VALIDATION_ERROR,
-        message: "Concession quantity must be a nonnegative 32-bit integer.",
-        details: [
-          { field: "concessions", message: "Invalid concession quantity" },
-        ],
-      });
-    }
-
+  for (const request of selections) {
     const combo = comboById.get(request.comboId);
     if (!combo || combo.status !== CATALOG_STATUSES.ACTIVE) {
       throw new AppError({
@@ -487,7 +522,7 @@ export function calculateBookingPriceQuote({
 
     concessionLines.push(
       Object.freeze({
-        comboId: combo.id,
+        comboId: request.comboId,
         name: combo.name,
         quantity: request.quantity,
         unitPriceVnd: combo.unitPriceVnd,

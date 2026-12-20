@@ -506,3 +506,107 @@ describe("pricing-engine — reusable booking pricing & snapshot immutability (B
     );
   });
 });
+
+describe("BKG-05 combo identity and quantity validation", () => {
+  const id = "abcdefab-1111-4111-8111-111111111111";
+  const other = "abcdefab-2222-4222-8222-222222222222";
+  const showtime = {
+    cinemaClusterId: id,
+    format: /** @type {const} */ ("2d"),
+    scheduledStart: "2026-12-20T12:00:00Z",
+  };
+  function quote(concessionRequests) {
+    return calculateBookingPriceQuote({
+      showtime,
+      seats: [],
+      activePriceTables: [makeTable()],
+      concessionRequests,
+      concessionCombos: [
+        {
+          id,
+          name: "One",
+          unitPriceVnd: 65000,
+          status: "active",
+          description: null,
+        },
+        {
+          id: other.toUpperCase(),
+          name: "Two",
+          unitPriceVnd: 35000,
+          status: "active",
+          description: null,
+        },
+      ],
+    });
+  }
+  it("matches UUIDs in either case and preserves input order and original values", () => {
+    const request = Object.freeze({ comboId: id.toUpperCase(), quantity: 2 });
+    const result = quote([request, { comboId: other, quantity: 1 }]);
+    expect(result.concessions.map((item) => item.comboId)).toEqual([id, other]);
+    expect(result.concessionSubtotalVnd).toBe(165000);
+    expect(request.comboId).toBe(id.toUpperCase());
+  });
+  it.each([
+    [id, 1, 2],
+    [id.toUpperCase(), 1, 1],
+    [id.toUpperCase(), 0, 1],
+    [id, 1, 0],
+    [id, 0, 0],
+  ])(
+    "rejects a repeated ID %s with quantities %i and %i before removing zeros",
+    (second, a, b) => {
+      expect(() =>
+        quote([
+          { comboId: id, quantity: a },
+          { comboId: second, quantity: b },
+        ]),
+      ).toThrow(
+        expect.objectContaining({
+          statusCode: 422,
+          code: ERROR_CODES.VALIDATION_ERROR,
+        }),
+      );
+    },
+  );
+  it.each([-1, 0.5, 2147483648, "1", null])(
+    "rejects invalid quantity %s",
+    (quantity) => {
+      expect(() => quote([{ comboId: id, quantity }])).toThrow(
+        expect.objectContaining({
+          statusCode: 422,
+          code: ERROR_CODES.VALIDATION_ERROR,
+        }),
+      );
+    },
+  );
+  it("rejects an invalid UUID even at zero and omits valid removals", () => {
+    expect(() => quote([{ comboId: "invalid", quantity: 0 }])).toThrow(
+      expect.objectContaining({
+        statusCode: 422,
+        code: ERROR_CODES.VALIDATION_ERROR,
+      }),
+    );
+    expect(quote([{ comboId: id, quantity: 0 }]).concessions).toEqual([]);
+  });
+  it("compares table and cluster identifiers by UUID value without changing wildcard semantics", () => {
+    const base = makeTable({ id });
+    const table = makeTable({
+      id,
+      criteria: { ...base.criteria, cinemaClusterId: id.toUpperCase() },
+    });
+    expect(
+      resolveTicketPricing({ showtime, activePriceTables: [table] }).status,
+    ).toBe("resolved");
+    expect(
+      doPriceTablesConflict(table, { ...base, id: id.toUpperCase() }),
+    ).toBe(false);
+    expect(
+      doPriceTablesConflict(table, {
+        ...base,
+        id: other,
+        criteria: { ...base.criteria, cinemaClusterId: id },
+      }),
+    ).toBe(true);
+    expect(doPriceTablesConflict(table, { ...base, id: other })).toBe(true);
+  });
+});

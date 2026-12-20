@@ -32,18 +32,15 @@ import { createPricingService } from "../services/pricing-service.js";
  * @param {{
  *   db: import("knex").Knex,
  *   config: ReturnType<import("../config/env.js").parseEnv>,
- *   pricingDeps?: {
- *     findShowtimeForPricing?: (showtimeId: string) => Promise<import("../repositories/price-table-repository.js").ShowtimePricingDbRow | null>,
- *   },
  * }} deps
  */
-export function createAdminPricingRouter({ db, config, pricingDeps = {} }) {
+export function createAdminPricingRouter({ db, config }) {
   const router = Router();
   const userAuthRepository = createUserAuthRepository(db);
   const authenticate = createAuthenticate({ config, userAuthRepository });
   const requireAdmin = authorize(ROLES.ADMIN);
 
-  const priceTableRepository = createPriceTableRepository(db, pricingDeps);
+  const priceTableRepository = createPriceTableRepository(db);
   const concessionComboRepository = createConcessionComboRepository(db);
   const pricingService = createPricingService({
     priceTableRepository,

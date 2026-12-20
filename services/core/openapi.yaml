@@ -835,243 +835,6 @@ components:
         - "expectedVersion"
         - "seats"
       additionalProperties: false
-    OpsShowtimePage:
-      type: "object"
-      properties:
-        items:
-          type: "array"
-          items:
-            type: "object"
-            properties:
-              id:
-                type: "string"
-                format: "uuid"
-              movie:
-                type: "object"
-                properties:
-                  id:
-                    type: "string"
-                    format: "uuid"
-                  title:
-                    type: "string"
-                required:
-                  - "id"
-                  - "title"
-              cinema:
-                type: "object"
-                properties:
-                  id:
-                    type: "string"
-                    format: "uuid"
-                  name:
-                    type: "string"
-                required:
-                  - "id"
-                  - "name"
-              room:
-                type: "object"
-                properties:
-                  id:
-                    type: "string"
-                    format: "uuid"
-                  name:
-                    type: "string"
-                required:
-                  - "id"
-                  - "name"
-              scheduledStart:
-                type: "string"
-                format: "date-time"
-              scheduledEnd:
-                type: "string"
-                format: "date-time"
-              format:
-                type: "string"
-                enum:
-                  - "2d"
-                  - "3d"
-                  - "imax"
-              status:
-                type: "string"
-                enum:
-                  - "draft"
-                  - "on_sale"
-                  - "started"
-                  - "completed"
-            required:
-              - "id"
-              - "movie"
-              - "cinema"
-              - "room"
-              - "scheduledStart"
-              - "scheduledEnd"
-              - "format"
-              - "status"
-        page:
-          type: "integer"
-          minimum: 1
-        pageSize:
-          type: "integer"
-          minimum: 1
-          maximum: 100
-        totalItems:
-          type: "integer"
-          minimum: 0
-      required:
-        - "items"
-        - "page"
-        - "pageSize"
-        - "totalItems"
-    OpsShowtimeDetail:
-      type: "object"
-      properties:
-        id:
-          type: "string"
-          format: "uuid"
-        movie:
-          type: "object"
-          properties:
-            id:
-              type: "string"
-              format: "uuid"
-            title:
-              type: "string"
-          required:
-            - "id"
-            - "title"
-        cinema:
-          type: "object"
-          properties:
-            id:
-              type: "string"
-              format: "uuid"
-            name:
-              type: "string"
-          required:
-            - "id"
-            - "name"
-        room:
-          type: "object"
-          properties:
-            id:
-              type: "string"
-              format: "uuid"
-            name:
-              type: "string"
-          required:
-            - "id"
-            - "name"
-        scheduledStart:
-          type: "string"
-          format: "date-time"
-        scheduledEnd:
-          type: "string"
-          format: "date-time"
-        format:
-          type: "string"
-          enum:
-            - "2d"
-            - "3d"
-            - "imax"
-        status:
-          type: "string"
-          enum:
-            - "draft"
-            - "on_sale"
-            - "started"
-            - "completed"
-        canEdit:
-          type: "boolean"
-        allowedActions:
-          type: "array"
-          items:
-            type: "string"
-            enum:
-              - "open_sales"
-              - "start"
-              - "complete"
-        editableFields:
-          type: "array"
-          items:
-            type: "string"
-            enum:
-              - "movieId"
-              - "roomId"
-              - "scheduledStart"
-              - "format"
-        blocks:
-          type: "array"
-          items:
-            type: "object"
-            properties:
-              target:
-                type: "string"
-                enum:
-                  - "edit"
-                  - "open_sales"
-                  - "start"
-                  - "complete"
-              reason:
-                type: "string"
-                enum:
-                  - "archived_reference"
-                  - "protected_booking"
-                  - "seat_history"
-                  - "invalid_state"
-                  - "too_early"
-                  - "cutoff"
-                  - "invalid_layout"
-            required:
-              - "target"
-              - "reason"
-      required:
-        - "id"
-        - "movie"
-        - "cinema"
-        - "room"
-        - "scheduledStart"
-        - "scheduledEnd"
-        - "format"
-        - "status"
-        - "canEdit"
-        - "allowedActions"
-    SchedulingOptionPage:
-      type: "object"
-      properties:
-        items:
-          type: "array"
-          items:
-            type: "object"
-            properties:
-              id:
-                type: "string"
-                format: "uuid"
-              label:
-                type: "string"
-              cinemaClusterId:
-                type:
-                  - "string"
-                  - "null"
-                format: "uuid"
-            required:
-              - "id"
-              - "label"
-              - "cinemaClusterId"
-        page:
-          type: "integer"
-          minimum: 1
-        pageSize:
-          type: "integer"
-          minimum: 1
-          maximum: 100
-        totalItems:
-          type: "integer"
-          minimum: 0
-      required:
-        - "items"
-        - "page"
-        - "pageSize"
-        - "totalItems"
     PriceTableWrite:
       type: "object"
       properties:
@@ -1581,6 +1344,243 @@ components:
               - "description"
               - "unitPriceVnd"
               - "status"
+        page:
+          type: "integer"
+          minimum: 1
+        pageSize:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: "integer"
+          minimum: 0
+      required:
+        - "items"
+        - "page"
+        - "pageSize"
+        - "totalItems"
+    OpsShowtimePage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                format: "uuid"
+              movie:
+                type: "object"
+                properties:
+                  id:
+                    type: "string"
+                    format: "uuid"
+                  title:
+                    type: "string"
+                required:
+                  - "id"
+                  - "title"
+              cinema:
+                type: "object"
+                properties:
+                  id:
+                    type: "string"
+                    format: "uuid"
+                  name:
+                    type: "string"
+                required:
+                  - "id"
+                  - "name"
+              room:
+                type: "object"
+                properties:
+                  id:
+                    type: "string"
+                    format: "uuid"
+                  name:
+                    type: "string"
+                required:
+                  - "id"
+                  - "name"
+              scheduledStart:
+                type: "string"
+                format: "date-time"
+              scheduledEnd:
+                type: "string"
+                format: "date-time"
+              format:
+                type: "string"
+                enum:
+                  - "2d"
+                  - "3d"
+                  - "imax"
+              status:
+                type: "string"
+                enum:
+                  - "draft"
+                  - "on_sale"
+                  - "started"
+                  - "completed"
+            required:
+              - "id"
+              - "movie"
+              - "cinema"
+              - "room"
+              - "scheduledStart"
+              - "scheduledEnd"
+              - "format"
+              - "status"
+        page:
+          type: "integer"
+          minimum: 1
+        pageSize:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: "integer"
+          minimum: 0
+      required:
+        - "items"
+        - "page"
+        - "pageSize"
+        - "totalItems"
+    OpsShowtimeDetail:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        movie:
+          type: "object"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            title:
+              type: "string"
+          required:
+            - "id"
+            - "title"
+        cinema:
+          type: "object"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            name:
+              type: "string"
+          required:
+            - "id"
+            - "name"
+        room:
+          type: "object"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            name:
+              type: "string"
+          required:
+            - "id"
+            - "name"
+        scheduledStart:
+          type: "string"
+          format: "date-time"
+        scheduledEnd:
+          type: "string"
+          format: "date-time"
+        format:
+          type: "string"
+          enum:
+            - "2d"
+            - "3d"
+            - "imax"
+        status:
+          type: "string"
+          enum:
+            - "draft"
+            - "on_sale"
+            - "started"
+            - "completed"
+        canEdit:
+          type: "boolean"
+        allowedActions:
+          type: "array"
+          items:
+            type: "string"
+            enum:
+              - "open_sales"
+              - "start"
+              - "complete"
+        editableFields:
+          type: "array"
+          items:
+            type: "string"
+            enum:
+              - "movieId"
+              - "roomId"
+              - "scheduledStart"
+              - "format"
+        blocks:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              target:
+                type: "string"
+                enum:
+                  - "edit"
+                  - "open_sales"
+                  - "start"
+                  - "complete"
+              reason:
+                type: "string"
+                enum:
+                  - "archived_reference"
+                  - "protected_booking"
+                  - "seat_history"
+                  - "invalid_state"
+                  - "too_early"
+                  - "cutoff"
+                  - "invalid_layout"
+            required:
+              - "target"
+              - "reason"
+      required:
+        - "id"
+        - "movie"
+        - "cinema"
+        - "room"
+        - "scheduledStart"
+        - "scheduledEnd"
+        - "format"
+        - "status"
+        - "canEdit"
+        - "allowedActions"
+    SchedulingOptionPage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                format: "uuid"
+              label:
+                type: "string"
+              cinemaClusterId:
+                type:
+                  - "string"
+                  - "null"
+                format: "uuid"
+            required:
+              - "id"
+              - "label"
+              - "cinemaClusterId"
         page:
           type: "integer"
           minimum: 1

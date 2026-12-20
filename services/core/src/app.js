@@ -26,12 +26,9 @@ import { createShowtimeRouter } from "./routes/showtimes.js";
  *   db: import("knex").Knex,
  *   logger: import("pino").Logger,
  *   extraRoutes?: (app: import("express").Express) => void,
- *   pricingDeps?: {
- *     findShowtimeForPricing?: (showtimeId: string) => Promise<import("./repositories/price-table-repository.js").ShowtimePricingDbRow | null>,
- *   },
  * }} deps
  */
-export function createApp({ config, db, logger, extraRoutes, pricingDeps }) {
+export function createApp({ config, db, logger, extraRoutes }) {
   const app = express();
   const allowedOrigins = new Set(config.CORS_ALLOWED_ORIGINS);
   const rateLimiters = createCoreRateLimiters(config);
@@ -81,10 +78,10 @@ export function createApp({ config, db, logger, extraRoutes, pricingDeps }) {
   app.use(createAuthRouter({ db, config, rateLimiters }));
   app.use("/api/v1/admin", createAdminScreeningRoomRouter({ db, config }));
   app.use("/api/v1/admin/cinema-clusters", createAdminCinemaClusterRouter({ db, config }));
+  app.use(createAdminPricingRouter({ db, config }));
   app.use(createAdminCatalogRouter({ db, config }));
   const authenticate = createAuthenticate({ config, userAuthRepository: createUserAuthRepository(db) });
   app.use(createShowtimeRouter({ db, authenticate }));
-  app.use(createAdminPricingRouter({ db, config, pricingDeps }));
 
   if (typeof extraRoutes === "function") {
     extraRoutes(app);

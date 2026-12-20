@@ -42,6 +42,23 @@ export function escapeLikePattern(value) {
  * }} [overrides]
  */
 export function createPriceTableRepository(db, overrides = {}) {
+  return {
+    ...pricingQueries(db, overrides),
+    /**
+     * @template T
+     * @param {(queries: ReturnType<typeof pricingQueries>) => Promise<T>} work
+     */
+    transaction(work) {
+      return db.transaction((trx) => work(pricingQueries(trx, overrides)));
+    },
+  };
+}
+
+/**
+ * @param {import("knex").Knex} db
+ * @param {{findShowtimeForPricing?: (showtimeId: string) => Promise<ShowtimePricingDbRow | null>}} overrides
+ */
+function pricingQueries(db, overrides) {
   /**
    * Build fresh select/returning columns lazily per query so `db.raw()` is never
    * invoked eagerly at repository construction time and Raw builders are never reused.

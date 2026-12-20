@@ -1,6 +1,7 @@
 import knex from "knex";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createKnexConfig } from "../../knexfile.js";
+import { rollBackThrough } from "./helpers/rollback-migrations.js";
 import { DEMO_CLUSTERS, seed } from "../../src/db/seeds/01_roles_and_demo_users.js";
 import {
   DEMO_GENRES,
@@ -421,11 +422,7 @@ describe("Core DB migrations, seed idempotency & schema constraints", () => {
 
     // Verify clean down(knex) rollback for 202612190004_create_showtimes.js and restore via migrate.latest()
     try {
-      await db.migrate.down({ name: "202612190006_create_showtime_transition_replays.js" });
-      await db.migrate.down({ name: "202612190005_create_showtime_booking_tables.js" });
-      await db.migrate.down({
-        name: "202612190004_create_showtimes.js",
-      });
+      await rollBackThrough(db, "202612190004_create_showtimes.js");
       const showtimesExists = await db.schema.hasTable("showtimes");
       expect(showtimesExists).toBe(false);
       // Venue tables owned by #32 (202612170005-0006) remain intact

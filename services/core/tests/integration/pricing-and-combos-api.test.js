@@ -1,7 +1,10 @@
 import { generateKeyPairSync } from "node:crypto";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { vi, afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
+import { createPricingService } from "../../src/services/pricing-service.js";
+import { createPriceTableRepository } from "../../src/repositories/price-table-repository.js";
+import { createConcessionComboRepository } from "../../src/repositories/concession-combo-repository.js";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/config/env.js";
 import { createLogger } from "../../src/config/logger.js";
@@ -234,6 +237,164 @@ describe("Core Admin Pricing & Concession Combo APIs (ADM-17..ADM-24)", () => {
     }
   });
 
+  it("ADM-18/20 rolls back when the warning query fails and allows one clean retry", async () => {
+    const payload = {
+      name: "Warning failure",
+      criteria: {
+        cinemaClusterId: null,
+        format: null,
+        dayType: null,
+        timeSlot: null,
+        validFrom: null,
+        validTo: null,
+      },
+      priority: 7,
+      regularPriceVnd: 90000,
+      vipPriceVnd: 120000,
+      couplePriceVnd: 170000,
+      active: true,
+    };
+    const create = () =>
+      request(app)
+        .post("/api/v1/admin/price-tables")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send(payload);
+    const failWarning = async (operation) => {
+      const client = Object.getPrototypeOf(db.client);
+      const query = client.query;
+      let failed = false;
+      const spy = vi
+        .spyOn(client, "query")
+        .mockImplementation(function (connection, statement) {
+          if (
+            /^select .*from "price_tables" where "is_active"/i.test(
+              /** @type {{ sql: string }} */ (statement).sql,
+            )
+          ) {
+            failed = true;
+            return Promise.reject(new Error("Injected warning read failure"));
+          }
+          return query.call(this, connection, statement);
+        });
+      try {
+        await operation.expect(500);
+        expect(failed).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    await failWarning(create());
+    expect(await db("price_tables")).toHaveLength(0);
+    const { body } = await create().expect(201);
+    expect(await db("price_tables")).toHaveLength(1);
+    await failWarning(
+      request(app)
+        .patch(`/api/v1/admin/price-tables/${body.id}`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({ priority: 8 }),
+    );
+    expect(await db("price_tables").first()).toMatchObject({
+      id: body.id,
+      priority: 7,
+    });
+  });
+
+  it("enforces optional seat pricing references and rolls back only pricing before upgrade", async () => {
+    const [booking] = await db("bookings")
+      .insert({
+        booking_code: "pricingfk54",
+        showtime_id: PREVIEW_SHOWTIME_HOLIDAY,
+        user_id: (
+          await db("users").where({ email: "admin@cinema.local" }).first()
+        ).id,
+      })
+      .returning("id");
+    const selection = {
+      booking_id: booking.id,
+      seat_type: "regular",
+      unit_label: "A1",
+    };
+    const fk = {
+      code: "23503",
+      constraint: "seat_selections_price_table_id_foreign",
+    };
+    try {
+      await db("seat_selections").insert({
+        ...selection,
+        price_table_id: null,
+      });
+      await expect(
+        db("seat_selections").insert({
+          ...selection,
+          unit_label: "A2",
+          price_table_id: MISSING_UUID,
+        }),
+      ).rejects.toMatchObject(fk);
+      const [price] = await db("price_tables")
+        .insert({
+          name: "FK",
+          regular_price_vnd: 1,
+          vip_price_vnd: 2,
+          couple_price_vnd: 3,
+        })
+        .returning("id");
+      await db("seat_selections")
+        .where(selection)
+        .update({ price_table_id: price.id, unit_price_vnd: 90000 });
+      await expect(db("price_tables").where(price).del()).rejects.toMatchObject(
+        fk,
+      );
+      const migration = "202612190007_create_pricing_and_combos.js";
+      await expect(db.migrate.down({ name: migration })).rejects.toMatchObject({
+        code: "23503",
+        message: expect.stringContaining(
+          "seat selections still reference price tables",
+        ),
+      });
+      expect(
+        await db("seat_selections").where(selection).first(),
+      ).toMatchObject({
+        price_table_id: price.id,
+        unit_price_vnd: 90000,
+      });
+      expect(await db("price_tables").where(price)).toHaveLength(1);
+      await expect(db("price_tables").where(price).del()).rejects.toMatchObject(
+        fk,
+      );
+      await db("seat_selections")
+        .where(selection)
+        .update({ price_table_id: null });
+      const [completed] = await db.migrate.list();
+      const applied = completed.map(({ name }) => name);
+      const bookingIndex = applied.indexOf(
+        "202612190005_create_showtime_booking_tables.js",
+      );
+      const replays = applied.indexOf(
+        "202612190006_create_showtime_transition_replays.js",
+      );
+      expect(bookingIndex).toBeGreaterThanOrEqual(0);
+      expect(replays).toBeGreaterThan(bookingIndex);
+      expect(applied.indexOf(migration)).toBeGreaterThan(replays);
+      await db.migrate.down({ name: migration });
+      expect(await db.schema.hasTable("price_tables")).toBe(false);
+      expect(
+        await db("seat_selections").where(selection).first(),
+      ).toMatchObject({
+        price_table_id: null,
+        unit_price_vnd: 90000,
+      });
+      await db.migrate.latest();
+      await expect(
+        db("seat_selections")
+          .where(selection)
+          .update({ price_table_id: MISSING_UUID }),
+      ).rejects.toMatchObject(fk);
+    } finally {
+      await db("seat_selections").where({ booking_id: booking.id }).del();
+      await db.migrate.latest();
+      await db("bookings").where(booking).del();
+    }
+  });
   it("ADM-17..ADM-20: creates, retrieves, detects conflicts, resolves via PATCH priority, filters, and previews resolution", async () => {
     // 1. Empty list + previewShowtimeId -> no_match
     const emptyPreview = await request(app)
@@ -470,6 +631,70 @@ describe("Core Admin Pricing & Concession Combo APIs (ADM-17..ADM-24)", () => {
       status: "resolved",
       tableIds: [holidayTable.body.id],
     });
+  });
+
+  it("BKG-05 resolves UUID case through PostgreSQL and rejects repeated combo selections", async () => {
+    const comboId = "abcdefab-1111-4111-8111-111111111111";
+    await db("price_tables").insert({
+      name: "Quote",
+      regular_price_vnd: 75000,
+      vip_price_vnd: 100000,
+      couple_price_vnd: 190000,
+    });
+    await db("concession_combos").insert({
+      id: comboId,
+      name: "Solo",
+      unit_price_vnd: 65000,
+    });
+    const service = createPricingService({
+      priceTableRepository: createPriceTableRepository(db),
+      concessionComboRepository: createConcessionComboRepository(db),
+    });
+    const input = {
+      showtimeId: PREVIEW_SHOWTIME_SUNDAY_EVENING,
+      seats: [],
+      concessionRequests: [{ comboId: comboId.toUpperCase(), quantity: 2 }],
+    };
+    const result = await service.quoteBookingPricing(input);
+    expect(result.concessions).toMatchObject([
+      { comboId, quantity: 2, subtotalVnd: 130000 },
+    ]);
+    expect(result.totalVnd).toBe(130000);
+    await expect(
+      service.quoteBookingPricing({
+        ...input,
+        concessionRequests: [{ comboId: "not-a-uuid", quantity: 1 }],
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 422,
+      code: ERROR_CODES.VALIDATION_ERROR,
+    });
+    await expect(
+      service.quoteBookingPricing({
+        ...input,
+        concessionRequests: [
+          ...input.concessionRequests,
+          { comboId, quantity: 0 },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 422,
+      code: ERROR_CODES.VALIDATION_ERROR,
+    });
+    await db("concession_combos")
+      .where({ id: comboId })
+      .update({ is_active: false });
+    await expect(service.quoteBookingPricing(input)).rejects.toMatchObject({
+      statusCode: 409,
+      code: ERROR_CODES.COMBO_UNAVAILABLE,
+    });
+    const removed = await service.quoteBookingPricing({
+      ...input,
+      concessionRequests: [{ comboId, quantity: 0 }],
+    });
+    expect(removed.concessions).toEqual([]);
+    expect(removed.totalVnd).toBe(0);
+    expect(result.concessions[0].unitPriceVnd).toBe(65000);
   });
 
   it("ADM-21..ADM-24: creates, lists, filters, updates, clears description, archives, and restores concession combos", async () => {

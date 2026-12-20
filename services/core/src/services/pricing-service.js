@@ -4,6 +4,7 @@ import { notFoundError } from "../errors/auth-errors.js";
 import {
   calculateBookingPriceQuote,
   computeConflictingTableIds,
+  normalizeConcessionRequests,
   resolveTicketPricing,
 } from "./pricing-engine.js";
 
@@ -82,11 +83,12 @@ export function createPricingService({
 }) {
   /**
    * Ensure a non-null `criteria.cinemaClusterId` points to an existing cluster (`422 VALIDATION_ERROR`).
+   * @param {Pick<typeof priceTableRepository, "cinemaClusterExists">} repo
    * @param {string | null} cinemaClusterId
    */
-  async function assertClusterReferenceExists(cinemaClusterId) {
+  async function assertClusterReferenceExists(repo, cinemaClusterId) {
     if (cinemaClusterId === null) return;
-    const exists = await priceTableRepository.cinemaClusterExists(cinemaClusterId);
+    const exists = await repo.cinemaClusterExists(cinemaClusterId);
     if (!exists) {
       throw new AppError({
         statusCode: 422,
@@ -207,28 +209,33 @@ export function createPricingService({
      * }} payload
      */
     async createPriceTable(payload) {
-      await assertClusterReferenceExists(payload.criteria.cinemaClusterId);
+      return priceTableRepository.transaction(async (repo) => {
+        await assertClusterReferenceExists(
+          repo,
+          payload.criteria.cinemaClusterId,
+        );
 
-      const inserted = await priceTableRepository.createPriceTable({
-        name: payload.name,
-        cinemaClusterId: payload.criteria.cinemaClusterId,
-        format: payload.criteria.format,
-        dayType: payload.criteria.dayType,
-        timeSlot: payload.criteria.timeSlot,
-        validFrom: payload.criteria.validFrom,
-        validTo: payload.criteria.validTo,
-        priority: payload.priority,
-        regularPriceVnd: payload.regularPriceVnd,
-        vipPriceVnd: payload.vipPriceVnd,
-        couplePriceVnd: payload.couplePriceVnd,
-        active: payload.active,
+        const inserted = await repo.createPriceTable({
+          name: payload.name,
+          cinemaClusterId: payload.criteria.cinemaClusterId,
+          format: payload.criteria.format,
+          dayType: payload.criteria.dayType,
+          timeSlot: payload.criteria.timeSlot,
+          validFrom: payload.criteria.validFrom,
+          validTo: payload.criteria.validTo,
+          priority: payload.priority,
+          regularPriceVnd: payload.regularPriceVnd,
+          vipPriceVnd: payload.vipPriceVnd,
+          couplePriceVnd: payload.couplePriceVnd,
+          active: payload.active,
+        });
+
+        const activeRows = await repo.listAllActivePriceTables();
+        return toPriceTableDto(
+          mapPriceTableRowToRecord(inserted),
+          activeRows.map(mapPriceTableRowToRecord),
+        );
       });
-
-      const activeRows = await priceTableRepository.listAllActivePriceTables();
-      return toPriceTableDto(
-        mapPriceTableRowToRecord(inserted),
-        activeRows.map(mapPriceTableRowToRecord),
-      );
     },
 
     /**
@@ -261,51 +268,54 @@ export function createPricingService({
      * }} patch
      */
     async updatePriceTable(priceTableId, patch) {
-      const existing = await priceTableRepository.findPriceTableById(priceTableId);
-      if (!existing) {
-        throw notFoundError("Price table not found");
-      }
+      return priceTableRepository.transaction(async (repo) => {
+        const existing = await repo.findPriceTableById(priceTableId);
+        if (!existing) {
+          throw notFoundError("Price table not found");
+        }
 
-      if (patch.criteria) {
-        await assertClusterReferenceExists(patch.criteria.cinemaClusterId);
-      }
+        if (patch.criteria) {
+          await assertClusterReferenceExists(
+            repo,
+            patch.criteria.cinemaClusterId,
+          );
+        }
 
-      /** @type {Record<string, unknown>} */
-      const patchColumns = {};
-      if (patch.name !== undefined) patchColumns.name = patch.name;
-      if (patch.priority !== undefined) patchColumns.priority = patch.priority;
-      if (patch.regularPriceVnd !== undefined) {
-        patchColumns.regular_price_vnd = patch.regularPriceVnd;
-      }
-      if (patch.vipPriceVnd !== undefined) {
-        patchColumns.vip_price_vnd = patch.vipPriceVnd;
-      }
-      if (patch.couplePriceVnd !== undefined) {
-        patchColumns.couple_price_vnd = patch.couplePriceVnd;
-      }
-      if (patch.active !== undefined) patchColumns.is_active = patch.active;
-      if (patch.criteria !== undefined) {
-        patchColumns.cinema_cluster_id = patch.criteria.cinemaClusterId;
-        patchColumns.format = patch.criteria.format;
-        patchColumns.day_type = patch.criteria.dayType;
-        patchColumns.time_slot = patch.criteria.timeSlot;
-        patchColumns.valid_from = patch.criteria.validFrom;
-        patchColumns.valid_to = patch.criteria.validTo;
-      }
+        /** @type {Record<string, unknown>} */
+        const patchColumns = {};
+        if (patch.name !== undefined) patchColumns.name = patch.name;
+        if (patch.priority !== undefined)
+          patchColumns.priority = patch.priority;
+        if (patch.regularPriceVnd !== undefined) {
+          patchColumns.regular_price_vnd = patch.regularPriceVnd;
+        }
+        if (patch.vipPriceVnd !== undefined) {
+          patchColumns.vip_price_vnd = patch.vipPriceVnd;
+        }
+        if (patch.couplePriceVnd !== undefined) {
+          patchColumns.couple_price_vnd = patch.couplePriceVnd;
+        }
+        if (patch.active !== undefined) patchColumns.is_active = patch.active;
+        if (patch.criteria !== undefined) {
+          patchColumns.cinema_cluster_id = patch.criteria.cinemaClusterId;
+          patchColumns.format = patch.criteria.format;
+          patchColumns.day_type = patch.criteria.dayType;
+          patchColumns.time_slot = patch.criteria.timeSlot;
+          patchColumns.valid_from = patch.criteria.validFrom;
+          patchColumns.valid_to = patch.criteria.validTo;
+        }
 
-      const updated = await priceTableRepository.updatePriceTable(
-        priceTableId,
-        patchColumns,
-      );
-      if (!updated) {
-        throw notFoundError("Price table not found");
-      }
+        const updated = await repo.updatePriceTable(priceTableId, patchColumns);
+        if (!updated) {
+          throw notFoundError("Price table not found");
+        }
 
-      const activeRows = await priceTableRepository.listAllActivePriceTables();
-      return toPriceTableDto(
-        mapPriceTableRowToRecord(updated),
-        activeRows.map(mapPriceTableRowToRecord),
-      );
+        const activeRows = await repo.listAllActivePriceTables();
+        return toPriceTableDto(
+          mapPriceTableRowToRecord(updated),
+          activeRows.map(mapPriceTableRowToRecord),
+        );
+      });
     },
 
     resolvePricingForShowtime,
@@ -319,18 +329,14 @@ export function createPricingService({
      * }} params
      */
     async quoteBookingPricing({ showtimeId, seats, concessionRequests = [] }) {
-      const showtime = await priceTableRepository.findShowtimeForPricing(showtimeId);
+      const showtime =
+        await priceTableRepository.findShowtimeForPricing(showtimeId);
       if (!showtime) {
         throw notFoundError("Showtime not found");
       }
 
-      const uniqueComboIds = [
-        ...new Set(
-          concessionRequests
-            .filter((item) => item.quantity > 0)
-            .map((item) => item.comboId),
-        ),
-      ];
+      const selections = normalizeConcessionRequests(concessionRequests);
+      const uniqueComboIds = selections.map((item) => item.comboId);
 
       const [activeRows, holidayDates, comboRows] = await Promise.all([
         priceTableRepository.listAllActivePriceTables(),
@@ -347,7 +353,7 @@ export function createPricingService({
           scheduledStart: showtime.scheduled_start,
         },
         seats,
-        concessionRequests,
+        concessionRequests: selections,
         activePriceTables: activeRows.map(mapPriceTableRowToRecord),
         holidayDates,
         concessionCombos: comboRows.map(toComboDto),

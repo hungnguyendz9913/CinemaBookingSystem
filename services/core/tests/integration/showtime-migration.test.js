@@ -818,6 +818,7 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
     await db.migrate.down({
       name: "202612190006_create_showtime_transition_replays.js",
     });
+    await db.migrate.down({ name: "202612190007_create_pricing_and_combos.js" });
     await db.migrate.down({
       name: "202612190005_create_showtime_booking_tables.js",
     });
