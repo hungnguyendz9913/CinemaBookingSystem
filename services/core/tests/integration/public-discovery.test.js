@@ -1,0 +1,675 @@
+import { generateKeyPairSync } from "node:crypto";
+import request from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
+import { createApp } from "../../src/app.js";
+import { parseEnv } from "../../src/config/env.js";
+import { createLogger } from "../../src/config/logger.js";
+import { createDb } from "../../src/db/knex.js";
+import { seed } from "../../src/db/seeds/01_roles_and_demo_users.js";
+
+const { privateKey } = generateKeyPairSync("ed25519");
+const TEST_ED25519_PRIVATE_KEY = privateKey
+  .export({ type: "pkcs8", format: "der" })
+  .toString("base64");
+
+const CLOUD_NAME = "cinema-test";
+
+describe("Core Public Discovery API integration (PUB-01..PUB-05)", () => {
+  /** @type {import("knex").Knex} */
+  let db;
+  let config;
+  let app;
+  let adminUserId;
+
+  const createdClusterIds = [];
+  const createdRoomIds = [];
+  const createdSeatMapIds = [];
+  const createdVersionIds = [];
+  const createdShowtimeIds = [];
+  const createdGenreIds = [];
+  const createdMovieIds = [];
+
+  /** @type {{ beta: string, alpha: string, tie1: string, tie2: string, noShow: string, archived: string }} */
+  const movies = {
+    beta: "",
+    alpha: "",
+    tie1: "",
+    tie2: "",
+    noShow: "",
+    archived: "",
+  };
+
+  beforeAll(async () => {
+    config = parseEnv({
+      ...process.env,
+      NODE_ENV: "test",
+      CORE_DATABASE_URL: process.env.CORE_DATABASE_URL,
+      APP_ORIGIN: "http://localhost:3000",
+      CORS_ALLOWED_ORIGINS: "http://localhost:3000,http://web:3000",
+      TRUST_PROXY_HOPS: "1",
+      COOKIE_SECURE: "false",
+      DEMO_SEED_ENABLED: "true",
+      LOG_LEVEL: "silent",
+      JWT_ISSUER: "cinema-core",
+      JWT_AUDIENCE: "cinema-web",
+      JWT_ACCESS_TTL_SECONDS: "900",
+      JWT_ACCESS_SECRET: "1".repeat(48),
+      REFRESH_TOKEN_PEPPER: "2".repeat(48),
+      RATE_LIMIT_HMAC_KEY: "3".repeat(48),
+      OUTBOX_ENCRYPTION_KEY: `k1:${"ab".repeat(32)}`,
+      S2S_ED25519_PRIVATE_KEY: TEST_ED25519_PRIVATE_KEY,
+      NOTIFICATION_SERVICE_URL: "http://notification:4002",
+      NOTIFICATION_S2S_API_KEY: "4".repeat(32),
+      CLOUDINARY_CLOUD_NAME: CLOUD_NAME,
+    });
+
+    db = createDb(config.CORE_DATABASE_URL);
+    await db.migrate.latest();
+    process.env.DEMO_SEED_ENABLED = "true";
+    await seed(db);
+
+    app = createApp({
+      config,
+      db,
+      logger: createLogger({ level: "silent" }),
+    });
+
+    const adminUser = await db("users")
+      .where({ email: "admin@cinema.local" })
+      .first("id");
+    adminUserId = adminUser.id;
+
+    // Clean leftover catalog rows if any earlier test created uncleaned genres/movies
+    await db("movie_genres").del();
+    await db("movies").del();
+    await db("genres").del();
+
+    const [activeCluster] = await db("cinema_clusters")
+      .insert({
+        name: "Discovery Active Cinema",
+        location: "District 1",
+        is_active: true,
+      })
+      .returning("id");
+    createdClusterIds.push(activeCluster.id);
+
+    const [archivedCluster] = await db("cinema_clusters")
+      .insert({
+        name: "Discovery Archived Cinema",
+        location: "District 9",
+        is_active: false,
+      })
+      .returning("id");
+    createdClusterIds.push(archivedCluster.id);
+
+    async function createRoomLayout(clusterId, name, isActive) {
+      const [room] = await db("screening_rooms")
+        .insert({ cinema_cluster_id: clusterId, name, is_active: isActive })
+        .returning("id");
+      createdRoomIds.push(room.id);
+
+      const [seatMap] = await db("seat_maps")
+        .insert({ screening_room_id: room.id })
+        .returning("id");
+      createdSeatMapIds.push(seatMap.id);
+
+      const [version] = await db("seat_map_versions")
+        .insert({
+          seat_map_id: seatMap.id,
+          version_number: 1,
+          is_current: true,
+          created_by: adminUserId,
+        })
+        .returning("id");
+      createdVersionIds.push(version.id);
+      return { roomId: room.id, versionId: version.id };
+    }
+
+    const activeRoom = await createRoomLayout(
+      activeCluster.id,
+      "Room Discovery 1",
+      true,
+    );
+    const activeRoom2 = await createRoomLayout(
+      activeCluster.id,
+      "Room Discovery 2",
+      true,
+    );
+    const archivedRoom = await createRoomLayout(
+      activeCluster.id,
+      "Room Discovery Archived",
+      false,
+    );
+    const archivedClusterRoom = await createRoomLayout(
+      archivedCluster.id,
+      "Room In Archived Cluster",
+      true,
+    );
+
+    const [genreDrama] = await db("genres")
+      .insert({ name: "Tâm lý" })
+      .returning("id");
+    createdGenreIds.push(genreDrama.id);
+
+    const [insertedBeta] = await db("movies")
+      .insert({
+        title: "Beta River",
+        description: "Beta description",
+        duration_minutes: 100,
+        poster_url: null,
+        is_active: true,
+      })
+      .returning("id");
+    const [insertedAlpha] = await db("movies")
+      .insert({
+        title: "Alpha Mountain",
+        description: "Alpha description",
+        duration_minutes: 120,
+        poster_url: `https://res.cloudinary.com/${CLOUD_NAME}/image/upload/v1/posters/alpha.jpg`,
+        is_active: true,
+      })
+      .returning("id");
+    const [insertedTie1] = await db("movies")
+      .insert({
+        id: "00000000-0000-4000-8000-000000000101",
+        title: "No Showtime Zeta",
+        description: "Active movie without showtimes 1",
+        duration_minutes: 95,
+        poster_url: null,
+        is_active: true,
+      })
+      .returning("id");
+    const [insertedTie2] = await db("movies")
+      .insert({
+        id: "00000000-0000-4000-8000-000000000102",
+        title: "No Showtime Zeta",
+        description: "Active movie without showtimes 2",
+        duration_minutes: 98,
+        poster_url: null,
+        is_active: true,
+      })
+      .returning("id");
+    const [insertedNoShow] = await db("movies")
+      .insert({
+        title: "Gamma Empty",
+        description: "Only draft/past/archived showtimes",
+        duration_minutes: 90,
+        poster_url: null,
+        is_active: true,
+      })
+      .returning("id");
+    const [insertedArchived] = await db("movies")
+      .insert({
+        title: "Archived Shadow",
+        description: "Archived movie",
+        duration_minutes: 110,
+        poster_url: null,
+        is_active: false,
+      })
+      .returning("id");
+
+    movies.beta = insertedBeta.id;
+    movies.alpha = insertedAlpha.id;
+    movies.tie1 = insertedTie1.id;
+    movies.tie2 = insertedTie2.id;
+    movies.noShow = insertedNoShow.id;
+    movies.archived = insertedArchived.id;
+    createdMovieIds.push(
+      movies.beta,
+      movies.alpha,
+      movies.tie1,
+      movies.tie2,
+      movies.noShow,
+      movies.archived,
+    );
+
+    await db("movie_genres").insert([
+      { movie_id: movies.beta, genre_id: genreDrama.id },
+      { movie_id: movies.alpha, genre_id: genreDrama.id },
+    ]);
+
+    const now = Date.now();
+    const hour = 60 * 60 * 1000;
+    const insertShowtimes = [
+      // Beta has earliest upcoming showtime (+1h)
+      {
+        movie_id: movies.beta,
+        screening_room_id: activeRoom.roomId,
+        seat_map_version_id: activeRoom.versionId,
+        format: "2d",
+        scheduled_start: new Date(now + 1 * hour),
+        scheduled_end: new Date(now + 3 * hour),
+        status: "on_sale",
+        created_by: adminUserId,
+      },
+      // Alpha has 4 upcoming on_sale showtimes (+4h, +8h, +12h, +16h) -> capped at 3
+      {
+        movie_id: movies.alpha,
+        screening_room_id: activeRoom.roomId,
+        seat_map_version_id: activeRoom.versionId,
+        format: "2d",
+        scheduled_start: new Date(now + 4 * hour),
+        scheduled_end: new Date(now + 6 * hour),
+        status: "on_sale",
+        created_by: adminUserId,
+      },
+      {
+        movie_id: movies.alpha,
+        screening_room_id: activeRoom.roomId,
+        seat_map_version_id: activeRoom.versionId,
+        format: "3d",
+        scheduled_start: new Date(now + 8 * hour),
+        scheduled_end: new Date(now + 10 * hour),
+        status: "on_sale",
+        created_by: adminUserId,
+      },
+      {
+        movie_id: movies.alpha,
+        screening_room_id: activeRoom.roomId,
+        seat_map_version_id: activeRoom.versionId,
+        format: "imax",
+        scheduled_start: new Date(now + 12 * hour),
+        scheduled_end: new Date(now + 14 * hour),
+        status: "on_sale",
+        created_by: adminUserId,
+      },
+      {
+        movie_id: movies.alpha,
+        screening_room_id: activeRoom.roomId,
+        seat_map_version_id: activeRoom.versionId,
+        format: "2d",
+        scheduled_start: new Date(now + 16 * hour),
+        scheduled_end: new Date(now + 18 * hour),
+        status: "on_sale",
+        created_by: adminUserId,
+      },
+      // Gamma Empty has only draft, past on_sale, started, archived room, archived cluster showtimes
+      {
+        movie_id: movies.noShow,
+        screening_room_id: activeRoom2.roomId,
+        seat_map_version_id: activeRoom2.versionId,
+        format: "2d",
+        scheduled_start: new Date(now + 2 * hour),
+        scheduled_end: new Date(now + 4 * hour),
+        status: "draft",
+        created_by: adminUserId,
+      },
+      {
+        movie_id: movies.noShow,
+        screening_room_id: activeRoom2.roomId,
+        seat_map_version_id: activeRoom2.versionId,
+        format: "2d",
+        scheduled_start: new Date(now - 3 * hour),
+        scheduled_end: new Date(now - 1 * hour),
+        status: "on_sale",
+        created_by: adminUserId,
+      },
+      {
+        movie_id: movies.noShow,
+        screening_room_id: activeRoom2.roomId,
+        seat_map_version_id: activeRoom2.versionId,
+        format: "2d",
+        scheduled_start: new Date(now + 5 * hour),
+        scheduled_end: new Date(now + 7 * hour),
+        status: "started",
+        created_by: adminUserId,
+      },
+      {
+        movie_id: movies.noShow,
+        screening_room_id: archivedRoom.roomId,
+        seat_map_version_id: archivedRoom.versionId,
+        format: "2d",
+        scheduled_start: new Date(now + 2 * hour),
+        scheduled_end: new Date(now + 4 * hour),
+        status: "on_sale",
+        created_by: adminUserId,
+      },
+      {
+        movie_id: movies.noShow,
+        screening_room_id: archivedClusterRoom.roomId,
+        seat_map_version_id: archivedClusterRoom.versionId,
+        format: "2d",
+        scheduled_start: new Date(now + 2 * hour),
+        scheduled_end: new Date(now + 4 * hour),
+        status: "on_sale",
+        created_by: adminUserId,
+      },
+      // Archived movie with on_sale future showtime -> still excluded
+      {
+        movie_id: movies.archived,
+        screening_room_id: activeRoom2.roomId,
+        seat_map_version_id: activeRoom2.versionId,
+        format: "2d",
+        scheduled_start: new Date(now + 10 * hour),
+        scheduled_end: new Date(now + 12 * hour),
+        status: "on_sale",
+        created_by: adminUserId,
+      },
+    ];
+
+    const insertedShowtimes = await db("showtimes")
+      .insert(insertShowtimes)
+      .returning("id");
+    createdShowtimeIds.push(...insertedShowtimes.map((s) => s.id));
+  });
+
+  afterAll(async () => {
+    if (createdShowtimeIds.length > 0) {
+      await db("showtimes").whereIn("id", createdShowtimeIds).del();
+    }
+    if (createdVersionIds.length > 0) {
+      await db("seat_map_versions").whereIn("id", createdVersionIds).del();
+    }
+    if (createdSeatMapIds.length > 0) {
+      await db("seat_maps").whereIn("id", createdSeatMapIds).del();
+    }
+    if (createdRoomIds.length > 0) {
+      await db("screening_rooms").whereIn("id", createdRoomIds).del();
+    }
+    if (createdClusterIds.length > 0) {
+      await db("cinema_clusters").whereIn("id", createdClusterIds).del();
+    }
+    if (createdMovieIds.length > 0) {
+      await db("movie_genres").whereIn("movie_id", createdMovieIds).del();
+      await db("movies").whereIn("id", createdMovieIds).del();
+    }
+    if (createdGenreIds.length > 0) {
+      await db("genres").whereIn("id", createdGenreIds).del();
+    }
+    await db?.destroy();
+  });
+
+  it("B1: GET /api/v1/movies defaults to sort=nextShowtime, caps upcomingShowtimes at 3, excludes archived/draft, and sets Cache-Control: no-store", async () => {
+    const res = await request(app).get("/api/v1/movies").expect(200);
+
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.body.page).toBe(1);
+    expect(res.body.pageSize).toBe(20);
+    expect(res.body.totalItems).toBe(5);
+
+    const ids = res.body.items.map((m) => m.id);
+    expect(ids).not.toContain(movies.archived);
+    // Movies with upcoming showtimes come first ordered by earliest upcoming showtime (Beta before Alpha)
+    expect(ids.slice(0, 2)).toEqual([movies.beta, movies.alpha]);
+    // Movies without upcoming showtimes appear after, ordered stably by id ASC among ties
+    expect(ids.slice(2)).toContain(movies.noShow);
+    expect(ids.indexOf(movies.tie1)).toBeLessThan(ids.indexOf(movies.tie2));
+
+    const alpha = res.body.items.find((m) => m.id === movies.alpha);
+    expect(alpha.upcomingShowtimes).toHaveLength(3);
+    expect(alpha.upcomingShowtimes.map((s) => s.format)).toEqual([
+      "2d",
+      "3d",
+      "imax",
+    ]);
+    expect("durationMinutes" in alpha).toBe(false);
+    expect("description" in alpha).toBe(false);
+
+    const noShow = res.body.items.find((m) => m.id === movies.noShow);
+    expect(noShow.upcomingShowtimes).toEqual([]);
+  });
+
+  it("B1: GET /api/v1/movies supports sort=title with id tie-breaker, pagination, and rejects invalid queries with 422", async () => {
+    const page1 = await request(app)
+      .get("/api/v1/movies?sort=title&page=1&pageSize=3")
+      .expect(200);
+    expect(page1.body.totalItems).toBe(5);
+    expect(page1.body.items.map((m) => m.id)).toEqual([
+      movies.alpha,
+      movies.beta,
+      movies.noShow,
+    ]);
+
+    const page2 = await request(app)
+      .get("/api/v1/movies?sort=title&page=2&pageSize=3")
+      .expect(200);
+    expect(page2.body.items.map((m) => m.id)).toEqual([
+      movies.tie1,
+      movies.tie2,
+    ]);
+
+    const badSize = await request(app)
+      .get("/api/v1/movies?pageSize=101")
+      .expect(422);
+    expect(badSize.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+
+    const badSort = await request(app)
+      .get("/api/v1/movies?sort=popular")
+      .expect(422);
+    expect(badSort.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+
+    const unknownField = await request(app)
+      .get(`/api/v1/movies?movieId=${movies.alpha}`)
+      .expect(422);
+    expect(unknownField.body.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+  });
+
+  describe("B2: PUB-01 combined showtime filters, late timeSlot boundary, and Vietnamese FTS", () => {
+    const b2ClusterIds = [];
+    const b2RoomIds = [];
+    const b2SeatMapIds = [];
+    const b2VersionIds = [];
+    const b2ShowtimeIds = [];
+    const b2MovieIds = [];
+
+    let primaryClusterId;
+    let secondaryClusterId;
+    let vietMovieId;
+    let targetDate;
+
+    /**
+     * Compute a UTC Date for a given ICT (`Asia/Ho_Chi_Minh`) calendar date string and local clock time.
+     * @param {string} dateStr
+     * @param {number} hour
+     * @param {number} minute
+     */
+    function ictInstantOn(dateStr, hour, minute) {
+      const [y, m, d] = dateStr.split("-").map(Number);
+      return new Date(Date.UTC(y, m - 1, d, hour - 7, minute, 0, 0));
+    }
+
+    beforeAll(async () => {
+      primaryClusterId = createdClusterIds[0];
+
+      const [secondCluster] = await db("cinema_clusters")
+        .insert({
+          name: "Discovery Secondary Cinema",
+          location: "District 3",
+          is_active: true,
+        })
+        .returning("id");
+      secondaryClusterId = secondCluster.id;
+      b2ClusterIds.push(secondaryClusterId);
+
+      const [room1] = await db("screening_rooms")
+        .insert({
+          cinema_cluster_id: primaryClusterId,
+          name: "Room B2 Primary",
+          is_active: true,
+        })
+        .returning("id");
+      const [room2] = await db("screening_rooms")
+        .insert({
+          cinema_cluster_id: secondaryClusterId,
+          name: "Room B2 Secondary",
+          is_active: true,
+        })
+        .returning("id");
+      b2RoomIds.push(room1.id, room2.id);
+
+      const seatMaps = await db("seat_maps")
+        .insert([
+          { screening_room_id: room1.id },
+          { screening_room_id: room2.id },
+        ])
+        .returning(["id", "screening_room_id"]);
+      b2SeatMapIds.push(...seatMaps.map((m) => m.id));
+
+      const versions = await db("seat_map_versions")
+        .insert(
+          seatMaps.map((m) => ({
+            seat_map_id: m.id,
+            version_number: 1,
+            is_current: true,
+            created_by: adminUserId,
+          })),
+        )
+        .returning(["id", "seat_map_id"]);
+      b2VersionIds.push(...versions.map((v) => v.id));
+
+      const versionByRoom = new Map(
+        versions.map((v) => {
+          const map = seatMaps.find((m) => m.id === v.seat_map_id);
+          return [map.screening_room_id, v.id];
+        }),
+      );
+
+      const [vietMovie] = await db("movies")
+        .insert({
+          title: "Đào, Phở và Piano",
+          description: "Vietnamese historical drama",
+          duration_minutes: 100,
+          poster_url: null,
+          is_active: true,
+        })
+        .returning("id");
+      vietMovieId = vietMovie.id;
+      b2MovieIds.push(vietMovieId);
+
+      // Pick +5 days in Asia/Ho_Chi_Minh so dates are strictly in the future and never overlap B1 fixtures
+      const futureIct = new Date(Date.now() + 7 * 60 * 60 * 1000 + 5 * 24 * 60 * 60 * 1000);
+      targetDate = futureIct.toISOString().slice(0, 10);
+      const nextIct = new Date(futureIct.getTime() + 24 * 60 * 60 * 1000);
+      const nextDate = nextIct.toISOString().slice(0, 10);
+
+      const insertedShowtimes = await db("showtimes")
+        .insert([
+          // Primary cluster on targetDate: late [00:00, 05:00) 2d
+          {
+            movie_id: vietMovieId,
+            screening_room_id: room1.id,
+            seat_map_version_id: versionByRoom.get(room1.id),
+            format: "2d",
+            scheduled_start: ictInstantOn(targetDate, 0, 30),
+            scheduled_end: ictInstantOn(targetDate, 2, 10),
+            status: "on_sale",
+            created_by: adminUserId,
+          },
+          // Primary cluster on targetDate: late [22:00, 24:00) imax
+          {
+            movie_id: vietMovieId,
+            screening_room_id: room1.id,
+            seat_map_version_id: versionByRoom.get(room1.id),
+            format: "imax",
+            scheduled_start: ictInstantOn(targetDate, 23, 0),
+            scheduled_end: ictInstantOn(nextDate, 0, 45),
+            status: "on_sale",
+            created_by: adminUserId,
+          },
+          // Primary cluster on nextDate 01:30 ICT (must NOT match date=targetDate&timeSlot=late)
+          {
+            movie_id: vietMovieId,
+            screening_room_id: room1.id,
+            seat_map_version_id: versionByRoom.get(room1.id),
+            format: "2d",
+            scheduled_start: ictInstantOn(nextDate, 1, 30),
+            scheduled_end: ictInstantOn(nextDate, 3, 15),
+            status: "on_sale",
+            created_by: adminUserId,
+          },
+          // Secondary cluster on targetDate: evening 3d
+          {
+            movie_id: vietMovieId,
+            screening_room_id: room2.id,
+            seat_map_version_id: versionByRoom.get(room2.id),
+            format: "3d",
+            scheduled_start: ictInstantOn(targetDate, 19, 30),
+            scheduled_end: ictInstantOn(targetDate, 21, 15),
+            status: "on_sale",
+            created_by: adminUserId,
+          },
+        ])
+        .returning("id");
+      b2ShowtimeIds.push(...insertedShowtimes.map((s) => s.id));
+    });
+
+    afterAll(async () => {
+      if (b2ShowtimeIds.length > 0) {
+        await db("showtimes").whereIn("id", b2ShowtimeIds).del();
+      }
+      if (b2VersionIds.length > 0) {
+        await db("seat_map_versions").whereIn("id", b2VersionIds).del();
+      }
+      if (b2SeatMapIds.length > 0) {
+        await db("seat_maps").whereIn("id", b2SeatMapIds).del();
+      }
+      if (b2RoomIds.length > 0) {
+        await db("screening_rooms").whereIn("id", b2RoomIds).del();
+      }
+      if (b2ClusterIds.length > 0) {
+        await db("cinema_clusters").whereIn("id", b2ClusterIds).del();
+      }
+      if (b2MovieIds.length > 0) {
+        await db("movies").whereIn("id", b2MovieIds).del();
+      }
+    });
+
+    it("B2: combined showtime filters match only when a single showtime satisfies all criteria and late spans [00:00,05:00) U [22:00,24:00) ICT (M-01, M-02)", async () => {
+      // Cross-showtime combination must NOT match (primaryCluster + 3d + evening are on different showings)
+      const crossMismatch = await request(app)
+        .get(
+          `/api/v1/movies?cinemaClusterId=${primaryClusterId}&date=${targetDate}&format=3d&timeSlot=evening`,
+        )
+        .expect(200);
+      expect(crossMismatch.body).toEqual({
+        items: [],
+        page: 1,
+        pageSize: 20,
+        totalItems: 0,
+      });
+
+      // Late split window on targetDate in primaryCluster must return BOTH 00:30 and 23:00 on targetDate, excluding nextDate 01:30 & secondaryCluster 19:30
+      const lateRes = await request(app)
+        .get(
+          `/api/v1/movies?cinemaClusterId=${primaryClusterId}&date=${targetDate}&timeSlot=late`,
+        )
+        .expect(200);
+      expect(lateRes.body.totalItems).toBe(1);
+      expect(lateRes.body.items[0].id).toBe(vietMovieId);
+      expect(
+        lateRes.body.items[0].upcomingShowtimes.map((s) => s.scheduledStart),
+      ).toEqual([
+        ictInstantOn(targetDate, 0, 30).toISOString(),
+        ictInstantOn(targetDate, 23, 0).toISOString(),
+      ]);
+
+      // Narrowing by format=imax filters upcomingShowtimes down to the single matching imax showing
+      const imaxLateRes = await request(app)
+        .get(
+          `/api/v1/movies?cinemaClusterId=${primaryClusterId}&date=${targetDate}&format=imax&timeSlot=late`,
+        )
+        .expect(200);
+      expect(imaxLateRes.body.totalItems).toBe(1);
+      expect(imaxLateRes.body.items[0].upcomingShowtimes).toHaveLength(1);
+      expect(imaxLateRes.body.items[0].upcomingShowtimes[0].format).toBe("imax");
+    });
+
+    it("B2: supports accented and unaccented Vietnamese FTS search combined with showtime filters (M-05)", async () => {
+      const unaccented = await request(app)
+        .get(`/api/v1/movies?q=${encodeURIComponent("dao pho")}`)
+        .expect(200);
+      expect(unaccented.body.totalItems).toBe(1);
+      expect(unaccented.body.items[0].id).toBe(vietMovieId);
+
+      const accented = await request(app)
+        .get(`/api/v1/movies?q=${encodeURIComponent("Đào")}&format=3d&cinemaClusterId=${secondaryClusterId}`)
+        .expect(200);
+      expect(accented.body.totalItems).toBe(1);
+      expect(accented.body.items[0].upcomingShowtimes).toHaveLength(1);
+      expect(accented.body.items[0].upcomingShowtimes[0].cinema.id).toBe(
+        secondaryClusterId,
+      );
+    });
+  });
+});

@@ -14,6 +14,7 @@ import { createAdminCinemaClusterRouter } from "./routes/admin-cinema-clusters.j
 import { createAdminScreeningRoomRouter } from "./routes/admin-screening-rooms.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createHealthRouter } from "./routes/health.js";
+import { createPublicDiscoveryRouter } from "./routes/public-discovery.js";
 
 /**
  * Assemble the Core Express 5 application with security perimeter, OpenAPI docs, and middleware pipeline.
@@ -72,6 +73,7 @@ export function createApp({ config, db, logger, extraRoutes }) {
   app.use("/docs", swaggerUi.serve, swaggerUi.setup(openApiDocument));
   app.use(rateLimiters.globalIpLimiter);
   app.use(createAuthRouter({ db, config, rateLimiters }));
+  app.use(createPublicDiscoveryRouter({ db }));
   app.use("/api/v1/admin", createAdminScreeningRoomRouter({ db, config }));
   app.use("/api/v1/admin/cinema-clusters", createAdminCinemaClusterRouter({ db, config }));
   app.use(createAdminCatalogRouter({ db, config }));
