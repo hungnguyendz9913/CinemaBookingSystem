@@ -526,6 +526,18 @@ describe("Core DB migrations, seed idempotency & schema constraints", () => {
         new Set(["2d", "3d", "imax"]),
       );
 
+      const activeSeededMovies = DEMO_MOVIES.filter((m) => m.is_active);
+      expect(activeSeededMovies.length).toBeGreaterThanOrEqual(15);
+
+      const movie1PublicShowtimes = showtimes.filter(
+        (s) =>
+          s.movie_id === DEMO_MOVIES[0].id &&
+          s.status !== "draft" &&
+          s.room_active &&
+          s.cluster_active,
+      );
+      expect(movie1PublicShowtimes.length).toBeGreaterThanOrEqual(25);
+
       // Verify ICT (Asia/Ho_Chi_Minh) local hours cover morning, afternoon, evening, and both late windows
       const ictHours = futureOnSale.map((s) => {
         const d = new Date(s.scheduled_start);

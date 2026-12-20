@@ -43,6 +43,11 @@ export const DEMO_SCREENING_ROOMS = Object.freeze([
   },
 ]);
 
+const EXTRA_SHOWTIME_IDS = Array.from({ length: 32 }, (_, idx) => {
+  const suffix = String(idx + 1).padStart(2, "0");
+  return `900000${suffix}-0000-4000-8000-0000000000${suffix}`;
+});
+
 export const DEMO_SHOWTIME_IDS = Object.freeze([
   "91111111-1111-4111-8111-111111111111",
   "92222222-2222-4222-8222-222222222222",
@@ -56,6 +61,7 @@ export const DEMO_SHOWTIME_IDS = Object.freeze([
   "9aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   "9bbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
   "9ccccccc-cccc-4ccc-8ccc-cccccccccccc",
+  ...EXTRA_SHOWTIME_IDS,
 ]);
 
 /**
@@ -87,7 +93,7 @@ function ictInstant(referenceNow, daysFromToday, hour, minute) {
  * @param {string} createdBy
  * @param {Map<string, string>} versionByRoomId
  */
-function buildDemoShowtimes(now, createdBy, versionByRoomId) {
+export function buildDemoShowtimes(now, createdBy, versionByRoomId) {
   const hourMs = 60 * 60 * 1000;
   const minuteMs = 60 * 1000;
   const room1 = DEMO_SCREENING_ROOMS[0].id;
@@ -214,6 +220,65 @@ function buildDemoShowtimes(now, createdBy, versionByRoomId) {
       status: "on_sale",
     },
   ];
+
+  // Pagination showtimes on daysFromToday >= 4 (zero overlap with day -1..+3 slots)
+  let extraIdx = 0;
+  for (let day = 4; day <= 8; day += 1) {
+    specs.push(
+      {
+        id: EXTRA_SHOWTIME_IDS[extraIdx++],
+        movie_id: activeMovie1,
+        screening_room_id: room1,
+        format: "2d",
+        scheduled_start: ictInstant(now, day, 9, 0),
+        scheduled_end: ictInstant(now, day, 11, 15),
+        status: "on_sale",
+      },
+      {
+        id: EXTRA_SHOWTIME_IDS[extraIdx++],
+        movie_id: activeMovie1,
+        screening_room_id: room1,
+        format: "3d",
+        scheduled_start: ictInstant(now, day, 14, 0),
+        scheduled_end: ictInstant(now, day, 16, 15),
+        status: "on_sale",
+      },
+      {
+        id: EXTRA_SHOWTIME_IDS[extraIdx++],
+        movie_id: activeMovie1,
+        screening_room_id: room2,
+        format: "imax",
+        scheduled_start: ictInstant(now, day, 11, 30),
+        scheduled_end: ictInstant(now, day, 13, 45),
+        status: "on_sale",
+      },
+      {
+        id: EXTRA_SHOWTIME_IDS[extraIdx++],
+        movie_id: activeMovie1,
+        screening_room_id: room2,
+        format: "imax",
+        scheduled_start: ictInstant(now, day, 18, 30),
+        scheduled_end: ictInstant(now, day, 20, 45),
+        status: "on_sale",
+      },
+    );
+  }
+
+  // Schedule upcoming showtimes for expanded active catalog movies (leaving last movie empty-schedule)
+  const extraCatalogMovies = DEMO_MOVIES.slice(3, 15);
+  extraCatalogMovies.forEach((movie, idx) => {
+    const day = 4 + Math.floor(idx / 2);
+    const startHour = idx % 2 === 0 ? 10 : 16;
+    specs.push({
+      id: EXTRA_SHOWTIME_IDS[extraIdx++],
+      movie_id: movie.id,
+      screening_room_id: room3,
+      format: idx % 2 === 0 ? "2d" : "3d",
+      scheduled_start: ictInstant(now, day, startHour, 0),
+      scheduled_end: ictInstant(now, day, startHour + 2, 15),
+      status: "on_sale",
+    });
+  });
 
   return specs.map((spec) => ({
     ...spec,
