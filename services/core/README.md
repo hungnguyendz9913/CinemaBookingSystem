@@ -44,6 +44,7 @@ Validated fail-fast on startup in `src/config/env.js`:
 | `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ACCESS_TTL_SECONDS`, `JWT_ACCESS_SECRET` | HS256 access token signing configuration (`>= 32` byte secret) |
 | `REFRESH_TOKEN_PEPPER` | Distinct `>= 32` byte HMAC pepper for `refresh_tokens.token_hash` |
 | `RATE_LIMIT_HMAC_KEY` | Distinct `>= 32` byte HMAC key for email rate-limit buckets |
+| `RATE_LIMIT_SUGGESTIONS_MAX` | Per-IP 60s autocomplete rate-limit ceiling for `PUB-02` (default `30`) |
 | `OUTBOX_ENCRYPTION_KEY` | Distinct 256-bit hex AES-GCM key (`<keyId>:<64-hex>`) for `core_outbox_events` |
 | `S2S_ED25519_KEY_ID`, `S2S_ED25519_PRIVATE_KEY` | Core S2S Ed25519 signing identity |
 | `NOTIFICATION_SERVICE_URL`, `NOTIFICATION_S2S_API_KEY` | Internal Notification service base URL and shared API key |
