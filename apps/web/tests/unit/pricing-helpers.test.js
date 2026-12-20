@@ -24,6 +24,71 @@ import {
 } from "../../src/features/pricing/helpers.js";
 
 describe("apps/web pricing & combo helper functions", () => {
+  it.each(["price", "combo"])(
+    "normalizes valid UUIDs and rejects incomplete or mismatched %s detail reads and updates",
+    async (kind) => {
+      const id = "00000000-0000-4000-8000-000000000001";
+      const other = "00000000-0000-4000-8000-000000000002";
+      const row =
+        kind === "combo"
+          ? {
+              id: other,
+              name: "C",
+              unitPriceVnd: 1,
+              description: null,
+              status: "active",
+            }
+          : {
+              id: other,
+              name: "A",
+              criteria: {
+                cinemaClusterId: null,
+                format: null,
+                dayType: null,
+                timeSlot: null,
+                validFrom: null,
+                validTo: null,
+              },
+              priority: 0,
+              regularPriceVnd: 1,
+              vipPriceVnd: 2,
+              couplePriceVnd: 3,
+              active: true,
+              conflictingTableIds: [],
+            };
+      const canonical = "abcdefab-1111-4111-8111-111111111111";
+      const mixed = createPricingAdminApi(async () => ({
+        ...row,
+        id: canonical.toUpperCase(),
+      }));
+      const read = kind === "combo" ? mixed.getCombo : mixed.getPriceTable;
+      await expect(read(canonical)).resolves.toMatchObject({ id: canonical });
+      for (const data of [{ id }, row]) {
+        const api = createPricingAdminApi(async () => data);
+        const get = kind === "combo" ? api.getCombo : api.getPriceTable;
+        const update =
+          kind === "combo" ? api.updateCombo : api.updatePriceTable;
+        await expect(get(id)).rejects.toBeInstanceOf(ApiError);
+        await expect(update(id, {})).rejects.toMatchObject({ status: 0 });
+      }
+    },
+  );
+
+  it.each([null, {}, { id: "00000000-0000-4000-8000-000000000001" }])(
+    "treats an incomplete successful write response as uncertain (%j)",
+    async (body) => {
+      const api = createPricingAdminApi(async () => body);
+      for (const response of [
+        api.createPriceTable({}),
+        api.updatePriceTable("test", {}),
+        api.createCombo({}),
+        api.updateCombo("test", {}),
+      ]) {
+        await expect(response).rejects.toMatchObject({ status: 0, code: "NETWORK_ERROR" });
+      }
+    },
+  );
+
   it("builds clean query strings omitting blank or empty optional filters for ADM-17", () => {
     expect(
       buildPriceTablesQueryString({
@@ -366,6 +431,23 @@ describe("apps/web pricing & combo helper functions", () => {
       couplePriceVnd: 170000,
       active: true,
     };
+    const cluster = "abcdefab-1111-4111-8111-111111111111";
+    const withCluster = (cinemaClusterId) => ({
+      ...pricePayload,
+      criteria: { ...pricePayload.criteria, cinemaClusterId },
+    });
+    expect(
+      matchesSubmittedPriceTable(
+        withCluster(cluster.toUpperCase()),
+        withCluster(cluster),
+      ),
+    ).toBe(true);
+    expect(
+      matchesSubmittedPriceTable(
+        withCluster(cluster),
+        withCluster("bcdefabc-1111-4111-8111-111111111111"),
+      ),
+    ).toBe(false);
     expect(
       matchesSubmittedPriceTable({ id: "pt-1", ...pricePayload }, pricePayload),
     ).toBe(true);
@@ -387,6 +469,18 @@ describe("apps/web pricing & combo helper functions", () => {
     ).toBe(false);
   });
 
+  it.each([
+    [[{id:"a"}, {id:"a"}], 2],
+    [[{id:"a"}, {id:"b"}], 2],
+    [[{id:"x"}], 0],
+    [[], undefined],
+  ])("keeps incomplete or ambiguous create reconciliation locked (%j)", async (items, totalItems) => {
+    const result = await reconcileCreatedRecord({
+      fetchPage: async () => ({items, totalItems, page:1, pageSize:20}),
+      matches: (item) => item.id !== "x",
+    });
+    expect(result.status).toBe("inconclusive");
+  });
   it("paginates reconciliation across multiple pages and fails closed when scan cap or inconsistent totals are hit", async () => {
     const pagesFetched = [];
     const found = await reconcileCreatedRecord({

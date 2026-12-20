@@ -1,16 +1,18 @@
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
 import { Button } from "../../src/components/ui/button.jsx";
 import { ConfirmDialog } from "../../src/features/pricing/confirm-dialog.jsx";
 import { PricingTable } from "../../src/features/pricing/pricing-table.jsx";
-import { ApiError } from "../../src/features/auth/api.js";
+import { ApiError, createAuthApi } from "../../src/features/auth/api.js";
 import { AuthSessionProvider } from "../../src/features/auth/auth-context.jsx";
 import { createAppRoutes } from "../../src/routes/router.jsx";
+
+afterEach(() => sessionStorage.clear());
 
 const ADMIN_STATE = {
   status: /** @type {const} */ ("authenticated"),
@@ -1051,7 +1053,242 @@ describe("SCR-ADM-10 (/admin/prices/new & /:id/edit) — Create/Edit price table
     });
   });
 
-  it("blocks duplicate POST on uncertain network error until verified against the server (COMMON-13) and never sends q to OPS-01", async () => {
+  it.each([
+    ["/admin/prices/new", /tên bảng giá/i, /lưu bảng giá/i],
+    ["/admin/combos/new", /tên combo/i, /lưu combo/i],
+  ])(
+    "blocks duplicate POST after a truncated 201, remount and a delayed commit on %s",
+    async (path, label, action) => {
+      const user = userEvent.setup();
+      const transport = createAuthApi(
+        async () =>
+          new Response('{"id":', {
+            status: 201,
+            headers: { "Content-Type": "application/json" },
+          }),
+      );
+      let posts = 0;
+      let visible = false;
+      let saved;
+      const props = {
+        initialEntries: [path],
+        requestAuthorized: async (url, options) => {
+          if (options?.method === "POST") {
+            posts++;
+            saved = {
+              ...options.body,
+              id: TABLE_1,
+              status: "active",
+              conflictingTableIds: [],
+            };
+            return transport.requestAuthorized(url, options, "token");
+          }
+          const items =
+            visible && !url.includes("cinema-clusters") ? [saved] : [];
+          return { items, page: 1, pageSize: 100, totalItems: items.length };
+        },
+      };
+      renderAdminRoute(props);
+      await user.type(await screen.findByLabelText(label), "Pending test");
+      const save = () => screen.getByRole("button", { name: action });
+      const verify = () =>
+        user.click(
+          screen.getByRole("button", {
+            name: /kiểm tra trạng thái trên máy chủ/i,
+          }),
+        );
+      await user.click(save());
+      await waitFor(() => expect(posts).toBe(1));
+      await user.click(save());
+      expect(posts).toBe(1);
+      cleanup();
+      renderAdminRoute(props);
+      expect(await screen.findByLabelText(label)).toHaveValue("Pending test");
+      await verify();
+      expect(await screen.findByText(/chưa tìm thấy/i)).toBeInTheDocument();
+      expect(save()).toBeDisabled();
+      visible = true;
+      await user.click(save());
+      await verify();
+      expect(
+        await screen.findByRole("link", { name: /mở bản ghi đã tồn tại/i }),
+      ).toHaveAttribute("href", path.replace("new", TABLE_1 + "/edit"));
+      expect(save()).toBeDisabled();
+      cleanup();
+      renderAdminRoute(props);
+      expect(await screen.findByLabelText(label)).toHaveValue("Pending test");
+      expect(save()).toBeDisabled();
+      expect(posts).toBe(1);
+    },
+  );
+
+  it.each([
+    [
+      "/admin/prices/new",
+      /tên bảng giá/i,
+      /lưu bảng giá/i,
+      /tạo bảng giá khác/i,
+    ],
+    ["/admin/combos/new", /tên combo/i, /lưu combo/i, /tạo combo khác/i],
+  ])(
+    "allows a separate create without forgetting earlier unresolved attempts on %s",
+    async (path, label, action, startOther) => {
+      const user = userEvent.setup();
+      const posts = [];
+      const props = {
+        initialEntries: [path],
+        requestAuthorized: async (url, options) => {
+          if (options?.method === "POST") {
+            posts.push(options.body.name);
+            throw new ApiError({
+              status: 500,
+              code: "INTERNAL_ERROR",
+              message: "unknown",
+            });
+          }
+          return { items: [], page: 1, pageSize: 100, totalItems: 0 };
+        },
+      };
+      const submit = async (name) => {
+        await user.type(await screen.findByLabelText(label), name);
+        await user.click(screen.getByRole("button", { name: action }));
+      };
+      const start = async () => {
+        await user.click(
+          await screen.findByRole("button", { name: startOther }),
+        );
+        expect(screen.getByLabelText(label)).toHaveValue("");
+      };
+      renderAdminRoute(props);
+      await submit("First");
+      await user.click(
+        await screen.findByRole("button", {
+          name: /kiểm tra trạng thái trên máy chủ/i,
+        }),
+      );
+      expect(await screen.findByText(/chưa tìm thấy/i)).toBeInTheDocument();
+      await start();
+      await submit("Second");
+      expect(posts).toEqual(["First", "Second"]);
+      cleanup();
+      renderAdminRoute(props);
+      expect(await screen.findByLabelText(label)).toHaveValue("Second");
+      await start();
+      await submit("  first  ");
+      expect(posts).toEqual(["First", "Second"]);
+      expect(screen.getByRole("button", { name: action })).toBeDisabled();
+      await start();
+      await submit("Second");
+      expect(posts).toHaveLength(2);
+      expect(screen.getByRole("button", { name: action })).toBeDisabled();
+    },
+  );
+
+  it.each(["incomplete", "otherID"])(
+    "retains the edited price after an uncertain PATCH and %s detail GET",
+    async (kind) => {
+      const user = userEvent.setup();
+      let failed = false;
+      const row = {
+        id: TABLE_1,
+        name: "Standard",
+        criteria: {
+          cinemaClusterId: null,
+          format: "2d",
+          dayType: "weekday",
+          timeSlot: null,
+          validFrom: null,
+          validTo: null,
+        },
+        priority: 10,
+        regularPriceVnd: 80000,
+        vipPriceVnd: 100000,
+        couplePriceVnd: 150000,
+        active: true,
+        conflictingTableIds: [],
+      };
+      const requestAuthorized = async (path, options) => {
+        if (options?.method === "PATCH") {
+          failed = true;
+          throw new ApiError({
+            status: 500,
+            code: "INTERNAL_ERROR",
+            message: "lost",
+          });
+        }
+        if (path === "/admin/price-tables/" + TABLE_1) {
+          if (!failed) return row;
+          return kind === "otherID"
+            ? { ...row, id: TABLE_2, regularPriceVnd: 12345 }
+            : { id: TABLE_1 };
+        }
+        return { items: [], page: 1, pageSize: 20, totalItems: 0 };
+      };
+      renderAdminRoute({
+        initialEntries: ["/admin/prices/" + TABLE_1 + "/edit"],
+        requestAuthorized,
+      });
+      const price = await screen.findByLabelText(/giá ghế thường/i);
+      await waitFor(() => expect(price).toHaveValue(80000));
+      await user.clear(price);
+      await user.type(price, "95000");
+      const save = screen.getByRole("button", { name: /lưu bảng giá/i });
+      await user.click(save);
+      await user.click(
+        await screen.findByRole("button", {
+          name: /kiểm tra trạng thái trên máy chủ/i,
+        }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByText(/đang đối soát/i)).toBeNull(),
+      );
+      expect(price).toHaveValue(95000);
+      expect(save).toBeDisabled();
+      expect(screen.queryByText(/đã tải lại dữ liệu mới nhất/i)).toBeNull();
+    },
+  );
+
+  it("retains an uncertain create across remount and a failed verification", async () => {
+    const user = userEvent.setup();
+    let posts = 0;
+    const requestAuthorized = vi.fn(async (path, options) => {
+      if (options?.method === "POST") {
+        posts++;
+        throw new ApiError({
+          status: 500,
+          code: "INTERNAL_ERROR",
+          message: "Response lost",
+        });
+      }
+      if (path.startsWith("/admin/price-tables?"))
+        throw new Error("Verification unavailable");
+      return { items: [], page: 1, pageSize: 20, totalItems: 0 };
+    });
+    const props = { initialEntries: ["/admin/prices/new"], requestAuthorized };
+    renderAdminRoute(props);
+    await user.type(
+      await screen.findByLabelText(/tên bảng giá/i),
+      "Pending price",
+    );
+    await user.click(screen.getByRole("button", { name: /lưu bảng giá/i }));
+    await waitFor(() => expect(posts).toBe(1));
+    cleanup();
+    renderAdminRoute(props);
+    expect(await screen.findByLabelText(/tên bảng giá/i)).toHaveValue(
+      "Pending price",
+    );
+    await user.click(
+      screen.getByRole("button", { name: /kiểm tra trạng thái trên máy chủ/i }),
+    );
+    expect(
+      await screen.findByText(/vẫn chưa thể kết nối/i),
+    ).toBeInTheDocument();
+    const save = screen.getByRole("button", { name: /lưu bảng giá/i });
+    expect(save).toBeDisabled();
+    await user.click(save);
+    expect(posts).toBe(1);
+  });
+  it.each([0, 500, 501, 503])("blocks duplicate POST on uncertain status %i until verified against the server (COMMON-13) and never sends q to OPS-01", async (status) => {
     const user = userEvent.setup();
     let postCount = 0;
     /** @type {string[]} */
@@ -1084,8 +1321,8 @@ describe("SCR-ADM-10 (/admin/prices/new & /:id/edit) — Create/Edit price table
       if (path === "/admin/price-tables" && options?.method === "POST") {
         postCount += 1;
         throw new ApiError({
-          status: 0,
-          code: "NETWORK_ERROR",
+          status: status,
+          code: status ? "INTERNAL_ERROR" : "NETWORK_ERROR",
           message: "Timed out waiting for response",
         });
       }
@@ -1342,4 +1579,162 @@ describe("SCR-ADM-10 (/admin/prices/new & /:id/edit) — Create/Edit price table
     ).toBeInTheDocument();
     expect(submitBtn).toBeDisabled();
   });
+});
+
+describe("Admin editor identity and pending changes", () => {
+  const id = "abcdefab-1111-4111-8111-111111111111";
+  it("blocks replay across cluster UUID casing after reload and reconciles the stored row", async () => {
+    const user = userEvent.setup(),
+      posts = [];
+    const props = {
+      initialEntries: ["/admin/prices/new"],
+      requestAuthorized: async (path, options) => {
+        if (options?.method === "POST") {
+          posts.push(options.body);
+          throw new ApiError({
+            status: 500,
+            code: "INTERNAL_ERROR",
+            message: "lost",
+          });
+        }
+        if (path.startsWith("/admin/price-tables?") && posts.length)
+          return {
+            items: [
+              {
+                ...posts[0],
+                id: TABLE_1,
+                criteria: { ...posts[0].criteria, cinemaClusterId: id },
+                conflictingTableIds: [],
+              },
+            ],
+            page: 1,
+            pageSize: 100,
+            totalItems: 1,
+          };
+        return { items: [], page: 1, pageSize: 20, totalItems: 0 };
+      },
+    };
+    async function submit(uuid) {
+      await user.type(
+        await screen.findByLabelText(/tên bảng giá/i),
+        "Test UUID",
+      );
+      await user.type(screen.getByLabelText(/cụm rạp áp dụng/i), uuid);
+      await user.click(screen.getByRole("button", { name: /lưu bảng giá/i }));
+      await screen.findByRole("button", { name: /tạo bảng giá khác/i });
+    }
+    renderAdminRoute(props);
+    await submit(id.toUpperCase());
+    cleanup();
+    renderAdminRoute(props);
+    await user.click(
+      await screen.findByRole("button", { name: /tạo bảng giá khác/i }),
+    );
+    await submit(id);
+    expect(posts).toHaveLength(1);
+    await user.click(
+      screen.getByRole("button", { name: /kiểm tra trạng thái trên máy chủ/i }),
+    );
+    expect(
+      await screen.findByRole("link", { name: /mở bản ghi đã tồn tại/i }),
+    ).toHaveAttribute("href", "/admin/prices/" + TABLE_1 + "/edit");
+  });
+  it.each([
+    ["combos", /tên combo/i, /lưu combo/i, /tạo combo khác/i],
+    ["prices", /tên bảng giá/i, /lưu bảng giá/i, /tạo bảng giá khác/i],
+  ])(
+    "protects %s fields during submission and recovery",
+    async (kind, label, save, other) => {
+      const user = userEvent.setup();
+      const rejectRequest = vi.fn();
+      const request = new Promise((_, reject) => {
+        rejectRequest.mockImplementationOnce(reject);
+      });
+      renderAdminRoute({
+        initialEntries: ["/admin/" + kind + "/new"],
+        requestAuthorized: async (path, options) => {
+          if (options?.method === "POST") return request;
+          return { items: [], page: 1, pageSize: 20, totalItems: 0 };
+        },
+      });
+      const name = await screen.findByLabelText(label);
+      await user.type(name, "First");
+      await user.click(screen.getByRole("button", { name: save }));
+      const fields = Array.from(
+        name.closest("form").querySelectorAll("input,select,textarea"),
+      );
+      const isLocked = (field) =>
+        field.matches(":disabled") ||
+        (field.type !== "checkbox" && field.readOnly === true);
+      const lockedWhileSaving = fields.every(isLocked);
+      rejectRequest(
+        new ApiError({ status: 500, code: "INTERNAL_ERROR", message: "lost" }),
+      );
+      const start = await screen.findByRole("button", { name: other });
+      expect(lockedWhileSaving).toBe(true);
+      for (const field of fields) expect(isLocked(field)).toBe(true);
+      await user.type(name, " changed");
+      expect(name).toHaveValue("First");
+      await user.click(start);
+      for (const field of fields) expect(isLocked(field)).toBeFalsy();
+      expect(name).toHaveValue("");
+      await user.type(name, "Next");
+      expect(name).toHaveValue("Next");
+    },
+  );
+  it.each(["combos", "prices"])(
+    "loads and updates %s through an uppercase UUID route",
+    async (kind) => {
+      const user = userEvent.setup();
+      const row = {
+        id,
+        name: "Standard",
+        criteria: {
+          cinemaClusterId: null,
+          format: "2d",
+          dayType: "weekday",
+          timeSlot: null,
+          validFrom: null,
+          validTo: null,
+        },
+        priority: 10,
+        regularPriceVnd: 80000,
+        vipPriceVnd: 100000,
+        couplePriceVnd: 150000,
+        active: true,
+        conflictingTableIds: [],
+      };
+      const combo = {
+        id,
+        name: "Standard",
+        unitPriceVnd: 90000,
+        description: null,
+        status: "active",
+      };
+      const record = kind === "prices" ? row : combo;
+      const paths = [];
+      renderAdminRoute({
+        initialEntries: ["/admin/" + kind + "/" + id.toUpperCase() + "/edit"],
+        requestAuthorized: async (path, options) => {
+          if (!path.toLowerCase().endsWith(id))
+            return { items: [], page: 1, pageSize: 20, totalItems: 0 };
+          paths.push(path);
+          return { ...record, ...options?.body };
+        },
+      });
+      const field = await screen.findByLabelText(
+        kind === "prices" ? /tên bảng giá/i : /tên combo/i,
+      );
+      await waitFor(() => expect(field).toHaveValue("Standard"));
+      await user.type(field, " 2");
+      await user.click(
+        screen.getByRole("button", {
+          name: kind === "prices" ? /lưu bảng giá/i : /lưu combo/i,
+        }),
+      );
+      await waitFor(() => expect(paths.length).toBeGreaterThanOrEqual(2));
+      expect(paths.every((path) => path.endsWith(id))).toBe(true);
+      expect(field).toHaveValue("Standard 2");
+    },
+  );
 });

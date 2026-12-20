@@ -1,3 +1,5 @@
+import { useAuthSession } from "../features/auth/auth-context.jsx";
+import { pendingCreates, pendingCreateAlert } from "../features/pricing/pending-create.js";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { Archive, ArrowLeft, CheckCircle2, Info, RotateCcw } from "lucide-react";
@@ -74,7 +76,7 @@ function formatVndPreview(raw) {
  * starts with clean form, alert, and DOM state.
  */
 export function AdminComboEditorPage() {
-  const { comboId } = useParams();
+  const comboId = useParams().comboId?.toLowerCase();
   return <AdminComboEditorInner key={comboId ?? "new"} comboId={comboId} />;
 }
 
@@ -94,7 +96,18 @@ function AdminComboEditorInner({ comboId }) {
 
   const [formAlert, setFormAlert] = useState(null);
   const [confirmArchiveOpen, setConfirmArchiveOpen] = useState(false);
-  const [pendingPayload, setPendingPayload] = useState(null);
+  const { user } = useAuthSession();
+  const attemptKey = `pricing:pending-combo:${user.id}`;
+  const submitting = useRef(false);
+  const attempts = pendingCreates(
+    attemptKey,
+    comboFormSchema,
+    parseComboFormToPayload,
+    matchesSubmittedCombo,
+  );
+  const [pendingPayload, setPendingPayload] = useState(() =>
+    isEdit ? null : attempts.latest(),
+  );
   const [reconciling, setReconciling] = useState(false);
   const [reconciledMatchId, setReconciledMatchId] = useState(null);
 
@@ -114,6 +127,7 @@ function AdminComboEditorInner({ comboId }) {
 
   const visibleFormAlert =
     formAlert ??
+    (pendingPayload ? mapPricingApiError({ status: 0 }, { operation: "create" }) : null) ??
     (isEdit && routeState.justCreated && currentCombo
       ? {
           variant: /** @type {const} */ ("success"),
@@ -127,7 +141,7 @@ function AdminComboEditorInner({ comboId }) {
 
   const initialFormValues = currentCombo
     ? comboDtoToFormValues(currentCombo)
-    : DEFAULT_COMBO_VALUES;
+    : pendingPayload ? comboDtoToFormValues(pendingPayload) : DEFAULT_COMBO_VALUES;
 
   const {
     register,
@@ -135,7 +149,9 @@ function AdminComboEditorInner({ comboId }) {
     reset,
     setError,
     control,
-    formState: { errors, isDirty, isSubmitting },
+    getValues,
+    setValue,
+    formState: { dirtyFields, errors, isDirty, isSubmitting },
   } = useForm({
     resolver: zodResolver(comboFormSchema),
     defaultValues: initialFormValues,
@@ -143,6 +159,11 @@ function AdminComboEditorInner({ comboId }) {
 
   const isBusy =
     isSubmitting || createMutation.isPending || updateMutation.isPending;
+  const fieldsLocked =
+    createMutation.isPending ||
+    updateMutation.isPending ||
+    isOutcomeUncertain ||
+    reconciling;
   const rememberSaveFocus = useActionFocus(isBusy);
 
   const lastSyncedSignatureRef = useRef(
@@ -195,14 +216,22 @@ function AdminComboEditorInner({ comboId }) {
   const unitPriceValue = useWatch({ control, name: "unitPriceVnd" });
 
   async function onSubmit(values) {
-    if (isOutcomeUncertain || reconciling) return;
+    if (submitting.current || isOutcomeUncertain || reconciling) return;
+    submitting.current = true;
     setFormAlert(null);
     setReconciledMatchId(null);
     const payload = parseComboFormToPayload(values);
 
     try {
       if (!isEdit) {
+        const previous = attempts.find(payload);
+        if (previous) {
+          setPendingPayload(previous);
+          return;
+        }
+        attempts.add(values);
         const created = await createMutation.mutateAsync(payload);
+        attempts.remove(payload);
         navigate(`/admin/combos/${created.id}/edit`, {
           replace: true,
           state: {
@@ -219,7 +248,7 @@ function AdminComboEditorInner({ comboId }) {
         comboId: String(comboId),
         payload,
       });
-      reset(comboDtoToFormValues(updated));
+      syncEditorResult(updated, false);
       setPendingPayload(null);
       setFormAlert({
         variant: "success",
@@ -228,7 +257,8 @@ function AdminComboEditorInner({ comboId }) {
         uncertainOutcome: false,
       });
     } catch (err) {
-      if (err?.code === ERROR_CODES.VALIDATION_ERROR && Array.isArray(err.details)) {
+      if (err?.code === ERROR_CODES.VALIDATION_ERROR && err.status === 422 && Array.isArray(err.details)) {
+        if (!isEdit) attempts.remove(payload);
         let mappedAny = false;
         for (const item of err.details) {
           if (
@@ -264,8 +294,31 @@ function AdminComboEditorInner({ comboId }) {
           queryKey: PRICING_QUERY_KEYS.combosLists,
         });
       }
+      if (!isEdit && !mapped.uncertainOutcome) attempts.remove(payload);
       setFormAlert(mapped);
+    } finally {
+      submitting.current = false;
     }
+  }
+
+  // ADM-24 status changes never submit the editor fields. Rebase only local
+  // edits on the latest ADM-23/24 record so Cancel still guards unsaved values.
+  function syncEditorResult(record, preserveDraft) {
+    const next = comboDtoToFormValues(record);
+    const draft = getValues();
+    lastSyncedSignatureRef.current = JSON.stringify(next);
+    reset(next);
+    if (!preserveDraft) return false;
+
+    let retained = false;
+    const fields = /** @type {const} */ (["name", "unitPriceVnd", "description"]);
+    for (const field of fields) {
+      if (dirtyFields[field] && draft[field] !== next[field]) {
+        setValue(field, draft[field], { shouldDirty: true });
+        retained = true;
+      }
+    }
+    return retained;
   }
 
   async function handleConfirmArchive() {
@@ -276,6 +329,7 @@ function AdminComboEditorInner({ comboId }) {
         comboId: currentCombo.id,
         payload: { status: CATALOG_STATUSES.ARCHIVED },
       });
+      syncEditorResult(updated, true);
       setConfirmArchiveOpen(false);
       setFormAlert({
         variant: "success",
@@ -304,6 +358,7 @@ function AdminComboEditorInner({ comboId }) {
         comboId: currentCombo.id,
         payload: { status: CATALOG_STATUSES.ACTIVE },
       });
+      syncEditorResult(updated, true);
       setFormAlert({
         variant: "success",
         title: "Đã khôi phục combo",
@@ -352,7 +407,7 @@ function AdminComboEditorInner({ comboId }) {
           setFormAlert({
             variant: "warning",
             title: "Đã tìm thấy combo trên máy chủ",
-            message: `Combo "${outcome.match.name}" (${formatVnd(outcome.match.unitPriceVnd)}) đã tồn tại trên máy chủ. Hãy mở bản ghi đã tồn tại thay vì tạo mới để tránh trùng dữ liệu.`,
+            message: `Combo "${outcome.match.name}" (${formatVnd(outcome.match.unitPriceVnd)}) trùng thông tin đã gửi và có thể đã tồn tại từ trước. Hãy mở để kiểm tra trước khi thay đổi.`,
             uncertainOutcome: true,
           });
           return;
@@ -366,20 +421,13 @@ function AdminComboEditorInner({ comboId }) {
           setFormAlert({
             variant: "warning",
             title: "Chưa thể xác minh đầy đủ",
-            message: `Hệ thống đã rà soát ${countSummary} combo khớp từ khóa nhưng chưa thể kiểm tra toàn bộ danh sách. Nút lưu tiếp tục được khóa để tránh tạo bản ghi trùng; vui lòng mở danh sách kiểm tra trực tiếp.`,
+            message: `Hệ thống đã rà soát ${countSummary} combo khớp từ khóa nhưng chưa xác định được một bản ghi duy nhất. Nút lưu tiếp tục được khóa để tránh tạo bản ghi trùng; vui lòng mở danh sách kiểm tra trực tiếp.`,
             uncertainOutcome: true,
           });
           return;
         }
-        setPendingPayload(null);
         setReconciledMatchId(null);
-        setFormAlert({
-          variant: "info",
-          title: "Đã đối soát với máy chủ",
-          message:
-            "Chưa ghi nhận combo này trên máy chủ. Bạn có thể nhấn Lưu combo để thử lại an toàn.",
-          uncertainOutcome: false,
-        });
+        setFormAlert(pendingCreateAlert);
         return;
       }
 
@@ -392,9 +440,8 @@ function AdminComboEditorInner({ comboId }) {
       ) {
         throw refetched.error ?? new Error("Refetch did not confirm server state");
       }
-      const nextValues = comboDtoToFormValues(refetched.data);
-      lastSyncedSignatureRef.current = JSON.stringify(nextValues);
-      reset(nextValues);
+      // Only a form save sets pendingPayload. Archive and restore send status alone.
+      const retained = syncEditorResult(refetched.data, !pendingPayload);
       setPendingPayload(null);
       void queryClient.invalidateQueries({
         queryKey: PRICING_QUERY_KEYS.combosLists,
@@ -406,7 +453,9 @@ function AdminComboEditorInner({ comboId }) {
       setFormAlert({
         variant: "info",
         title: "Đã tải lại dữ liệu mới nhất từ máy chủ",
-        message: `Biểu mẫu đã được đồng bộ với dữ liệu xác nhận hiện tại trên máy chủ (${formatVnd(refetched.data.unitPriceVnd)}, trạng thái ${statusLabel}). Hãy kiểm tra lại trước khi thực hiện thay đổi mới.`,
+        message: retained
+          ? `Trạng thái trên máy chủ là ${statusLabel}. Các thay đổi chưa lưu vẫn được giữ trên biểu mẫu.`
+          : `Biểu mẫu đã được đồng bộ với dữ liệu xác nhận hiện tại trên máy chủ (${formatVnd(refetched.data.unitPriceVnd)}, trạng thái ${statusLabel}). Hãy kiểm tra lại trước khi thực hiện thay đổi mới.`,
         uncertainOutcome: false,
       });
     } catch {
@@ -556,11 +605,14 @@ function AdminComboEditorInner({ comboId }) {
       </div>
 
       {visibleFormAlert && (
-        <Alert variant={visibleFormAlert.variant} title={visibleFormAlert.title}>
+        <Alert
+          variant={visibleFormAlert.variant}
+          title={visibleFormAlert.title}
+        >
           <p>{visibleFormAlert.message}</p>
           {visibleFormAlert.uncertainOutcome && (
             <div className="mt-3 flex flex-wrap gap-2">
-              {reconciledMatchId ? (
+              {reconciledMatchId && (
                 <Link
                   to={`/admin/combos/${reconciledMatchId}/edit`}
                   state={{ returnSearch, bypassUnsavedGuard: true }}
@@ -568,16 +620,31 @@ function AdminComboEditorInner({ comboId }) {
                 >
                   Mở bản ghi đã tồn tại
                 </Link>
-              ) : (
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                size="compact"
+                loading={reconciling}
+                loadingLabel="Đang đối soát..."
+                onClick={() => void handleReconcileUncertainOutcome()}
+              >
+                Kiểm tra trạng thái trên máy chủ
+              </Button>
+              {!isEdit && (
                 <Button
                   type="button"
-                  variant="secondary"
+                  variant="outline"
                   size="compact"
-                  loading={reconciling}
-                  loadingLabel="Đang đối soát..."
-                  onClick={() => void handleReconcileUncertainOutcome()}
+                  disabled={reconciling || isBusy}
+                  onClick={() => {
+                    reset(DEFAULT_COMBO_VALUES);
+                    setPendingPayload(null);
+                    setFormAlert(null);
+                    setReconciledMatchId(null);
+                  }}
                 >
-                  Kiểm tra trạng thái trên máy chủ
+                  Tạo combo khác
                 </Button>
               )}
               <Button
@@ -597,7 +664,7 @@ function AdminComboEditorInner({ comboId }) {
       <Card>
         <form
           onSubmitCapture={rememberSaveFocus}
-          onSubmit={handleSubmit(onSubmit)}
+          onSubmit={(event) => void handleSubmit(onSubmit)(event)}
           noValidate
           className="space-y-5"
         >
@@ -611,6 +678,7 @@ function AdminComboEditorInner({ comboId }) {
               placeholder="Ví dụ: Combo Bắp Ngọt + 1 Nước Lớn"
               invalid={Boolean(errors.name)}
               aria-describedby={errors.name ? "combo-name-error" : undefined}
+              readOnly={fieldsLocked}
               {...register("name")}
             />
             {errors.name && (
@@ -639,6 +707,7 @@ function AdminComboEditorInner({ comboId }) {
               aria-describedby={
                 errors.unitPriceVnd ? "combo-price-error" : undefined
               }
+              readOnly={fieldsLocked}
               {...register("unitPriceVnd")}
             />
             {formatVndPreview(unitPriceValue) && (
@@ -658,7 +727,9 @@ function AdminComboEditorInner({ comboId }) {
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="combo-description">Mô tả thành phần (tùy chọn)</Label>
+            <Label htmlFor="combo-description">
+              Mô tả thành phần (tùy chọn)
+            </Label>
             <Textarea
               id="combo-description"
               placeholder="Ví dụ: 1 Bắp rang bơ vị caramel cỡ lớn + 2 Nước ngọt cỡ lớn"
@@ -670,6 +741,7 @@ function AdminComboEditorInner({ comboId }) {
                     ? "combo-description-help"
                     : undefined
               }
+              readOnly={fieldsLocked}
               {...register("description")}
             />
             {isEdit && (
@@ -704,11 +776,12 @@ function AdminComboEditorInner({ comboId }) {
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4">
             <div>
-              {currentCombo && (
-                currentCombo.status === CATALOG_STATUSES.ACTIVE ? (
+              {currentCombo &&
+                (currentCombo.status === CATALOG_STATUSES.ACTIVE ? (
                   <Button
                     type="button"
-                    variant="destructive"
+                    variant="outline"
+                    className="border-destructive text-destructive hover:bg-[var(--error-bg)]"
                     disabled={isBusy || isOutcomeUncertain || reconciling}
                     onClick={() => setConfirmArchiveOpen(true)}
                   >
@@ -725,8 +798,7 @@ function AdminComboEditorInner({ comboId }) {
                     <RotateCcw aria-hidden="true" className="h-4 w-4" />
                     Khôi phục combo
                   </Button>
-                )
-              )}
+                ))}
             </div>
 
             <div className="flex flex-wrap gap-3">
@@ -761,9 +833,9 @@ function AdminComboEditorInner({ comboId }) {
                 Bạn sắp lưu trữ combo <strong>{currentCombo.name}</strong>.
               </p>
               <p>
-                Combo đã lưu trữ sẽ không khả dụng cho các lựa chọn mới nhưng các
-                đơn đã khóa hoặc đã xác nhận vẫn giữ nguyên sản phẩm và đơn giá
-                gốc.
+                Combo đã lưu trữ sẽ không khả dụng cho các lựa chọn mới nhưng
+                các đơn đã khóa hoặc đã xác nhận vẫn giữ nguyên sản phẩm và đơn
+                giá gốc.
               </p>
             </>
           )

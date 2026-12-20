@@ -2,11 +2,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
 import { ApiError } from "../../src/features/auth/api.js";
 import { AuthSessionProvider } from "../../src/features/auth/auth-context.jsx";
 import { createAppRoutes } from "../../src/routes/router.jsx";
+
+afterEach(() => sessionStorage.clear());
 
 const ADMIN_STATE = {
   status: /** @type {const} */ ("authenticated"),
@@ -971,16 +973,14 @@ describe("SCR-ADM-12 (/admin/combos/new & /:id/edit) — Create/Edit combo", () 
     await user.click(submitBtn);
     expect(postCount).toBe(1);
 
-    // Reconcile against server -> not found -> unlocks safe retry
+    // An empty read can race a delayed commit.
     await user.click(
       screen.getByRole("button", { name: /kiểm tra trạng thái trên máy chủ/i }),
     );
-    await waitFor(() => {
-      expect(submitBtn).toBeEnabled();
-    });
-    expect(
-      await screen.findByText(/chưa ghi nhận.*trên máy chủ/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/chưa tìm thấy/i)).toBeInTheDocument();
+    expect(submitBtn).toBeDisabled();
+    await user.click(submitBtn);
+    expect(postCount).toBe(1);
   });
 
   it("scans subsequent pages during create reconciliation when matching combo is past page 1 and keeps Lưu combo locked (COMMON-13)", async () => {
@@ -1219,3 +1219,87 @@ describe("SCR-ADM-12 (/admin/combos/new & /:id/edit) — Create/Edit combo", () 
     expect(submitBtn).toBeDisabled();
   });
 });
+
+it.each([
+  ["active", "archived", true],
+  ["archived", "active", true],
+  ["active", "archived", false],
+  ["archived", "active", false],
+])(
+  "keeps dirty fields and refreshes clean fields on %s to %s (lost response %s)",
+  async (before, after, lost) => {
+    const user = userEvent.setup();
+    const original = {
+      id: COMBO_ACTIVE,
+      name: "Combo One",
+      unitPriceVnd: 90000,
+      description: "Original",
+      status: before,
+    };
+    const fresh = {
+      ...original,
+      description: "Updated elsewhere",
+      status: after,
+    };
+    const writes = [];
+    let checks = 0;
+    renderComboRoute({
+      initialEntries: [`/admin/combos/${COMBO_ACTIVE}/edit`],
+      requestAuthorized: async (path, options) => {
+        if (options?.method === "PATCH") {
+          writes.push(options.body);
+          if (!lost) return fresh;
+          throw new ApiError({
+            status: 500,
+            code: "INTERNAL_ERROR",
+            message: "response lost",
+          });
+        }
+        if (!writes.length) return original;
+        if (++checks === 1) return { id: COMBO_ACTIVE };
+        return fresh;
+      },
+    });
+    const name = await screen.findByLabelText(/tên combo/i);
+    const amount = screen.getByLabelText(/đơn giá/i);
+    const description = screen.getByLabelText(/mô tả thành phần/i);
+    await user.type(name, " draft");
+    await user.clear(amount);
+    await user.type(amount, "95000");
+    await user.click(
+      screen.getByRole("button", {
+        name: before === "active" ? /lưu trữ combo/i : /khôi phục combo/i,
+      }),
+    );
+    if (before === "active")
+      await user.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: /xác nhận lưu trữ/i,
+        }),
+      );
+    if (lost) {
+      const verify = await screen.findByRole("button", {
+        name: /kiểm tra trạng thái trên máy chủ/i,
+      });
+      await user.click(verify);
+      await screen.findByText(/vẫn chưa thể kết nối/i);
+      expect(name).toHaveValue("Combo One draft");
+      await user.click(verify);
+      await screen.findByText(/đã tải lại dữ liệu mới nhất/i);
+    }
+    await screen.findByRole("button", {
+      name: after === "active" ? /lưu trữ combo/i : /khôi phục combo/i,
+    });
+    expect(writes).toEqual([{ status: after }]);
+    expect(name).toHaveValue("Combo One draft");
+    expect(amount).toHaveValue(95000);
+    expect(description).toHaveValue("Updated elsewhere");
+    await user.click(screen.getByRole("button", { name: /^hủy$/i }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(/thay đổi chưa lưu/i);
+    await user.click(
+      within(dialog).getByRole("button", { name: /tiếp tục chỉnh sửa/i }),
+    );
+    expect(name).toHaveValue("Combo One draft");
+  },
+);

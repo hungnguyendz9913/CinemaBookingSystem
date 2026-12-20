@@ -54,11 +54,11 @@ export function AdminPriceTablesPage() {
   );
   const q = searchParams.get("q") ?? "";
   const active = searchParams.get("active") ?? "";
-  const cinemaClusterId = searchParams.get("cinemaClusterId") ?? "";
+  const cinemaClusterId = searchParams.get("cinemaClusterId")?.toLowerCase() ?? "";
   const format = searchParams.get("format") ?? "";
   const dayType = searchParams.get("dayType") ?? "";
   const timeSlot = searchParams.get("timeSlot") ?? "";
-  const previewShowtimeId = searchParams.get("previewShowtimeId") ?? "";
+  const previewShowtimeId = searchParams.get("previewShowtimeId")?.toLowerCase() ?? "";
 
   const advancedFilterCount = [
     cinemaClusterId,

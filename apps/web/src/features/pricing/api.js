@@ -1,6 +1,32 @@
+import {
+  comboDtoSchema,
+  priceTableDtoSchema,
+} from "@cinema-booking-system/shared/schemas";
+import { ApiError } from "../auth/api.js";
+
+// A successful status does not guarantee that the response body arrived intact.
 /**
- * Query string builders and authorized API helpers for ADM-17..ADM-24, ADM-01, and OPS-01.
+ * @template {{ id: string }} T
+ * @param {Promise<unknown>} response
+ * @param {import("zod").ZodType<T>} schema
+ * @param {string} [expectedId]
  */
+async function readRecordResult(response, schema, expectedId) {
+  const parsed = schema.safeParse(await response);
+  if (
+    !parsed.success ||
+    (expectedId !== undefined &&
+      parsed.data.id.toLowerCase() !== expectedId.toLowerCase())
+  ) {
+    throw new ApiError({
+      status: 0,
+      code: "NETWORK_ERROR",
+      message: "Không nhận được đầy đủ dữ liệu xác nhận từ máy chủ.",
+    });
+  }
+  // Keep the cache, route and form on the same UUID representation.
+  return { ...parsed.data, id: parsed.data.id.toLowerCase() };
+}
 
 /**
  * Build clean query string for `ADM-17` (`GET /admin/price-tables`), omitting blank/empty filters.
@@ -31,7 +57,8 @@ export function buildPriceTablesQueryString(params = {}) {
     search.set("active", "false");
   }
 
-  if (params.cinemaClusterId) search.set("cinemaClusterId", params.cinemaClusterId);
+  if (params.cinemaClusterId)
+    search.set("cinemaClusterId", params.cinemaClusterId);
   if (params.format) search.set("format", params.format);
   if (params.dayType) search.set("dayType", params.dayType);
   if (params.timeSlot) search.set("timeSlot", params.timeSlot);
@@ -82,33 +109,65 @@ export function createPricingAdminApi(authorizedRequest) {
         `/admin/price-tables${buildPriceTablesQueryString(params)}`,
       ),
     createPriceTable: (body) =>
-      authorizedRequest("/admin/price-tables", {
-        method: "POST",
-        body,
-      }),
+      readRecordResult(
+        authorizedRequest("/admin/price-tables", {
+          method: "POST",
+          body,
+        }),
+        priceTableDtoSchema,
+      ),
     getPriceTable: (priceTableId) =>
-      authorizedRequest(`/admin/price-tables/${encodeURIComponent(priceTableId)}`),
+      readRecordResult(
+        authorizedRequest(
+          `/admin/price-tables/${encodeURIComponent(priceTableId)}`,
+        ),
+        priceTableDtoSchema,
+        priceTableId,
+      ),
     updatePriceTable: (priceTableId, body) =>
-      authorizedRequest(`/admin/price-tables/${encodeURIComponent(priceTableId)}`, {
-        method: "PATCH",
-        body,
-      }),
+      readRecordResult(
+        authorizedRequest(
+          `/admin/price-tables/${encodeURIComponent(priceTableId)}`,
+          {
+            method: "PATCH",
+            body,
+          },
+        ),
+        priceTableDtoSchema,
+        priceTableId,
+      ),
     listCombos: (params) =>
       authorizedRequest(
         `/admin/concession-combos${buildCombosQueryString(params)}`,
       ),
     createCombo: (body) =>
-      authorizedRequest("/admin/concession-combos", {
-        method: "POST",
-        body,
-      }),
+      readRecordResult(
+        authorizedRequest("/admin/concession-combos", {
+          method: "POST",
+          body,
+        }),
+        comboDtoSchema,
+      ),
     getCombo: (comboId) =>
-      authorizedRequest(`/admin/concession-combos/${encodeURIComponent(comboId)}`),
+      readRecordResult(
+        authorizedRequest(
+          `/admin/concession-combos/${encodeURIComponent(comboId)}`,
+        ),
+        comboDtoSchema,
+        comboId,
+      ),
     updateCombo: (comboId, body) =>
-      authorizedRequest(`/admin/concession-combos/${encodeURIComponent(comboId)}`, {
-        method: "PATCH",
-        body,
-      }),
+      readRecordResult(
+        authorizedRequest(
+          `/admin/concession-combos/${encodeURIComponent(comboId)}`,
+          {
+            method: "PATCH",
+            body,
+          },
+        ),
+        comboDtoSchema,
+        comboId,
+      ),
     /** Approved shared `ADM-01` (`#32`) for cluster filter & editor dropdown (supports pagination). */
     listCinemaClusters: ({ page = 1, pageSize = 100 } = {}) =>
       authorizedRequest(

@@ -1,3 +1,4 @@
+import { pendingCreates, pendingCreateAlert } from "../features/pricing/pending-create.js";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CheckCircle2, Info } from "lucide-react";
@@ -16,6 +17,7 @@ import {
   SCREENING_FORMAT_LIST,
   TIME_SLOT_LIST,
 } from "@cinema-booking-system/shared/contracts";
+import { useAuthSession } from "../features/auth/auth-context.jsx";
 import { formatVnd } from "@cinema-booking-system/shared/formatters";
 import { Alert } from "../components/ui/alert.jsx";
 import { Badge } from "../components/ui/badge.jsx";
@@ -98,7 +100,7 @@ function formatVndPreview(raw) {
  * starts with clean form, alert, and DOM state (`react.dev/learn/you-might-not-need-an-effect`).
  */
 export function AdminPriceTableEditorPage() {
-  const { priceTableId } = useParams();
+  const priceTableId = useParams().priceTableId?.toLowerCase();
   return <AdminPriceTableEditorInner key={priceTableId ?? "new"} priceTableId={priceTableId} />;
 }
 
@@ -116,8 +118,19 @@ function AdminPriceTableEditorInner({ priceTableId }) {
     typeof routeState.returnSearch === "string" ? routeState.returnSearch : "";
   const listPath = buildReturnListPath("/admin/prices", returnSearch);
 
+  const { user } = useAuthSession();
+  const attemptKey = `pricing:pending-create:${user.id}`;
+  const submitting = useRef(false);
+  const attempts = pendingCreates(
+    attemptKey,
+    priceTableFormSchema,
+    parsePriceTableFormToPayload,
+    matchesSubmittedPriceTable,
+  );
+  const [pendingPayload, setPendingPayload] = useState(() =>
+    isEdit ? null : attempts.latest(),
+  );
   const [formAlert, setFormAlert] = useState(null);
-  const [pendingPayload, setPendingPayload] = useState(null);
   const [reconciling, setReconciling] = useState(false);
   const [reconciledMatchId, setReconciledMatchId] = useState(null);
 
@@ -138,6 +151,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
 
   const visibleFormAlert =
     formAlert ??
+    (pendingPayload ? mapPricingApiError({ status: 0 }, { operation: "create" }) : null) ??
     (isEdit && routeState.justCreated && activeTable
       ? {
           variant: /** @type {const} */ ("success"),
@@ -151,7 +165,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
 
   const initialFormValues = activeTable
     ? priceTableDtoToFormValues(activeTable)
-    : DEFAULT_FORM_VALUES;
+    : pendingPayload ? priceTableDtoToFormValues(pendingPayload) : DEFAULT_FORM_VALUES;
 
   const {
     register,
@@ -167,6 +181,11 @@ function AdminPriceTableEditorInner({ priceTableId }) {
 
   const isBusy =
     isSubmitting || createMutation.isPending || updateMutation.isPending;
+  const fieldsLocked =
+    createMutation.isPending ||
+    updateMutation.isPending ||
+    isOutcomeUncertain ||
+    reconciling;
   const rememberSaveFocus = useActionFocus(isBusy);
 
   const lastSyncedSignatureRef = useRef(
@@ -227,14 +246,22 @@ function AdminPriceTableEditorInner({ priceTableId }) {
   const conflictingTableIds = activeTable?.conflictingTableIds ?? [];
 
   async function onSubmit(values) {
-    if (isOutcomeUncertain || reconciling) return;
+    if (submitting.current || isOutcomeUncertain || reconciling) return;
+    submitting.current = true;
     setFormAlert(null);
     setReconciledMatchId(null);
     const payload = parsePriceTableFormToPayload(values);
 
     try {
       if (!isEdit) {
+        const previous = attempts.find(payload);
+        if (previous) {
+          setPendingPayload(previous);
+          return;
+        }
+        attempts.add(values);
         const created = await createMutation.mutateAsync(payload);
+        attempts.remove(payload);
         navigate(`/admin/prices/${created.id}/edit`, {
           replace: true,
           state: {
@@ -257,7 +284,8 @@ function AdminPriceTableEditorInner({ priceTableId }) {
         uncertainOutcome: false,
       });
     } catch (err) {
-      if (err?.code === ERROR_CODES.VALIDATION_ERROR && Array.isArray(err.details)) {
+      if (err?.code === ERROR_CODES.VALIDATION_ERROR && err.status === 422 && Array.isArray(err.details)) {
+        if (!isEdit) attempts.remove(payload);
         let mappedAny = false;
         for (const item of err.details) {
           const targetField = SERVER_FIELD_MAP[item.field];
@@ -290,7 +318,10 @@ function AdminPriceTableEditorInner({ priceTableId }) {
           queryKey: PRICING_QUERY_KEYS.allPriceTables,
         });
       }
+      if (!isEdit && !mapped.uncertainOutcome) attempts.remove(payload);
       setFormAlert(mapped);
+    } finally {
+      submitting.current = false;
     }
   }
 
@@ -330,7 +361,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
           setFormAlert({
             variant: "warning",
             title: "Đã tìm thấy bảng giá trên máy chủ",
-            message: `Bảng giá "${outcome.match.name}" đã tồn tại trên máy chủ. Hãy mở bản ghi đã tồn tại thay vì tạo mới để tránh trùng tiêu chí hoặc xung đột giá.`,
+            message: `Có bảng giá "${outcome.match.name}" trùng thông tin đã gửi. Bản ghi này có thể đã tồn tại từ trước. Hãy mở để kiểm tra trước khi thay đổi.`,
             uncertainOutcome: true,
           });
           return;
@@ -344,20 +375,13 @@ function AdminPriceTableEditorInner({ priceTableId }) {
           setFormAlert({
             variant: "warning",
             title: "Chưa thể xác minh đầy đủ",
-            message: `Hệ thống đã rà soát ${countSummary} bảng giá khớp từ khóa nhưng chưa thể kiểm tra toàn bộ danh sách. Nút lưu tiếp tục được khóa để tránh tạo bản ghi trùng; vui lòng mở danh sách kiểm tra trực tiếp.`,
+            message: `Hệ thống đã rà soát ${countSummary} bảng giá nhưng chưa xác định được một bản ghi duy nhất. Nút lưu tiếp tục được khóa để tránh tạo bản ghi trùng; vui lòng mở danh sách kiểm tra trực tiếp.`,
             uncertainOutcome: true,
           });
           return;
         }
-        setPendingPayload(null);
         setReconciledMatchId(null);
-        setFormAlert({
-          variant: "info",
-          title: "Đã đối soát với máy chủ",
-          message:
-            "Chưa ghi nhận bảng giá này trên máy chủ. Bạn có thể nhấn Lưu bảng giá để thử lại an toàn.",
-          uncertainOutcome: false,
-        });
+        setFormAlert(pendingCreateAlert);
         return;
       }
 
@@ -514,11 +538,14 @@ function AdminPriceTableEditorInner({ priceTableId }) {
       </div>
 
       {visibleFormAlert && (
-        <Alert variant={visibleFormAlert.variant} title={visibleFormAlert.title}>
+        <Alert
+          variant={visibleFormAlert.variant}
+          title={visibleFormAlert.title}
+        >
           <p>{visibleFormAlert.message}</p>
           {visibleFormAlert.uncertainOutcome && (
             <div className="mt-3 flex flex-wrap gap-2">
-              {reconciledMatchId ? (
+              {reconciledMatchId && (
                 <Link
                   to={`/admin/prices/${reconciledMatchId}/edit`}
                   state={{ returnSearch, bypassUnsavedGuard: true }}
@@ -526,16 +553,31 @@ function AdminPriceTableEditorInner({ priceTableId }) {
                 >
                   Mở bản ghi đã tồn tại
                 </Link>
-              ) : (
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                size="compact"
+                loading={reconciling}
+                loadingLabel="Đang đối soát..."
+                onClick={() => void handleReconcileUncertainOutcome()}
+              >
+                Kiểm tra trạng thái trên máy chủ
+              </Button>
+              {!isEdit && (
                 <Button
                   type="button"
-                  variant="secondary"
+                  variant="outline"
                   size="compact"
-                  loading={reconciling}
-                  loadingLabel="Đang đối soát..."
-                  onClick={() => void handleReconcileUncertainOutcome()}
+                  disabled={reconciling || isBusy}
+                  onClick={() => {
+                    reset(DEFAULT_FORM_VALUES);
+                    setPendingPayload(null);
+                    setFormAlert(null);
+                    setReconciledMatchId(null);
+                  }}
                 >
-                  Kiểm tra trạng thái trên máy chủ
+                  Tạo bảng giá khác
                 </Button>
               )}
               <Button
@@ -582,7 +624,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
       <Card>
         <form
           onSubmitCapture={rememberSaveFocus}
-          onSubmit={handleSubmit(onSubmit)}
+          onSubmit={(event) => void handleSubmit(onSubmit)(event)}
           noValidate
           className="space-y-5"
         >
@@ -596,6 +638,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
               placeholder="Ví dụ: Giá chuẩn 2D"
               invalid={Boolean(errors.name)}
               aria-describedby={errors.name ? "price-name-error" : undefined}
+              readOnly={fieldsLocked}
               {...register("name")}
             />
             {errors.name && (
@@ -617,7 +660,11 @@ function AdminPriceTableEditorInner({ priceTableId }) {
             <div className="grid gap-3 md:grid-cols-3">
               <div className="space-y-1">
                 <Label htmlFor="price-format">Định dạng chiếu</Label>
-                <Select id="price-format" {...register("format")}>
+                <Select
+                  id="price-format"
+                  disabled={fieldsLocked}
+                  {...register("format")}
+                >
                   <option value="">Tất cả định dạng</option>
                   {SCREENING_FORMAT_LIST.map((item) => (
                     <option key={item} value={item}>
@@ -629,7 +676,11 @@ function AdminPriceTableEditorInner({ priceTableId }) {
 
               <div className="space-y-1">
                 <Label htmlFor="price-day-type">Loại ngày áp dụng</Label>
-                <Select id="price-day-type" {...register("dayType")}>
+                <Select
+                  id="price-day-type"
+                  disabled={fieldsLocked}
+                  {...register("dayType")}
+                >
                   <option value="">Tất cả loại ngày</option>
                   {DAY_TYPE_LIST.map((item) => (
                     <option key={item} value={item}>
@@ -652,6 +703,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
                   aria-describedby={
                     errors.priority ? "price-priority-error" : undefined
                   }
+                  readOnly={fieldsLocked}
                   {...register("priority")}
                 />
                 {errors.priority && (
@@ -669,13 +721,16 @@ function AdminPriceTableEditorInner({ priceTableId }) {
             <div className="grid gap-3 md:grid-cols-2">
               <div className="space-y-1">
                 <Label htmlFor="price-cluster">Cụm rạp áp dụng</Label>
-                {clustersAvailable && clusters.length > 0 && !clustersTruncated ? (
+                {clustersAvailable &&
+                clusters.length > 0 &&
+                !clustersTruncated ? (
                   <Select
                     id="price-cluster"
                     invalid={Boolean(errors.cinemaClusterId)}
                     aria-describedby={
                       errors.cinemaClusterId ? "price-cluster-error" : undefined
                     }
+                    disabled={fieldsLocked}
                     {...register("cinemaClusterId")}
                   >
                     <option value="">Toàn hệ thống (Tất cả cụm rạp)</option>
@@ -689,7 +744,11 @@ function AdminPriceTableEditorInner({ priceTableId }) {
                   <div className="space-y-1">
                     <Input
                       id="price-cluster"
-                      list={clusters.length > 0 ? "cinema-clusters-datalist" : undefined}
+                      list={
+                        clusters.length > 0
+                          ? "cinema-clusters-datalist"
+                          : undefined
+                      }
                       placeholder="Để trống = toàn hệ thống"
                       invalid={Boolean(errors.cinemaClusterId)}
                       aria-describedby={
@@ -697,6 +756,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
                           ? "price-cluster-error"
                           : "price-cluster-help"
                       }
+                      disabled={fieldsLocked}
                       {...register("cinemaClusterId")}
                     />
                     {clusters.length > 0 && (
@@ -729,7 +789,11 @@ function AdminPriceTableEditorInner({ priceTableId }) {
 
               <div className="space-y-1">
                 <Label htmlFor="price-time-slot">Khung giờ chiếu (GMT+7)</Label>
-                <Select id="price-time-slot" {...register("timeSlot")}>
+                <Select
+                  id="price-time-slot"
+                  disabled={fieldsLocked}
+                  {...register("timeSlot")}
+                >
                   <option value="">Tất cả khung giờ</option>
                   {TIME_SLOT_LIST.map((item) => (
                     <option key={item} value={item}>
@@ -750,6 +814,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
                   aria-describedby={
                     errors.validFrom ? "price-valid-from-error" : undefined
                   }
+                  readOnly={fieldsLocked}
                   {...register("validFrom")}
                 />
                 {errors.validFrom && (
@@ -772,6 +837,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
                   aria-describedby={
                     errors.validTo ? "price-valid-to-error" : undefined
                   }
+                  readOnly={fieldsLocked}
                   {...register("validTo")}
                 />
                 {errors.validTo && (
@@ -790,6 +856,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
                   id="price-active"
                   type="checkbox"
                   className="h-5 w-5 rounded border-[var(--input)] accent-[var(--primary)]"
+                  disabled={fieldsLocked}
                   {...register("active")}
                 />
                 <span>Kích hoạt bảng giá</span>
@@ -818,6 +885,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
                   aria-describedby={
                     errors.regularPriceVnd ? "price-regular-error" : undefined
                   }
+                  readOnly={fieldsLocked}
                   {...register("regularPriceVnd")}
                 />
                 {formatVndPreview(regularValue) && (
@@ -851,6 +919,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
                   aria-describedby={
                     errors.vipPriceVnd ? "price-vip-error" : undefined
                   }
+                  readOnly={fieldsLocked}
                   {...register("vipPriceVnd")}
                 />
                 {formatVndPreview(vipValue) && (
@@ -884,6 +953,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
                   aria-describedby={
                     errors.couplePriceVnd ? "price-couple-error" : undefined
                   }
+                  readOnly={fieldsLocked}
                   {...register("couplePriceVnd")}
                 />
                 {formatVndPreview(coupleValue) && (
@@ -911,8 +981,8 @@ function AdminPriceTableEditorInner({ priceTableId }) {
           >
             <Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
             <p>
-              Thay đổi bảng giá chỉ áp dụng cho đơn mới; không sửa hồi tố các đặt
-              chỗ đã khóa hoặc đã xác nhận.
+              Thay đổi bảng giá chỉ áp dụng cho đơn mới; không sửa hồi tố các
+              đặt chỗ đã khóa hoặc đã xác nhận.
             </p>
           </div>
 

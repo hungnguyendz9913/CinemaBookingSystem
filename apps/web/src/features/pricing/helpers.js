@@ -218,7 +218,7 @@ export function parsePriceTableFormToPayload(formValues) {
   return {
     name: formValues.name.trim(),
     criteria: {
-      cinemaClusterId: formValues.cinemaClusterId.trim() || null,
+      cinemaClusterId: formValues.cinemaClusterId.trim().toLowerCase() || null,
       format: formValues.format || null,
       dayType: formValues.dayType || null,
       timeSlot: formValues.timeSlot || null,
@@ -254,7 +254,7 @@ export function parsePriceTableFormToPayload(formValues) {
 export function priceTableDtoToFormValues(priceTable) {
   return {
     name: String(priceTable.name ?? ""),
-    cinemaClusterId: String(priceTable.criteria?.cinemaClusterId ?? ""),
+    cinemaClusterId: String(priceTable.criteria?.cinemaClusterId ?? "").toLowerCase(),
     format: /** @type {"" | "2d" | "3d" | "imax"} */ (
       priceTable.criteria?.format ?? ""
     ),
@@ -447,8 +447,8 @@ export function matchesSubmittedPriceTable(candidate, payload) {
   const c = /** @type {Record<string, unknown>} */ (candidate.criteria ?? {});
   const p = /** @type {Record<string, unknown>} */ (payload.criteria ?? {});
   return (
-    normalizeNullableField(c.cinemaClusterId) ===
-      normalizeNullableField(p.cinemaClusterId) &&
+    normalizeNullableField(c.cinemaClusterId)?.toLowerCase() ===
+      normalizeNullableField(p.cinemaClusterId)?.toLowerCase() &&
     normalizeNullableField(c.format) === normalizeNullableField(p.format) &&
     normalizeNullableField(c.dayType) === normalizeNullableField(p.dayType) &&
     normalizeNullableField(c.timeSlot) === normalizeNullableField(p.timeSlot) &&
@@ -464,7 +464,7 @@ export function matchesSubmittedPriceTable(candidate, payload) {
  * scan cap is reached or pagination metadata is inconsistent so duplicate POSTs are never unlocked.
  * @template T
  * @param {{
- *   fetchPage: (params: { page: number, pageSize: number }) => Promise<{ items?: T[], totalItems?: number, pageSize?: number }>,
+ *   fetchPage: (params: { page: number, pageSize: number }) => Promise<{ items: T[], totalItems: number, pageSize: number, page: number }>,
  *   matches: (item: T) => boolean,
  *   maxPages?: number,
  *   pageSize?: number,
@@ -481,56 +481,52 @@ export async function reconcileCreatedRecord({
   maxPages = MAX_RECONCILE_PAGES,
   pageSize = RECONCILE_PAGE_SIZE,
 }) {
-  let scannedCount = 0;
+  const seen = new Set();
+  /** @type {T | undefined} */
+  let match;
   /** @type {number | null} */
   let reportedTotal = null;
+  let reportedSize;
+  const inconclusive = () => ({
+    status: /** @type {const} */ ("inconclusive"),
+    scannedCount: seen.size,
+    totalItems: reportedTotal,
+  });
 
   for (let page = 1; page <= maxPages; page += 1) {
-    const result = await fetchPage({ page, pageSize });
-    const items = Array.isArray(result?.items) ? result.items : [];
-    const match = items.find((item) => matches(item));
-    if (match) {
-      return { status: /** @type {const} */ ("found"), match };
+    const { items, totalItems, pageSize: size, page: actualPage } =
+      await fetchPage({ page, pageSize });
+    if (
+      actualPage !== page ||
+      !Array.isArray(items) ||
+      !Number.isSafeInteger(totalItems) ||
+      totalItems < 0 ||
+      !Number.isSafeInteger(size) ||
+      size < 1 ||
+      (reportedTotal !== null && reportedTotal !== totalItems) ||
+      (reportedSize !== undefined && reportedSize !== size) ||
+      items.length !== Math.min(size, totalItems - seen.size)
+    ) {
+      return inconclusive();
     }
+    reportedTotal = totalItems;
+    reportedSize = size;
 
-    scannedCount += items.length;
-    const totalItems =
-      typeof result?.totalItems === "number" &&
-      Number.isFinite(result.totalItems) &&
-      result.totalItems >= 0
-        ? result.totalItems
-        : null;
-    if (totalItems !== null) {
-      reportedTotal = totalItems;
+    for (const item of items) {
+      const id = /** @type {{ id?: string }} */ (item)?.id;
+      if (!id || seen.has(id)) return inconclusive();
+      seen.add(id);
+      if (matches(item)) {
+        // An older identical record cannot identify which write succeeded.
+        if (match) return inconclusive();
+        match = item;
+      }
     }
-    const effectivePageSize =
-      typeof result?.pageSize === "number" &&
-      Number.isFinite(result.pageSize) &&
-      result.pageSize > 0
-        ? result.pageSize
-        : pageSize;
-
-    if (totalItems !== null) {
-      if (scannedCount >= totalItems) {
-        return { status: /** @type {const} */ ("not_found") };
-      }
-      if (items.length === 0) {
-        return {
-          status: /** @type {const} */ ("inconclusive"),
-          scannedCount,
-          totalItems,
-        };
-      }
-    } else if (items.length < effectivePageSize) {
-      return { status: /** @type {const} */ ("not_found") };
+    if (seen.size === totalItems) {
+      return match ? { status: "found", match } : { status: "not_found" };
     }
   }
-
-  return {
-    status: /** @type {const} */ ("inconclusive"),
-    scannedCount,
-    totalItems: reportedTotal,
-  };
+  return inconclusive();
 }
 
 /**
@@ -546,9 +542,7 @@ function isUncertainTransportError(err) {
     code === "NETWORK_ERROR" ||
     status === 0 ||
     status === 408 ||
-    status === 502 ||
-    status === 503 ||
-    status === 504
+    (status >= 500 && status < 600)
   );
 }
 
@@ -572,7 +566,7 @@ export function mapPricingApiError(err, { operation = "read" } = {}) {
       variant: "warning",
       title: "Chưa xác định được kết quả lưu",
       message:
-        "Kết nối bị gián đoạn hoặc hết thời gian chờ trước khi nhận phản hồi từ máy chủ. Thay đổi có thể đã được ghi nhận — vui lòng kiểm tra lại danh sách trước khi gửi lại để tránh tạo trùng bản ghi.",
+        "Chưa nhận được xác nhận lưu từ máy chủ. Thay đổi có thể đã được ghi nhận — vui lòng kiểm tra lại danh sách trước khi gửi lại để tránh tạo trùng bản ghi.",
       uncertainOutcome: true,
     };
   }

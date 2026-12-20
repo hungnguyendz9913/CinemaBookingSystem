@@ -6,6 +6,197 @@ import {
 } from "./helpers/auth-ui.js";
 
 test.describe("Admin Pricing & Concession Combo E2E (UC-01, UC-18, FR-13)", () => {
+  for (const { kind, resource, label, button, fault } of [
+    {
+      kind: "prices",
+      resource: "price-tables",
+      label: /tên bảng giá/i,
+      button: /lưu bảng giá/i,
+      fault: "HTTP 500",
+    },
+    {
+      kind: "combos",
+      resource: "concession-combos",
+      label: /tên combo/i,
+      button: /lưu combo/i,
+      fault: "truncated 201",
+    },
+  ]) {
+    test(`COMMON-13 reconciles a committed ${kind} after ${fault} and reload with one POST`, async ({
+      page,
+    }) => {
+      await signInViaUi(page, {
+        email: "admin@cinema.local",
+        password: DEMO_PASSWORD,
+      });
+      await expect(page).toHaveURL(/\/admin\/cinemas/);
+      await page.goto(`/admin/${kind}/new`);
+      const name = `E2E recovery ${Date.now()}`;
+      let posts = 0;
+      let savedId = "";
+      await page.route(`**/api/v1/admin/${resource}`, async (route) => {
+        if (route.request().method() !== "POST") return route.continue();
+        posts++;
+        if (posts > 1) return route.continue();
+        const response = await route.fetch();
+        expect(response.status()).toBe(201);
+        savedId = (await response.json()).id;
+        if (fault === "truncated 201") {
+          await route.fulfill({
+            status: 201,
+            contentType: "application/json",
+            body: '{"id":',
+          });
+          return;
+        }
+        await route.fulfill({
+          status: 500,
+          json: { code: "INTERNAL_ERROR", message: "Lost response" },
+        });
+      });
+      await page.getByLabel(label).fill(name);
+      const save = page.getByRole("button", { name: button });
+      await save.dblclick();
+      await expect(
+        page.getByText(/chưa xác định được kết quả lưu/i),
+      ).toBeVisible();
+      await expect(save).toBeDisabled();
+      await expect(page.getByLabel(label)).not.toBeEditable();
+      page.once("dialog", (dialog) => dialog.accept());
+      await page.reload();
+      // The first verification can race a commit and return no visible rows.
+      await page.route(
+        `**/api/v1/admin/${resource}?*`,
+        (route) =>
+          route.fulfill({
+            json: {
+              items: [],
+              page: 1,
+              pageSize: 100,
+              totalItems: 0,
+              resolution: null,
+            },
+          }),
+        { times: 1 },
+      );
+      await expect(save).toBeDisabled();
+      await expect(page.getByLabel(label)).toHaveValue(name);
+      await page
+        .getByRole("button", { name: /kiểm tra trạng thái trên máy chủ/i })
+        .click();
+      await expect(page.getByText(/chưa tìm thấy/i)).toBeVisible();
+      await expect(save).toBeDisabled();
+      await page
+        .getByRole("button", { name: /kiểm tra trạng thái trên máy chủ/i })
+        .click();
+      const match = page.getByRole("link", { name: /mở bản ghi đã tồn tại/i });
+      if (!savedId) throw new Error("Missing ID in the committed POST response");
+      await expect(match).toHaveAttribute(
+        "href",
+        `/admin/${kind}/${savedId}/edit`,
+      );
+      await expect(save).toBeDisabled();
+      await page.reload();
+      await expect(page.getByLabel(label)).toHaveValue(name);
+      await expect(save).toBeDisabled();
+      await page
+        .getByRole("button", { name: /tạo (bảng giá|combo) khác/i })
+        .click();
+      await expect(page.getByLabel(label)).toHaveValue("");
+      await page.getByLabel(label).fill(name);
+      await save.click();
+      await expect(save).toBeDisabled();
+      expect(posts).toBe(1);
+      await page
+        .getByRole("button", { name: /tạo (bảng giá|combo) khác/i })
+        .click();
+      await page.getByLabel(label).fill(name + " other");
+      await save.click();
+      await expect(page).toHaveURL(
+        new RegExp("/admin/" + kind + "/[^/]+/edit"),
+      );
+      expect(posts).toBe(2);
+      await page.goto(`/admin/${kind}/${savedId.toUpperCase()}/edit`);
+      await expect(page.getByLabel(label)).toHaveValue(name);
+      await expect(page.getByLabel(label)).toBeEditable();
+      await page.goto(`/admin/${kind}/new`);
+      await expect(page.getByLabel(label)).toHaveValue(name);
+      await expect(page.getByLabel(label)).not.toBeEditable();
+      await expect(save).toBeDisabled();
+    });
+  }
+
+  test("SCR-ADM-12 keeps drafts across lost archive and restore responses until explicit save", async ({
+    page,
+  }) => {
+    await signInViaUi(page, {
+      email: "admin@cinema.local",
+      password: DEMO_PASSWORD,
+    });
+    await expect(page).toHaveURL(/\/admin\/cinemas/);
+    await page.goto("/admin/combos/new");
+    const original = "Recovery " + Date.now();
+    const label = page.getByLabel(/tên combo/i);
+    const description = page.getByLabel(/mô tả thành phần/i);
+    const save = page.getByRole("button", { name: /lưu combo/i });
+    await label.fill(original);
+    await save.click();
+    await expect(page).toHaveURL(/\/admin\/combos\/[^/]+\/edit$/);
+    const draft = original + " draft";
+    await label.fill(draft);
+    await description.fill("Một bắp và hai nước");
+    const writes = [];
+    await page.route("**/api/v1/admin/concession-combos/*", async (route) => {
+      if (route.request().method() !== "PATCH") return route.continue();
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      if (!body.status) return route.continue();
+      const result = await route.fetch();
+      expect(result.status()).toBe(200);
+      expect(await result.json()).toMatchObject({
+        name: original,
+        status: body.status,
+      });
+      await route.fulfill({
+        status: 500,
+        json: { code: "INTERNAL_ERROR", message: "Lost response" },
+      });
+    });
+    for (const status of ["archived", "active"]) {
+      const archive = status === "archived";
+      await page
+        .getByRole("button", {
+          name: archive ? /lưu trữ combo/i : /khôi phục combo/i,
+        })
+        .click();
+      if (archive)
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: /xác nhận lưu trữ/i })
+          .click();
+      await expect(save).toBeDisabled();
+      await page
+        .getByRole("button", { name: /kiểm tra trạng thái trên máy chủ/i })
+        .click();
+      await expect(
+        page.getByText(/các thay đổi chưa lưu vẫn được giữ/i),
+      ).toBeVisible();
+      await expect(label).toHaveValue(draft);
+      await expect(description).toHaveValue("Một bắp và hai nước");
+      await expect(save).toBeEnabled();
+      await expectNoHorizontalOverflow(page);
+    }
+    expect(writes).toEqual([{ status: "archived" }, { status: "active" }]);
+    await page.getByRole("button", { name: /^hủy$/i }).click();
+    await page.getByRole("button", { name: /tiếp tục chỉnh sửa/i }).click();
+    await save.click();
+    await expect(page.getByText(/đã cập nhật combo/i)).toBeVisible();
+    expect(writes).toHaveLength(3);
+    await page.reload();
+    await expect(label).toHaveValue(draft);
+    await expect(description).toHaveValue("Một bắp và hai nước");
+  });
+
   test("Admin manages ticket price tables (create, post-create edit without duplicate POST, overlap warning, priority resolution) and concession combos (create, archive, restore) at 1280px, 768px & 360px", async ({
     page,
   }) => {
@@ -185,10 +376,28 @@ test.describe("Admin Pricing & Concession Combo E2E (UC-01, UC-18, FR-13)", () =
     await tabletComboTable.getByRole("link", { name: /^sửa$/i }).first().click();
     await expect(page).toHaveURL(/\/admin\/combos\/[^/]+\/edit$/);
 
-    await page.getByRole("button", { name: /lưu trữ combo/i }).click();
+    await page.mouse.move(0, 0);
+    const archiveButton = page.getByRole("button", { name: /lưu trữ combo/i });
+    const red = "rgb(185, 28, 28)";
+    await expect(archiveButton).toHaveCSS(
+      "background-color",
+      "rgb(255, 255, 255)",
+    );
+    await expect(archiveButton).toHaveCSS("border-top-width", "1px");
+    await expect(archiveButton).toHaveCSS("border-top-color", red);
+    await expect(archiveButton).toHaveCSS("color", red);
+    await expect(page.getByRole("button", { name: /lưu combo/i })).toHaveCSS(
+      "background-color",
+      red,
+    );
+    await archiveButton.click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
-    await dialog.getByRole("button", { name: /xác nhận lưu trữ/i }).click();
+    const confirmArchive = dialog.getByRole("button", {
+      name: /xác nhận lưu trữ/i,
+    });
+    await expect(confirmArchive).toHaveCSS("background-color", red);
+    await confirmArchive.click();
     await expect(page.getByText(/đã lưu trữ combo/i)).toBeVisible();
     await expect(page.getByRole("button", { name: /khôi phục combo/i })).toBeVisible();
 

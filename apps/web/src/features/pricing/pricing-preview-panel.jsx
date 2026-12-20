@@ -109,7 +109,7 @@ export function PricingPreviewPanel({
 
   const handleManualApply = (event) => {
     event.preventDefault();
-    setShowtimeId(manualShowtimeInput.trim());
+    setShowtimeId(manualShowtimeInput.trim().toLowerCase());
   };
 
   const linkState = returnSearch ? { returnSearch } : undefined;
