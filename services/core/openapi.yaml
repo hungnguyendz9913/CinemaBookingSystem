@@ -16,6 +16,8 @@ tags:
     description: "Service health and readiness endpoints."
   - name: "Showtime operations"
     description: "Scoped showtime reads and scheduling options."
+  - name: "Seat reservations"
+    description: "Public seat inventory, Guest and Customer holds, and committed availability updates."
   - name: "Authentication"
     description: "Customer registration, email verification, credential sign-in, single-use refresh rotation, and logout."
   - name: "Cinema configuration"
@@ -39,6 +41,11 @@ components:
       scheme: "bearer"
       bearerFormat: "JWT"
       description: "Core access token for a user with the Admin role."
+    GuestCheckout:
+      type: "apiKey"
+      in: "cookie"
+      name: "guest_checkout"
+      description: "Opaque HttpOnly, Secure, SameSite=Strict cookie scoped to /api/v1, with booking-specific grants."
   schemas:
     HealthResponse:
       type: "object"
@@ -87,6 +94,12 @@ components:
             - "LAYOUT_VERSION_CONFLICT"
             - "IDEMPOTENCY_CONFLICT"
             - "OPERATION_PENDING"
+            - "BOOKING_VERSION_CONFLICT"
+            - "CHECKOUT_LOCKED"
+            - "HOLD_EXPIRED"
+            - "INVALID_SEAT_SELECTION"
+            - "SEAT_UNAVAILABLE"
+            - "SHOWTIME_CLOSED"
             - "CATALOG_IN_USE"
             - "PAYLOAD_TOO_LARGE"
             - "RATE_LIMIT_EXCEEDED"
@@ -1065,6 +1078,212 @@ components:
         - "page"
         - "pageSize"
         - "totalItems"
+    SeatSnapshot:
+      type: "object"
+      properties:
+        showtime:
+          type: "object"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            movieId:
+              type: "string"
+              format: "uuid"
+            movieTitle:
+              type: "string"
+            cinema:
+              type: "object"
+              properties:
+                id:
+                  type: "string"
+                  format: "uuid"
+                name:
+                  type: "string"
+              required:
+                - "id"
+                - "name"
+            roomName:
+              type: "string"
+            scheduledStart:
+              type: "string"
+              format: "date-time"
+            format:
+              type: "string"
+              enum:
+                - "2d"
+                - "3d"
+                - "imax"
+            bookable:
+              type: "boolean"
+          required:
+            - "id"
+            - "movieId"
+            - "movieTitle"
+            - "cinema"
+            - "roomName"
+            - "scheduledStart"
+            - "format"
+            - "bookable"
+        serverTime:
+          type: "string"
+          format: "date-time"
+        seatVersion:
+          type: "string"
+          pattern: "^\\d+$"
+        screenSide:
+          type: "string"
+          enum:
+            - "top"
+        units:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              unitId:
+                type: "string"
+                format: "uuid"
+              seatType:
+                type: "string"
+                enum:
+                  - "regular"
+                  - "vip"
+                  - "couple"
+              slots:
+                type: "array"
+                items:
+                  type: "object"
+                  properties:
+                    rowLabel:
+                      type: "string"
+                      minLength: 1
+                      maxLength: 10
+                    seatNumber:
+                      type: "integer"
+                      minimum: -2147483648
+                      maximum: 2147483647
+                    label:
+                      type: "string"
+                      minLength: 1
+                      maxLength: 20
+                    segmentIndex:
+                      type: "integer"
+                      minimum: 0
+                      maximum: 2147483647
+                    segmentOrder:
+                      type: "integer"
+                      minimum: 0
+                      maximum: 2147483647
+                    gridX:
+                      type: "integer"
+                      minimum: 0
+                      maximum: 2147483647
+                    gridY:
+                      type: "integer"
+                      minimum: 0
+                      maximum: 2147483647
+                    seatType:
+                      type: "string"
+                      enum:
+                        - "regular"
+                        - "vip"
+                        - "couple"
+                    coupleGroup:
+                      type:
+                        - "string"
+                        - "null"
+                      minLength: 1
+                      maxLength: 30
+                  required:
+                    - "rowLabel"
+                    - "seatNumber"
+                    - "label"
+                    - "segmentIndex"
+                    - "segmentOrder"
+                    - "gridX"
+                    - "gridY"
+                    - "seatType"
+                    - "coupleGroup"
+                  additionalProperties: false
+                minItems: 1
+                maxItems: 2
+              status:
+                type: "string"
+                enum:
+                  - "available"
+                  - "held"
+                  - "booked"
+            required:
+              - "unitId"
+              - "seatType"
+              - "slots"
+              - "status"
+        pricingStatus:
+          type: "string"
+          enum:
+            - "resolved"
+            - "no_match"
+            - "ambiguous"
+        prices:
+          type:
+            - "object"
+            - "null"
+          properties:
+            regularPriceVnd:
+              type: "integer"
+            vipPriceVnd:
+              type: "integer"
+            couplePriceVnd:
+              type: "integer"
+          required:
+            - "regularPriceVnd"
+            - "vipPriceVnd"
+            - "couplePriceVnd"
+      required:
+        - "showtime"
+        - "serverTime"
+        - "seatVersion"
+        - "screenSide"
+        - "units"
+        - "pricingStatus"
+        - "prices"
+    SeatHold:
+      type: "object"
+      properties:
+        bookingId:
+          type: "string"
+          format: "uuid"
+        bookingVersion:
+          type: "string"
+        holdId:
+          type: "string"
+          format: "uuid"
+        showtimeId:
+          type: "string"
+          format: "uuid"
+        unitIds:
+          type: "array"
+          items:
+            type: "string"
+            format: "uuid"
+        expiresAt:
+          type: "string"
+          format: "date-time"
+        serverTime:
+          type: "string"
+          format: "date-time"
+        seatVersion:
+          type: "string"
+          pattern: "^\\d+$"
+      required:
+        - "bookingId"
+        - "bookingVersion"
+        - "holdId"
+        - "showtimeId"
+        - "unitIds"
+        - "expiresAt"
+        - "serverTime"
+        - "seatVersion"
   parameters: {}
 paths:
   "/health":
@@ -3309,4 +3528,197 @@ paths:
             "application/json":
               schema:
                 "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/showtimes/{showtimeId}/seats":
+    get:
+      operationId: "getPublicSeatSnapshot"
+      tags:
+        - "Seat reservations"
+      summary: "Read the public seat snapshot (BKG-01)"
+      security: []
+      description: "Returns the pinned layout and current availability. Guests can request bootstrap with checkout=true. Reading the snapshot never creates a hold."
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "showtimeId"
+          in: "path"
+        - schema:
+            type: "boolean"
+          required: false
+          name: "checkout"
+          in: "query"
+      responses:
+        200:
+          description: "Current public seat snapshot."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Set-Cookie:
+              description: "Guest checkout bootstrap or remaining lifetime of live grants, when applicable."
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/SeatSnapshot"
+        404:
+          description: "Showtime missing or unavailable to public discovery."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid showtime ID or checkout flag."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/showtimes/{showtimeId}/holds":
+    post:
+      operationId: "reserveShowtimeSeats"
+      tags:
+        - "Seat reservations"
+      summary: "Create or atomically replace a seat hold (BKG-02)"
+      description: "Creation takes unique unitIds. Replacement also requires an owned bookingId and expectedVersion. A replacement preserves the original expiry. Cookie-authenticated requests require an allowed Origin."
+      security:
+        - BearerAuth: []
+        - GuestCheckout: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "showtimeId"
+          in: "path"
+        - schema:
+            type: "string"
+            pattern: "^[A-Za-z0-9_-]{16,128}$"
+          required: true
+          name: "Idempotency-Key"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                unitIds:
+                  type: "array"
+                  items:
+                    type: "string"
+                    format: "uuid"
+                  minItems: 1
+                bookingId:
+                  type: "string"
+                  format: "uuid"
+                expectedVersion:
+                  type: "string"
+                  minLength: 1
+              required:
+                - "unitIds"
+              additionalProperties: false
+      responses:
+        200:
+          description: "Replaced the seat selection with the original deadline."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Set-Cookie:
+              description: "Guest checkout bootstrap or remaining lifetime of live grants, when applicable."
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/SeatHold"
+        201:
+          description: "Created a 10-minute hold."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Set-Cookie:
+              description: "Guest checkout bootstrap or remaining lifetime of live grants, when applicable."
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/SeatHold"
+        400:
+          description: "Malformed JSON or unsupported Content-Type."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid or expired Customer or Guest credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Disallowed role or origin."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Showtime or booking missing or outside the authorized scope."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "HOLD_EXPIRED, SHOWTIME_CLOSED, SEAT_UNAVAILABLE, CHECKOUT_LOCKED, IDEMPOTENCY_CONFLICT or BOOKING_VERSION_CONFLICT."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request body exceeds the configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid request, units, or isolated-seat selection."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Request rate limit or active-hold cap exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
 webhooks: {}
+x-websocket:
+  path: "/ws"
+  description: "Upgrade from an allowed Origin. Wait for subscribed before requesting BKG-01. On a gap, reconnect, or RESYNC_REQUIRED, reload BKG-01. See API design §§6.5 and 11.8."
+  clientMessages:
+    - "subscribe"
+    - "unsubscribe"
+  serverMessages:
+    - "subscribed"
+    - "seatAvailabilityChanged"
+    - "error"
+  upgradeStatus:
+    - 101
+    - 403
+    - 429
+    - 503
