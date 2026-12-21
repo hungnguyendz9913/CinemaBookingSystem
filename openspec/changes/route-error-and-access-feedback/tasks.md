@@ -49,11 +49,17 @@ GREEN/REFACTOR: Integrated `<ApiErrorFeedback />` and `buildSafeSignInTarget` ac
 - [ ] 6.2 **GREEN** — Address any uncovered Core error-envelope gap (preserving `#20` contracts without adding endpoints) and confirm `check:openapi` + integration tests pass; record pass evidence.
 - [ ] 6.3 **REFACTOR** — Rerun Core unit + integration suites (`pnpm --filter @cinema-booking-system/core run test:unit`, `node scripts/isolated.js integration core`, `pnpm --filter @cinema-booking-system/core run check:openapi`) and record regression results.
 
+Partial verification (non-Docker): `pnpm --filter @cinema-booking-system/core run test:unit` passed 196/196 tests (14 files); `pnpm --filter @cinema-booking-system/core run check:openapi` (`redocly lint openapi.yaml`), `lint`, and `typecheck` passed. Added additive assertions in `services/core/tests/integration/perimeter.test.js` (404 envelope non-leakage) and `services/core/tests/integration/auth-rbac-scope.test.js` (identical 404 envelope parity between missing and cross-cluster resources).
+BLOCKED: `node scripts/isolated.js integration core` failed immediately with `Error: spawnSync docker ENOENT` (no `docker` CLI or local PostgreSQL server available inside the Snap sandbox). Checkboxes 6.1–6.3 remain open until run on a host/CI runner with Docker.
+
 ## 7. T-048-02 End-to-end UF-11 browser verification and project QA gates
 
 - [ ] 7.1 **RED** — Create `e2e/tests/error-recovery.spec.js` covering `UF-11` journeys across `360 px`, `768 px`, and `1280 px`: `401` (`AUTH-07` redirect with safe `returnTo`), `403` (`AUTH-09` in both `PublicShell` and `OpsAdminShell` with zero refresh loops), `404` (`COMMON-12` unknown public/ops paths and cross-cluster showtime access), `500` (`COMMON-05` mocked API failure with zero stack/SQL leakage + contextual `Thử lại` recovery), keyboard navigation, zero horizontal overflow, and empty Web Storage. Run against pre-fix or targeted Compose build if applicable and record RED evidence (or explain baseline vs post-implementation run).
 - [ ] 7.2 **GREEN** — Run `pnpm run test:e2e` (isolated Docker Compose stack) and verify all new `error-recovery.spec.js` journeys plus existing E2E suites pass; record exact command and pass evidence.
 - [ ] 7.3 **REFACTOR** — Run final full-repo QA/CI gates (`pnpm run lint`, `pnpm run typecheck`, `pnpm run test:unit`, `pnpm run test:integration`, `pnpm run build` verifying initial JS bundle `<= 250 KB` gzip, `pnpm run test:e2e`, `pnpm run audit:ci`, and `./.tools/bin/openspec validate route-error-and-access-feedback --strict`) and record all observed outcomes.
+
+Partial verification (non-Docker): Authored `e2e/tests/error-recovery.spec.js` and verified via workspace checks: `pnpm run lint` (all 6 workspaces + `scripts/`), `pnpm run typecheck` (`tsconfig.infra.json` + all 6 workspaces including `e2e/`), `pnpm run test:tooling` (64/64), `shared` `test:unit` (102/102), `core` `test:unit` (196/196), `notification` `test:unit` (31/31), `web` `vitest run --maxWorkers=1` (311/311 across 15 files), `pnpm run build` (`check:bundle`: 129.76 KB / 250.00 KB max gzip initial JS, 44 lazy chunks, 0 secrets), `pnpm run audit:ci` (502 packages, 0 vulnerabilities), and `./.tools/bin/openspec validate "route-error-and-access-feedback" --strict` all passed.
+BLOCKED: `pnpm run test:e2e` and `pnpm run test:integration` require `docker` (`spawnSync docker ENOENT` inside Snap confinement). Checkboxes 7.1–7.3 remain open until Docker-backed integration and E2E suites execute on host/CI.
 
 ## Workflow follow-up
 
