@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { ipKeyGenerator } from "express-rate-limit";
 import { z } from "zod";
 import { seatMapIdempotencyKeySchema } from "@cinema-booking-system/shared/schemas";
 import { ROLES } from "@cinema-booking-system/shared/contracts";
@@ -9,7 +10,11 @@ import {
   scopeToCinema,
 } from "../middlewares/auth.js";
 import { requireJsonContentType } from "../middlewares/validate.js";
-import { createShowtimeRepository } from "../repositories/showtime-repository.js";
+import { createOriginCheck } from "../middlewares/origin-check.js";
+import { reserveSeats } from "../repositories/seat-hold-repository.js";
+import { createShowtimeRepository, readPublicSeatSnapshot } from "../repositories/showtime-repository.js";
+import { bootstrapGuestCheckout, guestCheckoutToken, liveGuestSession, setGuestCheckoutCookie } from "../services/guest-checkout.js";
+import { hmacSha256Hex, sha256Hex } from "../services/payload-crypto.js";
 
 /** @param {number} maximum */
 function pageInteger(maximum) {
@@ -73,6 +78,14 @@ export const showtimePatchSchema = showtimeWriteSchema
   );
 
 export const showtimeParamsSchema = z.object({ showtimeId: z.uuid() });
+const seatSnapshotQuery = z.strictObject({ checkout: z.enum(["true", "false"]).optional() });
+export const holdRequest = z.strictObject({
+  unitIds: z.array(z.uuid()).min(1).refine((ids) => new Set(ids).size === ids.length, "Seat units must be unique"),
+  bookingId: z.uuid().optional(),
+  expectedVersion: z.string().min(1).optional(),
+}).refine(({ bookingId, expectedVersion }) => Boolean(bookingId) === Boolean(expectedVersion), {
+  message: "Replacement requires both bookingId and expectedVersion",
+});
 export const showtimeTransitionSchema = z.strictObject({
   action: z.enum(["open_sales", "start", "complete"]),
 });
@@ -98,12 +111,64 @@ function requireOperator(req) {
 }
 
 /**
- * Operations showtime contracts from doc/api-design.md §5.4.
- * @param {{db: import("knex").Knex, authenticate: import("express").RequestHandler}} deps
+ * Showtime contracts from doc/api-design.md §§5.4 and 6.
+ * @typedef {(showtime: Awaited<ReturnType<typeof readPublicSeatSnapshot>>["showtime"]) => Promise<{
+ * pricingStatus: "resolved" | "no_match" | "ambiguous", prices: {
+ * regularPriceVnd: number, vipPriceVnd: number, couplePriceVnd: number
+ * } | null}>} ResolveSeatPrices
+ * @param {{db: import("knex").Knex, config: ReturnType<import("../config/env.js").parseEnv>,
+ * rateLimiters: ReturnType<import("../middlewares/rate-limit.js").createCoreRateLimiters>,
+ * authenticate: import("express").RequestHandler, resolveSeatPrices?: ResolveSeatPrices}} deps
  */
-export function createShowtimeRouter({ db, authenticate }) {
+export function createShowtimeRouter({ db, config, rateLimiters, authenticate, resolveSeatPrices }) {
   const router = Router();
   const repository = createShowtimeRepository(db);
+  const originCheck = createOriginCheck(config.CORS_ALLOWED_ORIGINS);
+  router.use(["/api/v1/showtimes/:showtimeId/seats", "/api/v1/showtimes/:showtimeId/holds"], (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
+  router.get("/api/v1/showtimes/:showtimeId/seats", async (req, res) => {
+    const { showtimeId } = showtimeParamsSchema.parse(req.params);
+    const { checkout } = seatSnapshotQuery.parse(req.query);
+    const snapshot = await readPublicSeatSnapshot(db, showtimeId);
+    const pricing = resolveSeatPrices
+      ? await resolveSeatPrices(snapshot.showtime)
+      : { pricingStatus: "no_match", prices: null };
+    if (req.method === "GET" && checkout === "true" && req.get("Authorization") === undefined) {
+      await bootstrapGuestCheckout(db, req, res);
+    }
+    res.json({ ...snapshot, ...pricing });
+  });
+  router.post("/api/v1/showtimes/:showtimeId/holds", rateLimiters.holdIpLimiter, requireJsonContentType,
+    (req, res, next) => req.get("Authorization") === undefined ? originCheck(req, res, next) : authenticate(req, res, next),
+    async (req, res, next) => {
+      if (req.get("Authorization") !== undefined) {
+        const user = requireOperator(req);
+        if (user.role !== ROLES.CUSTOMER) throw forbiddenError();
+        res.locals.checkoutActor = { userId: user.userId };
+        res.locals.checkoutPrincipal = `customer:${user.userId}`;
+      } else {
+        const token = guestCheckoutToken(req);
+        if (!token) throw unauthorizedError("Guest checkout session is missing or expired");
+        const guestHash = sha256Hex(token);
+        if (!await liveGuestSession(db, guestHash).first("session.token_hash")) {
+          throw unauthorizedError("Guest checkout session is missing or expired");
+        }
+        res.locals.checkoutActor = { guestHash };
+        res.locals.checkoutPrincipal = `guest:${guestHash}`;
+      }
+      next();
+    }, rateLimiters.holdPrincipalLimiter, async (req, res) => {
+      const { showtimeId } = showtimeParamsSchema.parse(req.params);
+      const key = seatMapIdempotencyKeySchema.parse(req.get("Idempotency-Key"));
+      const input = holdRequest.parse(req.body);
+      const ipHash = hmacSha256Hex(config.RATE_LIMIT_HMAC_KEY, ipKeyGenerator(req.ip || "127.0.0.1"));
+      const limits = { principal: config.HOLD_ACTIVE_PRINCIPAL_MAX, ip: config.HOLD_ACTIVE_IP_MAX };
+      const result = await reserveSeats(db, { showtimeId, actor: res.locals.checkoutActor, ipHash, limits, key, input });
+      if (result.guestCookieMs > 0) setGuestCheckoutCookie(res, guestCheckoutToken(req), result.guestCookieMs);
+      res.status(result.status).json(result.body);
+    });
   const operatorRead = [
     authenticate,
     authorize(ROLES.STAFF, ROLES.MANAGER, ROLES.ADMIN),

@@ -73,6 +73,9 @@ export function createCoreRateLimiters(config) {
   const loginAccountKey = (req) => `login:${ipKey(req)}:${emailDigest(req)}`;
 
   return {
+    holdIpLimiter: buildRateLimiter({ windowMs: 60_000, limit: config.HOLD_REQUEST_IP_MAX, keyGenerator: ipKey }),
+    holdPrincipalLimiter: buildRateLimiter({ windowMs: 60_000, limit: config.HOLD_REQUEST_PRINCIPAL_MAX,
+      keyGenerator: (req) => req.res.locals.checkoutPrincipal }),
     globalIpLimiter: buildRateLimiter({
       windowMs: 60 * 1000,
       limit: config.RATE_LIMIT_GLOBAL_MAX,
