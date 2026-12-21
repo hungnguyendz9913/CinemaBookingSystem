@@ -20,7 +20,13 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
     const genreName = `Cataloggenre ${uniqueId}`;
     const movieTitle = `E2E River ${uniqueId}`;
     const editedTitle = `E2E River Updated ${uniqueId}`;
-    const validPosterUrl = `https://res.cloudinary.com/${CLOUDINARY_CLOUD_NAME}/image/upload/v1734567890/posters/e2e-${uniqueId}.jpg`;
+    const validPosterUrl = `https://res.cloudinary.com/${CLOUDINARY_CLOUD_NAME}/image/upload/v1734567890/posters/e2e-${uniqueId}.svg`;
+    await page.route(validPosterUrl, (route) =>
+      route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="3"><rect width="2" height="3" fill="#345"/></svg>',
+      }),
+    );
 
     // 1. Admin sign-in -> navigate to SCR-ADM-06 (/admin/genres)
     await signInViaUi(page, {
@@ -117,9 +123,9 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
     await createdGenreCheckbox.check();
 
     await page.getByLabel(/url poster cloudinary/i).fill(validPosterUrl);
-    await expect(
-      page.getByRole("img", { name: `Poster phim ${movieTitle}` }),
-    ).toBeVisible();
+    const poster = page.getByRole("img", { name: `Poster phim ${movieTitle}` });
+    await expect(poster).toBeVisible();
+    await expect(poster).toHaveJSProperty("naturalWidth", 2);
 
     await page.getByRole("button", { name: /tạo phim/i }).click();
     await expect(page).toHaveURL(

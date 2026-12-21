@@ -42,6 +42,109 @@ function toSummary(row) {
   };
 }
 
+/**
+ * @typedef {{inventory_id: string, row_label: string, seat_number: number,
+ * seat_label: string, segment_index: number, segment_order: number, grid_x: number,
+ * grid_y: number, seat_type: string, couple_group_key: string | null,
+ * seat_status: string}} InventorySeat
+ */
+
+/** @param {InventorySeat[]} rows */
+export function groupSeatInventory(rows) {
+  /** @type {Map<string, InventorySeat[]>} */
+  const groups = new Map();
+  for (const row of rows) {
+    const key = row.seat_type === "couple" ? `couple:${row.couple_group_key}` : row.inventory_id;
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+
+  return [...groups.values()].flatMap((group) => {
+    const [first, second] = group;
+    if (first.seat_type === "couple" && (group.length !== 2 ||
+      first.row_label !== second.row_label || first.grid_y !== second.grid_y ||
+      first.segment_index !== second.segment_index || Math.abs(first.grid_x - second.grid_x) !== 1)) {
+      return [];
+    }
+    const status = group.some((seat) => seat.seat_status === "booked") ? "booked"
+      : group.some((seat) => seat.seat_status === "held") ? "held" : "available";
+    return [{
+      unitId: first.inventory_id,
+      inventoryIds: group.map((seat) => seat.inventory_id),
+      seatType: first.seat_type,
+      status,
+      slots: group.map((seat) => ({
+        rowLabel: seat.row_label,
+        seatNumber: seat.seat_number,
+        label: seat.seat_label,
+        segmentIndex: seat.segment_index,
+        segmentOrder: seat.segment_order,
+        gridX: seat.grid_x,
+        gridY: seat.grid_y,
+        seatType: seat.seat_type,
+        coupleGroup: seat.couple_group_key,
+      })),
+    }];
+  });
+}
+
+/** @param {InventorySeat[]} rows */
+export function toPublicSeatUnits(rows) {
+  return groupSeatInventory(rows).map(({ unitId, seatType, status, slots }) => ({ unitId, seatType, status, slots }));
+}
+
+/** @param {import("knex").Knex} db */
+export function publicShowtimeSummaries(db) {
+  return showtimeSummaries(db)
+    .whereNot("s.status", "draft")
+    .where({ "m.is_active": true, "r.is_active": true, "c.is_active": true });
+}
+
+/** @param {import("knex").Knex} db @param {string} showtimeId */
+export function showtimeSeatInventory(db, showtimeId) {
+  return db("showtime_seats as ss")
+    .join("seats as seat", "seat.id", "ss.seat_id")
+    .where({ "ss.showtime_id": showtimeId, "seat.is_active": true })
+    .select("seat.*", "ss.id as inventory_id", "ss.showtime_id", "ss.status as seat_status");
+}
+
+/** @param {import("knex").Knex} db @param {string} showtimeId */
+export async function readPublicSeatSnapshot(db, showtimeId) {
+  const inventory = showtimeSeatInventory(db, showtimeId);
+  // One statement gives the version and inventory the same PostgreSQL snapshot.
+  const rows = await publicShowtimeSummaries(db)
+    .where("s.id", showtimeId)
+    .leftJoin(inventory.as("i"), function () {
+      this.on("i.showtime_id", "s.id").andOn("i.seat_map_version_id", "s.seat_map_version_id");
+    })
+    .select("i.inventory_id", "i.seat_status", "i.row_label", "i.seat_number", "i.seat_label",
+      "i.segment_index", "i.segment_order", "i.grid_x", "i.grid_y", "i.seat_type", "i.couple_group_key",
+      db.raw("s.seat_version::text as seat_version"),
+      db.raw("statement_timestamp() as server_time"),
+      db.raw("(s.status = 'on_sale' and statement_timestamp() < s.scheduled_start) as bookable"))
+    .orderBy(["i.grid_y", "i.grid_x", "i.inventory_id"]);
+
+  const [showtime] = rows;
+  if (!showtime) throw notFoundError();
+  return {
+    showtime: {
+      id: showtime.id,
+      movieId: showtime.movie_id,
+      movieTitle: showtime.movie_title,
+      cinema: { id: showtime.cinema_id, name: showtime.cinema_name },
+      roomName: showtime.room_name,
+      scheduledStart: showtime.scheduled_start.toISOString(),
+      format: showtime.format,
+      bookable: showtime.bookable,
+    },
+    serverTime: showtime.server_time.toISOString(),
+    seatVersion: showtime.seat_version,
+    screenSide: "top",
+    units: toPublicSeatUnits(rows.filter((row) => row.inventory_id !== null)),
+  };
+}
+
 /** @param {import("knex").Knex} db */
 function usableLayouts(db, versionId) {
   const query = layoutsWithActiveSeats(db);
@@ -228,26 +331,43 @@ async function readDetail(db, showtimeId, clusterId, management) {
   };
 }
 
-/** @param {import("knex").Knex.Transaction} trx */
-async function expirePendingBookings(trx, showtimeId) {
+/** @param {import("knex").Knex.Transaction} trx @param {string} showtimeId @param {boolean} [dueOnly] */
+export async function expirePendingBookings(trx, showtimeId, dueOnly = false) {
   const bookingIds = await trx("bookings")
     .where({ showtime_id: showtimeId, status: "pending" })
     .orderBy("id")
     .forUpdate()
     .pluck("id");
-  if (!bookingIds.length) return false;
-  const reservationIds = await trx("seat_reservations")
+  if (!bookingIds.length) return [];
+  const reservations = await trx("seat_reservations")
     .where({ showtime_id: showtimeId, status: "active" })
     .whereIn("booking_id", bookingIds)
     .orderBy("id")
     .forUpdate()
-    .pluck("id");
+    .select("id", "booking_id");
   const seatIds = await trx("showtime_seats")
-    .where({ showtime_id: showtimeId, status: "held" })
-    .whereIn("active_reservation_id", reservationIds)
+    .where({ showtime_id: showtimeId })
+    .modify((query) => {
+      if (!dueOnly) query.whereIn("active_reservation_id", reservations.map(({ id }) => id));
+    })
     .orderBy("id")
     .forUpdate()
-    .pluck("id");
+    .select("id", "active_reservation_id");
+  if (!dueOnly) {
+    return releaseExpiredReservations(trx, bookingIds, reservations.map(({ id }) => id), seatIds.map(({ id }) => id));
+  }
+  const due = await trx("seat_reservations as hold").join("showtimes as s", "s.id", "hold.showtime_id")
+    .whereIn("hold.id", reservations.map(({ id }) => id))
+    .whereRaw("least(hold.expires_at, s.scheduled_start) <= clock_timestamp()")
+    .select("hold.id", "hold.booking_id");
+  const dueIds = new Set(due.map(({ id }) => id));
+  return releaseExpiredReservations(trx, due.map(({ booking_id }) => booking_id), [...dueIds],
+    seatIds.filter(({ active_reservation_id }) => dueIds.has(active_reservation_id)).map(({ id }) => id));
+}
+
+/** @param {import("knex").Knex.Transaction} trx @param {string[]} bookingIds @param {string[]} reservationIds @param {string[]} seatIds */
+async function releaseExpiredReservations(trx, bookingIds, reservationIds, seatIds) {
+  if (!bookingIds.length) return [];
   await trx("bookings")
     .whereIn("id", bookingIds)
     .update({
@@ -268,7 +388,7 @@ async function expirePendingBookings(trx, showtimeId) {
       active_reservation_id: null,
       updated_at: trx.raw("clock_timestamp()"),
     });
-  return seatIds.length > 0;
+  return seatIds;
 }
 
 /**
@@ -544,8 +664,7 @@ export function createShowtimeRepository(db) {
             "INVALID_SHOWTIME_TRANSITION",
           );
         }
-        const releasedSeats =
-          action === "start" && (await expirePendingBookings(trx, showtimeId));
+        const releasedSeats = action === "start" && (await expirePendingBookings(trx, showtimeId)).length > 0;
         const targetStatus = {
           open_sales: "on_sale",
           start: "started",
