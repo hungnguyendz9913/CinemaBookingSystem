@@ -1,5 +1,29 @@
 const utf8Encoder = new TextEncoder();
 
+export const VIETNAM_TIME_ZONE = "Asia/Ho_Chi_Minh";
+
+const vndFormatter = new Intl.NumberFormat("vi-VN", {
+  style: "currency",
+  currency: "VND",
+  maximumFractionDigits: 0,
+});
+
+const vnDateFormatter = new Intl.DateTimeFormat("vi-VN", {
+  timeZone: VIETNAM_TIME_ZONE,
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
+
+const vnTimeFormatter = new Intl.DateTimeFormat("vi-VN", {
+  timeZone: VIETNAM_TIME_ZONE,
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+const CALENDAR_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
 export const PASSWORD_POLICY = Object.freeze({
   MIN_BYTES: 8,
   MAX_BYTES: 72,
@@ -37,16 +61,92 @@ export function normalizeFullName(fullName) {
 /**
  * Check whether a string contains ASCII C0 (0x00–0x1F), DEL (0x7F), or C1 (0x80–0x9F) control characters.
  * @param {string} value
+ * @param {{ allowMultiline?: boolean }} [options]
  * @returns {boolean}
  */
-export function hasControlCharacters(value) {
+export function hasControlCharacters(value, { allowMultiline = false } = {}) {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
+    if (allowMultiline && (code === 0x09 || code === 0x0a || code === 0x0d)) {
+      continue;
+    }
     if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
       return true;
     }
   }
   return false;
+}
+
+/**
+ * Validate a strict `YYYY-MM-DD` real calendar date (rejecting e.g. 2026-02-30).
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isValidCalendarDate(value) {
+  if (typeof value !== "string") return false;
+  const match = CALENDAR_DATE_PATTERN.exec(value);
+  if (!match) return false;
+  const year = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  const day = Number.parseInt(match[3], 10);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  return (
+    probe.getUTCFullYear() === year &&
+    probe.getUTCMonth() === month - 1 &&
+    probe.getUTCDate() === day
+  );
+}
+
+/**
+ * Format an integer VND amount using shared Intl `vi-VN` currency formatting (UI-05, design-system.md §10).
+ * @param {number} amountVnd
+ * @returns {string}
+ */
+export function formatVnd(amountVnd) {
+  if (typeof amountVnd !== "number" || !Number.isFinite(amountVnd)) {
+    return "0 ₫";
+  }
+  return vndFormatter.format(amountVnd);
+}
+
+/**
+ * Format a `YYYY-MM-DD` calendar date or ISO timestamp as `DD/MM/YYYY` in `Asia/Ho_Chi_Minh`.
+ * @param {string | Date} value
+ * @returns {string}
+ */
+export function formatDateVn(value) {
+  if (typeof value === "string" && isValidCalendarDate(value)) {
+    const [, year, month, day] =
+      /** @type {RegExpExecArray} */ (CALENDAR_DATE_PATTERN.exec(value));
+    return `${day}/${month}/${year}`;
+  }
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return vnDateFormatter.format(date);
+}
+
+/**
+ * Format an ISO timestamp or Date as 24-hour `HH:mm` in `Asia/Ho_Chi_Minh`.
+ * @param {string | Date} value
+ * @returns {string}
+ */
+export function formatTimeVn(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return vnTimeFormatter.format(date);
+}
+
+/**
+ * Format an ISO timestamp or Date as `DD/MM/YYYY HH:mm` in `Asia/Ho_Chi_Minh`.
+ * @param {string | Date} value
+ * @returns {string}
+ */
+export function formatDateTimeVn(value) {
+  const datePart = formatDateVn(value);
+  const timePart = formatTimeVn(value);
+  if (!datePart || !timePart) return "";
+  return `${datePart} ${timePart}`;
 }
 
 /**
