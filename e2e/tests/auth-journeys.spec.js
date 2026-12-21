@@ -314,4 +314,126 @@ test.describe("Auth & Shell E2E Journeys (UC-02, UF-01, UF-02, UF-11)", () => {
       customerDrawer.getByRole("button", { name: "Đăng xuất" }),
     ).toBeVisible();
   });
+
+  test("Cross-tab session synchronization (Issue #49): post-logout re-login syncs across tabs and explicit login supersedes an in-flight refresh", async ({
+    context,
+    page: tabA,
+  }) => {
+    await tabA.setViewportSize({ width: 1280, height: 800 });
+
+    // 1. Sign in as Customer in Tab A and open sibling Tab B in the same browser context
+    await signInViaUi(tabA, {
+      email: "customer@cinema.local",
+      password: DEMO_PASSWORD,
+    });
+    await expect(tabA).toHaveURL(/\/$/);
+
+    const tabB = await context.newPage();
+    await tabB.setViewportSize({ width: 1280, height: 800 });
+    await tabB.goto("/");
+
+    const navA = tabA.getByRole("navigation", { name: /điều hướng chính/i });
+    const navB = tabB.getByRole("navigation", { name: /điều hướng chính/i });
+    await expect(navB.getByRole("button", { name: "Đăng xuất" })).toBeVisible();
+
+    // 2. Bug B: Tab A logs out -> Tab B clears -> Tab A signs in again -> Tab B MUST synchronize without reload
+    await navA.getByRole("button", { name: "Đăng xuất" }).click();
+    await expect(navA.getByRole("link", { name: "Đăng nhập" })).toBeVisible();
+    await expect(navB.getByRole("link", { name: "Đăng nhập" })).toBeVisible();
+
+    await signInViaUi(tabA, {
+      email: "customer@cinema.local",
+      password: DEMO_PASSWORD,
+    });
+    await expect(tabA).toHaveURL(/\/$/);
+    await expect(navA.getByRole("button", { name: "Đăng xuất" })).toBeVisible();
+    await expect(navB.getByRole("button", { name: "Đăng xuất" })).toBeVisible();
+    await expect(navB.getByRole("link", { name: "Hồ sơ" })).toBeVisible();
+
+    // 3. Bug A: Tab A starts a slow in-flight /refresh for Customer while Tab B signs in as Admin
+    await navA.getByRole("link", { name: "Lịch sử vé" }).click();
+    await expect(tabA).toHaveURL(/\/account\/bookings$/);
+
+    // Prepare Tab B on /sign-in (simulating an open login tab before the switch)
+    let interceptedTabBInit = false;
+    await tabB.route("**/api/v1/auth/refresh", async (route) => {
+      if (!interceptedTabBInit) {
+        interceptedTabBInit = true;
+        await route.fulfill({
+          status: 401,
+          contentType: "application/json",
+          body: JSON.stringify({
+            code: "AUTH_REFRESH_INVALID",
+            message: "No refresh session",
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await tabB.goto("/sign-in");
+    await expect(
+      tabB.getByRole("heading", { name: /đăng nhập tài khoản/i }),
+    ).toBeVisible();
+    await tabB.unroute("**/api/v1/auth/refresh");
+
+    // Hold Tab A's next /refresh in flight so Tab B signs in concurrently
+    /** @type {() => void} */
+    let markRefreshStarted = () => {};
+    const refreshStarted = new Promise((resolve) => {
+      markRefreshStarted = () => resolve(undefined);
+    });
+    /** @type {() => void} */
+    let releaseRefresh = () => {};
+    const refreshGate = new Promise((resolve) => {
+      releaseRefresh = () => resolve(undefined);
+    });
+    let tabARefreshAborted = false;
+    tabA.on("requestfailed", (req) => {
+      if (req.url().includes("/api/v1/auth/refresh")) {
+        tabARefreshAborted = true;
+      }
+    });
+
+    await tabA.route("**/api/v1/auth/refresh", async (route) => {
+      markRefreshStarted();
+      await refreshGate;
+      try {
+        await route.abort("aborted");
+      } catch {
+        // Request was already aborted by Tab A's AbortController on LOGIN_STARTED.
+      }
+    });
+
+    try {
+      const reloadPromise = tabA.reload({ waitUntil: "domcontentloaded" });
+      await refreshStarted;
+
+      // Tab B signs in to Admin while Tab A's Customer refresh is in flight
+      await tabB.getByLabel(/email/i).fill("admin@cinema.local");
+      await tabB.getByLabel(/^mật khẩu/i).fill(DEMO_PASSWORD);
+      await tabB.getByRole("button", { name: /^đăng nhập$/i }).click();
+
+      await expect(tabB).toHaveURL(/\/admin\/cinemas$/);
+      await reloadPromise;
+
+      // Tab A must adopt Admin (redirecting from Customer-only /account/bookings to /forbidden with /admin/cinemas home)
+      await expect(tabA).toHaveURL(/\/forbidden$/);
+      await expect(
+        tabA.getByRole("link", { name: /về trang được phép/i }),
+      ).toHaveAttribute("href", "/admin/cinemas");
+      expect(tabARefreshAborted).toBe(true);
+    } finally {
+      releaseRefresh();
+      await tabA.unroute("**/api/v1/auth/refresh");
+    }
+
+    // Reloading Tab B must remain Admin — proving the shared refresh cookie was not overwritten by Customer
+    await tabB.reload();
+    await expect(tabB).toHaveURL(/\/admin\/cinemas$/);
+    await expectEmptyWebStorage(tabA);
+    await expectEmptyWebStorage(tabB);
+
+    await tabB.close();
+  });
 });
