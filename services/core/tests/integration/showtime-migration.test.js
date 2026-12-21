@@ -815,6 +815,17 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
   });
 
   it("rolls back only the showtime migration and can apply it again", async () => {
+    const holdVersionMigration = "202612200001_add_booking_hold_versions_and_replays.js";
+    await db.migrate.down({ name: "202612200003_notify_seat_availability_changes.js" });
+    await db.migrate.down({ name: "202612200002_create_guest_checkout_sessions.js" });
+    await db.migrate.down({ name: holdVersionMigration });
+    const existingShowtime = await db("showtimes").first("id");
+    const existingBookingId = await insertBooking(existingShowtime.id);
+    await db.migrate.up({ name: holdVersionMigration });
+    expect(await db("bookings").where({ id: existingBookingId }).first("booking_version")).toEqual({
+      booking_version: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
+    await db.migrate.down({ name: holdVersionMigration });
     await db.migrate.down({
       name: "202612190006_create_showtime_transition_replays.js",
     });
