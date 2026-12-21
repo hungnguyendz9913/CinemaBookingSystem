@@ -15,6 +15,7 @@ import {
   cinemaClusterParamsSchema,
   cinemaClusterPatchSchema,
   cinemaClusterSchema,
+  cinemaOptionSchema,
   comboCreateSchema,
   comboDtoSchema,
   comboIdParamSchema,
@@ -23,18 +24,25 @@ import {
   createMovieCreateRequestSchema,
   createMoviePatchRequestSchema,
   dayTypeSchema,
+  discoveryMovieSchema,
   errorEnvelopeSchema,
   genreCreateRequestSchema,
   genrePatchRequestSchema,
   genreSchema,
   healthResponseSchema,
   loginRequestSchema,
+  movieDetailSchema,
   pageSchema,
   priceTableDtoSchema,
   priceTableIdParamSchema,
   priceTablePageResponseSchema,
   priceTablePatchSchema,
   priceTableWriteSchema,
+  publicCinemaClustersQuerySchema,
+  publicMovieIdParamSchema,
+  publicMoviesQuerySchema,
+  publicShowtimesQuerySchema,
+  publicSuggestionsQuerySchema,
   registerRequestSchema,
   resendVerificationRequestSchema,
   screeningFormatSchema,
@@ -44,6 +52,8 @@ import {
   screeningRoomParamsSchema,
   screeningRoomPatchSchema,
   screeningRoomSchema,
+  showtimeCardSchema,
+  suggestionSchema,
   timeSlotSchema,
   verifyEmailRequestSchema,
   publishSeatMapSchema,
@@ -201,6 +211,53 @@ export function buildCoreOpenApiDocument() {
     registry,
     "AdminMoviePage",
     pageSchema(adminMovieSchema),
+  );
+  const CinemaOption = registerSharedSchema(
+    registry,
+    "CinemaOption",
+    cinemaOptionSchema,
+  );
+  const CinemaOptionPage = registerSharedSchema(
+    registry,
+    "CinemaOptionPage",
+    pageSchema(CinemaOption),
+  );
+  const DiscoveryMovie = registerSharedSchema(
+    registry,
+    "DiscoveryMovie",
+    discoveryMovieSchema,
+  );
+  const DiscoveryMoviePage = registerSharedSchema(
+    registry,
+    "DiscoveryMoviePage",
+    pageSchema(DiscoveryMovie),
+  );
+  const MovieDetail = registerSharedSchema(
+    registry,
+    "MovieDetail",
+    movieDetailSchema,
+  );
+  const ShowtimeCard = registerSharedSchema(
+    registry,
+    "ShowtimeCard",
+    showtimeCardSchema,
+  );
+  const ShowtimeCardPage = registerSharedSchema(
+    registry,
+    "ShowtimeCardPage",
+    pageSchema(ShowtimeCard),
+  );
+  const Suggestion = registerSharedSchema(
+    registry,
+    "Suggestion",
+    suggestionSchema,
+  );
+  const SuggestionsResponse = registerSharedSchema(
+    registry,
+    "SuggestionsResponse",
+    z.strictObject({
+      items: z.array(Suggestion),
+    }),
   );
 
   const originHeadersSchema = z.object({
@@ -930,6 +987,227 @@ export function buildCoreOpenApiDocument() {
     },
   });
 
+  const noStoreHeaders = z.object({
+    "Cache-Control": z.literal("no-store"),
+  });
+
+  const examplePublicShowtime = {
+    id: "00000000-0000-4000-8000-000000000005",
+    movieId: "00000000-0000-4000-8000-000000000001",
+    movieTitle: "River",
+    cinema: {
+      id: "00000000-0000-4000-8000-000000000002",
+      name: "Riverside",
+    },
+    roomName: "Room 1",
+    scheduledStart: "2026-12-20T12:00:00Z",
+    format: "2d",
+    bookable: true,
+  };
+
+  const exampleDiscoveryMovie = {
+    id: "00000000-0000-4000-8000-000000000001",
+    title: "River",
+    posterUrl: null,
+    genres: [
+      {
+        id: "00000000-0000-4000-8000-000000000003",
+        name: "Drama",
+      },
+    ],
+    upcomingShowtimes: [examplePublicShowtime],
+  };
+
+  const exampleSuggestion = {
+    kind: "movie",
+    id: "00000000-0000-4000-8000-000000000001",
+    movieId: "00000000-0000-4000-8000-000000000001",
+    label: "River",
+    showtime: null,
+  };
+
+  const exampleCinemaOption = {
+    id: "00000000-0000-4000-8000-000000000002",
+    name: "Riverside",
+  };
+
+  const exampleMovieDetail = {
+    id: "00000000-0000-4000-8000-000000000001",
+    title: "River",
+    posterUrl: null,
+    genres: [
+      {
+        id: "00000000-0000-4000-8000-000000000003",
+        name: "Drama",
+      },
+    ],
+    description: "A return to the river",
+    durationMinutes: 105,
+  };
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/movies",
+    tags: ["Public Discovery"],
+    security: [],
+    operationId: "listPublicMovies",
+    summary: "List public movies with optional showtime filters (PUB-01)",
+    description:
+      "Public movie catalog discovery excluding draft and archived movies. Single-showtime combined filtering (cinemaClusterId, date, format, timeSlot), Vietnamese accent-insensitive search (q), and sorting (nextShowtime or title). Caps upcomingShowtimes at 3 per movie.",
+    request: {
+      query: publicMoviesQuerySchema,
+    },
+    responses: {
+      200: {
+        description: "Paginated public discovery movies.",
+        headers: noStoreHeaders,
+        content: {
+          "application/json": {
+            schema: DiscoveryMoviePage,
+            example: {
+              items: [exampleDiscoveryMovie],
+              page: 1,
+              pageSize: 20,
+              totalItems: 1,
+            },
+          },
+        },
+      },
+      422: jsonError("Unsupported query filter, invalid date, invalid sort value, or out-of-range pagination."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/movies/suggestions",
+    tags: ["Public Discovery"],
+    security: [],
+    operationId: "listPublicMovieSuggestions",
+    summary: "Autocomplete matching movies and upcoming showtimes (PUB-02)",
+    description:
+      "Returns matching active movies first followed by upcoming on_sale showtimes within the requested limit (1-10, default 8) and optional showtime filters.",
+    request: {
+      query: publicSuggestionsQuerySchema,
+    },
+    responses: {
+      200: {
+        description: "Ordered autocomplete suggestions.",
+        headers: noStoreHeaders,
+        content: {
+          "application/json": {
+            schema: SuggestionsResponse,
+            example: {
+              items: [exampleSuggestion],
+            },
+          },
+        },
+      },
+      422: jsonError("Missing or invalid query (q requires 2-100 trimmed characters), invalid limit (1-10), or unsupported filter."),
+      429: jsonError("Suggestions or global IP rate limit exceeded (RATE_LIMIT_EXCEEDED with Retry-After)."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/cinema-clusters",
+    tags: ["Public Discovery"],
+    security: [],
+    operationId: "listPublicCinemaClusters",
+    summary: "List active cinema clusters for public filters (PUB-03)",
+    description:
+      "Returns paginated active cinema clusters sorted by name ASC, id ASC with optional wildcard-safe name search (q).",
+    request: {
+      query: publicCinemaClustersQuerySchema,
+    },
+    responses: {
+      200: {
+        description: "Paginated active cinema cluster filter options.",
+        headers: noStoreHeaders,
+        content: {
+          "application/json": {
+            schema: CinemaOptionPage,
+            example: {
+              items: [exampleCinemaOption],
+              page: 1,
+              pageSize: 20,
+              totalItems: 1,
+            },
+          },
+        },
+      },
+      422: jsonError("Unsupported query parameter or out-of-range pagination (pageSize max 100)."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/movies/{movieId}",
+    tags: ["Public Discovery"],
+    security: [],
+    operationId: "getPublicMovieById",
+    summary: "Get public movie details (PUB-04)",
+    description:
+      "Returns active movie details (excluding private catalog flags). Archived or nonexistent movies return 404 RESOURCE_NOT_FOUND.",
+    request: {
+      params: publicMovieIdParamSchema,
+    },
+    responses: {
+      200: {
+        description: "Public movie detail.",
+        headers: noStoreHeaders,
+        content: {
+          "application/json": {
+            schema: MovieDetail,
+            example: exampleMovieDetail,
+          },
+        },
+      },
+      404: jsonError("Movie not found or archived (RESOURCE_NOT_FOUND)."),
+      422: jsonError("Malformed movieId UUID path parameter."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/showtimes",
+    tags: ["Public Discovery"],
+    security: [],
+    operationId: "listPublicShowtimes",
+    summary: "List and filter publicly visible showtimes (PUB-05)",
+    description:
+      "Returns paginated publicly visible showtimes sorted by scheduledStart ASC, id ASC. Excludes draft showtimes and archived movies, rooms, or clusters while computing bookable = (status = 'on_sale' AND clock_timestamp() < scheduled_start).",
+    request: {
+      query: publicShowtimesQuerySchema,
+    },
+    responses: {
+      200: {
+        description: "Paginated publicly visible showtimes.",
+        headers: noStoreHeaders,
+        content: {
+          "application/json": {
+            schema: ShowtimeCardPage,
+            example: {
+              items: [examplePublicShowtime],
+              page: 1,
+              pageSize: 20,
+              totalItems: 1,
+            },
+          },
+        },
+      },
+      422: jsonError("Invalid movieId/cinemaClusterId, date, format, timeSlot, unsupported query parameter, or out-of-range pagination."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
   const PriceTableWrite = registerSharedSchema(
     registry,
     "PriceTableWrite",
@@ -1506,6 +1784,10 @@ export function buildCoreOpenApiDocument() {
       {
         name: "Authentication",
         description: "Customer registration, email verification, credential sign-in, single-use refresh rotation, and logout.",
+      },
+      {
+        name: "Public Discovery",
+        description: "Public movie discovery, autocomplete suggestions, active cinema cluster options, movie details, and showtime availability (PUB-01 through PUB-05).",
       },
       {
         name: "Cinema configuration",

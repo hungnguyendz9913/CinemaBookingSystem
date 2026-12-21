@@ -42,6 +42,7 @@ for (const width of [1280, 768]) {
     const search = page.getByLabel("Tìm kiếm cụm rạp");
     await search.fill(name);
     await search.press("Enter");
+    await expect(page).toHaveURL(/q=/);
     await page
       .getByRole("row", { name: new RegExp(name) })
       .getByRole("link", { name: "Sửa", exact: true })

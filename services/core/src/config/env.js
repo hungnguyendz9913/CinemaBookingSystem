@@ -53,6 +53,7 @@ const RATE_LIMIT_DEFAULTS = Object.freeze({
   RATE_LIMIT_VERIFY_IP_MAX: 10,
   RATE_LIMIT_REFRESH_IP_MAX: 60,
   RATE_LIMIT_LOGOUT_IP_MAX: 60,
+  RATE_LIMIT_SUGGESTIONS_MAX: 30,
 });
 
 /**
@@ -251,6 +252,9 @@ const coreEnvSchema = z
     ),
     RATE_LIMIT_LOGOUT_IP_MAX: positiveIntWithDefault(
       RATE_LIMIT_DEFAULTS.RATE_LIMIT_LOGOUT_IP_MAX,
+    ),
+    RATE_LIMIT_SUGGESTIONS_MAX: positiveIntWithDefault(
+      RATE_LIMIT_DEFAULTS.RATE_LIMIT_SUGGESTIONS_MAX,
     ),
   })
   .superRefine((data, ctx) => {

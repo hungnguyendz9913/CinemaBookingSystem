@@ -1,4 +1,5 @@
 import { Navigate, Outlet, useLocation } from "react-router";
+import { ROLES } from "@cinema-booking-system/shared/contracts";
 import { useAuthSession } from "../features/auth/auth-context.jsx";
 import {
   resolvePostLoginDestination,
@@ -108,6 +109,25 @@ export function GuestOnlyRoute({ children = undefined } = {}) {
       user.role,
     );
     return <Navigate to={destination} replace />;
+  }
+
+  return children ?? <Outlet />;
+}
+
+/**
+ * Route guard for public customer booking entry (`SCR-BKG-01`, `M-07`):
+ * allows Guest and Customer, blocking Staff/Manager/Admin to `/forbidden`.
+ * @param {{ children?: import("react").ReactNode }} [props]
+ */
+export function PublicBookingRoute({ children = undefined } = {}) {
+  const { isAuthenticated, user, isChecking } = useAuthSession();
+
+  if (isChecking) {
+    return <RouteLoadingFallback />;
+  }
+
+  if (isAuthenticated && user && user.role !== ROLES.CUSTOMER) {
+    return <Navigate to="/forbidden" replace />;
   }
 
   return children ?? <Outlet />;

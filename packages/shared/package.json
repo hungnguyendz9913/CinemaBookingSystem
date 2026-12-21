@@ -8,6 +8,7 @@
     ".": "./src/index.js",
     "./schemas": "./src/schemas/index.js",
     "./contracts": "./src/contracts/index.js",
+    "./domain": "./src/domain/index.js",
     "./formatters": "./src/formatters/index.js"
   },
   "scripts": {

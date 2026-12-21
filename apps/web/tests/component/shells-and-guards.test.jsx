@@ -121,10 +121,14 @@ describe("PublicShell — Guest vs Customer navigation and mobile 360px drawer",
     const nav = await screen.findByRole("navigation", {
       name: /điều hướng chính/i,
     });
-    expect(within(nav).getByRole("link", { name: "Phim" })).toHaveAttribute(
-      "href",
-      "/",
-    );
+    const moviesLink = within(nav).getByRole("link", { name: "Phim" });
+    expect(moviesLink).toHaveAttribute("href", "/");
+    expect(moviesLink.className).toContain("bg-[var(--error-bg)]");
+    expect(moviesLink.className).toContain("text-[var(--primary)]");
+    expect(moviesLink.className).not.toMatch(/underline/);
+    const mainEl = screen.getByRole("main");
+    expect(mainEl.className).toContain("w-full");
+    expect(mainEl.className).not.toMatch(/max-w-/);
     expect(
       within(nav).getByRole("link", { name: "Tra cứu vé" }),
     ).toHaveAttribute("href", "/booking-lookup");

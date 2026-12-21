@@ -4,7 +4,8 @@ import {
 } from "@cinema-booking-system/shared/contracts";
 import { isValidCloudinaryPosterUrl } from "@cinema-booking-system/shared/schemas";
 import { AppError } from "../errors/app-error.js";
-import { buildCatalogSearchParams, toGenreDto } from "./genre-service.js";
+import { buildCatalogSearchParams } from "./catalog-search.js";
+import { toGenreDto } from "./genre-service.js";
 
 /**
  * Map a movie DB row (with joined genres) to the allowlisted `AdminMovie` DTO (`M-05`, `SEC-08`).

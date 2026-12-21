@@ -9,6 +9,12 @@ import {
   seed as seedCatalog,
 } from "../../src/db/seeds/02_catalog.js";
 import {
+  DEMO_ARCHIVED_CLUSTER,
+  DEMO_SCREENING_ROOMS,
+  DEMO_SHOWTIME_IDS,
+  seed as seedVenueAndShowtimes,
+} from "../../src/db/seeds/03_venue_and_showtimes.js";
+import {
   DEMO_CONCESSION_COMBOS,
   DEMO_HOLIDAY_DATES,
   DEMO_PRICE_TABLES,
@@ -434,6 +440,167 @@ describe("Core DB migrations, seed idempotency & schema constraints", () => {
     }
 
     expect(await db.schema.hasTable("showtimes")).toBe(true);
+  });
+
+  it("enforces DEMO_SEED_ENABLED gate and idempotency for 03_venue_and_showtimes seed across discovery scenarios", async () => {
+    const prevSeed = process.env.DEMO_SEED_ENABLED;
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "test";
+
+    try {
+      process.env.DEMO_SEED_ENABLED = "true";
+      await seed(db);
+      await seedCatalog(db);
+
+      const seededRoomIds = DEMO_SCREENING_ROOMS.map((r) => r.id);
+
+      // 1. Disabled gate skips seeding
+      process.env.DEMO_SEED_ENABLED = "false";
+      await seedVenueAndShowtimes(db);
+      const roomsWhenDisabled = await db("screening_rooms")
+        .whereIn("id", seededRoomIds)
+        .select("id");
+      expect(roomsWhenDisabled).toHaveLength(0);
+
+      // 2. Enabled gate seeds idempotently across two consecutive runs
+      process.env.DEMO_SEED_ENABLED = "true";
+      await seedVenueAndShowtimes(db);
+      await seedVenueAndShowtimes(db);
+
+      const clusters = await db("cinema_clusters")
+        .where({ id: DEMO_ARCHIVED_CLUSTER.id })
+        .select("id", "is_active");
+      expect(clusters).toEqual([
+        { id: DEMO_ARCHIVED_CLUSTER.id, is_active: false },
+      ]);
+
+      const rooms = await db("screening_rooms")
+        .whereIn("id", seededRoomIds)
+        .select("id", "is_active", "cinema_cluster_id");
+      expect(rooms).toHaveLength(DEMO_SCREENING_ROOMS.length);
+      expect(rooms.some((r) => r.is_active === true)).toBe(true);
+      expect(rooms.some((r) => r.is_active === false)).toBe(true);
+
+      const seatMaps = await db("seat_maps")
+        .whereIn("screening_room_id", seededRoomIds)
+        .select("id");
+      expect(seatMaps).toHaveLength(seededRoomIds.length);
+
+      const versions = await db("seat_map_versions")
+        .whereIn(
+          "seat_map_id",
+          seatMaps.map((m) => m.id),
+        )
+        .where({ is_current: true })
+        .select("id");
+      expect(versions).toHaveLength(seededRoomIds.length);
+
+      const seatCounts = await db("seats")
+        .whereIn(
+          "seat_map_version_id",
+          versions.map((v) => v.id),
+        )
+        .count("* as count");
+      expect(Number(seatCounts[0].count)).toBeGreaterThanOrEqual(
+        versions.length,
+      );
+
+      const showtimes = await db("showtimes as s")
+        .join("movies as m", "m.id", "s.movie_id")
+        .join("screening_rooms as sr", "sr.id", "s.screening_room_id")
+        .join("cinema_clusters as cc", "cc.id", "sr.cinema_cluster_id")
+        .whereIn("s.id", [...DEMO_SHOWTIME_IDS])
+        .select(
+          "s.id",
+          "s.movie_id",
+          "s.format",
+          "s.status",
+          "s.scheduled_start",
+          "m.is_active as movie_active",
+          "sr.is_active as room_active",
+          "cc.is_active as cluster_active",
+        );
+
+      expect(showtimes).toHaveLength(DEMO_SHOWTIME_IDS.length);
+
+      const now = Date.now();
+      const futureOnSale = showtimes.filter(
+        (s) =>
+          s.status === "on_sale" &&
+          new Date(s.scheduled_start).getTime() > now &&
+          s.movie_active &&
+          s.room_active &&
+          s.cluster_active,
+      );
+      expect(new Set(futureOnSale.map((s) => s.format))).toEqual(
+        new Set(["2d", "3d", "imax"]),
+      );
+
+      const activeSeededMovies = DEMO_MOVIES.filter((m) => m.is_active);
+      expect(activeSeededMovies.length).toBeGreaterThanOrEqual(15);
+
+      const movie1PublicShowtimes = showtimes.filter(
+        (s) =>
+          s.movie_id === DEMO_MOVIES[0].id &&
+          s.status !== "draft" &&
+          s.room_active &&
+          s.cluster_active,
+      );
+      expect(movie1PublicShowtimes.length).toBeGreaterThanOrEqual(25);
+
+      // Verify ICT (Asia/Ho_Chi_Minh) local hours cover morning, afternoon, evening, and both late windows
+      const ictHours = futureOnSale.map((s) => {
+        const d = new Date(s.scheduled_start);
+        return (d.getUTCHours() + 7) % 24;
+      });
+      expect(ictHours.some((h) => h >= 5 && h < 12)).toBe(true);
+      expect(ictHours.some((h) => h >= 12 && h < 17)).toBe(true);
+      expect(ictHours.some((h) => h >= 17 && h < 22)).toBe(true);
+      expect(ictHours.some((h) => h >= 22 && h <= 23)).toBe(true);
+      expect(ictHours.some((h) => h >= 0 && h < 5)).toBe(true);
+
+      // Verify non-bookable & excluded scenarios exist
+      expect(
+        showtimes.some(
+          (s) =>
+            s.status === "on_sale" &&
+            new Date(s.scheduled_start).getTime() < now,
+        ),
+      ).toBe(true);
+      expect(showtimes.some((s) => s.status === "started")).toBe(true);
+      expect(showtimes.some((s) => s.status === "completed")).toBe(true);
+      expect(showtimes.some((s) => s.status === "draft")).toBe(true);
+      expect(showtimes.some((s) => !s.movie_active)).toBe(true);
+      expect(showtimes.some((s) => !s.room_active)).toBe(true);
+      expect(showtimes.some((s) => !s.cluster_active)).toBe(true);
+    } finally {
+      await db("showtimes").whereIn("id", [...DEMO_SHOWTIME_IDS]).del();
+      const roomIds = DEMO_SCREENING_ROOMS.map((r) => r.id);
+      const maps = await db("seat_maps")
+        .whereIn("screening_room_id", roomIds)
+        .select("id");
+      const mapIds = maps.map((m) => m.id);
+      if (mapIds.length > 0) {
+        const versions = await db("seat_map_versions")
+          .whereIn("seat_map_id", mapIds)
+          .select("id");
+        const versionIds = versions.map((v) => v.id);
+        if (versionIds.length > 0) {
+          await db("seats").whereIn("seat_map_version_id", versionIds).del();
+          await db("seat_map_versions").whereIn("id", versionIds).del();
+        }
+        await db("seat_maps").whereIn("id", mapIds).del();
+      }
+      await db("screening_rooms").whereIn("id", roomIds).del();
+      await db("cinema_clusters")
+        .where({ id: DEMO_ARCHIVED_CLUSTER.id })
+        .del();
+
+      if (prevSeed === undefined) delete process.env.DEMO_SEED_ENABLED;
+      else process.env.DEMO_SEED_ENABLED = prevSeed;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+    }
   });
 
   it("seeds pricing tables, holidays, and concession combos idempotently without overwriting edited demo records and enforces CHECK constraints", async () => {

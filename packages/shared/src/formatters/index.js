@@ -325,3 +325,57 @@ export function isPasswordEqualToIdentity(password, { email, fullName } = {}) {
   }
   return false;
 }
+
+export const CINEMA_TIME_ZONE = "Asia/Ho_Chi_Minh";
+
+const cinemaDateFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: CINEMA_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+const cinemaTimeFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: CINEMA_TIME_ZONE,
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/**
+ * Parse a Date or timestamp string into a valid Date instance.
+ * @param {Date | string} instant
+ * @returns {Date}
+ */
+function parseCinemaInstant(instant) {
+  const date = instant instanceof Date ? new Date(instant.getTime()) : new Date(instant);
+  if (Number.isNaN(date.getTime())) {
+    throw new RangeError("Invalid cinema instant");
+  }
+  return date;
+}
+
+/**
+ * Format an instant as `DD/MM/YYYY` in `Asia/Ho_Chi_Minh` (`ARC-07`).
+ * @param {Date | string} instant
+ * @returns {string}
+ */
+export function formatCinemaDate(instant) {
+  const parts = cinemaDateFormatter.formatToParts(parseCinemaInstant(instant));
+  const day = parts.find((part) => part.type === "day")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const year = parts.find((part) => part.type === "year")?.value;
+  return `${day}/${month}/${year}`;
+}
+
+/**
+ * Format an instant as `HH:mm` (24-hour) in `Asia/Ho_Chi_Minh` (`ARC-07`).
+ * @param {Date | string} instant
+ * @returns {string}
+ */
+export function formatCinemaTime(instant) {
+  const parts = cinemaTimeFormatter.formatToParts(parseCinemaInstant(instant));
+  const hour = parts.find((part) => part.type === "hour")?.value;
+  const minute = parts.find((part) => part.type === "minute")?.value;
+  return `${hour}:${minute}`;
+}

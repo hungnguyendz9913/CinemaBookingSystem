@@ -596,7 +596,7 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
 
       it("blocks opening sales for a missed or archived draft and preserves the status", async () => {
         const { body: missed } = await as("manager", "post")
-          .send(schedule(-10))
+          .send(schedule(-720))
           .expect(201);
         expect(missed.blocks).toContainEqual({
           target: "open_sales",

@@ -17,6 +17,7 @@ import { createAdminPricingRouter } from "./routes/admin-pricing.js";
 import { createAdminScreeningRoomRouter } from "./routes/admin-screening-rooms.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createHealthRouter } from "./routes/health.js";
+import { createPublicDiscoveryRouter } from "./routes/public-discovery.js";
 import { createShowtimeRouter } from "./routes/showtimes.js";
 
 /**
@@ -77,6 +78,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices }
   app.use("/docs", swaggerUi.serve, swaggerUi.setup(openApiDocument));
   app.use(rateLimiters.globalIpLimiter);
   app.use(createAuthRouter({ db, config, rateLimiters }));
+  app.use(createPublicDiscoveryRouter({ db, rateLimiters }));
   app.use("/api/v1/admin", createAdminScreeningRoomRouter({ db, config }));
   app.use("/api/v1/admin/cinema-clusters", createAdminCinemaClusterRouter({ db, config }));
   app.use(createAdminPricingRouter({ db, config }));
