@@ -62,6 +62,7 @@ import {
 } from "@cinema-booking-system/shared/schemas";
 
 import {
+  holdRequest,
   showtimeParamsSchema,
   showtimePatchSchema,
   showtimeTransitionSchema,
@@ -1684,8 +1685,68 @@ export function buildCoreOpenApiDocument() {
     responses: { 200: detailResponse("Updated showtime and command eligibility."), ...showtimeWrites },
   });
 
+  const guestCheckout = registry.registerComponent("securitySchemes", "GuestCheckout", {
+    type: "apiKey", in: "cookie", name: "guest_checkout",
+    description: "Opaque HttpOnly, Secure, SameSite=Strict cookie scoped to /api/v1, with booking-specific grants.",
+  });
+  const seatVersion = z.string().regex(/^\d+$/);
+  const seatSnapshot = registerSharedSchema(registry, "SeatSnapshot", z.object({
+    showtime: z.object({
+      id: z.uuid(), movieId: z.uuid(), movieTitle: z.string(), cinema: showtimeName,
+      roomName: z.string(), scheduledStart: z.iso.datetime(), format: z.enum(["2d", "3d", "imax"]), bookable: z.boolean(),
+    }),
+    serverTime: z.iso.datetime(), seatVersion, screenSide: z.literal("top"),
+    units: z.array(z.object({
+      unitId: z.uuid(), seatType: z.enum(["regular", "vip", "couple"]),
+      slots: z.array(seatMapLayoutSchema.shape.seats.element).min(1).max(2), status: z.enum(["available", "held", "booked"]),
+    })),
+    pricingStatus: z.enum(["resolved", "no_match", "ambiguous"]),
+    prices: z.object({ regularPriceVnd: z.int(), vipPriceVnd: z.int(), couplePriceVnd: z.int() }).nullable(),
+  }));
+  const seatHold = registerSharedSchema(registry, "SeatHold", z.object({
+    bookingId: z.uuid(), bookingVersion: z.string(), holdId: z.uuid(), showtimeId: z.uuid(), unitIds: z.array(z.uuid()),
+    expiresAt: z.iso.datetime(), serverTime: z.iso.datetime(), seatVersion,
+  }));
+  const checkoutHeaders = {
+    "Cache-Control": { schema: { type: /** @type {const} */ ("string"), example: "no-store" } },
+    "Set-Cookie": { description: "Guest checkout bootstrap or remaining lifetime of live grants, when applicable.",
+      schema: { type: /** @type {const} */ ("string") } },
+  };
+  registry.registerPath({
+    method: "get", path: "/api/v1/showtimes/{showtimeId}/seats", operationId: "getPublicSeatSnapshot",
+    tags: ["Seat reservations"], summary: "Read the public seat snapshot (BKG-01)", security: [],
+    description: "Returns the pinned layout and current availability. Guests can request bootstrap with checkout=true. Reading the snapshot never creates a hold.",
+    request: { params: showtimeParamsSchema, query: z.object({ checkout: z.boolean().optional() }) },
+    responses: {
+      200: { description: "Current public seat snapshot.", headers: checkoutHeaders,
+        content: { "application/json": { schema: seatSnapshot } } },
+      404: jsonError("Showtime missing or unavailable to public discovery."),
+      422: jsonError("Invalid showtime ID or checkout flag."),
+      429: jsonError("Global IP limit exceeded."),
+    },
+  });
+  const holdResponse = (description) => ({ description, headers: checkoutHeaders, content: { "application/json": { schema: seatHold } } });
+  registry.registerPath({
+    method: "post", path: "/api/v1/showtimes/{showtimeId}/holds", operationId: "reserveShowtimeSeats",
+    tags: ["Seat reservations"], summary: "Create or atomically replace a seat hold (BKG-02)",
+    description: "Creation takes unique unitIds. Replacement also requires an owned bookingId and expectedVersion. A replacement preserves the original expiry. Cookie-authenticated requests require an allowed Origin.",
+    security: [{ [bearerAuth.name]: [] }, { [guestCheckout.name]: [] }],
+    request: { params: showtimeParamsSchema, headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }), body: requiredShowtimeBody(holdRequest) },
+    responses: {
+      201: holdResponse("Created a 10-minute hold."),
+      200: holdResponse("Replaced the seat selection with the original deadline."),
+      400: jsonError("Malformed JSON or unsupported Content-Type."),
+      401: jsonError("Missing, invalid or expired Customer or Guest credentials."),
+      403: jsonError("Disallowed role or origin."),
+      404: jsonError("Showtime or booking missing or outside the authorized scope."),
+      409: jsonError("HOLD_EXPIRED, SHOWTIME_CLOSED, SEAT_UNAVAILABLE, CHECKOUT_LOCKED, IDEMPOTENCY_CONFLICT or BOOKING_VERSION_CONFLICT."),
+      413: jsonError("Request body exceeds the configured limit."),
+      422: jsonError("Invalid request, units, or isolated-seat selection."),
+      429: jsonError("Request rate limit or active-hold cap exceeded."),
+    },
+  });
   const generator = new OpenApiGeneratorV31(registry.definitions);
-  return generator.generateDocument({
+  const document = generator.generateDocument({
     openapi: "3.1.0",
     info: {
       title: "Cinema Booking System — Core Service API",
@@ -1717,6 +1778,10 @@ export function buildCoreOpenApiDocument() {
         description: "Scoped showtime reads and scheduling options.",
       },
       {
+        name: "Seat reservations",
+        description: "Public seat inventory, Guest and Customer holds, and committed availability updates.",
+      },
+      {
         name: "Authentication",
         description: "Customer registration, email verification, credential sign-in, single-use refresh rotation, and logout.",
       },
@@ -1742,4 +1807,11 @@ export function buildCoreOpenApiDocument() {
       },
     ],
   });
+  return { ...document, "x-websocket": {
+    path: "/ws",
+    description: "Upgrade from an allowed Origin. Wait for subscribed before requesting BKG-01. On a gap, reconnect, or RESYNC_REQUIRED, reload BKG-01. See API design §§6.5 and 11.8.",
+    clientMessages: ["subscribe", "unsubscribe"],
+    serverMessages: ["subscribed", "seatAvailabilityChanged", "error"],
+    upgradeStatus: [101, 403, 429, 503],
+  } };
 }

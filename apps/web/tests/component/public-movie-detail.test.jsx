@@ -25,6 +25,7 @@ const MOVIE_DETAIL = {
  * @param {{
  *   initialEntries?: import("react-router").InitialEntry[],
  *   initialAuthState?: import("../../src/features/auth/auth-reducer.js").AuthState,
+ *   requestAuthorized?: import("vitest").Mock,
  * }} [options]
  */
 function renderAppRoute({
@@ -37,6 +38,7 @@ function renderAppRoute({
     lastReason: null,
     refreshBlocked: false,
   },
+  requestAuthorized = vi.fn(),
 } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -49,7 +51,7 @@ function renderAppRoute({
     verifyEmail: vi.fn(),
     refresh: vi.fn(),
     logout: vi.fn().mockResolvedValue(undefined),
-    requestAuthorized: vi.fn(),
+    requestAuthorized,
   };
 
   const view = render(
@@ -310,6 +312,7 @@ describe("B11: SCR-PUB-02 movie detail, COMMON-12 & preserved Back navigation", 
 describe("B12: SCR-PUB-02 showtimes filtering, grouping, CHECKOUT-07, SCR-BKG-01 placeholder & role boundary", () => {
   afterEach(() => {
     window.sessionStorage.clear();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -370,6 +373,20 @@ describe("B12: SCR-PUB-02 showtimes filtering, grouping, CHECKOUT-07, SCR-BKG-01
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }
+      if (url.includes(`/showtimes/${SHOWTIME_OPEN}/seats`)) {
+        return new Response(
+          JSON.stringify({
+            showtime: SHOWTIMES[0],
+            serverTime: "2026-12-21T01:00:00.000Z",
+            seatVersion: "1",
+            screenSide: "top",
+            pricingStatus: "no_match",
+            prices: null,
+            units: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
       return new Response(
         JSON.stringify({
           items: showtimes,
@@ -383,9 +400,24 @@ describe("B12: SCR-PUB-02 showtimes filtering, grouping, CHECKOUT-07, SCR-BKG-01
   }
 
   it("B12: groups PUB-05 showtimes by cinema-local Date -> Cluster - Room (Format), supports 4 filters + pagination, enforces CHECKOUT-07 disabled state, and navigates bookable showtimes to SCR-BKG-01", async () => {
+    vi.stubGlobal("WebSocket", class {
+      constructor() {
+        throw new Error("Offline feed");
+      }
+    });
     const fetchSpy = mockMovieAndShowtimes({ totalItems: 25 });
+    const requestAuthorized = vi.fn().mockResolvedValue({
+      showtime: SHOWTIMES[0],
+      serverTime: "2026-12-21T01:00:00.000Z",
+      seatVersion: "1",
+      screenSide: "top",
+      pricingStatus: "no_match",
+      prices: null,
+      units: [],
+    });
     const { router } = renderAppRoute({
       initialEntries: [`/movies/${MOVIE_ID}?page=2`],
+      requestAuthorized,
     });
 
     await waitFor(() => {
@@ -429,7 +461,7 @@ describe("B12: SCR-PUB-02 showtimes filtering, grouping, CHECKOUT-07, SCR-BKG-01
       ),
     ).toBe(true);
 
-    // Bookable showtime link navigates to /showtimes/:showtimeId/seats (SCR-BKG-01 placeholder)
+    // Bookable showtime link navigates to /showtimes/:showtimeId/seats (SCR-BKG-01)
     const openLink = await screen.findByRole("link", {
       name: /09:30.*đặt vé/i,
     });
@@ -443,8 +475,12 @@ describe("B12: SCR-PUB-02 showtimes filtering, grouping, CHECKOUT-07, SCR-BKG-01
       expect(router.state.location.pathname).toBe(
         `/showtimes/${SHOWTIME_OPEN}/seats`,
       );
-      expect(screen.getByText("SCR-BKG-01")).toBeInTheDocument();
-      expect(screen.getByText(new RegExp(SHOWTIME_OPEN))).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { level: 1, name: "Đào, Phở và Piano" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { level: 2, name: /ghế đã chọn/i }),
+      ).toBeInTheDocument();
     });
   });
 

@@ -43,10 +43,10 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
             {
               index: true,
               lazy: async () => {
-                const mod = await import(
-                  "../pages/seat-selection-placeholder-page.jsx"
+                const { SeatSelectionRoute } = await import(
+                  "../features/booking/seat-selection.jsx"
                 );
-                return { Component: mod.SeatSelectionPlaceholderPage };
+                return { Component: SeatSelectionRoute };
               },
             },
           ],

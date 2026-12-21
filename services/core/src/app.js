@@ -27,9 +27,10 @@ import { createShowtimeRouter } from "./routes/showtimes.js";
  *   db: import("knex").Knex,
  *   logger: import("pino").Logger,
  *   extraRoutes?: (app: import("express").Express) => void,
+ *   resolveSeatPrices?: import("./routes/showtimes.js").ResolveSeatPrices,
  * }} deps
  */
-export function createApp({ config, db, logger, extraRoutes }) {
+export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices }) {
   const app = express();
   const allowedOrigins = new Set(config.CORS_ALLOWED_ORIGINS);
   const rateLimiters = createCoreRateLimiters(config);
@@ -83,7 +84,7 @@ export function createApp({ config, db, logger, extraRoutes }) {
   app.use(createAdminPricingRouter({ db, config }));
   app.use(createAdminCatalogRouter({ db, config }));
   const authenticate = createAuthenticate({ config, userAuthRepository: createUserAuthRepository(db) });
-  app.use(createShowtimeRouter({ db, authenticate }));
+  app.use(createShowtimeRouter({ db, config, rateLimiters, authenticate, resolveSeatPrices }));
 
   if (typeof extraRoutes === "function") {
     extraRoutes(app);

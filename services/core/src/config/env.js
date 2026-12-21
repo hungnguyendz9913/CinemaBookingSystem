@@ -187,6 +187,12 @@ const coreEnvSchema = z
     LOG_LEVEL: z
       .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
       .default("info"),
+    HOLD_ACTIVE_PRINCIPAL_MAX: positiveIntWithDefault(3),
+    HOLD_ACTIVE_IP_MAX: positiveIntWithDefault(12),
+    HOLD_REQUEST_PRINCIPAL_MAX: positiveIntWithDefault(12),
+    HOLD_REQUEST_IP_MAX: positiveIntWithDefault(30),
+    SEAT_FEED_IP_MAX: positiveIntWithDefault(12),
+    SEAT_FEED_MESSAGE_MAX: positiveIntWithDefault(24),
     JSON_BODY_LIMIT: z.string().min(1).default("100kb"),
     JWT_ISSUER: z.string().min(1).default("cinema-core"),
     JWT_AUDIENCE: z.string().min(1).default("cinema-web"),

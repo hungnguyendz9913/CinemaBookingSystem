@@ -504,7 +504,8 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
     await user.click(
       await screen.findByRole("link", { name: "Chỉnh sửa phim River" }),
     );
-    const titleInput = await screen.findByDisplayValue("River");
+    const titleInput = await screen.findByRole("textbox", { name: /^tên phim$/i });
+    expect(titleInput).toHaveValue("River");
     await user.type(titleInput, " Edited");
     expect(titleInput).toHaveValue("River Edited");
 

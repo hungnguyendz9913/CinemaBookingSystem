@@ -127,8 +127,12 @@ test.describe("Public Movie & Showtime Discovery E2E (UC-06, SCR-PUB-01, SCR-PUB
     await expect(page).toHaveURL(
       new RegExp(`/showtimes/${BOOKABLE_SHOWTIME_ID}/seats$`),
     );
-    await expect(page.getByText("SCR-BKG-01")).toBeVisible();
-    await expect(page.getByText(new RegExp(BOOKABLE_SHOWTIME_ID))).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Dòng Sông Ký Ức" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 2, name: /ghế đã chọn/i }),
+    ).toBeVisible();
 
     // Archived movie returns COMMON-12 404 state
     await page.goto(`/movies/${ARCHIVED_MOVIE_ID}`);
@@ -179,7 +183,12 @@ test.describe("Public Movie & Showtime Discovery E2E (UC-06, SCR-PUB-01, SCR-PUB
     await expect(page).toHaveURL(
       new RegExp(`/showtimes/${BOOKABLE_SHOWTIME_ID}/seats$`),
     );
-    await expect(page.getByText("SCR-BKG-01")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Dòng Sông Ký Ức" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 2, name: /ghế đã chọn/i }),
+    ).toBeVisible();
 
     // Sign out -> Staff flow
     await page.getByRole("button", { name: /đăng xuất/i }).click();
