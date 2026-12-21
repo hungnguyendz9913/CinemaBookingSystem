@@ -5,7 +5,7 @@ import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/config/env.js";
 import { createLogger } from "../../src/config/logger.js";
 import { signAccessToken } from "../../src/services/access-token.js";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createKnexConfig } from "../../knexfile.js";
 import { createShowtimeRepository } from "../../src/repositories/showtime-repository.js";
 
@@ -339,6 +339,7 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
       const tokens = new Map();
       /** @type {import("express").Express} */
       let app;
+      let operationsRoomId;
       const base = "/api/v1/operations/showtimes";
 
       beforeAll(async () => {
@@ -392,6 +393,17 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
         });
       });
 
+      beforeEach(async () => {
+        operationsRoomId = randomUUID();
+        await db("screening_rooms").insert({
+          id: operationsRoomId,
+          cinema_cluster_id: clusterId,
+          name: `Test Room ${operationsRoomId}`,
+          is_active: true,
+        });
+        await publishLayout(operationsRoomId, randomUUID());
+      });
+
       function as(role, method, path = base) {
         const client = request(app);
         return client[method](path).set(
@@ -403,6 +415,7 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
       function schedule(hours) {
         return {
           ...draftInput(),
+          roomId: operationsRoomId,
           scheduledStart: new Date(
             Date.now() + (hours < 0 ? hours : hours + 720) * 3_600_000,
           ).toISOString(),
@@ -458,6 +471,14 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
               .expect(200)
           ).body.format,
         ).toBe("imax");
+      });
+
+      it("creates a draft when the same interval is occupied in another room", async () => {
+        const occupied = showtime("19:00", "20:45");
+        await db("showtimes").insert(occupied);
+        await as("manager", "post")
+          .send({ ...schedule(0), scheduledStart: occupied.scheduled_start })
+          .expect(201);
       });
 
       it("accepts adjacent room intervals and returns SHOWTIME_OVERLAP to the concurrent loser", async () => {
