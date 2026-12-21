@@ -48,8 +48,21 @@ export function createPriceTableRepository(db, overrides = {}) {
      * @template T
      * @param {(queries: ReturnType<typeof pricingQueries>) => Promise<T>} work
      */
-    transaction(work) {
-      return db.transaction((trx) => work(pricingQueries(trx, overrides)));
+    transaction(work, { snapshot = false } = {}) {
+      return db.transaction(
+        async (trx) => {
+          if (!snapshot) {
+            // Serialize Admin writers before any read. Plain SELECTs (including checkout) remain concurrent.
+            await trx.raw(
+              "LOCK TABLE price_tables IN SHARE ROW EXCLUSIVE MODE",
+            );
+          }
+          return work(pricingQueries(trx, overrides));
+        },
+        snapshot
+          ? { isolationLevel: "repeatable read", readOnly: true }
+          : { isolationLevel: "read committed" },
+      );
     },
   };
 }
@@ -146,10 +159,8 @@ function pricingQueries(db, overrides) {
         .offset((params.page - 1) * params.pageSize);
       applyFilters(rowsQuery, params);
 
-      const [countResult, rows] = await Promise.all([
-        countQuery.first(),
-        rowsQuery,
-      ]);
+      const countResult = await countQuery.first();
+      const rows = await rowsQuery;
 
       return {
         rows: /** @type {PriceTableDbRow[]} */ (/** @type {unknown} */ (rows)),
