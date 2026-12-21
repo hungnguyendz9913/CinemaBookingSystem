@@ -29,6 +29,13 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
       children: [
         { index: true, Component: HomePage },
         {
+          path: "showtimes/:showtimeId/seats",
+          lazy: async () => {
+            const { SeatSelectionRoute } = await import("../features/booking/seat-selection.jsx");
+            return { Component: SeatSelectionRoute };
+          },
+        },
+        {
           path: "booking-lookup",
           element: (
             <WorkspacePlaceholderPage

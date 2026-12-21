@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ROLES } from "@cinema-booking-system/shared/contracts";
 import {
   AuthSessionProvider,
@@ -1291,5 +1291,75 @@ describe("Showtime operations — SCR-OPS-01 through SCR-OPS-03", () => {
     );
     expect(write.mock.calls[0][0].idempotencyKey).toBe(write.mock.calls[1][0].idempotencyKey);
     expect(read).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("SCR-BKG-01 seat selection", () => {
+  const id = "00000000-0000-4000-8000-000000000005";
+  const unitId = "00000000-0000-4000-8000-000000000008";
+  const bookingId = "00000000-0000-4000-8000-000000000006";
+  const seatPath = `/showtimes/${id}/seats`;
+  const concessionsPath = `/checkout/${bookingId}/concessions`;
+  const snapshot = {
+    showtime: { id, movieTitle: "River", cinema: { name: "Riverside" }, roomName: "Room 1",
+      scheduledStart: "2030-12-20T12:00:00Z", format: "2d", bookable: true },
+    serverTime: "2030-12-20T11:00:00Z", seatVersion: "1", screenSide: "top", pricingStatus: "no_match", prices: null,
+    units: [{ unitId, seatType: "regular", status: "available", slots: [{ label: "A1", gridX: 0, gridY: 0, rowLabel: "A", segmentIndex: 0 }] }],
+  };
+
+  beforeEach(() => vi.stubGlobal("WebSocket", class { constructor() { throw new Error("Offline feed"); } }));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+  });
+
+  it("supports keyboard selection, shows a server hold and continues to the authorized checkout route", async () => {
+    const held = { bookingId, showtimeId: id, unitIds: [unitId], bookingVersion: "b1", serverTime: snapshot.serverTime, expiresAt: "2030-12-20T11:10:00Z" };
+    const requestAuthorized = vi.fn().mockImplementation((path) => path.endsWith("/holds") ? held : snapshot);
+    const { router } = renderApp({ initialEntries: [seatPath], initialAuthState: authedState(DEMO_USERS.customer),
+      authApi: { requestAuthorized },
+      extraRoutes: [{ path: "checkout/:bookingId/concessions", element: <h1>Concessions fixture</h1> }],
+    });
+    const user = userEvent.setup();
+    const seat = await screen.findByRole("button", { name: /A1.*Còn trống/i });
+    seat.focus();
+    await user.keyboard("{Enter}");
+    expect(seat).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText(/Thời gian giữ ghế/i)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Giữ ghế" }));
+    expect(await screen.findByText("Thời gian giữ ghế")).toBeInTheDocument();
+    expect(requestAuthorized).toHaveBeenCalledWith(`/showtimes/${id}/holds`, expect.objectContaining({
+      method: "POST", idempotencyKey: expect.any(String), body: { unitIds: [unitId] },
+    }), "in-memory-jwt");
+    await user.click(screen.getByRole("button", { name: "Tiếp tục" }));
+    expect(router.state.location.pathname).toBe(concessionsPath);
+    expect(await screen.findByRole("heading", { name: "Concessions fixture" })).toBeInTheDocument();
+  });
+
+  it("refreshes conflicts and never displays ownership inferred from a public held flag", async () => {
+    const requestAuthorized = vi.fn()
+      .mockResolvedValueOnce(snapshot)
+      .mockRejectedValueOnce({ status: 409, code: "SEAT_UNAVAILABLE" })
+      .mockResolvedValue({ ...snapshot, units: [{ ...snapshot.units[0], status: "held" }] });
+    renderApp({ initialEntries: [seatPath], initialAuthState: authedState(DEMO_USERS.customer), authApi: { requestAuthorized } });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /A1.*Còn trống/i }));
+    await user.click(screen.getByRole("button", { name: "Giữ ghế" }));
+    expect(await screen.findByRole("button", { name: /A1.*Đang được giữ/i })).toBeDisabled();
+    expect(screen.queryByText(/Thời gian giữ ghế/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tiếp tục" })).not.toBeInTheDocument();
+  });
+
+  it("restores a held selection only through the authorized booking read on reload", async () => {
+    sessionStorage.setItem(`cinema:seat-booking:${DEMO_USERS.customer.id}:${id}`, bookingId);
+    const heldSnapshot = { ...snapshot, units: [{ ...snapshot.units[0], status: "held" }] };
+    const requestAuthorized = vi.fn().mockImplementation((path) => path === `/bookings/${bookingId}` ? {
+      id: bookingId, showtime: snapshot.showtime, status: "pending", heldUnitIds: [unitId], bookingVersion: "b1",
+      serverTime: snapshot.serverTime, holdExpiresAt: "2030-12-20T11:09:00Z", checkoutLocked: false,
+    } : heldSnapshot);
+    renderApp({ initialEntries: [seatPath], initialAuthState: authedState(DEMO_USERS.customer), authApi: { requestAuthorized } });
+    expect(await screen.findByRole("button", { name: /A1.*Bạn đang giữ/i })).toHaveAttribute("aria-pressed", "true");
+    expect(requestAuthorized).toHaveBeenCalledWith(`/bookings/${bookingId}`, expect.anything(), "in-memory-jwt");
+    expect(screen.getByRole("button", { name: "Tiếp tục" })).toBeEnabled();
   });
 });
