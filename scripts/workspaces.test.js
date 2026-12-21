@@ -258,7 +258,14 @@ test("lint and typecheck alone leave the workspace pending", () => {
   expect(result.status).toBe(0);
   expect(result.stdout).toContain("services=[]");
 });
-const jobs = parse(readFileSync(".github/workflows/ci.yml", "utf8")).jobs;
+const workflow = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+const { jobs } = workflow;
+test("CI triggers on pull requests and pushes to main", () => {
+  expect(workflow.on).toEqual({
+    pull_request: null,
+    push: { branches: ["main"] },
+  });
+});
 test("the build step follows the workspace build flag", () => {
   const build = jobs.verify.steps.find((step) => step.run === "pnpm run build");
   expect(build.if).toBe("steps.plan.outputs.build == 'true'");
