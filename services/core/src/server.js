@@ -5,6 +5,10 @@ import { parseEnv } from "./config/env.js";
 import { createLogger } from "./config/logger.js";
 import { createDb } from "./db/knex.js";
 import { createOutboxWorker } from "./workers/outbox-worker.js";
+import { startSeatExpiryWorker } from "./workers/seat-expiry-worker.js";
+import { attachSeatFeed } from "./services/seat-feed.js";
+
+export { attachSeatFeed };
 
 /**
  * Boot the Core HTTP service with fail-fast environment validation and graceful shutdown.
@@ -17,15 +21,24 @@ export function startServer(rawEnv = process.env) {
   const app = createApp({ config, db, logger });
   const outboxWorker = createOutboxWorker({ db, config, logger });
   outboxWorker.start();
+  const stopSeatExpiryWorker = startSeatExpiryWorker({ db, logger });
 
   const server = app.listen(config.PORT, () => {
     logger.info({ port: config.PORT, env: config.NODE_ENV }, "Core service listening");
   });
+  const seatFeed = attachSeatFeed(server, { db, config, logger });
 
   const shutdown = async (signal) => {
     logger.info({ signal }, "Shutting down Core service");
     outboxWorker.stop();
+    try {
+      const stopSeatFeed = await seatFeed;
+      await stopSeatFeed();
+    } catch (err) {
+      logger.warn({ err }, "Seat feed shutdown failed");
+    }
     server.close(async () => {
+      await stopSeatExpiryWorker();
       await db.destroy();
       process.exit(0);
     });
