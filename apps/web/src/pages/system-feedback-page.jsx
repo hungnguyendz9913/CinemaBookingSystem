@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import {
   isRouteErrorResponse,
   Link,
@@ -6,7 +6,7 @@ import {
   useNavigate,
   useRouteError,
 } from "react-router";
-import { ROLES } from "@cinema-booking-system/shared/contracts";
+import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
 import { useAuthSession } from "../features/auth/auth-context.jsx";
 import { getDefaultHomeForRole } from "../features/auth/redirect.js";
 import {
@@ -20,6 +20,7 @@ import { Alert } from "../components/ui/alert.jsx";
 import { Badge } from "../components/ui/badge.jsx";
 import { Button } from "../components/ui/button.jsx";
 import { Card } from "../components/ui/card.jsx";
+import { cn } from "../lib/cn.js";
 
 const LazyOpsAdminShell = lazy(() =>
   import("../components/shells/ops-admin-shell.jsx").then((mod) => ({
@@ -33,67 +34,20 @@ const OPERATIONAL_ROLE_SET = new Set([
   ROLES.ADMIN,
 ]);
 
-/**
- * @typedef {"neutral" | "success" | "warning" | "error" | "info"} AlertVariant
- */
-
-/** @type {Record<string, { code: string, badge: string, title: string, description: string, alertVariant: AlertVariant, alertRole: "alert" | "status" }>} */
-const MODE_CONFIG = {
-  unauthenticated: {
-    code: "401",
-    badge: "AUTH-08 · Cần đăng nhập",
-    title: "Phiên đăng nhập đã hết hạn hoặc chưa xác thực",
-    description:
-      "Vui lòng đăng nhập lại để tiếp tục truy cập nội dung và thao tác được bảo vệ.",
-    alertVariant: "warning",
-    alertRole: "alert",
-  },
-  forbidden: {
-    code: "403",
-    badge: "AUTH-09 · Không đủ quyền",
-    title: "Không có quyền truy cập",
-    description:
-      "Tài khoản hiện tại không có quyền truy cập trang này. Hệ thống không tự chuyển hướng lặp lại.",
-    alertVariant: "warning",
-    alertRole: "alert",
-  },
-  not_found: {
-    code: "404",
-    badge: "COMMON-12 · Không tìm thấy",
-    title: "Không tìm thấy trang hoặc tài nguyên",
-    description:
-      "Đường dẫn hoặc tài nguyên bạn truy cập không tồn tại hoặc nằm ngoài phạm vi được phép xem.",
-    alertVariant: "neutral",
-    alertRole: "status",
-  },
-  session_rejected: {
-    code: "403",
-    badge: "AUTH-10 · Phiên bị từ chối",
-    title: "Không thể xác minh phiên đăng nhập",
-    description:
-      "Yêu cầu làm mới phiên đã bị từ chối theo chính sách bảo mật. Vui lòng đăng nhập lại từ trang chính thức.",
-    alertVariant: "error",
-    alertRole: "alert",
-  },
-  rate_limited: {
-    code: "429",
-    badge: "COMMON-11 · Tạm giới hạn",
-    title: "Tạm thời giới hạn thao tác",
-    description:
-      "Bạn đã gửi quá nhiều yêu cầu trong thời gian ngắn. Vui lòng chờ một lúc trước khi thử lại.",
-    alertVariant: "warning",
-    alertRole: "status",
-  },
-  server_error: {
-    code: "500",
-    badge: "COMMON-05 · Lỗi hệ thống",
-    title: "Đã xảy ra lỗi hệ thống",
-    description:
-      "Không thể hoàn tất hiển thị trang lúc này. Vui lòng thử lại hoặc quay về trang được phép.",
-    alertVariant: "error",
-    alertRole: "alert",
-  },
+const MODE_SEED_ERRORS = {
+  unauthenticated: { status: 401, code: ERROR_CODES.AUTH_UNAUTHORIZED },
+  forbidden: { status: 403, code: ERROR_CODES.AUTH_FORBIDDEN },
+  session_rejected: { status: 403, code: ERROR_CODES.AUTH_ORIGIN_FORBIDDEN },
+  not_found: { status: 404, code: ERROR_CODES.RESOURCE_NOT_FOUND },
+  rate_limited: { status: 429, code: ERROR_CODES.RATE_LIMIT_EXCEEDED },
+  server_error: { status: 500, code: ERROR_CODES.INTERNAL_ERROR },
 };
+
+const primaryLinkClass =
+  "inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-semibold text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] sm:w-auto";
+
+const outlineLinkClass =
+  "inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] px-4 py-2.5 text-sm font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] sm:w-auto";
 
 function ShellSuspenseFallback() {
   return (
@@ -122,6 +76,9 @@ function ShellSuspenseFallback() {
  *   retryAfterSeconds?: number | null,
  *   onRetry?: (() => void) | null,
  *   signInTarget?: string,
+ *   backTo?: { to: string, label: string } | null,
+ *   focusHeadingOnMount?: boolean,
+ *   className?: string,
  * }} [props]
  */
 export function SystemFeedbackPage({
@@ -132,23 +89,36 @@ export function SystemFeedbackPage({
   retryAfterSeconds = null,
   onRetry = null,
   signInTarget = undefined,
+  backTo = null,
+  focusHeadingOnMount = true,
+  className = undefined,
 } = {}) {
   const { user, isAuthenticated, logout } = useAuthSession();
   const navigate = useNavigate();
   const location = useLocation();
-  const cfg = MODE_CONFIG[mode] ?? MODE_CONFIG.not_found;
+  const headingRef = useRef(/** @type {HTMLHeadingElement | null} */ (null));
+
+  const seed =
+    MODE_SEED_ERRORS[mode] ?? MODE_SEED_ERRORS.not_found;
+  const descriptor = mapApiErrorToFeedback({
+    ...seed,
+    requestId,
+    retryAfterSeconds,
+  });
+
   const permittedHome = getDefaultHomeForRole(user?.role);
   const safeRequestId = sanitizeRequestId(requestId);
   const resolvedSignInTarget =
     signInTarget ??
-    (mode === "unauthenticated" ? buildSafeSignInTarget(location) : "/sign-in");
-  const resolvedDescription =
-    description ??
-    (mode === "rate_limited" &&
-    typeof retryAfterSeconds === "number" &&
-    retryAfterSeconds > 0
-      ? `Bạn đã gửi quá nhiều yêu cầu trong thời gian ngắn. Vui lòng chờ ${retryAfterSeconds} giây trước khi thử lại.`
-      : cfg.description);
+    (descriptor.mode === "unauthenticated"
+      ? buildSafeSignInTarget(location)
+      : "/sign-in");
+
+  useEffect(() => {
+    if (focusHeadingOnMount) {
+      headingRef.current?.focus();
+    }
+  }, [focusHeadingOnMount, descriptor.mode]);
 
   async function handleSwitchAccount() {
     if (isAuthenticated) {
@@ -166,7 +136,7 @@ export function SystemFeedbackPage({
       navigate(-1);
       return;
     }
-    navigate(permittedHome, { replace: true });
+    navigate(backTo?.to ?? permittedHome, { replace: true });
   }
 
   function handleRetry() {
@@ -177,44 +147,46 @@ export function SystemFeedbackPage({
     window.location.reload();
   }
 
-  const requiresSignIn =
-    mode === "unauthenticated" || mode === "session_rejected";
-  const showRetryAction = mode === "server_error" || mode === "rate_limited";
+  const showRetryAction =
+    descriptor.mode === "server_error" || descriptor.mode === "rate_limited";
 
   return (
     <section
       aria-labelledby="sys-feedback-heading"
-      className="mx-auto my-6 max-w-xl"
+      className={cn("mx-auto my-6 max-w-xl", className)}
     >
       <Card className="space-y-5">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={cfg.alertVariant === "error" ? "error" : "warning"}>
-            {cfg.badge}
+          <Badge
+            variant={descriptor.alertVariant === "error" ? "error" : "warning"}
+          >
+            {descriptor.badge}
           </Badge>
         </div>
 
         <div className="space-y-2">
           <h1
+            ref={headingRef}
             id="sys-feedback-heading"
             tabIndex={-1}
-            className="text-[28px] font-bold leading-tight text-[var(--foreground)] md:text-[32px]"
+            className="text-[28px] font-bold leading-tight text-[var(--foreground)] focus:outline-none md:text-[32px]"
           >
-            {title ?? cfg.title}
+            {title ?? descriptor.title}
           </h1>
           <p className="text-base text-[var(--muted-foreground)]">
-            {resolvedDescription}
+            {description ?? descriptor.description}
           </p>
         </div>
 
         <Alert
-          variant={cfg.alertVariant}
-          role={cfg.alertRole}
-          title={`Mã trạng thái ${cfg.code}`}
+          variant={descriptor.alertVariant}
+          role={descriptor.alertRole}
+          title={`Mã trạng thái ${descriptor.status}`}
         >
           <p>
-            {mode === "session_rejected"
+            {descriptor.mode === "session_rejected"
               ? "Tự động làm mới phiên đã dừng để đảm bảo an toàn."
-              : mode === "unauthenticated"
+              : descriptor.mode === "unauthenticated"
                 ? "Hãy đăng nhập để tiếp tục tại điểm đến hợp lệ."
                 : "Chọn một điểm đến hợp lệ bên dưới để tiếp tục sử dụng hệ thống."}
           </p>
@@ -224,18 +196,16 @@ export function SystemFeedbackPage({
         </Alert>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-          {requiresSignIn ? (
-            <Link
-              to={resolvedSignInTarget}
-              className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-semibold text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] sm:w-auto"
-            >
+          {descriptor.requiresSignIn ? (
+            <Link to={resolvedSignInTarget} className={primaryLinkClass}>
               Đăng nhập
             </Link>
+          ) : backTo ? (
+            <Link to={backTo.to} className={primaryLinkClass}>
+              {backTo.label}
+            </Link>
           ) : (
-            <Link
-              to={permittedHome}
-              className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-semibold text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] sm:w-auto"
-            >
+            <Link to={permittedHome} className={primaryLinkClass}>
               Về trang được phép
             </Link>
           )}
@@ -258,16 +228,13 @@ export function SystemFeedbackPage({
             </Button>
           )}
 
-          {requiresSignIn && (
-            <Link
-              to={permittedHome}
-              className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] px-4 py-2.5 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--muted)] sm:w-auto"
-            >
-              Về trang chủ
+          {descriptor.requiresSignIn && (
+            <Link to={backTo?.to ?? permittedHome} className={outlineLinkClass}>
+              {backTo?.label ?? "Về trang chủ"}
             </Link>
           )}
 
-          {mode === "forbidden" && (
+          {descriptor.mode === "forbidden" && (
             <Button
               variant="ghost"
               className="w-full sm:w-auto"

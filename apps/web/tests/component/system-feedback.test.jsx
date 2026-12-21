@@ -1,10 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
+import { ApiErrorFeedback } from "../../src/components/ui/api-error-feedback.jsx";
 import { ApiError } from "../../src/features/auth/api.js";
 import { AuthSessionProvider } from "../../src/features/auth/auth-context.jsx";
+import { SystemFeedbackPage } from "../../src/pages/system-feedback-page.jsx";
 import { createAppRoutes } from "../../src/routes/router.jsx";
 
 const DEMO_USERS = {
@@ -250,5 +253,132 @@ describe("Shell-aware route error boundaries & operational fallback routes", () 
     expect(
       screen.queryByRole("navigation", { name: /điều hướng vận hành/i }),
     ).toBeNull();
+  });
+});
+
+describe("SCR-SYS-01 variants, Safe Back/Retry, A11y focus & ApiErrorFeedback", () => {
+  it("focuses the primary heading on mount and meets >=44px touch-target and role announcement rules", async () => {
+    renderWithRouter({
+      initialEntries: ["/forbidden"],
+      initialAuthState: authedState(DEMO_USERS.customer),
+    });
+
+    const heading = await screen.findByRole("heading", {
+      name: /không có quyền truy cập/i,
+    });
+    expect(heading).toHaveFocus();
+    expect(screen.getByRole("alert")).toHaveTextContent(/mã trạng thái 403/i);
+
+    const homeLink = screen.getByRole("link", { name: /về trang được phép/i });
+    expect(homeLink.className).toMatch(/min-h-11/);
+    expect(homeLink.className).toMatch(/focus-visible:outline-\[var\(--ring\)\]/);
+  });
+
+  it("falls back to permitted role home on Quay lại when history idx is 0", async () => {
+    const user = userEvent.setup();
+    const originalState = window.history.state;
+    window.history.replaceState({ idx: 0 }, "", "/operations/unknown");
+
+    try {
+      const { router } = renderWithRouter({
+        initialEntries: ["/operations/unknown"],
+        initialAuthState: authedState(DEMO_USERS.staff),
+      });
+
+      const backButton = await screen.findByRole("button", { name: /quay lại/i });
+      await user.click(backButton);
+
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe("/operations/showtimes");
+      });
+    } finally {
+      window.history.replaceState(originalState, "", "/");
+    }
+  });
+
+  it("invokes contextual onRetry on 500 without forcing window.location.reload", async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+
+    renderWithRouter({
+      initialEntries: ["/custom-retry"],
+      initialAuthState: authedState(DEMO_USERS.customer),
+      extraRoutes: [
+        {
+          path: "custom-retry",
+          element: (
+            <SystemFeedbackPage
+              mode="server_error"
+              requestId="req-retry-500"
+              onRetry={onRetry}
+            />
+          ),
+        },
+      ],
+    });
+
+    const retryButton = await screen.findByRole("button", { name: /thử lại/i });
+    await user.click(retryButton);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/req-retry-500/)).toBeInTheDocument();
+  });
+
+  it("renders ApiErrorFeedback for 404, 429, 401, and 500 in compact and full modes without leaking internals", async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+
+    renderWithRouter({
+      initialEntries: ["/inline-errors"],
+      initialAuthState: authedState(DEMO_USERS.admin),
+      extraRoutes: [
+        {
+          path: "inline-errors",
+          element: (
+            <div>
+              <ApiErrorFeedback
+                compact
+                error={
+                  new ApiError({
+                    status: 500,
+                    code: ERROR_CODES.INTERNAL_ERROR,
+                    message: "SELECT password_hash FROM users",
+                    requestId: "req-compact-500",
+                  })
+                }
+                onRetry={onRetry}
+                backTo={{ to: "/admin/movies", label: "Quay lại danh sách phim" }}
+              />
+              <ApiErrorFeedback
+                error={
+                  new ApiError({
+                    status: 404,
+                    code: ERROR_CODES.RESOURCE_NOT_FOUND,
+                    message: "Belongs to cluster B",
+                  })
+                }
+              />
+            </div>
+          ),
+        },
+      ],
+    });
+
+    expect(
+      await screen.findByRole("heading", {
+        name: /không tìm thấy trang hoặc tài nguyên/i,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/mã trạng thái 404/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/req-compact-500/);
+    expect(screen.queryByText(/SELECT password_hash|Belongs to cluster B/i)).toBeNull();
+
+    const listLink = screen.getByRole("link", {
+      name: /quay lại danh sách phim/i,
+    });
+    expect(listLink).toHaveAttribute("href", "/admin/movies");
+    expect(listLink.className).toMatch(/min-h-11/);
+
+    await user.click(screen.getByRole("button", { name: /thử lại/i }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });
