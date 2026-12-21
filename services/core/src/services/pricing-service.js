@@ -338,13 +338,13 @@ export function createPricingService({
       const selections = normalizeConcessionRequests(concessionRequests);
       const uniqueComboIds = selections.map((item) => item.comboId);
 
-      const [activeRows, holidayDates, comboRows] = await Promise.all([
-        priceTableRepository.listAllActivePriceTables(),
-        priceTableRepository.listActiveHolidayDates(),
+      // Execute reads sequentially so a shared Knex transaction client never overlaps pg.Client queries (pg@9.0).
+      const activeRows = await priceTableRepository.listAllActivePriceTables();
+      const holidayDates = await priceTableRepository.listActiveHolidayDates();
+      const comboRows =
         concessionComboRepository && uniqueComboIds.length > 0
-          ? concessionComboRepository.findCombosByIds(uniqueComboIds)
-          : Promise.resolve(/** @type {any[]} */ ([])),
-      ]);
+          ? await concessionComboRepository.findCombosByIds(uniqueComboIds)
+          : /** @type {any[]} */ ([]);
 
       return calculateBookingPriceQuote({
         showtime: {

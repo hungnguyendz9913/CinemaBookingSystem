@@ -9,7 +9,7 @@ import {
 } from "../services/showtime-lifecycle.js";
 
 /** @param {import("knex").Knex} db */
-function showtimeSummaries(db) {
+export function showtimeSummaries(db) {
   return db("showtimes as s")
     .join("movies as m", "m.id", "s.movie_id")
     .join("screening_rooms as r", "r.id", "s.screening_room_id")
