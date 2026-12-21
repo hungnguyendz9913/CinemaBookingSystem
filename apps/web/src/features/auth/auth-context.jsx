@@ -67,10 +67,10 @@ export function AuthSessionProvider({
   const applyAuthenticatedSession = useCallback(
     /**
      * @param {any} session
-     * @param {{ expectedGeneration?: number }} [options]
+     * @param {{ expectedGeneration?: number, forceBumpGeneration?: boolean }} [options]
      */
     (session, options = {}) => {
-      const { expectedGeneration } = options;
+      const { expectedGeneration, forceBumpGeneration = false } = options;
       if (
         expectedGeneration !== undefined &&
         expectedGeneration !== sessionGenerationRef.current
@@ -80,13 +80,18 @@ export function AuthSessionProvider({
       if (!session?.accessToken) {
         return false;
       }
+      const prevUser = activeUserRef.current;
       const nextUser = session.user ?? null;
+      const identityChanged = hasAuthIdentityChanged(prevUser, nextUser);
+      const newlyAuthenticated = !prevUser && Boolean(nextUser);
       // Protected queries may start as their route mounts. Make the new
       // credential available before dispatch and before cache observers run.
       accessTokenRef.current = session.accessToken;
-      if (hasAuthIdentityChanged(activeUserRef.current, nextUser)) {
-        sessionGenerationRef.current += 1;
+      if (identityChanged) {
         queryClient.clear();
+      }
+      if (identityChanged || newlyAuthenticated || forceBumpGeneration) {
+        sessionGenerationRef.current += 1;
       }
       dispatchState({ type: AUTH_ACTIONS.AUTHENTICATED, payload: session });
       return true;
@@ -119,14 +124,25 @@ export function AuthSessionProvider({
   );
 
   const coordinatorRef = useRef(null);
+  const refreshSessionRef = useRef(
+    /** @type {(() => Promise<any>) | null} */ (null),
+  );
   const getCoordinator = useCallback(() => {
     if (coordinatorRef.current === null) {
       coordinatorRef.current = createRefreshCoordinator({
         onExternalSession: (session) => {
           applyAuthenticatedSession(session);
         },
+        onExternalAuthenticated: (session) => {
+          applyAuthenticatedSession(session, { forceBumpGeneration: true });
+        },
         onExternalCleared: (reason) => {
           clearPrivateState(reason);
+        },
+        onExternalLoginFailed: () => {
+          if (stateRef.current.status === "checking") {
+            void refreshSessionRef.current?.();
+          }
         },
       });
     }
@@ -184,6 +200,10 @@ export function AuthSessionProvider({
     }
   }, [applyAuthenticatedSession, authApi, clearPrivateState, dispatchState, getCoordinator]);
 
+  useEffect(() => {
+    refreshSessionRef.current = refreshSession;
+  }, [refreshSession]);
+
   // Guard against React 19 StrictMode double-effect on initial mount so only one /refresh runs.
   const bootstrapStartedRef = useRef(false);
   useEffect(() => {
@@ -197,16 +217,26 @@ export function AuthSessionProvider({
 
   const login = useCallback(
     async ({ email, password }) => {
-      const loginGeneration = ++sessionGenerationRef.current;
-      const session = await authApi.login({ email, password });
-      if (loginGeneration !== sessionGenerationRef.current) {
-        return session;
-      }
-      applyAuthenticatedSession(session, {
-        expectedGeneration: loginGeneration,
-      });
-      getCoordinator().broadcastSession(session);
-      return session;
+      sessionGenerationRef.current += 1;
+      /** @type {number | undefined} */
+      let activeLoginGeneration;
+      return getCoordinator().coordinateLogin(
+        () => {
+          activeLoginGeneration = ++sessionGenerationRef.current;
+          return authApi.login({ email, password });
+        },
+        (session) => {
+          if (
+            activeLoginGeneration === undefined ||
+            activeLoginGeneration !== sessionGenerationRef.current
+          ) {
+            return false;
+          }
+          return applyAuthenticatedSession(session, {
+            expectedGeneration: activeLoginGeneration,
+          });
+        },
+      );
     },
     [applyAuthenticatedSession, authApi, getCoordinator],
   );

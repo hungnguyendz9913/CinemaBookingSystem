@@ -621,6 +621,452 @@ describe("createRefreshCoordinator (single-flight + Web Locks + BroadcastChannel
     externalSender.close();
     coordinator.dispose();
   });
+
+  it("prevents a pending refresh in Tab A from restoring Account A or clearing Account B after Tab B signs in (Issue #49 Bug A)", async () => {
+    /** @type {Set<(event: { data: any }) => void>} */
+    const bus = new Set();
+    class FakeBroadcastChannel {
+      constructor() {
+        this.onmessage = null;
+        this._handler = (event) => {
+          if (this.onmessage) this.onmessage(event);
+        };
+        bus.add(this._handler);
+      }
+      postMessage(data) {
+        for (const handler of bus) {
+          if (handler !== this._handler) handler({ data });
+        }
+      }
+      close() {
+        bus.delete(this._handler);
+      }
+    }
+
+    const accountASession = {
+      accessToken: "jwt-account-a-refreshed",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa1111-1111-4111-8111-111111111111",
+        email: "customer@cinema.local",
+        fullName: "Nguyễn Khách Hàng",
+        role: ROLES.CUSTOMER,
+        cinemaClusterId: null,
+      },
+    };
+    const accountBSession = {
+      accessToken: "jwt-account-b-login",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa3333-3333-4333-8333-333333333333",
+        email: "manager.q1@cinema.local",
+        fullName: "Lê Quản Lý Q1",
+        role: ROLES.MANAGER,
+        cinemaClusterId: "11111111-1111-4111-8111-111111111111",
+      },
+    };
+
+    const tabASessions = vi.fn();
+    const tabBSessions = vi.fn();
+    const tabBCleared = vi.fn();
+    const tabA = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      onExternalSession: tabASessions,
+    });
+    const tabB = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      onExternalSession: tabBSessions,
+      onExternalCleared: tabBCleared,
+    });
+
+    // 1. Tab A starts a refresh for Account A (pending)
+    /** @type {(value: any) => void} */
+    let resolveStaleRefresh = () => {};
+    /** @type {AbortSignal | undefined} */
+    let capturedSignal;
+    const staleRefreshPromise = tabA.refreshOnce({
+      staleAccessToken: "jwt-account-a-old",
+      refreshFn: ({ signal } = {}) => {
+        capturedSignal = signal;
+        return new Promise((resolve) => {
+          resolveStaleRefresh = resolve;
+        });
+      },
+    });
+    await Promise.resolve();
+
+    // 2. Tab B signs in to Account B
+    tabB.broadcastSession(accountBSession);
+    expect(tabASessions).toHaveBeenCalledWith(accountBSession);
+    expect(capturedSignal?.aborted).toBe(true);
+
+    // 3. Tab A's pending refresh resolves late -> MUST be discarded and never restore Account A in Tab B
+    resolveStaleRefresh(accountASession);
+    const staleResult = await staleRefreshPromise;
+    expect(staleResult).toBeNull();
+    expect(tabBSessions).not.toHaveBeenCalled();
+
+    // 4. Even a delayed out-of-order SESSION_REFRESHED from Account A arriving on the channel MUST be rejected by Tab B
+    const delayedSender = new FakeBroadcastChannel();
+    delayedSender.postMessage({
+      type: "SESSION_REFRESHED",
+      session: accountASession,
+      startedAt: Date.now() - 100,
+      timestamp: Date.now(),
+      startClock: 1,
+      clock: 99,
+    });
+    expect(tabBSessions).not.toHaveBeenCalled();
+
+    // 5. A stale refresh error (e.g. AUTH_TOKEN_REUSED) settling after Account B login MUST NOT clear Tab B
+    /** @type {(err: any) => void} */
+    let rejectStaleRefresh = () => {};
+    const failingStaleRefresh = tabA.refreshOnce({
+      staleAccessToken: "jwt-account-b-login",
+      refreshFn: () =>
+        new Promise((_resolve, reject) => {
+          rejectStaleRefresh = reject;
+        }),
+    });
+    await Promise.resolve();
+
+    const accountCSession = {
+      accessToken: "jwt-account-c-login",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa4444-4444-4444-8444-444444444444",
+        email: "admin@cinema.local",
+        fullName: "Phạm Quản Trị",
+        role: ROLES.ADMIN,
+        cinemaClusterId: null,
+      },
+    };
+    tabB.broadcastSession(accountCSession);
+    rejectStaleRefresh({
+      status: 401,
+      code: "AUTH_TOKEN_REUSED",
+      message: "Token family revoked",
+    });
+    await expect(failingStaleRefresh).resolves.toBeNull();
+    expect(tabBCleared).not.toHaveBeenCalled();
+
+    delayedSender.close();
+    tabA.dispose();
+    tabB.dispose();
+  });
+
+  it("synchronizes immediate re-login by the same tab after logout (exact Issue #49 Bug B)", async () => {
+    /** @type {Set<(event: { data: any }) => void>} */
+    const bus = new Set();
+    class FakeBroadcastChannel {
+      constructor() {
+        this.onmessage = null;
+        this._handler = (event) => {
+          if (this.onmessage) this.onmessage(event);
+        };
+        bus.add(this._handler);
+      }
+      postMessage(data) {
+        for (const handler of bus) {
+          if (handler !== this._handler) handler({ data });
+        }
+      }
+      close() {
+        bus.delete(this._handler);
+      }
+    }
+
+    const tabBSessions = vi.fn();
+    const tabBCleared = vi.fn();
+    const tabA = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+    });
+    const tabB = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      onExternalSession: tabBSessions,
+      onExternalCleared: tabBCleared,
+    });
+
+    await tabA.coordinateLogout(async () => {});
+    tabA.broadcastCleared("logout");
+    expect(tabBCleared).toHaveBeenCalledWith("logout");
+
+    const reloginSession = {
+      accessToken: "jwt-same-tab-relogin",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa1111-1111-4111-8111-111111111111",
+        email: "customer@cinema.local",
+        fullName: "Nguyễn Khách Hàng",
+        role: ROLES.CUSTOMER,
+        cinemaClusterId: null,
+      },
+    };
+    tabA.broadcastSession(reloginSession);
+    expect(tabBSessions).toHaveBeenCalledTimes(1);
+    expect(tabBSessions).toHaveBeenCalledWith(reloginSession);
+
+    tabA.dispose();
+    tabB.dispose();
+  });
+
+  it("synchronizes explicit re-login across tabs after the same tab logs out, even with advanced sibling clocks or fresh tabs (Issue #49 Bug B)", async () => {
+    /** @type {Set<(event: { data: any }) => void>} */
+    const bus = new Set();
+    class FakeBroadcastChannel {
+      constructor() {
+        this.onmessage = null;
+        this._handler = (event) => {
+          if (this.onmessage) this.onmessage(event);
+        };
+        bus.add(this._handler);
+      }
+      postMessage(data) {
+        for (const handler of bus) {
+          if (handler !== this._handler) handler({ data });
+        }
+      }
+      close() {
+        bus.delete(this._handler);
+      }
+    }
+
+    const tabASessions = vi.fn();
+    const tabBSessions = vi.fn();
+    const tabBCleared = vi.fn();
+    const tabA = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      onExternalSession: tabASessions,
+    });
+    const tabB = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+      onExternalSession: tabBSessions,
+      onExternalCleared: tabBCleared,
+    });
+
+    // Advance Tab B's local clock ahead of Tab A via local refreshes first
+    await tabB.refreshOnce({
+      staleAccessToken: "jwt-0",
+      refreshFn: async () => ({
+        accessToken: "jwt-1",
+        expiresInSeconds: 900,
+        user: {
+          id: "aaaa1111-1111-4111-8111-111111111111",
+          email: "customer@cinema.local",
+          fullName: "Nguyễn Khách Hàng",
+          role: ROLES.CUSTOMER,
+          cinemaClusterId: null,
+        },
+      }),
+    });
+
+    // 1. Tab A logs out and broadcasts cleared session -> Tab B clears
+    const beforeLogout = Date.now() - 250;
+    await tabA.coordinateLogout(async () => {});
+    tabA.broadcastCleared("logout");
+    expect(tabBCleared).toHaveBeenCalledWith("logout");
+
+    // 2. Delayed events belonging to the terminated session MUST stay rejected
+    const delayedChannel = new FakeBroadcastChannel();
+    delayedChannel.postMessage({
+      type: "SESSION_REFRESHED",
+      session: {
+        accessToken: "jwt-stale-pre-logout",
+        expiresInSeconds: 900,
+        user: {
+          id: "aaaa1111-1111-4111-8111-111111111111",
+          email: "customer@cinema.local",
+          fullName: "Nguyễn Khách Hàng",
+          role: ROLES.CUSTOMER,
+          cinemaClusterId: null,
+        },
+      },
+      startedAt: beforeLogout,
+      timestamp: Date.now(),
+      startClock: 1,
+      clock: 1,
+    });
+    delayedChannel.postMessage({
+      type: "SESSION_AUTHENTICATED",
+      session: {
+        accessToken: "jwt-stale-login-pre-logout",
+        expiresInSeconds: 900,
+        user: {
+          id: "aaaa1111-1111-4111-8111-111111111111",
+          email: "customer@cinema.local",
+          fullName: "Nguyễn Khách Hàng",
+          role: ROLES.CUSTOMER,
+          cinemaClusterId: null,
+        },
+      },
+      timestamp: beforeLogout,
+      clock: 1,
+    });
+    expect(tabBSessions).not.toHaveBeenCalled();
+
+    // 3. Tab A signs in again immediately (even within the same millisecond) -> Tab B MUST synchronize!
+    const reloginSession = {
+      accessToken: "jwt-relogin-after-logout",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa1111-1111-4111-8111-111111111111",
+        email: "customer@cinema.local",
+        fullName: "Nguyễn Khách Hàng",
+        role: ROLES.CUSTOMER,
+        cinemaClusterId: null,
+      },
+    };
+    tabA.broadcastSession(reloginSession);
+    expect(tabBSessions).toHaveBeenCalledTimes(1);
+    expect(tabBSessions).toHaveBeenLastCalledWith(reloginSession);
+
+    // 4. Subsequent token refresh from Tab B for the new session MUST work and sync back to Tab A
+    const rotatedAfterRelogin = {
+      ...reloginSession,
+      accessToken: "jwt-relogin-rotated",
+    };
+    const refreshResult = await tabB.refreshOnce({
+      staleAccessToken: reloginSession.accessToken,
+      refreshFn: async () => rotatedAfterRelogin,
+    });
+    expect(refreshResult).toEqual(rotatedAfterRelogin);
+    expect(tabASessions).toHaveBeenLastCalledWith(rotatedAfterRelogin);
+
+    // 5. After another logout, a newly opened Tab C (fresh clock = 0) signing in MUST also sync to Tab B
+    await tabA.coordinateLogout(async () => {});
+    tabA.broadcastCleared("logout");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const tabC = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: FakeBroadcastChannel,
+    });
+    const freshTabCSession = {
+      accessToken: "jwt-from-brand-new-tab-c",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa4444-4444-4444-8444-444444444444",
+        email: "admin@cinema.local",
+        fullName: "Phạm Quản Trị",
+        role: ROLES.ADMIN,
+        cinemaClusterId: null,
+      },
+    };
+    tabC.broadcastSession(freshTabCSession);
+    expect(tabBSessions).toHaveBeenLastCalledWith(freshTabCSession);
+
+    delayedChannel.close();
+    tabC.dispose();
+    tabA.dispose();
+    tabB.dispose();
+  });
+
+  it("prevents a delayed refresh-error SESSION_CLEARED from blocking a newer explicit login across delayed channels", async () => {
+    /** @type {Array<{ from: any, data: any }>} */
+    const queue = [];
+    /** @type {Set<any>} */
+    const channels = new Set();
+    class QueuedBroadcastChannel {
+      constructor() {
+        this.onmessage = null;
+        channels.add(this);
+      }
+      postMessage(data) {
+        queue.push({ from: this, data });
+      }
+      close() {
+        channels.delete(this);
+      }
+    }
+    function deliverNext() {
+      const next = queue.shift();
+      if (!next) return;
+      for (const ch of channels) {
+        if (ch !== next.from && ch.onmessage) {
+          ch.onmessage({ data: next.data });
+        }
+      }
+    }
+
+    const tabASessions = vi.fn();
+    const tabBSessions = vi.fn();
+    const tabBCleared = vi.fn();
+    const tabA = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: QueuedBroadcastChannel,
+      onExternalSession: tabASessions,
+    });
+    const tabB = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: QueuedBroadcastChannel,
+      onExternalSession: tabBSessions,
+      onExternalCleared: tabBCleared,
+    });
+
+    // 1. Tab A starts refresh for Account A at t1
+    /** @type {(err: any) => void} */
+    let rejectTabARefresh = () => {};
+    const tabARefreshPromise = tabA
+      .refreshOnce({
+        staleAccessToken: "jwt-a",
+        refreshFn: () =>
+          new Promise((_resolve, reject) => {
+            rejectTabARefresh = reject;
+          }),
+      })
+      .catch((err) => err);
+
+    await new Promise((r) => setTimeout(r, 15));
+
+    // 2. Tab B logs in to Account B at t2 > t1 (messages queued, not yet delivered to Tab A)
+    const accountBSession = {
+      accessToken: "jwt-b-newer",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa3333-3333-4333-8333-333333333333",
+        email: "manager.q1@cinema.local",
+        fullName: "Lê Quản Lý Q1",
+        role: ROLES.MANAGER,
+        cinemaClusterId: "11111111-1111-4111-8111-111111111111",
+      },
+    };
+    tabB.broadcastSession(accountBSession);
+
+    await new Promise((r) => setTimeout(r, 15));
+
+    // 3. Before Tab A receives Tab B's login, Tab A's old refresh fails with AUTH_TOKEN_REUSED at t3 > t2
+    rejectTabARefresh({
+      status: 401,
+      code: "AUTH_TOKEN_REUSED",
+      message: "Old token reused",
+    });
+    await tabARefreshPromise;
+
+    // 4. Deliver Tab A's delayed SESSION_CLEARED to Tab B FIRST, then Tab B's SESSION_AUTHENTICATED to Tab A
+    const authEvent = queue.shift();
+    const clearEvent = queue.shift();
+    expect(authEvent?.data.type).toBe("SESSION_AUTHENTICATED");
+    expect(clearEvent?.data.type).toBe("SESSION_CLEARED");
+
+    // Deliver clear to Tab B -> Tab B must ignore it (belongs to refresh started before login)
+    queue.push(/** @type {any} */ (clearEvent));
+    deliverNext();
+    expect(tabBCleared).not.toHaveBeenCalled();
+
+    // Deliver Tab B's login (at t2 > t1) to Tab A -> Tab A MUST recover to Account B!
+    queue.push(/** @type {any} */ (authEvent));
+    deliverNext();
+    expect(tabASessions).toHaveBeenCalledWith(accountBSession);
+
+    tabA.dispose();
+    tabB.dispose();
+  });
 });
 
 describe("open-redirect validator, role permissions & verification fragment parser", () => {
