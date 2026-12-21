@@ -44,7 +44,10 @@ test.describe("UF-11 Shared Route-Error & Access-Denial Recovery", () => {
     await expect(
       page.getByRole("navigation", { name: /điều hướng chính/i }),
     ).toBeVisible();
-    expect(refreshCalls).toBe(0);
+    // Full page.goto reloads the SPA and performs exactly 1 initial RAM-session bootstrap refresh (AUTH-07), with zero retry loops.
+    expect(refreshCalls).toBe(1);
+    await page.waitForTimeout(250);
+    expect(refreshCalls).toBe(1);
 
     const homeLink = page.getByRole("link", { name: /về trang được phép/i });
     await expect(homeLink).toHaveAttribute("href", "/");
