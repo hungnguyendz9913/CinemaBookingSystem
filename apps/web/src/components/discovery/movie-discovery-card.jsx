@@ -1,5 +1,9 @@
 import { Link } from "react-router";
-import { formatCinemaTime } from "@cinema-booking-system/shared/formatters";
+import {
+  formatCinemaDate,
+  formatCinemaTime,
+} from "@cinema-booking-system/shared/formatters";
+import { buildMovieDetailPath } from "../../features/discovery/url-state.js";
 import { cn } from "../../lib/cn.js";
 import { Badge } from "../ui/badge.jsx";
 import { Card } from "../ui/card.jsx";
@@ -35,7 +39,7 @@ export function MovieDiscoveryCard({
   fromSearch = "",
   isOperationalView = false,
 }) {
-  const detailPath = `/movies/${movie.id}`;
+  const detailPath = buildMovieDetailPath(movie.id, { search: fromSearch });
   const detailState = { fromSearch };
   const previewShowtimes = (movie.upcomingShowtimes ?? []).slice(0, 3);
 
@@ -85,9 +89,10 @@ export function MovieDiscoveryCard({
             ) : (
               <div className="flex flex-wrap gap-2">
                 {previewShowtimes.map((showtime) => {
+                  const dateText = formatCinemaDate(showtime.scheduledStart);
                   const timeText = formatCinemaTime(showtime.scheduledStart);
                   const formatText = String(showtime.format).toUpperCase();
-                  const primaryLabel = `${timeText} · ${formatText}`;
+                  const primaryLabel = `${dateText} ${timeText} · ${formatText}`;
                   const ariaLabel = `${primaryLabel} — ${showtime.cinema.name} (${showtime.roomName})`;
 
                   if (!isOperationalView && showtime.bookable) {

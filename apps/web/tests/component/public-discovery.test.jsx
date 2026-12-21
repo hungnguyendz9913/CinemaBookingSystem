@@ -82,7 +82,8 @@ function LocationStateEcho() {
   const location = useLocation();
   return (
     <div data-testid="detail-echo">
-      {location.pathname}:{JSON.stringify(location.state)}
+      {location.pathname}
+      {location.search}:{JSON.stringify(location.state)}
     </div>
   );
 }
@@ -136,9 +137,15 @@ describe("B8: MovieDiscoveryCard & PosterImage fallback", () => {
       `/showtimes/${MOVIE_ALPHA.upcomingShowtimes[2].id}/seats`,
     );
 
-    // Detail link navigates with state.fromSearch and uses primary red button styling
+    // Detail link carries showtime filters (page 1) and navigates with original state.fromSearch
     const detailLink = screen.getByRole("link", { name: /xem chi tiết/i });
-    expect(detailLink).toHaveAttribute("href", `/movies/${MOVIE_ALPHA.id}`);
+    expect(detailLink).toHaveAttribute(
+      "href",
+      `/movies/${MOVIE_ALPHA.id}?format=2d`,
+    );
+    expect(
+      screen.getByRole("link", { name: "Đào, Phở và Piano" }),
+    ).toHaveAttribute("href", `/movies/${MOVIE_ALPHA.id}?format=2d`);
     expect(detailLink.className).toContain("bg-[var(--primary)]");
     expect(detailLink.className).toContain("text-[var(--primary-foreground)]");
     const cardInnerRow = detailLink.closest(".sm\\:flex-row");
@@ -151,7 +158,7 @@ describe("B8: MovieDiscoveryCard & PosterImage fallback", () => {
     ).toContain("mt-auto");
     fireEvent.click(detailLink);
     expect(screen.getByTestId("detail-echo")).toHaveTextContent(
-      `/movies/${MOVIE_ALPHA.id}:{"fromSearch":"?format=2d&page=2"}`,
+      `/movies/${MOVIE_ALPHA.id}?format=2d:{"fromSearch":"?format=2d&page=2"}`,
     );
 
     // Empty schedule + null poster renders clean fallbacks
@@ -195,6 +202,90 @@ describe("B8: MovieDiscoveryCard & PosterImage fallback", () => {
     }
     expect(screen.getByText(/09:30.*2D/i)).toBeInTheDocument();
   });
+
+  it("B8: includes the cinema-local date in both visible and accessible labels when identical times fall on different dates", () => {
+    const showtimeDay1Id = "91111111-1111-4111-8111-111111111121";
+    const showtimeDay2Id = "91111111-1111-4111-8111-111111111122";
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <MovieDiscoveryCard
+          movie={{
+            ...MOVIE_ALPHA,
+            upcomingShowtimes: [
+              {
+                id: showtimeDay1Id,
+                cinema: { id: "11111111-1111-4111-8111-111111111111", name: "Cinema Quận 1" },
+                roomName: "Phòng 01",
+                scheduledStart: "2026-12-21T12:30:00.000Z", // 21/12/2026 19:30 ICT
+                format: "2d",
+                bookable: true,
+              },
+              {
+                id: showtimeDay2Id,
+                cinema: { id: "11111111-1111-4111-8111-111111111111", name: "Cinema Quận 1" },
+                roomName: "Phòng 01",
+                scheduledStart: "2026-12-22T12:30:00.000Z", // 22/12/2026 19:30 ICT
+                format: "2d",
+                bookable: true,
+              },
+            ],
+          }}
+          fromSearch=""
+          isOperationalView={false}
+        />
+      </MemoryRouter>,
+    );
+
+    const day1Link = screen.getByRole("link", {
+      name: /21\/12\/2026.*19:30.*2D.*Cinema Quận 1.*Phòng 01/i,
+    });
+    const day2Link = screen.getByRole("link", {
+      name: /22\/12\/2026.*19:30.*2D.*Cinema Quận 1.*Phòng 01/i,
+    });
+
+    expect(day1Link).toHaveAttribute("href", `/showtimes/${showtimeDay1Id}/seats`);
+    expect(day2Link).toHaveAttribute("href", `/showtimes/${showtimeDay2Id}/seats`);
+    expect(within(day1Link).getByText("21/12/2026 19:30 · 2D")).toBeInTheDocument();
+    expect(within(day2Link).getByText("22/12/2026 19:30 · 2D")).toBeInTheDocument();
+  });
+
+  it("B8: carries cinemaClusterId, date, format, and timeSlot onto movie detail links on page 1 while keeping full fromSearch", () => {
+    const fullFromSearch =
+      "?q=dao&cinemaClusterId=11111111-1111-4111-8111-111111111111&date=2026-12-22&format=imax&timeSlot=evening&sort=title&page=3";
+    render(
+      <MemoryRouter initialEntries={[`/${fullFromSearch}`]}>
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <MovieDiscoveryCard
+                movie={MOVIE_ALPHA}
+                fromSearch={fullFromSearch}
+                isOperationalView={false}
+              />
+            }
+          />
+          <Route path="/movies/:movieId" element={<LocationStateEcho />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const expectedHref = `/movies/${MOVIE_ALPHA.id}?cinemaClusterId=11111111-1111-4111-8111-111111111111&date=2026-12-22&format=imax&timeSlot=evening`;
+    const posterLink = screen.getByRole("link", {
+      name: /poster phim đào, phở và piano/i,
+    });
+    const titleLink = screen.getByRole("link", { name: "Đào, Phở và Piano" });
+    const detailLink = screen.getByRole("link", { name: /xem chi tiết/i });
+
+    expect(posterLink).toHaveAttribute("href", expectedHref);
+    expect(titleLink).toHaveAttribute("href", expectedHref);
+    expect(detailLink).toHaveAttribute("href", expectedHref);
+
+    fireEvent.click(detailLink);
+    expect(screen.getByTestId("detail-echo")).toHaveTextContent(
+      `${expectedHref}:{"fromSearch":"${fullFromSearch}"}`,
+    );
+  });
 });
 
 describe("B9: DiscoverySearchAutocomplete (PUB-02 & COMMON-11)", () => {
@@ -202,8 +293,21 @@ describe("B9: DiscoverySearchAutocomplete (PUB-02 & COMMON-11)", () => {
     vi.restoreAllMocks();
   });
 
+  /**
+   * @param {{
+   *   fromSearch?: string,
+   *   filters?: {
+   *     cinemaClusterId?: string,
+   *     date?: string,
+   *     format?: string,
+   *     timeSlot?: string,
+   *   },
+   *   onSubmitSearch?: import("vitest").Mock,
+   * }} [options]
+   */
   function renderAutocomplete({
     fromSearch = "?format=2d",
+    filters = { format: "2d" },
     onSubmitSearch = vi.fn(),
   } = {}) {
     const queryClient = new QueryClient({
@@ -219,7 +323,7 @@ describe("B9: DiscoverySearchAutocomplete (PUB-02 & COMMON-11)", () => {
               element={
                 <DiscoverySearchAutocomplete
                   initialQuery=""
-                  filters={{ format: "2d" }}
+                  filters={filters}
                   fromSearch={fromSearch}
                   onSubmitSearch={onSubmitSearch}
                 />
@@ -321,7 +425,7 @@ describe("B9: DiscoverySearchAutocomplete (PUB-02 & COMMON-11)", () => {
     fireEvent.keyDown(combobox, { key: "Enter" });
 
     expect(screen.getByTestId("detail-echo")).toHaveTextContent(
-      `/movies/${MOVIE_ALPHA.id}:{"fromSearch":"?format=2d"}`,
+      `/movies/${MOVIE_ALPHA.id}?format=2d:{"fromSearch":"?format=2d"}`,
     );
   });
 
@@ -361,15 +465,25 @@ describe("B9: DiscoverySearchAutocomplete (PUB-02 & COMMON-11)", () => {
         ),
       );
 
-    // Clicking a showtime-matched movie option routes to /movies/:movieId (SCR-PUB-02)
-    const firstView = renderAutocomplete();
+    // Clicking a showtime-matched movie option routes to /movies/:movieId (SCR-PUB-02) carrying showtime filters
+    const fullFromSearch =
+      "?q=dao&cinemaClusterId=11111111-1111-4111-8111-111111111111&date=2026-12-22&format=imax&timeSlot=evening&sort=title&page=2";
+    const firstView = renderAutocomplete({
+      fromSearch: fullFromSearch,
+      filters: {
+        cinemaClusterId: "11111111-1111-4111-8111-111111111111",
+        date: "2026-12-22",
+        format: "imax",
+        timeSlot: "evening",
+      },
+    });
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "Quận 1" } });
     await waitFor(() => {
       expect(screen.getByRole("option")).toBeInTheDocument();
     });
     fireEvent.click(screen.getByRole("option"));
     expect(screen.getByTestId("detail-echo")).toHaveTextContent(
-      `/movies/${MOVIE_ALPHA.id}:{"fromSearch":"?format=2d"}`,
+      `/movies/${MOVIE_ALPHA.id}?cinemaClusterId=11111111-1111-4111-8111-111111111111&date=2026-12-22&format=imax&timeSlot=evening:{"fromSearch":"${fullFromSearch}"}`,
     );
     firstView.unmount();
 

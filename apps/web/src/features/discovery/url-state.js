@@ -132,6 +132,13 @@ export function parseShowtimeFilterSearchParams(searchParams) {
   };
 }
 
+const SHOWTIME_FILTER_KEYS = [
+  "cinemaClusterId",
+  "date",
+  "format",
+  "timeSlot",
+];
+
 /**
  * Build updated `URLSearchParams` for `SCR-PUB-02`, resetting `page=1` when any filter changes.
  * @param {URLSearchParams} currentParams
@@ -149,12 +156,49 @@ export function updateShowtimeFilterSearchParams(currentParams, patch) {
     parseShowtimeFilterSearchParams(currentParams),
     patch,
   );
-  return serializeFilterSearchParams(next, [
-    "cinemaClusterId",
-    "date",
-    "format",
-    "timeSlot",
-  ]);
+  return serializeFilterSearchParams(next, SHOWTIME_FILTER_KEYS);
+}
+
+/**
+ * Build the `/movies/:movieId` detail path carrying only `SCR-PUB-02` showtime filters
+ * (`cinemaClusterId`, `date`, `format`, `timeSlot`) on page 1 (`q`, `sort`, and `page` stay in `fromSearch`).
+ * @param {string} movieId
+ * @param {{
+ *   search?: string,
+ *   filters?: {
+ *     cinemaClusterId?: string,
+ *     date?: string,
+ *     format?: string,
+ *     timeSlot?: string,
+ *   },
+ * }} [options]
+ * @returns {string}
+ */
+export function buildMovieDetailPath(movieId, { search = "", filters } = {}) {
+  const rawSearch = typeof search === "string" ? search : "";
+  const searchValues = parseShowtimeFilterSearchParams(
+    new URLSearchParams(rawSearch.startsWith("?") ? rawSearch.slice(1) : rawSearch),
+  );
+  const merged = {
+    cinemaClusterId:
+      filters?.cinemaClusterId !== undefined
+        ? filters.cinemaClusterId
+        : searchValues.cinemaClusterId,
+    date: filters?.date !== undefined ? filters.date : searchValues.date,
+    format:
+      filters?.format !== undefined ? filters.format : searchValues.format,
+    timeSlot:
+      filters?.timeSlot !== undefined
+        ? filters.timeSlot
+        : searchValues.timeSlot,
+    page: 1,
+  };
+  const query = serializeFilterSearchParams(
+    merged,
+    SHOWTIME_FILTER_KEYS,
+  ).toString();
+  const basePath = `/movies/${encodeURIComponent(movieId)}`;
+  return query ? `${basePath}?${query}` : basePath;
 }
 
 /**

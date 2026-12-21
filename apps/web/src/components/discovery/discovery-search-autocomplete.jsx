@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from "react";
 import { useNavigate } from "react-router";
 import { useMovieSuggestions } from "../../features/discovery/hooks.js";
 import { groupMovieSuggestions } from "../../features/discovery/suggestions.js";
+import { buildMovieDetailPath } from "../../features/discovery/url-state.js";
 import { mapDiscoveryApiError } from "../../features/discovery/validation-messages.js";
 import { renderHighlightedMatch } from "../../lib/search-highlight.jsx";
 import { Alert } from "../ui/alert.jsx";
@@ -94,7 +95,7 @@ export function DiscoverySearchAutocomplete({
   function handleSelectSuggestion(item) {
     setDropdownOpen(false);
     setActiveIndex(-1);
-    navigate(`/movies/${item.movieId}`, {
+    navigate(buildMovieDetailPath(item.movieId, { search: fromSearch, filters }), {
       state: { fromSearch },
     });
   }

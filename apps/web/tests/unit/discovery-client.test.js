@@ -3,6 +3,7 @@ import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
 import { ApiError, publicRequestJson } from "../../src/lib/public-http.js";
 import { buildDiscoveryQueryString } from "../../src/features/discovery/api.js";
 import {
+  buildMovieDetailPath,
   hasActiveDiscoveryFilters,
   parseDiscoverySearchParams,
   updateDiscoverySearchParams,
@@ -96,6 +97,19 @@ describe("Public discovery HTTP client, URL state & error mapping", () => {
       { timeSlot: "late" },
     );
     expect(showtimeUpdated.toString()).toBe("date=2026-12-20&timeSlot=late");
+
+    // Carry only showtime filters (page 1) from SCR-PUB-01 into SCR-PUB-02 detail URL
+    expect(
+      buildMovieDetailPath("movie-1", {
+        search:
+          "?q=dao&cinemaClusterId=c1&date=2026-12-22&format=imax&timeSlot=evening&sort=title&page=3",
+      }),
+    ).toBe(
+      "/movies/movie-1?cinemaClusterId=c1&date=2026-12-22&format=imax&timeSlot=evening",
+    );
+    expect(
+      buildMovieDetailPath("movie-1", { search: "?q=dao&sort=title&page=2" }),
+    ).toBe("/movies/movie-1");
   });
 
   it("mapDiscoveryApiError maps 404, 429 Retry-After, 422 validation, and network errors to Vietnamese UI descriptors", () => {

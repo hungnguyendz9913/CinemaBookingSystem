@@ -530,4 +530,46 @@ describe("B12: SCR-PUB-02 showtimes filtering, grouping, CHECKOUT-07, SCR-BKG-01
       expect(router.state.location.pathname).toBe("/forbidden");
     });
   });
+
+  it("B12: queries initial schedule with carried showtime filters on page=1 while Back keeps full fromSearch", async () => {
+    const fetchSpy = mockMovieAndShowtimes({ showtimes: [SHOWTIMES[2]], totalItems: 1 });
+    const fullFromSearch = `?q=dao&cinemaClusterId=${CLUSTERS[1].id}&date=2026-12-22&format=imax&timeSlot=late&sort=title&page=3`;
+
+    renderAppRoute({
+      initialEntries: [
+        {
+          pathname: `/movies/${MOVIE_ID}`,
+          search: `?cinemaClusterId=${CLUSTERS[1].id}&date=2026-12-22&format=imax&timeSlot=late`,
+          state: { fromSearch: fullFromSearch },
+        },
+      ],
+    });
+
+    await waitFor(() => {
+      expect(
+        fetchSpy.mock.calls.some(([url]) => String(url).includes("/showtimes?")),
+      ).toBe(true);
+    });
+
+    const firstShowtimesUrl = String(
+      fetchSpy.mock.calls.find(([url]) => String(url).includes("/showtimes?"))?.[0],
+    );
+    expect(firstShowtimesUrl).toContain("page=1");
+    expect(firstShowtimesUrl).toContain(`movieId=${MOVIE_ID}`);
+    expect(firstShowtimesUrl).toContain(`cinemaClusterId=${CLUSTERS[1].id}`);
+    expect(firstShowtimesUrl).toContain("date=2026-12-22");
+    expect(firstShowtimesUrl).toContain("format=imax");
+    expect(firstShowtimesUrl).toContain("timeSlot=late");
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/^rạp$/i)).toHaveValue(CLUSTERS[1].id);
+    });
+    expect(screen.getByLabelText(/^ngày$/i)).toHaveValue("2026-12-22");
+    expect(screen.getByLabelText(/^định dạng$/i)).toHaveValue("imax");
+    expect(screen.getByLabelText(/^khung giờ$/i)).toHaveValue("late");
+
+    expect(
+      screen.getByRole("link", { name: /quay lại danh sách/i }),
+    ).toHaveAttribute("href", `/${fullFromSearch}`);
+  });
 });

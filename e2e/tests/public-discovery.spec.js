@@ -75,13 +75,35 @@ test.describe("Public Movie & Showtime Discovery E2E (UC-06, SCR-PUB-01, SCR-PUB
     await expect(page.getByText("Dòng Sông Ký Ức")).toBeVisible();
     await expect(page.getByText("Biệt Đội Ánh Sáng")).toHaveCount(0);
 
-    // Open movie detail from filtered list and test Back navigation preserves query
+    // Open movie detail from filtered list: carries showtime filters (page 1) and Back preserves full SCR-PUB-01 state
+    const firstScheduleRequestPromise = page.waitForRequest((req) => {
+      if (req.method() !== "GET") return false;
+      const reqUrl = new URL(req.url());
+      return (
+        reqUrl.pathname === "/api/v1/showtimes" &&
+        reqUrl.searchParams.get("movieId") === ACTIVE_MOVIE_1_ID
+      );
+    });
     await page.getByRole("link", { name: /xem chi tiết/i }).first().click();
-    await expect(page).toHaveURL(new RegExp(`/movies/${ACTIVE_MOVIE_1_ID}$`));
+    const expectedDetailSearch = new RegExp(
+      `/movies/${ACTIVE_MOVIE_1_ID}\\?cinemaClusterId=${CLUSTER_Q1_ID}&date=${tomorrowDate}&format=imax&timeSlot=evening$`,
+    );
+    await expect(page).toHaveURL(expectedDetailSearch);
+    const firstScheduleRequest = await firstScheduleRequestPromise;
+    const firstScheduleUrl = new URL(firstScheduleRequest.url());
+    expect(firstScheduleUrl.searchParams.get("page")).toBe("1");
+    expect(firstScheduleUrl.searchParams.get("cinemaClusterId")).toBe(CLUSTER_Q1_ID);
+    expect(firstScheduleUrl.searchParams.get("date")).toBe(tomorrowDate);
+    expect(firstScheduleUrl.searchParams.get("format")).toBe("imax");
+    expect(firstScheduleUrl.searchParams.get("timeSlot")).toBe("evening");
     await expect(
       page.getByRole("heading", { level: 1, name: "Dòng Sông Ký Ức" }),
     ).toBeVisible();
     await expect(page.getByText(/112 phút/)).toBeVisible();
+    await expect(page.getByLabel(/^rạp$/i)).toHaveValue(CLUSTER_Q1_ID);
+    await expect(page.getByLabel(/^ngày$/i)).toHaveValue(tomorrowDate);
+    await expect(page.getByLabel(/^định dạng$/i)).toHaveValue("imax");
+    await expect(page.getByLabel(/^khung giờ$/i)).toHaveValue("evening");
 
     // Long movie description expands via Xem thêm and collapses via Thu gọn
     const expandBtn = page.getByRole("button", { name: /xem thêm/i });
@@ -92,13 +114,16 @@ test.describe("Public Movie & Showtime Discovery E2E (UC-06, SCR-PUB-01, SCR-PUB
     await collapseBtn.click();
     await expect(page.getByRole("button", { name: /xem thêm/i })).toBeVisible();
 
-    // Filtering showtimes and reloading SCR-PUB-02 still preserves SCR-PUB-01 search/filter history on Back
-    await page.getByLabel(/^định dạng$/i).selectOption("imax");
-    await expect(page).toHaveURL(/format=imax/);
+    // Changing showtime filter and reloading SCR-PUB-02 still preserves original SCR-PUB-01 state on Back
+    await page.getByLabel(/^định dạng$/i).selectOption("2d");
+    await expect(page).toHaveURL(/format=2d/);
     await page.reload();
     await page.getByRole("link", { name: /quay lại danh sách/i }).click();
+    await expect(page).toHaveURL(new RegExp(`cinemaClusterId=${CLUSTER_Q1_ID}`));
+    await expect(page).toHaveURL(new RegExp(`date=${tomorrowDate}`));
     await expect(page).toHaveURL(/format=imax/);
     await expect(page).toHaveURL(/timeSlot=evening/);
+    await expect(page).toHaveURL(/sort=title/);
 
     // Clear filters -> visit Movie 1 detail to check disabled CHECKOUT-07 + bookable SCR-BKG-01
     await page.getByRole("button", { name: /xóa bộ lọc/i }).click();
