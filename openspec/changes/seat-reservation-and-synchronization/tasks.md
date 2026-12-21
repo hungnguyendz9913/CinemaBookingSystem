@@ -121,3 +121,19 @@ Core regression: `CORE_DATABASE_URL=postgresql://seat_test:seat_test@127.0.0.1:5
 Browser regression: The same GREEN browser command with `--output /tmp/dev0401-cookie-browser-regression` and no spec filter passed all 21 journeys. The standard containerized runner remains part of the post-merge verification in 7.3.
 
 API design §6.3 and the examples in §11.5 describe the HTTPS cookie attributes without documenting the local HTTP setting. [Ky’s review](https://github.com/hungnguyendz9913/CinemaBookingSystem/pull/55#discussion_r4994174856) applies the existing `COOKIE_SECURE` deployment setting from system architecture §9.3 to Guest cookies. Core requires the setting to be enabled in production.
+
+### Verification after merging main
+
+Merged `main` at `f3ffa95` into the review branch, including #52 and #54. PR #55 already targets `main`. The workflow still runs on pushes to `main`, so the GitHub Actions portion of 7.3 remains open.
+
+The catalog E2E fixture reproduced the missing-image error before the stub was added. The 1280px journey timed out checking the image's intrinsic width, and the page showed the poster fallback. The local image stub and decoded-image assertion passed both catalog journeys on `main` before being included on the review branch.
+
+On the merged branch, `pnpm run test:infra`, `pnpm run test:integration core` (170 tests), `pnpm run test:integration notification` (12 tests), and `node scripts/isolated.js coverage core && node scripts/workspaces.js coverage core` (366 tests, 89.90% statements and 84.50% branches) passed. Tooling (64 tests), Shared unit (102), Core unit (196), Notification unit (31), workspace lint, typecheck, build, bundle, OpenAPI, audit and strict OpenSpec validation also passed.
+
+The first web runs hit pricing UI timeouts during container builds. The Node 22 run using `node node_modules/vitest/vitest.mjs run --maxWorkers=1` from `apps/web` also reproduced a catalog test race in “preserves SCR-ADM-07 search, genre, status, and page context when returning from SCR-ADM-08 via Back/Cancel and confirmed leave”. The old lookup by value could pick up the list's `River` search input before the editor mounted. The test expected `River Edited` and received `River`. After waiting for the editor title textbox by its accessible name, the same command with `tests/component/admin-movies.test.jsx` passed all six cases. Web lint and typecheck passed.
+
+The full Node 22 web rerun passed all 286 tests.
+
+Host Chromium passed all 25 journeys against the merged Compose images over the non-loopback HTTP hostname. The command was `HOSTALIASES=/tmp/dev0401-cookie-hostaliases BASE_URL=http://cinema-web:4475 MAILPIT_URL=http://127.0.0.1:4477 CLOUDINARY_CLOUD_NAME=cinema-test VITE_CLOUDINARY_CLOUD_NAME=cinema-test pnpm --filter ./e2e exec playwright test --config /tmp/dev0401-cookie-playwright.mjs --output /tmp/dev0401-merged-host-artifacts`.
+
+The standard `pnpm run test:e2e` command also passed all 25 journeys using the containerized Playwright runner.
