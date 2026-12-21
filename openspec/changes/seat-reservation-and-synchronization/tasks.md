@@ -103,3 +103,21 @@ The full Playwright suite passed all 21 journeys against the isolated Compose ap
 | Migrations and seed data | Clean and upgrade migration cases passed, with mixed-seat and on-sale fixtures in the relevant tests. |
 | Tests and CI | Local unit, integration and browser verification passed as documented above. Task 6.1 has an accepted browser evidence exception. Post-merge CI remains open. |
 | OpenAPI and OpenSpec | Generated OpenAPI validation and deterministic regeneration passed. Strict OpenSpec validation passed. The acceptance audit is complete, with the remaining implementation and verification checks tracked separately. |
+
+## 8. PR #55 review follow-up
+
+- [x] 8.1 **RED** — Reproduce the Guest hold failure over HTTP with Supertest and verify the cookie in the Compose Playwright Guest journey. Keep a separate assertion for Secure bootstrap, creation, and replay when `COOKIE_SECURE=true`.
+- [x] 8.2 **GREEN** — Use the parsed `COOKIE_SECURE` setting for both `BKG-01` bootstrap and `BKG-02` renewal. Rerun the same tests.
+- [x] 8.3 **REFACTOR** — Share the cookie setting across both routes and rerun the Core and browser regressions.
+
+Core RED for “retains the Guest cookie across bootstrap and hold creation over HTTP”: `CORE_DATABASE_URL=postgresql://seat_test:seat_test@127.0.0.1:55455/seat_test pnpm --filter ./services/core exec vitest run tests/integration/public-seat-snapshot.test.js --testTimeout=15000`. With `COOKIE_SECURE=false`, the Supertest cookie jar withheld the Secure bootstrap cookie and the hold returned 401 instead of 201. The other 19 cases passed. An initial run at the default five-second timeout also timed out in two existing cases while Compose was building.
+
+The pre-edit `pnpm run test:e2e` attempt stopped during Core container startup. A later host Chromium run against the unchanged pre-fix Core image verified that the Guest journey submitted a hold, got 401, and displayed no countdown. The host run used isolated Compose services and mapped `cinema-web` to the published test port with Chromium's standard HTTP cookie rules. The Customer journey also exposed a sign-in race. Waiting for the post-login redirect and asserting a bearer-authenticated hold restored the Customer case on the pre-fix image.
+
+GREEN: The same Core command passed all 20 tests, including HTTP cookie retention and Secure bootstrap, creation, and replay. The two reservation journeys passed with the corrected Core files deployed to the isolated Compose stack. The browser command was `HOSTALIASES=/tmp/dev0401-cookie-hostaliases BASE_URL=http://cinema-web:4455 MAILPIT_URL=http://127.0.0.1:4457 CLOUDINARY_CLOUD_NAME=cinema-test VITE_CLOUDINARY_CLOUD_NAME=cinema-test pnpm --filter ./e2e exec playwright test --config /tmp/dev0401-cookie-playwright.mjs --output /tmp/dev0401-cookie-browser-green seat-reservation.spec.js`. The baseline browser command used the same config and `--output /tmp/dev0401-cookie-browser-red`, with `NODE_OPTIONS=--require=/tmp/dev0401-cookie-dns.cjs` for the baseline DNS retry.
+
+Core regression: `CORE_DATABASE_URL=postgresql://seat_test:seat_test@127.0.0.1:55455/seat_test pnpm --filter ./services/core exec vitest run tests/unit tests/integration --maxWorkers=1 --testTimeout=15000 --hookTimeout=30000` passed all 318 tests. The first attempt hit the default setup hook timeout in two suites while bringing up Compose. The web regression command `pnpm --filter ./apps/web exec vitest run --maxWorkers=1 tests/unit/live-seats.test.js tests/component/shells-and-guards.test.jsx` passed all 43 tests. Core and E2E lint and typecheck passed.
+
+Browser regression: The same GREEN browser command with `--output /tmp/dev0401-cookie-browser-regression` and no spec filter passed all 21 journeys. The standard containerized runner remains part of the post-merge verification in 7.3.
+
+API design §6.3 and the examples in §11.5 describe the HTTPS cookie attributes without documenting the local HTTP setting. [Ky’s review](https://github.com/hungnguyendz9913/CinemaBookingSystem/pull/55#discussion_r4994174856) applies the existing `COOKIE_SECURE` deployment setting from system architecture §9.3 to Guest cookies. Core requires the setting to be enabled in production.

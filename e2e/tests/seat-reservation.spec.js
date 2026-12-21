@@ -39,6 +39,10 @@ test("Guest reserves a seat while a second browser sees the committed hold", asy
     await page.getByRole("button", { name: /A1.*Còn trống/i }).click();
     await page.getByRole("button", { name: "Giữ ghế" }).click();
     await expect(page.getByText("Thời gian giữ ghế")).toBeVisible();
+    if (new URL(baseURL).protocol === "http:") {
+      const cookies = await page.context().cookies(new URL("/api/v1", baseURL).href);
+      expect(cookies).toContainEqual(expect.objectContaining({ name: "guest_checkout", secure: false }));
+    }
     await expect(watcher.getByRole("button", { name: /A1.*Đang được giữ/i })).toBeDisabled({ timeout: 5000 });
     for (const width of [360, 768, 1280]) {
       await page.setViewportSize({ width, height: 760 });
@@ -57,10 +61,18 @@ test("Customer holds a seat and a browser with WebSocket blocked recovers throug
     await watcher.routeWebSocket("**/ws", (socket) => socket.close());
     await watcher.goto(path);
     await expect(watcher.getByText("Đang cập nhật định kỳ")).toBeVisible();
-    await signInViaUi(page, { email: "customer@cinema.local", password: DEMO_PASSWORD });
-    await page.goto(path);
+    await signInViaUi(page, {
+      email: "customer@cinema.local",
+      password: DEMO_PASSWORD,
+      query: `?returnTo=${encodeURIComponent(path)}`,
+    });
+    await expect(page).toHaveURL(new URL(path, baseURL).href);
     await page.getByRole("button", { name: /A1.*Còn trống/i }).click();
+    const holdRequest = page.waitForRequest((request) =>
+      request.method() === "POST" && new URL(request.url()).pathname.endsWith("/holds"));
     await page.getByRole("button", { name: "Giữ ghế" }).click();
+    const authorization = await (await holdRequest).headerValue("authorization");
+    expect(authorization?.startsWith("Bearer ")).toBe(true);
     await expect(page.getByText("Thời gian giữ ghế")).toBeVisible();
     await expect(watcher.getByRole("button", { name: /A1.*Đang được giữ/i })).toBeDisabled({ timeout: 7000 });
   } finally {

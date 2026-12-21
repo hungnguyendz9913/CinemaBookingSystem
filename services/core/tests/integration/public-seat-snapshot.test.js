@@ -40,11 +40,12 @@ describe("BKG-01 public seat snapshot", () => {
   const invalidationShowtimeId = randomUUID();
   const invalidationLayoutId = randomUUID();
   const startShowtimeId = randomUUID();
+  const httpGuestShowtimeId = randomUUID();
   const firstCustomer = { id: randomUUID(), role_code: "customer", email: "first-seat@example.test", full_name: "First", session_version: 1, email_verified_at: new Date() };
   const secondCustomer = { ...firstCustomer, id: randomUUID(), email: "second-seat@example.test", full_name: "Second" };
   const seatIds = Array.from({ length: 4 }, () => randomUUID());
   const path = (id) => `/api/v1/showtimes/${id}/seats`;
-  const config = parseEnv({
+  const env = {
     NODE_ENV: "test",
     CORE_DATABASE_URL: process.env.CORE_DATABASE_URL,
     APP_ORIGIN: "http://localhost:3000",
@@ -57,7 +58,8 @@ describe("BKG-01 public seat snapshot", () => {
       .export({ type: "pkcs8", format: "der" }).toString("base64"),
     NOTIFICATION_SERVICE_URL: "http://notification:4002",
     NOTIFICATION_S2S_API_KEY: "4".repeat(32),
-  });
+  };
+  const config = parseEnv(env);
   const logger = createLogger({ level: "silent" });
   const client = request(createApp({ db, config, logger }));
 
@@ -90,7 +92,8 @@ describe("BKG-01 public seat snapshot", () => {
       [raceShowtimeId, 5, "on_sale"], [replacementShowtimeId, 7, "on_sale"], [guestShowtimeId, 9, "on_sale"],
       [quotaShowtimeId, 11, "on_sale"], [expiryShowtimeId, 13, "on_sale"], [reapShowtimeId, 15, "on_sale"],
       [socketShowtimeId, 17, "on_sale"], [guestSecondShowtimeId, 19, "on_sale"], [cutoffShowtimeId, 21, "on_sale"],
-      [secondQuotaShowtimeId, 23, "on_sale"], [invalidationShowtimeId, 25, "on_sale"], [startShowtimeId, 27, "on_sale"]];
+      [secondQuotaShowtimeId, 23, "on_sale"], [invalidationShowtimeId, 25, "on_sale"], [startShowtimeId, 27, "on_sale"],
+      [httpGuestShowtimeId, 29, "on_sale"]];
     for (const [id, offset, status] of showtimes) {
       await db("showtimes").insert({
         id, movie_id: movieId, screening_room_id: roomId, seat_map_version_id: layoutId,
@@ -203,6 +206,7 @@ describe("BKG-01 public seat snapshot", () => {
   });
 
   it("bootstraps a scoped Guest cookie and replays the original accepted hold", async () => {
+    const client = request(createApp({ db, config: parseEnv({ ...env, COOKIE_SECURE: "true" }), logger }));
     const snapshot = await client.get(`${path(guestShowtimeId)}?checkout=true`).expect(200);
     const [cookie] = snapshot.get("set-cookie") ?? [];
     expect(cookie).toMatch(/^guest_checkout=/);
@@ -224,6 +228,8 @@ describe("BKG-01 public seat snapshot", () => {
     expect(replay.status).toBe(201);
     expect(replay.body).toEqual(created.body);
     expect(created.get("set-cookie")[0]).toMatch(/Max-Age=17\d{2}|Max-Age=1800/);
+    expect(created.get("set-cookie")[0]).toContain("; Secure");
+    expect(replay.get("set-cookie")[0]).toContain("; Secure");
     const different = await post().send({ unitIds: [snapshot.body.units[2].unitId] });
     expect(different.status).toBe(409);
     expect(different.body.code).toBe("IDEMPOTENCY_CONFLICT");
@@ -241,6 +247,19 @@ describe("BKG-01 public seat snapshot", () => {
       .set("Cookie", foreign.get("set-cookie")[0].split(";")[0]).set("Origin", "http://localhost:3000")
       .set("Idempotency-Key", randomUUID())
       .send({ bookingId: created.body.bookingId, expectedVersion: created.body.bookingVersion, unitIds }).expect(404);
+  });
+
+  it("retains the Guest cookie across bootstrap and hold creation over HTTP", async () => {
+    const guest = request.agent(createApp({ db, config: parseEnv({ ...env, COOKIE_SECURE: "false" }), logger }));
+    const snapshot = await guest.get(`${path(httpGuestShowtimeId)}?checkout=true`).expect(200);
+    const hold = await guest.post(`/api/v1/showtimes/${httpGuestShowtimeId}/holds`)
+      .set("Origin", "http://localhost:3000").set("Idempotency-Key", randomUUID())
+      .send({ unitIds: [snapshot.body.units[2].unitId] }).expect(201);
+    for (const response of [snapshot, hold]) {
+      const [cookie] = response.get("set-cookie");
+      expect(cookie).toMatch(/^guest_checkout=/);
+      expect(cookie).not.toContain("; Secure");
+    }
   });
 
   it("rejects Guest writes from an untrusted Origin and never falls back from invalid bearer credentials", async () => {

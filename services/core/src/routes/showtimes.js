@@ -124,6 +124,7 @@ export function createShowtimeRouter({ db, config, rateLimiters, authenticate, r
   const router = Router();
   const repository = createShowtimeRepository(db);
   const originCheck = createOriginCheck(config.CORS_ALLOWED_ORIGINS);
+  const guestCookieOptions = { secure: Boolean(config.COOKIE_SECURE) };
   router.use(["/api/v1/showtimes/:showtimeId/seats", "/api/v1/showtimes/:showtimeId/holds"], (_req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     next();
@@ -136,7 +137,7 @@ export function createShowtimeRouter({ db, config, rateLimiters, authenticate, r
       ? await resolveSeatPrices(snapshot.showtime)
       : { pricingStatus: "no_match", prices: null };
     if (req.method === "GET" && checkout === "true" && req.get("Authorization") === undefined) {
-      await bootstrapGuestCheckout(db, req, res);
+      await bootstrapGuestCheckout(db, req, res, guestCookieOptions);
     }
     res.json({ ...snapshot, ...pricing });
   });
@@ -166,7 +167,9 @@ export function createShowtimeRouter({ db, config, rateLimiters, authenticate, r
       const ipHash = hmacSha256Hex(config.RATE_LIMIT_HMAC_KEY, ipKeyGenerator(req.ip || "127.0.0.1"));
       const limits = { principal: config.HOLD_ACTIVE_PRINCIPAL_MAX, ip: config.HOLD_ACTIVE_IP_MAX };
       const result = await reserveSeats(db, { showtimeId, actor: res.locals.checkoutActor, ipHash, limits, key, input });
-      if (result.guestCookieMs > 0) setGuestCheckoutCookie(res, guestCheckoutToken(req), result.guestCookieMs);
+      if (result.guestCookieMs > 0) {
+        setGuestCheckoutCookie(res, guestCheckoutToken(req), result.guestCookieMs, guestCookieOptions);
+      }
       res.status(result.status).json(result.body);
     });
   const operatorRead = [

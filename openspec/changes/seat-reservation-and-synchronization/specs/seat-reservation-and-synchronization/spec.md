@@ -22,7 +22,7 @@ Core SHALL authorize `BKG-02` for a Customer or Guest with the required checkout
 
 #### Scenario: Bootstrap and replay a Guest hold
 - **WHEN** an eligible Guest requests `BKG-01?checkout=true`, creates a hold, then retries after losing the response using the same live session and intent key with equivalent input
-- **THEN** Core uses the host-only secure `guest_checkout` cookie, returns the original result without creating a second hold or extending its deadline, and grants booking-specific access for 30 minutes from the original hold creation.
+- **THEN** Core uses the host-only `guest_checkout` cookie, returns the original result without creating a second hold or extending its deadline, and grants booking-specific access for 30 minutes from the original hold creation. Cookie issuance and renewal follow the Core `COOKIE_SECURE` setting, which must be enabled in production.
 
 #### Scenario: Reject foreign and invalid credentials
 - **WHEN** a different Customer or Guest attempts replacement, or an invalid bearer token or operational role is supplied on a write

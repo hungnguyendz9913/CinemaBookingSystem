@@ -10,9 +10,14 @@ export function guestCheckoutToken(req) {
   return typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
 }
 
-/** @param {import("express").Response} res @param {string} token @param {number} maxAge */
-export function setGuestCheckoutCookie(res, token, maxAge) {
-  res.cookie(COOKIE, token, { path: "/api/v1", httpOnly: true, secure: true, sameSite: "strict", maxAge });
+/**
+ * @param {import("express").Response} res
+ * @param {string} token
+ * @param {number} maxAge
+ * @param {{ secure: boolean }} options
+ */
+export function setGuestCheckoutCookie(res, token, maxAge, { secure }) {
+  res.cookie(COOKIE, token, { path: "/api/v1", httpOnly: true, secure, sameSite: "strict", maxAge });
 }
 
 /** @param {import("knex").Knex} db @param {string} hash */
@@ -32,12 +37,17 @@ export async function requireGuestGrant(db, hash, bookingId) {
   return grant;
 }
 
-/** @param {import("knex").Knex} db @param {import("express").Request} req @param {import("express").Response} res */
-export async function bootstrapGuestCheckout(db, req, res) {
+/**
+ * @param {import("knex").Knex} db
+ * @param {import("express").Request} req
+ * @param {import("express").Response} res
+ * @param {{ secure: boolean }} cookieOptions
+ */
+export async function bootstrapGuestCheckout(db, req, res, cookieOptions) {
   const existing = guestCheckoutToken(req);
   if (existing && await liveGuestSession(db, sha256Hex(existing)).first("session.token_hash")) return;
   const token = randomBytes(32).toString("base64url");
   await db("guest_checkout_sessions").insert({ token_hash: sha256Hex(token),
     bootstrap_expires_at: db.raw("clock_timestamp() + interval '10 minutes'") });
-  setGuestCheckoutCookie(res, token, 600_000);
+  setGuestCheckoutCookie(res, token, 600_000, cookieOptions);
 }
