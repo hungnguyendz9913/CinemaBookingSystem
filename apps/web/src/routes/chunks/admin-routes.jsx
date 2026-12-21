@@ -19,26 +19,6 @@ export function AdminMovieEditRoute() {
   return <AdminMovieEditorPage mode="edit" />;
 }
 
-export function AdminPricesRoute() {
-  return (
-    <WorkspacePlaceholderPage
-      screenId="SCR-ADM-09"
-      title="Quản lý bảng giá vé"
-      description="Thiết lập đơn giá VND theo khung giờ và loại ghế."
-    />
-  );
-}
-
-export function AdminCombosRoute() {
-  return (
-    <WorkspacePlaceholderPage
-      screenId="SCR-ADM-11"
-      title="Quản lý combo bắp nước"
-      description="Danh mục sản phẩm đồ ăn và thức uống đi kèm."
-    />
-  );
-}
-
 export function AdminUsersRoute() {
   return (
     <WorkspacePlaceholderPage

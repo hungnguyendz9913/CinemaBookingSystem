@@ -24,6 +24,10 @@ tags:
     description: "Admin operations for cinema clusters."
   - name: "Admin Catalog"
     description: "Admin-only movie genre and movie catalog management (ADM-11 through ADM-16)."
+  - name: "Admin Pricing"
+    description: "Admin-only ticket price-table configuration, conflict warnings, and showtime pricing resolution preview (ADM-17..ADM-20)."
+  - name: "Admin Concessions"
+    description: "Admin-only concession combo configuration and archive/restore lifecycle (ADM-21..ADM-24)."
 components:
   securitySchemes:
     RefreshCookieAuth:
@@ -101,6 +105,9 @@ components:
             - "SEAT_UNAVAILABLE"
             - "SHOWTIME_CLOSED"
             - "CATALOG_IN_USE"
+            - "PRICE_TABLE_UNAVAILABLE"
+            - "PRICE_TABLE_CONFLICT"
+            - "COMBO_UNAVAILABLE"
             - "PAYLOAD_TOO_LARGE"
             - "RATE_LIMIT_EXCEEDED"
             - "INTERNAL_ERROR"
@@ -841,6 +848,530 @@ components:
         - "expectedVersion"
         - "seats"
       additionalProperties: false
+    PriceTableWrite:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 150
+        criteria:
+          type: "object"
+          properties:
+            cinemaClusterId:
+              type:
+                - "string"
+                - "null"
+              format: "uuid"
+            format:
+              type:
+                - "string"
+                - "null"
+              enum:
+                - "2d"
+                - "3d"
+                - "imax"
+                - null
+            dayType:
+              type:
+                - "string"
+                - "null"
+              enum:
+                - "weekday"
+                - "weekend"
+                - "holiday"
+                - null
+            timeSlot:
+              type:
+                - "string"
+                - "null"
+              enum:
+                - "morning"
+                - "afternoon"
+                - "evening"
+                - "late"
+                - null
+            validFrom:
+              type:
+                - "string"
+                - "null"
+              pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+            validTo:
+              type:
+                - "string"
+                - "null"
+              pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+          required:
+            - "cinemaClusterId"
+            - "format"
+            - "dayType"
+            - "timeSlot"
+            - "validFrom"
+            - "validTo"
+          additionalProperties: false
+        priority:
+          type: "integer"
+          minimum: -2147483648
+          maximum: 2147483647
+        regularPriceVnd:
+          type: "integer"
+          minimum: 0
+          maximum: 2147483647
+        vipPriceVnd:
+          type: "integer"
+          minimum: 0
+          maximum: 2147483647
+        couplePriceVnd:
+          type: "integer"
+          minimum: 0
+          maximum: 2147483647
+        active:
+          type: "boolean"
+      required:
+        - "name"
+        - "criteria"
+        - "priority"
+        - "regularPriceVnd"
+        - "vipPriceVnd"
+        - "couplePriceVnd"
+        - "active"
+      additionalProperties: false
+    PriceTablePatch:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 150
+        criteria:
+          type: "object"
+          properties:
+            cinemaClusterId:
+              type:
+                - "string"
+                - "null"
+              format: "uuid"
+            format:
+              type:
+                - "string"
+                - "null"
+              enum:
+                - "2d"
+                - "3d"
+                - "imax"
+                - null
+            dayType:
+              type:
+                - "string"
+                - "null"
+              enum:
+                - "weekday"
+                - "weekend"
+                - "holiday"
+                - null
+            timeSlot:
+              type:
+                - "string"
+                - "null"
+              enum:
+                - "morning"
+                - "afternoon"
+                - "evening"
+                - "late"
+                - null
+            validFrom:
+              type:
+                - "string"
+                - "null"
+              pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+            validTo:
+              type:
+                - "string"
+                - "null"
+              pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+          required:
+            - "cinemaClusterId"
+            - "format"
+            - "dayType"
+            - "timeSlot"
+            - "validFrom"
+            - "validTo"
+          additionalProperties: false
+        priority:
+          type: "integer"
+          minimum: -2147483648
+          maximum: 2147483647
+        regularPriceVnd:
+          type: "integer"
+          minimum: 0
+          maximum: 2147483647
+        vipPriceVnd:
+          type: "integer"
+          minimum: 0
+          maximum: 2147483647
+        couplePriceVnd:
+          type: "integer"
+          minimum: 0
+          maximum: 2147483647
+        active:
+          type: "boolean"
+      additionalProperties: false
+      minProperties: 1
+    PriceTable:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 150
+        criteria:
+          type: "object"
+          properties:
+            cinemaClusterId:
+              type:
+                - "string"
+                - "null"
+              format: "uuid"
+            format:
+              type:
+                - "string"
+                - "null"
+              enum:
+                - "2d"
+                - "3d"
+                - "imax"
+                - null
+            dayType:
+              type:
+                - "string"
+                - "null"
+              enum:
+                - "weekday"
+                - "weekend"
+                - "holiday"
+                - null
+            timeSlot:
+              type:
+                - "string"
+                - "null"
+              enum:
+                - "morning"
+                - "afternoon"
+                - "evening"
+                - "late"
+                - null
+            validFrom:
+              type:
+                - "string"
+                - "null"
+              pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+            validTo:
+              type:
+                - "string"
+                - "null"
+              pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+          required:
+            - "cinemaClusterId"
+            - "format"
+            - "dayType"
+            - "timeSlot"
+            - "validFrom"
+            - "validTo"
+          additionalProperties: false
+        priority:
+          type: "integer"
+          minimum: -2147483648
+          maximum: 2147483647
+        regularPriceVnd:
+          type: "integer"
+          minimum: 0
+          maximum: 2147483647
+        vipPriceVnd:
+          type: "integer"
+          minimum: 0
+          maximum: 2147483647
+        couplePriceVnd:
+          type: "integer"
+          minimum: 0
+          maximum: 2147483647
+        active:
+          type: "boolean"
+        conflictingTableIds:
+          type: "array"
+          items:
+            type: "string"
+            format: "uuid"
+      required:
+        - "id"
+        - "name"
+        - "criteria"
+        - "priority"
+        - "regularPriceVnd"
+        - "vipPriceVnd"
+        - "couplePriceVnd"
+        - "active"
+        - "conflictingTableIds"
+    PricePage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                format: "uuid"
+              name:
+                type: "string"
+                minLength: 1
+                maxLength: 150
+              criteria:
+                type: "object"
+                properties:
+                  cinemaClusterId:
+                    type:
+                      - "string"
+                      - "null"
+                    format: "uuid"
+                  format:
+                    type:
+                      - "string"
+                      - "null"
+                    enum:
+                      - "2d"
+                      - "3d"
+                      - "imax"
+                      - null
+                  dayType:
+                    type:
+                      - "string"
+                      - "null"
+                    enum:
+                      - "weekday"
+                      - "weekend"
+                      - "holiday"
+                      - null
+                  timeSlot:
+                    type:
+                      - "string"
+                      - "null"
+                    enum:
+                      - "morning"
+                      - "afternoon"
+                      - "evening"
+                      - "late"
+                      - null
+                  validFrom:
+                    type:
+                      - "string"
+                      - "null"
+                    pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+                  validTo:
+                    type:
+                      - "string"
+                      - "null"
+                    pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+                required:
+                  - "cinemaClusterId"
+                  - "format"
+                  - "dayType"
+                  - "timeSlot"
+                  - "validFrom"
+                  - "validTo"
+                additionalProperties: false
+              priority:
+                type: "integer"
+                minimum: -2147483648
+                maximum: 2147483647
+              regularPriceVnd:
+                type: "integer"
+                minimum: 0
+                maximum: 2147483647
+              vipPriceVnd:
+                type: "integer"
+                minimum: 0
+                maximum: 2147483647
+              couplePriceVnd:
+                type: "integer"
+                minimum: 0
+                maximum: 2147483647
+              active:
+                type: "boolean"
+              conflictingTableIds:
+                type: "array"
+                items:
+                  type: "string"
+                  format: "uuid"
+            required:
+              - "id"
+              - "name"
+              - "criteria"
+              - "priority"
+              - "regularPriceVnd"
+              - "vipPriceVnd"
+              - "couplePriceVnd"
+              - "active"
+              - "conflictingTableIds"
+        page:
+          type: "integer"
+          minimum: 1
+        pageSize:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: "integer"
+          minimum: 0
+        resolution:
+          type:
+            - "object"
+            - "null"
+          properties:
+            status:
+              type: "string"
+              enum:
+                - "resolved"
+                - "no_match"
+                - "ambiguous"
+            tableIds:
+              type: "array"
+              items:
+                type: "string"
+                format: "uuid"
+          required:
+            - "status"
+            - "tableIds"
+      required:
+        - "items"
+        - "page"
+        - "pageSize"
+        - "totalItems"
+        - "resolution"
+    ComboCreate:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 150
+        description:
+          type:
+            - "string"
+            - "null"
+          minLength: 1
+        unitPriceVnd:
+          type: "integer"
+          minimum: 0
+          maximum: 2147483647
+      required:
+        - "name"
+        - "unitPriceVnd"
+      additionalProperties: false
+    ComboPatch:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 150
+        description:
+          type:
+            - "string"
+            - "null"
+          minLength: 1
+        unitPriceVnd:
+          type: "integer"
+          minimum: 0
+          maximum: 2147483647
+        status:
+          type: "string"
+          enum:
+            - "active"
+            - "archived"
+      additionalProperties: false
+      minProperties: 1
+    Combo:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 150
+        description:
+          type:
+            - "string"
+            - "null"
+        unitPriceVnd:
+          type: "integer"
+          minimum: 0
+          maximum: 2147483647
+        status:
+          type: "string"
+          enum:
+            - "active"
+            - "archived"
+      required:
+        - "id"
+        - "name"
+        - "description"
+        - "unitPriceVnd"
+        - "status"
+    ComboPage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                format: "uuid"
+              name:
+                type: "string"
+                minLength: 1
+                maxLength: 150
+              description:
+                type:
+                  - "string"
+                  - "null"
+              unitPriceVnd:
+                type: "integer"
+                minimum: 0
+                maximum: 2147483647
+              status:
+                type: "string"
+                enum:
+                  - "active"
+                  - "archived"
+            required:
+              - "id"
+              - "name"
+              - "description"
+              - "unitPriceVnd"
+              - "status"
+        page:
+          type: "integer"
+          minimum: 1
+        pageSize:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: "integer"
+          minimum: 0
+      required:
+        - "items"
+        - "page"
+        - "pageSize"
+        - "totalItems"
     OpsShowtimePage:
       type: "object"
       properties:
@@ -1286,6 +1817,623 @@ components:
         - "seatVersion"
   parameters: {}
 paths:
+  "/api/v1/admin/price-tables":
+    get:
+      operationId: "listAdminPriceTables"
+      tags:
+        - "Admin Pricing"
+      summary: "List ticket price tables and optionally preview showtime resolution (ADM-17)"
+      description: "Admin-only paginated list sorted by priority descending, name ascending, then ID ascending. Returns equal-priority overlap warnings in conflictingTableIds and optional server-authoritative resolution when previewShowtimeId is supplied."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "integer"
+            minimum: 1
+          required: false
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+          required: false
+          name: "pageSize"
+          in: "query"
+        - schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
+          required: false
+          name: "q"
+          in: "query"
+        - schema:
+            type: "boolean"
+          required: false
+          name: "active"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: false
+          name: "cinemaClusterId"
+          in: "query"
+        - schema:
+            type: "string"
+            enum:
+              - "2d"
+              - "3d"
+              - "imax"
+          required: false
+          name: "format"
+          in: "query"
+        - schema:
+            type: "string"
+            enum:
+              - "weekday"
+              - "weekend"
+              - "holiday"
+          required: false
+          name: "dayType"
+          in: "query"
+        - schema:
+            type: "string"
+            enum:
+              - "morning"
+              - "afternoon"
+              - "evening"
+              - "late"
+          required: false
+          name: "timeSlot"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: false
+          name: "previewShowtimeId"
+          in: "query"
+      responses:
+        200:
+          description: "Paginated ticket price tables and optional preview resolution."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/PricePage"
+        400:
+          description: "Malformed request."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid, expired, or revoked Bearer token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Preview showtime not found (RESOURCE_NOT_FOUND)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid or unsupported filter/pagination parameters."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: "createAdminPriceTable"
+      tags:
+        - "Admin Pricing"
+      summary: "Create a ticket price table (ADM-18)"
+      description: "Admin-only creation of a ticket price table with integer VND prices and DB-REV-01 applicability criteria. Returns equal-priority overlap warnings in conflictingTableIds."
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        description: "Ticket price table payload."
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/PriceTableWrite"
+      responses:
+        201:
+          description: "Ticket price table created with computed equal-priority conflict warnings."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/PriceTable"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid, expired, or revoked Bearer token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid criteria, nonexistent cluster reference, priority, or VND amounts."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/price-tables/{priceTableId}":
+    get:
+      operationId: "getAdminPriceTable"
+      tags:
+        - "Admin Pricing"
+      summary: "Get a ticket price table by ID (ADM-19)"
+      description: "Admin-only retrieval of a saved ticket price table with its criteria and current equal-priority overlap warnings."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "priceTableId"
+          in: "path"
+      responses:
+        200:
+          description: "Ticket price table detail."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/PriceTable"
+        400:
+          description: "Malformed request."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid, expired, or revoked Bearer token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Price table not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid priceTableId path parameter."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    patch:
+      operationId: "updateAdminPriceTable"
+      tags:
+        - "Admin Pricing"
+      summary: "Update a ticket price table (ADM-20)"
+      description: "Admin-only partial update of a ticket price table. When criteria is supplied it replaces criteria as a whole. Recomputes equal-priority overlap warnings without modifying historical locked/confirmed booking snapshots (BR-24, BR-84)."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "priceTableId"
+          in: "path"
+      requestBody:
+        required: true
+        description: "Partial ticket price table update payload."
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/PriceTablePatch"
+      responses:
+        200:
+          description: "Updated ticket price table with recomputed conflict warnings."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/PriceTable"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid, expired, or revoked Bearer token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Price table not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Empty patch, invalid criteria, nonexistent cluster reference, priority, or VND amounts."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/concession-combos":
+    get:
+      operationId: "listAdminConcessionCombos"
+      tags:
+        - "Admin Concessions"
+      summary: "List concession combos (ADM-21)"
+      description: "Admin-only paginated list of active and/or archived concession combos sorted by name ascending then ID ascending."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "integer"
+            minimum: 1
+          required: false
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+          required: false
+          name: "pageSize"
+          in: "query"
+        - schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
+          required: false
+          name: "q"
+          in: "query"
+        - schema:
+            type: "string"
+            enum:
+              - "active"
+              - "archived"
+          required: false
+          name: "status"
+          in: "query"
+      responses:
+        200:
+          description: "Paginated concession combos."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ComboPage"
+        400:
+          description: "Malformed request."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid, expired, or revoked Bearer token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid or unsupported filter/pagination parameters."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: "createAdminConcessionCombo"
+      tags:
+        - "Admin Concessions"
+      summary: "Create a concession combo (ADM-22)"
+      description: "Admin-only creation of an active concession combo with integer VND unit price."
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        description: "Concession combo creation payload."
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/ComboCreate"
+      responses:
+        201:
+          description: "Active concession combo created."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Combo"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid, expired, or revoked Bearer token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid combo name, description, or VND unit price."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/concession-combos/{comboId}":
+    get:
+      operationId: "getAdminConcessionCombo"
+      tags:
+        - "Admin Concessions"
+      summary: "Get a concession combo by ID (ADM-23)"
+      description: "Admin-only retrieval of a saved concession combo with its current VND unit price and active/archived status."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "comboId"
+          in: "path"
+      responses:
+        200:
+          description: "Concession combo detail."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Combo"
+        400:
+          description: "Malformed request."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid, expired, or revoked Bearer token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Concession combo not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid comboId path parameter."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    patch:
+      operationId: "updateAdminConcessionCombo"
+      tags:
+        - "Admin Concessions"
+      summary: "Update, archive, or restore a concession combo (ADM-24)"
+      description: "Admin-only partial update of a concession combo including archive/restore via status without hard deletion. Preserves existing locked/confirmed booking snapshots (BR-24, BR-84, BR-106, BR-108)."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "comboId"
+          in: "path"
+      requestBody:
+        required: true
+        description: "Partial concession combo update payload."
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/ComboPatch"
+      responses:
+        200:
+          description: "Updated concession combo."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Combo"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid, expired, or revoked Bearer token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Concession combo not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Empty patch or invalid combo attributes."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
   "/health":
     get:
       operationId: "getCoreHealth"

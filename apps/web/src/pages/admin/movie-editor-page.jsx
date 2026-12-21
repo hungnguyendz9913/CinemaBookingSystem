@@ -1,6 +1,6 @@
 import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useLocation, useNavigate, useParams } from "react-router";
 import {
   CATALOG_STATUSES,
   ERROR_CODES,
@@ -22,13 +22,32 @@ import {
 import { mapCatalogApiError } from "../../features/admin-catalog/validation-messages.js";
 
 /**
+ * Reconstruct `/admin/movies` path with preserved list search/filter/pagination context (`SCR-ADM-07`).
+ * @param {unknown} state
+ * @returns {string}
+ */
+function buildMovieListReturnPath(state) {
+  const raw =
+    state && typeof state === "object" && "returnSearch" in state && typeof state.returnSearch === "string"
+      ? state.returnSearch.trim()
+      : "";
+  if (!raw) {
+    return "/admin/movies";
+  }
+  const normalized = raw.startsWith("?") ? raw : `?${raw}`;
+  return normalized === "?" ? "/admin/movies" : `/admin/movies${normalized}`;
+}
+
+/**
  * SCR-ADM-08 — Create or edit movie configuration, poster preview, and DEC-06 archive/restore.
  * @param {{ mode: "create" | "edit" }} props
  */
 export function AdminMovieEditorPage({ mode }) {
   const { movieId } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const isEdit = mode === "edit";
+  const returnTo = buildMovieListReturnPath(location.state);
 
   const movieQuery = useAdminMovie(isEdit ? movieId : undefined);
   const createMovieMutation = useCreateMovie();
@@ -56,7 +75,7 @@ export function AdminMovieEditorPage({ mode }) {
       setConfirmLeaveOpen(true);
       return;
     }
-    navigate("/admin/movies");
+    navigate(returnTo);
   }
 
   async function handleFormSubmit(payload) {
@@ -64,7 +83,10 @@ export function AdminMovieEditorPage({ mode }) {
     setToastMessage(null);
     if (!isEdit) {
       const created = await createMovieMutation.mutateAsync(payload);
-      navigate(`/admin/movies/${created.id}/edit`, { replace: true });
+      navigate(`/admin/movies/${created.id}/edit`, {
+        replace: true,
+        state: location.state,
+      });
       setToastMessage(`Đã tạo phim "${created.title}".`);
       return;
     }
@@ -138,7 +160,7 @@ export function AdminMovieEditorPage({ mode }) {
             <Button
               type="button"
               variant="outline"
-              onClick={() => navigate("/admin/movies")}
+              onClick={() => navigate(returnTo)}
             >
               Quay lại danh sách
             </Button>
@@ -268,7 +290,7 @@ export function AdminMovieEditorPage({ mode }) {
               variant="destructive"
               onClick={() => {
                 setConfirmLeaveOpen(false);
-                navigate("/admin/movies");
+                navigate(returnTo);
               }}
             >
               Rời trang

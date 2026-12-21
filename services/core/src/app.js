@@ -13,6 +13,7 @@ import { buildCoreOpenApiDocument } from "./openapi/spec.js";
 import { createUserAuthRepository } from "./repositories/user-auth-repository.js";
 import { createAdminCatalogRouter } from "./routes/admin-catalog.js";
 import { createAdminCinemaClusterRouter } from "./routes/admin-cinema-clusters.js";
+import { createAdminPricingRouter } from "./routes/admin-pricing.js";
 import { createAdminScreeningRoomRouter } from "./routes/admin-screening-rooms.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createHealthRouter } from "./routes/health.js";
@@ -78,6 +79,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices }
   app.use(createAuthRouter({ db, config, rateLimiters }));
   app.use("/api/v1/admin", createAdminScreeningRoomRouter({ db, config }));
   app.use("/api/v1/admin/cinema-clusters", createAdminCinemaClusterRouter({ db, config }));
+  app.use(createAdminPricingRouter({ db, config }));
   app.use(createAdminCatalogRouter({ db, config }));
   const authenticate = createAuthenticate({ config, userAuthRepository: createUserAuthRepository(db) });
   app.use(createShowtimeRouter({ db, config, rateLimiters, authenticate, resolveSeatPrices }));

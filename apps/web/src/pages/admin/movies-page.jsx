@@ -1,7 +1,7 @@
 import { CATALOG_STATUSES } from "@cinema-booking-system/shared/contracts";
 import { Plus, Search } from "lucide-react";
 import { useId, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { CatalogSearchAutocomplete } from "../../components/admin-catalog/catalog-search-autocomplete.jsx";
 import { PosterPreview } from "../../components/admin-catalog/poster-preview.jsx";
 import { Badge } from "../../components/ui/badge.jsx";
@@ -25,7 +25,9 @@ function parsePageParam(value) {
  * SCR-ADM-07 — Admin movie catalog list (`FR-12`, `UC-17`, `BR-106`, `DEC-06`, `M-08`, `M-09`).
  */
 export function AdminMoviesPage() {
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const listContextState = { returnSearch: location.search };
   const q = searchParams.get("q") ?? "";
   const genreId = searchParams.get("genreId") ?? "";
   const status = searchParams.get("status") ?? "";
@@ -141,6 +143,7 @@ export function AdminMoviesPage() {
       render: (movie) => (
         <Link
           to={`/admin/movies/${movie.id}/edit`}
+          state={listContextState}
           aria-label={`Chỉnh sửa phim ${movie.title}`}
           className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] px-3.5 py-2 text-sm font-semibold whitespace-nowrap text-[var(--foreground)] hover:bg-[var(--muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
         >
@@ -167,6 +170,7 @@ export function AdminMoviesPage() {
 
         <Link
           to="/admin/movies/new"
+          state={listContextState}
           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-semibold whitespace-nowrap text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] sm:text-base"
         >
           <Plus aria-hidden="true" className="h-4 w-4 shrink-0" />

@@ -154,7 +154,7 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
       screen.getByRole("link", { name: /thêm phim/i }),
     ).toHaveAttribute("href", "/admin/movies/new");
 
-    // 10-item pagination, icon-only search button, separate Tên phim & badge Thể loại columns, Sửa action
+    const table = await screen.findByRole("table");
     expect(requestAuthorized).toHaveBeenCalledWith(
       expect.stringContaining("pageSize=10"),
       expect.anything(),
@@ -165,8 +165,6 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
     expect(
       screen.queryByRole("button", { name: /^tìm$/i }),
     ).not.toBeInTheDocument();
-
-    const table = await screen.findByRole("table");
     expect(within(table).getByRole("columnheader", { name: "Tên phim" })).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "Thể loại" })).toBeInTheDocument();
     expect(within(table).getByText("River")).toBeInTheDocument();
@@ -449,5 +447,118 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
     expect(
       await screen.findByText(/không tìm thấy phim yêu cầu/i),
     ).toBeInTheDocument();
+  });
+
+  it("preserves SCR-ADM-07 search, genre, status, and page context when returning from SCR-ADM-08 via Back/Cancel and confirmed leave", async () => {
+    const user = userEvent.setup();
+    const initialSearch = `?q=River&genreId=${GENRE_DRAMA.id}&status=active&page=2`;
+    const movieRecord = {
+      id: MOVIE_ID,
+      title: "River",
+      posterUrl: VALID_POSTER,
+      genres: [GENRE_DRAMA],
+      description: "A journey",
+      durationMinutes: 105,
+      status: "active",
+    };
+
+    const requestAuthorized = vi.fn().mockImplementation(async (path, opts) => {
+      if (path.startsWith("/admin/genres")) {
+        return {
+          items: [GENRE_DRAMA, GENRE_ACTION],
+          page: 1,
+          pageSize: 50,
+          totalItems: 2,
+        };
+      }
+      if (path.startsWith("/admin/movies?")) {
+        return {
+          items: [movieRecord],
+          page: 2,
+          pageSize: 10,
+          totalItems: 11,
+        };
+      }
+      if (
+        (path === `/admin/movies/${MOVIE_ID}` ||
+          path === "/admin/movies/cccc2222-2222-4222-8222-222222222222") &&
+        (!opts?.method || opts.method === "GET")
+      ) {
+        return {
+          ...movieRecord,
+          id: path.split("/").pop(),
+        };
+      }
+      if (path === "/admin/movies" && opts?.method === "POST") {
+        return { ...movieRecord, id: "cccc2222-2222-4222-8222-222222222222" };
+      }
+      throw new Error(`Unexpected call: ${path}`);
+    });
+
+    const { router } = renderAdminMoviesRoute({
+      initialEntries: [`/admin/movies${initialSearch}`],
+      requestAuthorized,
+    });
+
+    // 1. Open edit from filtered/paginated list -> dirty form -> confirm "Rời trang"
+    await user.click(
+      await screen.findByRole("link", { name: "Chỉnh sửa phim River" }),
+    );
+    const titleInput = await screen.findByDisplayValue("River");
+    await user.type(titleInput, " Edited");
+    expect(titleInput).toHaveValue("River Edited");
+
+    await user.click(
+      screen.getByRole("button", { name: /quay lại danh sách/i }),
+    );
+    const leaveDialog = await screen.findByRole(
+      "dialog",
+      { name: /rời khỏi biểu mẫu/i },
+      { timeout: 3000 },
+    );
+    await user.click(
+      within(leaveDialog).getByRole("button", { name: /rời trang/i }),
+    );
+
+    expect(router.state.location.pathname).toBe("/admin/movies");
+    const returnedParams = new URLSearchParams(router.state.location.search);
+    expect(returnedParams.get("q")).toBe("River");
+    expect(returnedParams.get("genreId")).toBe(GENRE_DRAMA.id);
+    expect(returnedParams.get("status")).toBe("active");
+    expect(returnedParams.get("page")).toBe("2");
+
+    // 2. Open create from filtered/paginated list -> clean Cancel preserves context
+    await user.click(screen.getByRole("link", { name: /thêm phim/i }));
+    await screen.findByRole("heading", { name: /thêm phim mới/i });
+    await user.click(screen.getByRole("button", { name: /^hủy$/i }));
+
+    expect(router.state.location.pathname).toBe("/admin/movies");
+    const afterCancelParams = new URLSearchParams(router.state.location.search);
+    expect(afterCancelParams.get("q")).toBe("River");
+    expect(afterCancelParams.get("genreId")).toBe(GENRE_DRAMA.id);
+    expect(afterCancelParams.get("status")).toBe("active");
+    expect(afterCancelParams.get("page")).toBe("2");
+
+    // 3. Create -> replace redirect to edit -> Back preserves list context
+    await user.click(screen.getByRole("link", { name: /thêm phim/i }));
+    await screen.findByRole("heading", { name: /thêm phim mới/i });
+    await user.type(screen.getByLabelText(/tên phim/i), "New Film");
+    await user.type(screen.getByLabelText(/mô tả phim/i), "Created from list");
+    await user.click(screen.getByRole("button", { name: /tạo phim/i }));
+    await screen.findByRole(
+      "heading",
+      { name: /chỉnh sửa: river/i },
+      { timeout: 3000 },
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /quay lại danh sách/i }),
+    );
+    expect(router.state.location.pathname).toBe("/admin/movies");
+    const afterCreateParams = new URLSearchParams(router.state.location.search);
+    expect(afterCreateParams.get("q")).toBe("River");
+    expect(afterCreateParams.get("genreId")).toBe(GENRE_DRAMA.id);
+    expect(afterCreateParams.get("status")).toBe("active");
+    expect(afterCreateParams.get("page")).toBe("2");
   });
 });

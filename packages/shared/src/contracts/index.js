@@ -84,12 +84,87 @@ export const ERROR_CODES = Object.freeze({
   SEAT_UNAVAILABLE: "SEAT_UNAVAILABLE",
   SHOWTIME_CLOSED: "SHOWTIME_CLOSED",
   CATALOG_IN_USE: "CATALOG_IN_USE",
+  PRICE_TABLE_UNAVAILABLE: "PRICE_TABLE_UNAVAILABLE",
+  PRICE_TABLE_CONFLICT: "PRICE_TABLE_CONFLICT",
+  COMBO_UNAVAILABLE: "COMBO_UNAVAILABLE",
   PAYLOAD_TOO_LARGE: "PAYLOAD_TOO_LARGE",
   RATE_LIMIT_EXCEEDED: "RATE_LIMIT_EXCEEDED",
   INTERNAL_ERROR: "INTERNAL_ERROR",
 });
 
 export const ERROR_CODE_LIST = Object.freeze(Object.values(ERROR_CODES));
+
+export const INT32_BOUNDS = Object.freeze({
+  MIN: -2147483648,
+  MAX: 2147483647,
+});
+
+export const SCREENING_FORMATS = Object.freeze({
+  TWO_D: "2d",
+  THREE_D: "3d",
+  IMAX: "imax",
+});
+
+/** @type {readonly ["2d", "3d", "imax"]} */
+export const SCREENING_FORMAT_LIST = Object.freeze([
+  SCREENING_FORMATS.TWO_D,
+  SCREENING_FORMATS.THREE_D,
+  SCREENING_FORMATS.IMAX,
+]);
+
+export const DAY_TYPES = Object.freeze({
+  WEEKDAY: "weekday",
+  WEEKEND: "weekend",
+  HOLIDAY: "holiday",
+});
+
+/** @type {readonly ["weekday", "weekend", "holiday"]} */
+export const DAY_TYPE_LIST = Object.freeze([
+  DAY_TYPES.WEEKDAY,
+  DAY_TYPES.WEEKEND,
+  DAY_TYPES.HOLIDAY,
+]);
+
+export const TIME_SLOTS = Object.freeze({
+  MORNING: "morning",
+  AFTERNOON: "afternoon",
+  EVENING: "evening",
+  LATE: "late",
+});
+
+/** @type {readonly ["morning", "afternoon", "evening", "late"]} */
+export const TIME_SLOT_LIST = Object.freeze([
+  TIME_SLOTS.MORNING,
+  TIME_SLOTS.AFTERNOON,
+  TIME_SLOTS.EVENING,
+  TIME_SLOTS.LATE,
+]);
+
+export const SEAT_TYPES = Object.freeze({
+  REGULAR: "regular",
+  VIP: "vip",
+  COUPLE: "couple",
+});
+
+/** @type {readonly ["regular", "vip", "couple"]} */
+export const SEAT_TYPE_LIST = Object.freeze([
+  SEAT_TYPES.REGULAR,
+  SEAT_TYPES.VIP,
+  SEAT_TYPES.COUPLE,
+]);
+
+export const PRICE_RESOLUTION_STATUSES = Object.freeze({
+  RESOLVED: "resolved",
+  NO_MATCH: "no_match",
+  AMBIGUOUS: "ambiguous",
+});
+
+/** @type {readonly ["resolved", "no_match", "ambiguous"]} */
+export const PRICE_RESOLUTION_STATUS_LIST = Object.freeze([
+  PRICE_RESOLUTION_STATUSES.RESOLVED,
+  PRICE_RESOLUTION_STATUSES.NO_MATCH,
+  PRICE_RESOLUTION_STATUSES.AMBIGUOUS,
+]);
 
 export const NOTIFICATION_TEMPLATE_TYPES = Object.freeze({
   EMAIL_VERIFICATION: "email_verification",
