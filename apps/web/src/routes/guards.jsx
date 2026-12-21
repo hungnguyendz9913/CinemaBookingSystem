@@ -1,4 +1,5 @@
 import { Navigate, Outlet, useLocation } from "react-router";
+import { PublicShell } from "../components/shells/public-shell.jsx";
 import { useAuthSession } from "../features/auth/auth-context.jsx";
 import {
   resolvePostLoginDestination,
@@ -52,7 +53,8 @@ export function RequireAuth({ allowedRoles = undefined, children = undefined } =
   }
 
   if (status === "error") {
-    return <SystemFeedbackPage mode="session_rejected" />;
+    const feedback = <SystemFeedbackPage mode="session_rejected" />;
+    return children ? <PublicShell>{feedback}</PublicShell> : feedback;
   }
 
   if (status !== "authenticated" || !user) {

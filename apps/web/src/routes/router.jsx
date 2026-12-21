@@ -3,7 +3,9 @@ import { ROLES } from "@cinema-booking-system/shared/contracts";
 import { PublicShell } from "../components/shells/public-shell.jsx";
 import { HomePage } from "../pages/home-page.jsx";
 import {
-  SystemErrorBoundary,
+  ForbiddenRoute,
+  OperationalErrorBoundary,
+  PublicErrorBoundary,
   SystemFeedbackPage,
 } from "../pages/system-feedback-page.jsx";
 import { WorkspacePlaceholderPage } from "../pages/workspace-placeholder-page.jsx";
@@ -24,7 +26,7 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
     {
       path: "/",
       Component: PublicShell,
-      ErrorBoundary: SystemErrorBoundary,
+      ErrorBoundary: PublicErrorBoundary,
       HydrateFallback: RouteLoadingFallback,
       children: [
         { index: true, Component: HomePage },
@@ -98,10 +100,6 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
             },
           ],
         },
-        {
-          path: "forbidden",
-          element: <SystemFeedbackPage mode="forbidden" />,
-        },
         ...extraRoutes,
         {
           path: "*",
@@ -126,7 +124,7 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
           },
         };
       },
-      ErrorBoundary: SystemErrorBoundary,
+      ErrorBoundary: OperationalErrorBoundary,
       HydrateFallback: RouteLoadingFallback,
       children: [
         {
@@ -198,6 +196,10 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
             },
           ],
         },
+        {
+          path: "*",
+          element: <SystemFeedbackPage mode="not_found" />,
+        },
       ],
     },
     {
@@ -215,7 +217,7 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
           },
         };
       },
-      ErrorBoundary: SystemErrorBoundary,
+      ErrorBoundary: OperationalErrorBoundary,
       HydrateFallback: RouteLoadingFallback,
       children: [
         {
@@ -317,7 +319,16 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
             return { Component: mod.AdminUsersRoute };
           },
         },
+        {
+          path: "*",
+          element: <SystemFeedbackPage mode="not_found" />,
+        },
       ],
+    },
+    {
+      path: "/forbidden",
+      Component: ForbiddenRoute,
+      ErrorBoundary: PublicErrorBoundary,
     },
   ];
 }

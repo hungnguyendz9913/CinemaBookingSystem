@@ -424,6 +424,52 @@ describe("Route guards & SCR-SYS-01 safe recovery without loops", () => {
     ).toHaveAttribute("href", "/sign-in");
   });
 
+  it("never triggers token refresh on 403 AUTH_FORBIDDEN from authorizedRequest", async () => {
+    /** @type {any} */
+    let capturedAuth = null;
+    function AuthProbe() {
+      capturedAuth = useAuthSession();
+      return null;
+    }
+
+    const refreshMock = vi.fn();
+    const requestAuthorizedMock = vi.fn().mockRejectedValue({
+      status: 403,
+      code: "AUTH_FORBIDDEN",
+      message: "Forbidden",
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthSessionProvider
+          initialState={authedState(DEMO_USERS.customer)}
+          authApi={{
+            login: vi.fn(),
+            register: vi.fn(),
+            resendVerification: vi.fn(),
+            verifyEmail: vi.fn(),
+            refresh: refreshMock,
+            logout: vi.fn(),
+            requestAuthorized: requestAuthorizedMock,
+          }}
+          skipBootstrap
+        >
+          <AuthProbe />
+        </AuthSessionProvider>
+      </QueryClientProvider>,
+    );
+
+    await expect(
+      capturedAuth.authorizedRequest("/admin/movies"),
+    ).rejects.toMatchObject({ status: 403, code: "AUTH_FORBIDDEN" });
+    expect(refreshMock).not.toHaveBeenCalled();
+    expect(capturedAuth.status).toBe("authenticated");
+  });
+
   it("catches route render errors in SCR-SYS-01 boundary without leaking stack traces", async () => {
     const consoleErrorSpy = vi
       .spyOn(console, "error")
