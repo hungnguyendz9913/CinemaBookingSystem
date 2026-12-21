@@ -5,6 +5,8 @@ import {
   screeningRoomParamsSchema,
   cinemaClusterListQuerySchema,
 } from "@cinema-booking-system/shared/schemas";
+import { ApiErrorFeedback } from "../../components/ui/api-error-feedback.jsx";
+import { buildSafeSignInTarget } from "../../lib/api-error.js";
 import { useAuthSession } from "../auth/auth-context.jsx";
 import { VenueList } from "./venue-list.jsx";
 import { venueLinks } from "./venue-state.js";
@@ -60,7 +62,10 @@ export function VenueRoute() {
   const { parent, data } = result.data ?? {};
   const status = result.error?.["status"];
   if (status === 403) return <Navigate to="/forbidden" replace />;
-  if (status === 401) return <Navigate to="/sign-in" replace />;
+  if (status === 401)
+    return (
+      <Navigate to={buildSafeSignInTarget({ pathname, search })} replace />
+    );
   const wrongParent =
     isRoom &&
     data &&
@@ -69,12 +74,13 @@ export function VenueRoute() {
     );
   if (invalid || status === 404 || wrongParent)
     return (
-      <div role="alert">
-        Không tìm thấy cụm rạp hoặc phòng chiếu.{" "}
-        <Link className="underline" to={clusterList}>
-          Quay lại danh sách
-        </Link>
-      </div>
+      <ApiErrorFeedback
+        compact
+        role="alert"
+        error={{ status: 404, code: "RESOURCE_NOT_FOUND" }}
+        title="Không tìm thấy cụm rạp hoặc phòng chiếu."
+        backTo={{ to: clusterList, label: "Quay lại danh sách" }}
+      />
     );
   if (isList && !query.success)
     return (
@@ -87,12 +93,13 @@ export function VenueRoute() {
     );
   if (result.isError && !result.data)
     return (
-      <div role="alert">
-        Không thể tải dữ liệu.{" "}
-        <button className="underline" onClick={() => result.refetch()}>
-          Thử lại
-        </button>
-      </div>
+      <ApiErrorFeedback
+        compact
+        role="alert"
+        error={result.error}
+        onRetry={() => result.refetch()}
+        backTo={{ to: clusterList, label: "Quay lại danh sách" }}
+      />
     );
   if (result.isPending) return <p role="status">Đang tải…</p>;
   const current = isRoom ? (data?.name ?? "Tạo phòng") : "Tạo / Sửa cụm rạp";

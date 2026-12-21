@@ -20,6 +20,7 @@ import {
 import { useAuthSession } from "../features/auth/auth-context.jsx";
 import { formatVnd } from "@cinema-booking-system/shared/formatters";
 import { Alert } from "../components/ui/alert.jsx";
+import { ApiErrorFeedback } from "../components/ui/api-error-feedback.jsx";
 import { Badge } from "../components/ui/badge.jsx";
 import { Button } from "../components/ui/button.jsx";
 import { Card } from "../components/ui/card.jsx";
@@ -464,28 +465,18 @@ function AdminPriceTableEditorInner({ priceTableId }) {
   }
 
   if (isEdit && detailQuery.error && !activeTable) {
-    const mapped = mapPricingApiError(detailQuery.error);
+    const err = /** @type {any} */ (detailQuery.error);
+    const isNotFound =
+      err?.status === 404 || err?.code === ERROR_CODES.RESOURCE_NOT_FOUND;
     return (
       <section className="mx-auto w-full max-w-4xl space-y-4">
-        <Alert variant={mapped.variant} title={mapped.title}>
-          <p>{mapped.message}</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="compact"
-              onClick={() => void detailQuery.refetch()}
-            >
-              Thử lại
-            </Button>
-            <Link
-              to={listPath}
-              className="inline-flex min-h-11 items-center rounded-lg border border-[var(--border)] bg-[var(--card)] px-4 py-2 text-sm font-semibold text-[var(--foreground)]"
-            >
-              Quay lại danh sách
-            </Link>
-          </div>
-        </Alert>
+        <ApiErrorFeedback
+          compact
+          error={detailQuery.error}
+          title={isNotFound ? "Không tìm thấy bảng giá" : undefined}
+          onRetry={() => void detailQuery.refetch()}
+          backTo={{ to: listPath, label: "Quay lại danh sách" }}
+        />
       </section>
     );
   }

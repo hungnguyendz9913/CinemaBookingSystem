@@ -21,6 +21,7 @@ const COMPACT_PRIMARY_LINK_CLASS =
  *   error: unknown,
  *   onRetry?: (() => void) | null,
  *   compact?: boolean,
+ *   role?: "alert" | "status",
  *   backTo?: { to: string, label: string } | null,
  *   title?: string,
  *   description?: string,
@@ -32,6 +33,7 @@ export function ApiErrorFeedback({
   error,
   onRetry = null,
   compact = false,
+  role = undefined,
   backTo = null,
   title = undefined,
   description = undefined,
@@ -69,7 +71,7 @@ export function ApiErrorFeedback({
   return (
     <Alert
       variant={feedback.alertVariant}
-      role={feedback.alertRole}
+      role={role ?? feedback.alertRole}
       title={title ?? feedback.title}
       className={className}
     >

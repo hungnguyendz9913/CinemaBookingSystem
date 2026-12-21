@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { createsIsolatedSeat, ROLES } from "@cinema-booking-system/shared";
 import { Alert } from "../../components/ui/alert.jsx";
+import { ApiErrorFeedback } from "../../components/ui/api-error-feedback.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Card } from "../../components/ui/card.jsx";
 import { createIdempotencyKey } from "../../lib/idempotency-key.js";
@@ -183,9 +184,14 @@ function SeatSelection({ showtimeId, auth }) {
       {showtime && <p>{showtime.cinema.name} · {showtime.roomName} · {formatBusinessTime(showtime.scheduledStart)} · {showtime.format?.toUpperCase()}</p>}
       <p role="status" className="text-sm text-muted-foreground">{modes[mode]}</p>
     </header>
-    {loadError && <Alert variant="warning" title={loadError.status === 404 ? "Không tìm thấy suất chiếu" : "Không thể cập nhật sơ đồ ghế"}>
-      <Button variant="outline" onClick={() => sync.current?.refresh()}>Thử lại</Button>
-    </Alert>}
+    {loadError && (
+      <ApiErrorFeedback
+        compact
+        error={loadError}
+        title={loadError.status === 404 ? "Không tìm thấy suất chiếu" : undefined}
+        onRetry={() => sync.current?.refresh()}
+      />
+    )}
     {showtime && !bookable && <Alert variant="warning">{messages.SHOWTIME_CLOSED}</Alert>}
     {showtime && bookable && units.length > 0 && units.every((unit) => unit.status !== "available") && !heldIds.length &&
       <Alert variant="info">Hiện không còn ghế trống cho suất chiếu này.</Alert>}

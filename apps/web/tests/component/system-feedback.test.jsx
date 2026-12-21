@@ -382,3 +382,125 @@ describe("SCR-SYS-01 variants, Safe Back/Retry, A11y focus & ApiErrorFeedback", 
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("Feature-level shared API error recovery (T-048-02)", () => {
+  it("renders unified 403, 404 (cross-cluster), and 500 recovery in showtime operations LoadingOrError", async () => {
+    const user = userEvent.setup();
+    const showtimeId = "11111111-1111-4111-8111-111111111199";
+    const requestAuthorized = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiError({
+          status: 403,
+          code: ERROR_CODES.AUTH_FORBIDDEN,
+          message: "Forbidden",
+        }),
+      );
+
+    const first = renderWithRouter({
+      initialEntries: [`/operations/showtimes/${showtimeId}`],
+      initialAuthState: authedState(DEMO_USERS.staff),
+      authApi: { requestAuthorized },
+    });
+
+    expect(
+      await screen.findByText(/^không có quyền truy cập$/i),
+    ).toBeInTheDocument();
+    first.unmount();
+
+    const retryReq = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiError({
+          status: 500,
+          code: ERROR_CODES.INTERNAL_ERROR,
+          message: "SELECT * FROM showtimes",
+          requestId: "req-ops-500",
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiError({
+          status: 404,
+          code: ERROR_CODES.RESOURCE_NOT_FOUND,
+          message: "Out of cluster Q2",
+        }),
+      );
+
+    renderWithRouter({
+      initialEntries: [`/operations/showtimes/${showtimeId}`],
+      initialAuthState: authedState(DEMO_USERS.staff),
+      authApi: { requestAuthorized: retryReq },
+    });
+
+    expect(await screen.findByText(/req-ops-500/)).toBeInTheDocument();
+    expect(screen.queryByText(/SELECT \*/i)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /thử lại/i }));
+    expect(
+      await screen.findByText(/không tìm thấy suất chiếu/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Out of cluster Q2/i)).toBeNull();
+  });
+
+  it("renders sanitized COMMON-12 / COMMON-05 feedback on SeatSelectionRoute load errors", async () => {
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        constructor() {
+          throw new Error("WS offline");
+        }
+      },
+    );
+    try {
+      const showtimeId = "00000000-0000-4000-8000-000000000099";
+      const requestAuthorized = vi.fn().mockRejectedValue(
+        new ApiError({
+          status: 404,
+          code: ERROR_CODES.RESOURCE_NOT_FOUND,
+          message: "Draft showtime hidden",
+        }),
+      );
+
+      renderWithRouter({
+        initialEntries: [`/showtimes/${showtimeId}/seats`],
+        initialAuthState: authedState(DEMO_USERS.customer),
+        authApi: { requestAuthorized },
+      });
+
+      expect(
+        await screen.findByText(/không tìm thấy suất chiếu/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/không tồn tại hoặc nằm ngoài phạm vi/i),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Draft showtime hidden/i)).toBeNull();
+      expect(screen.queryByRole("button", { name: /thử lại/i })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("renders shared 403 access denial instead of generic load error on MovieEditorPage", async () => {
+    const movieId = "22222222-2222-4222-8222-222222222222";
+    const requestAuthorized = vi.fn().mockImplementation(async (path) => {
+      if (path.startsWith("/admin/genres")) {
+        return { items: [], page: 1, pageSize: 50, totalItems: 0 };
+      }
+      throw new ApiError({
+        status: 403,
+        code: ERROR_CODES.AUTH_FORBIDDEN,
+        message: "Admin permission required",
+      });
+    });
+
+    renderWithRouter({
+      initialEntries: [`/admin/movies/${movieId}/edit`],
+      initialAuthState: authedState(DEMO_USERS.admin),
+      authApi: { requestAuthorized },
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: /không có quyền truy cập/i }),
+    ).toBeInTheDocument();
+  });
+});
