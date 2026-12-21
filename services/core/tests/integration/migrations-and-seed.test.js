@@ -1,6 +1,7 @@
 import knex from "knex";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createKnexConfig } from "../../knexfile.js";
+import { rollBackThrough } from "./helpers/rollback-migrations.js";
 import { DEMO_CLUSTERS, seed } from "../../src/db/seeds/01_roles_and_demo_users.js";
 import {
   DEMO_GENRES,
@@ -13,6 +14,12 @@ import {
   DEMO_SHOWTIME_IDS,
   seed as seedVenueAndShowtimes,
 } from "../../src/db/seeds/03_venue_and_showtimes.js";
+import {
+  DEMO_CONCESSION_COMBOS,
+  DEMO_HOLIDAY_DATES,
+  DEMO_PRICE_TABLES,
+  seed as seedPricingAndCombos,
+} from "../../src/db/seeds/03_pricing_and_combos.js";
 
 describe("Core DB migrations, seed idempotency & schema constraints", () => {
   /** @type {import("knex").Knex} */
@@ -48,6 +55,10 @@ describe("Core DB migrations, seed idempotency & schema constraints", () => {
         "genres",
         "movies",
         "movie_genres",
+        "showtimes",
+        "price_tables",
+        "holiday_dates",
+        "concession_combos",
       ]),
     );
 
@@ -417,11 +428,7 @@ describe("Core DB migrations, seed idempotency & schema constraints", () => {
 
     // Verify clean down(knex) rollback for 202612190004_create_showtimes.js and restore via migrate.latest()
     try {
-      await db.migrate.down({ name: "202612190006_create_showtime_transition_replays.js" });
-      await db.migrate.down({ name: "202612190005_create_showtime_booking_tables.js" });
-      await db.migrate.down({
-        name: "202612190004_create_showtimes.js",
-      });
+      await rollBackThrough(db, "202612190004_create_showtimes.js");
       const showtimesExists = await db.schema.hasTable("showtimes");
       expect(showtimesExists).toBe(false);
       // Venue tables owned by #32 (202612170005-0006) remain intact
@@ -594,5 +601,110 @@ describe("Core DB migrations, seed idempotency & schema constraints", () => {
       if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = prevNodeEnv;
     }
+  });
+
+  it("seeds pricing tables, holidays, and concession combos idempotently without overwriting edited demo records and enforces CHECK constraints", async () => {
+    const prev = process.env.DEMO_SEED_ENABLED;
+    process.env.DEMO_SEED_ENABLED = "true";
+    const samplePriceTableId = DEMO_PRICE_TABLES[0].id;
+    const sampleComboId = DEMO_CONCESSION_COMBOS[0].id;
+    const sampleHolidayDate = DEMO_HOLIDAY_DATES[0].holiday_date;
+    try {
+      await seed(db);
+      await seedPricingAndCombos(db);
+
+      // Simulate Admin editing seeded demo rows before a container restart / seed rerun.
+      await db("price_tables").where({ id: samplePriceTableId }).update({
+        name: "Giá tiêu chuẩn đã chỉnh",
+        regular_price_vnd: 88000,
+        priority: 7,
+      });
+      await db("concession_combos").where({ id: sampleComboId }).update({
+        name: "Combo Solo đã chỉnh",
+        unit_price_vnd: 79000,
+        is_active: false,
+      });
+      await db("holiday_dates")
+        .where({ holiday_date: sampleHolidayDate })
+        .update({
+          name: "Tết Dương lịch đã chỉnh",
+          is_active: false,
+        });
+
+      await seedPricingAndCombos(db);
+
+      const priceTables = await db("price_tables").select("id");
+      expect(priceTables.length).toBeGreaterThanOrEqual(5);
+
+      const holidays = await db("holiday_dates").select("holiday_date");
+      expect(holidays.length).toBeGreaterThanOrEqual(5);
+
+      const combos = await db("concession_combos").select("id");
+      expect(combos.length).toBeGreaterThanOrEqual(5);
+
+      const editedPriceTable = await db("price_tables")
+        .where({ id: samplePriceTableId })
+        .first("name", "regular_price_vnd", "priority");
+      expect(editedPriceTable).toEqual({
+        name: "Giá tiêu chuẩn đã chỉnh",
+        regular_price_vnd: 88000,
+        priority: 7,
+      });
+
+      const editedCombo = await db("concession_combos")
+        .where({ id: sampleComboId })
+        .first("name", "unit_price_vnd", "is_active");
+      expect(editedCombo).toEqual({
+        name: "Combo Solo đã chỉnh",
+        unit_price_vnd: 79000,
+        is_active: false,
+      });
+
+      const editedHoliday = await db("holiday_dates")
+        .where({ holiday_date: sampleHolidayDate })
+        .first("name", "is_active");
+      expect(editedHoliday).toEqual({
+        name: "Tết Dương lịch đã chỉnh",
+        is_active: false,
+      });
+    } finally {
+      await db("price_tables").where({ id: samplePriceTableId }).del();
+      await db("concession_combos").where({ id: sampleComboId }).del();
+      await db("holiday_dates")
+        .where({ holiday_date: sampleHolidayDate })
+        .del();
+      await seedPricingAndCombos(db);
+      if (prev === undefined) delete process.env.DEMO_SEED_ENABLED;
+      else process.env.DEMO_SEED_ENABLED = prev;
+    }
+
+    await expect(
+      db("price_tables").insert({
+        name: "Invalid negative price",
+        regular_price_vnd: -100,
+        vip_price_vnd: 100000,
+        couple_price_vnd: 180000,
+        priority: 0,
+      }),
+    ).rejects.toThrow(/chk_price_tables_regular_price/);
+
+    await expect(
+      db("price_tables").insert({
+        name: "Invalid date range",
+        regular_price_vnd: 80000,
+        vip_price_vnd: 100000,
+        couple_price_vnd: 180000,
+        priority: 0,
+        valid_from: "2026-12-31",
+        valid_to: "2026-12-01",
+      }),
+    ).rejects.toThrow(/chk_price_tables_valid_dates/);
+
+    await expect(
+      db("concession_combos").insert({
+        name: "Invalid negative combo",
+        unit_price_vnd: -50,
+      }),
+    ).rejects.toThrow(/chk_concession_combos_unit_price/);
   });
 });

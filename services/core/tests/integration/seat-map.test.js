@@ -7,6 +7,7 @@ import { createLogger } from "../../src/config/logger.js";
 import { createDb } from "../../src/db/knex.js";
 import { DEMO_CLUSTERS, seed } from "../../src/db/seeds/01_roles_and_demo_users.js";
 import { signAccessToken } from "../../src/services/access-token.js";
+import { rollBackThrough } from "./helpers/rollback-migrations.js";
 
 const TEST_ED25519_PRIVATE_KEY = generateKeyPairSync("ed25519").privateKey
   .export({ type: "pkcs8", format: "der" }).toString("base64");
@@ -306,13 +307,7 @@ describe("Seat-map Core routes", () => {
   it("room readiness follows real publications for backfilled and newly created rooms", async () => {
     const clusterId = DEMO_CLUSTERS[0].id;
     const migration = "202612170006_create_seat_maps.js";
-    const showtimesMigration = "202612190004_create_showtimes.js";
-    if (await db.schema.hasTable("showtimes")) {
-      await db.migrate.down({ name: "202612190006_create_showtime_transition_replays.js" });
-      await db.migrate.down({ name: "202612190005_create_showtime_booking_tables.js" });
-      await db.migrate.down({ name: showtimesMigration });
-    }
-    await db.migrate.down({ name: migration });
+    await rollBackThrough(db, migration);
     let existing;
     try {
       [existing] = await db("screening_rooms")

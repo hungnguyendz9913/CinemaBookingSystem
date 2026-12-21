@@ -3,10 +3,10 @@ import {
   DISCOVERY_SORT_OPTIONS,
   DISCOVERY_SORT_OPTION_LIST,
   SHOWTIME_FORMAT_LIST,
-  TIME_SLOT_LIST,
 } from "../contracts/index.js";
 import { isValidCalendarDate } from "../domain/discovery.js";
 import { genreSchema, movieDurationSchema } from "./catalog.js";
+import { timeSlotSchema } from "./pricing.js";
 import {
   createIntQuerySchema,
   createListQuerySchema,
@@ -14,7 +14,6 @@ import {
 } from "./query-helpers.js";
 
 export const showtimeFormatSchema = z.enum(SHOWTIME_FORMAT_LIST);
-export const timeSlotSchema = z.enum(TIME_SLOT_LIST);
 export const discoverySortSchema = z.enum(DISCOVERY_SORT_OPTION_LIST);
 
 export const cinemaDateQuerySchema = z

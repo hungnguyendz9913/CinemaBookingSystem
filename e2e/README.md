@@ -34,5 +34,5 @@ pnpm --filter ./e2e run typecheck
 
 | Variable | Default in Compose `--profile e2e` | Purpose |
 | --- | --- | --- |
-| `BASE_URL` | `http://cinema-web:3000` | Entry URL for the SPA served behind Nginx (uses `cinema-web` alias on `cinema_net` to avoid Chromium static HSTS preload on `.web`) |
+| `BASE_URL` | `http://localhost:3000` | The isolated Playwright container shares the Web network namespace. Loopback reaches Nginx and supports Secure checkout cookies. Core still uses the `cinema-web` alias for email links. |
 | `MAILPIT_URL` | `http://mailpit:8025` | Mailpit HTTP API used to fetch verification emails |

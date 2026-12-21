@@ -149,7 +149,7 @@ can run independently.
 | `docker compose run --rm core pnpm run db:migrate` | Migrate one service after building its image |
 | `pnpm run test:unit` | Run workspace unit and component suites |
 | `pnpm run test:integration core` | Run one service's integration suite with a fresh database |
-| `pnpm run test:e2e` | Run Playwright against the isolated stack with `BASE_URL=http://web:3000` and `MAILPIT_URL=http://mailpit:8025` |
+| `pnpm run test:e2e` | Run Playwright against the isolated stack with `BASE_URL=http://localhost:3000` and `MAILPIT_URL=http://mailpit:8025` |
 
 Stop one service with `docker compose stop core`. Use the same Compose file
 and environment options with `down` for standalone stacks. Replace

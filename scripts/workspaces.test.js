@@ -313,6 +313,13 @@ test("audit inventory preserves multiple versions and scopes", async () => {
     { name: "b", version: "1.2.3" },
   ]);
 });
+test("isolated browser reaches Web on loopback for Secure checkout cookies", () => {
+  const { e2e } = parse(readFileSync("docker-compose.yml", "utf8")).services;
+  expect(e2e.environment.BASE_URL).toBe("http://localhost:3000");
+  expect(e2e.network_mode).toBe("service:web");
+  expect(e2e.networks).toBeUndefined();
+});
+
 test("base services Compose omits dev secret fallbacks and prod overlay requires explicit credentials", () => {
   const baseCompose = parse(readFileSync("services/docker-compose.yml", "utf8"));
   const prodCompose = parse(

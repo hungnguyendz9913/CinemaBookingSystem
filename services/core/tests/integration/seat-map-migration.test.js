@@ -1,5 +1,6 @@
 import { createDb } from "../../src/db/knex.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { rollBackThrough } from "./helpers/rollback-migrations.js";
 
 describe("seat-map migrations", () => {
   const migration = "202612170006_create_seat_maps.js";
@@ -60,15 +61,9 @@ describe("seat-map migrations", () => {
 
   it("backfills existing rooms on upgrade and can reverse and reapply in a disposable DB", async () => {
     expect(await db.schema.hasTable("seat_maps")).toBe(true);
-    const showtimesMigration = "202612190004_create_showtimes.js";
     const [cluster] = await db("cinema_clusters").insert({ name: "Backfill", location: "Backfill" }).returning("id");
     try {
-      if (await db.schema.hasTable("showtimes")) {
-        await db.migrate.down({ name: "202612190006_create_showtime_transition_replays.js" });
-      await db.migrate.down({ name: "202612190005_create_showtime_booking_tables.js" });
-      await db.migrate.down({ name: showtimesMigration });
-      }
-      await db.migrate.down({ name: migration });
+      await rollBackThrough(db, migration);
       expect(await db.schema.hasTable("seat_maps")).toBe(false);
       const [room] = await db("screening_rooms")
         .insert({ cinema_cluster_id: cluster.id, name: "Existing room" }).returning("id");

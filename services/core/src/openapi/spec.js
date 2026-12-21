@@ -16,8 +16,14 @@ import {
   cinemaClusterPatchSchema,
   cinemaClusterSchema,
   cinemaOptionSchema,
+  comboCreateSchema,
+  comboDtoSchema,
+  comboIdParamSchema,
+  comboPageResponseSchema,
+  comboPatchSchema,
   createMovieCreateRequestSchema,
   createMoviePatchRequestSchema,
+  dayTypeSchema,
   discoveryMovieSchema,
   errorEnvelopeSchema,
   genreCreateRequestSchema,
@@ -27,6 +33,11 @@ import {
   loginRequestSchema,
   movieDetailSchema,
   pageSchema,
+  priceTableDtoSchema,
+  priceTableIdParamSchema,
+  priceTablePageResponseSchema,
+  priceTablePatchSchema,
+  priceTableWriteSchema,
   publicCinemaClustersQuerySchema,
   publicMovieIdParamSchema,
   publicMoviesQuerySchema,
@@ -34,6 +45,7 @@ import {
   publicSuggestionsQuerySchema,
   registerRequestSchema,
   resendVerificationRequestSchema,
+  screeningFormatSchema,
   screeningRoomCreateSchema,
   screeningRoomListQuerySchema,
   screeningRoomPageSchema,
@@ -42,6 +54,7 @@ import {
   screeningRoomSchema,
   showtimeCardSchema,
   suggestionSchema,
+  timeSlotSchema,
   verifyEmailRequestSchema,
   publishSeatMapSchema,
   seatMapIdempotencyKeySchema,
@@ -63,12 +76,21 @@ let zodExtended = false;
  * @param {OpenAPIRegistry} registry
  * @param {string} refId
  * @param {any} schema
+ * @param {Record<string, any>} [extraMetadata]
  */
-function registerSharedSchema(registry, refId, schema) {
+function registerSharedSchema(registry, refId, schema, extraMetadata) {
   const extended =
     typeof schema.openapi === "function"
-      ? schema.openapi(refId)
-      : /** @type {any} */ (z.ZodType.prototype).openapi.call(schema, refId);
+      ? extraMetadata
+        ? schema.openapi(refId, extraMetadata)
+        : schema.openapi(refId)
+      : extraMetadata
+        ? /** @type {any} */ (z.ZodType.prototype).openapi.call(
+            schema,
+            refId,
+            extraMetadata,
+          )
+        : /** @type {any} */ (z.ZodType.prototype).openapi.call(schema, refId);
   return registry.register(refId, extended);
 }
 
@@ -81,7 +103,8 @@ export function buildCoreOpenApiDocument() {
     zodExtended = true;
   }
 
-  const registry = new OpenAPIRegistry();
+  const pricingRoutes = new OpenAPIRegistry();
+  const registry = new OpenAPIRegistry([pricingRoutes]);
 
   const refreshCookieAuth = registry.registerComponent(
     "securitySchemes",
@@ -1184,6 +1207,323 @@ export function buildCoreOpenApiDocument() {
     },
   });
 
+  const PriceTableWrite = registerSharedSchema(
+    registry,
+    "PriceTableWrite",
+    priceTableWriteSchema,
+  );
+  const PriceTablePatch = registerSharedSchema(
+    registry,
+    "PriceTablePatch",
+    priceTablePatchSchema,
+    { minProperties: 1 },
+  );
+  const PriceTable = registerSharedSchema(
+    registry,
+    "PriceTable",
+    priceTableDtoSchema,
+  );
+  const PricePage = registerSharedSchema(
+    registry,
+    "PricePage",
+    priceTablePageResponseSchema,
+  );
+  const ComboCreate = registerSharedSchema(
+    registry,
+    "ComboCreate",
+    comboCreateSchema,
+  );
+  const ComboPatch = registerSharedSchema(
+    registry,
+    "ComboPatch",
+    comboPatchSchema,
+    { minProperties: 1 },
+  );
+  const Combo = registerSharedSchema(registry, "Combo", comboDtoSchema);
+  const ComboPage = registerSharedSchema(
+    registry,
+    "ComboPage",
+    comboPageResponseSchema,
+  );
+
+  const listPriceTablesOpenApiQuery = z.object({
+    page: z.number().int().min(1).optional(),
+    pageSize: z.number().int().min(1).max(100).optional(),
+    q: z.string().min(1).max(100).optional(),
+    active: z.boolean().optional(),
+    cinemaClusterId: z.uuid().optional(),
+    format: screeningFormatSchema.optional(),
+    dayType: dayTypeSchema.optional(),
+    timeSlot: timeSlotSchema.optional(),
+    previewShowtimeId: z.uuid().optional(),
+  });
+
+  const listCombosOpenApiQuery = z.object({
+    page: z.number().int().min(1).optional(),
+    pageSize: z.number().int().min(1).max(100).optional(),
+    q: z.string().min(1).max(100).optional(),
+    status: catalogStatusSchema.optional(),
+  });
+
+  pricingRoutes.registerPath({
+    method: "get",
+    path: "/api/v1/admin/price-tables",
+    operationId: "listAdminPriceTables",
+    tags: ["Admin Pricing"],
+    summary: "List ticket price tables and optionally preview showtime resolution (ADM-17)",
+    description:
+      "Admin-only paginated list sorted by priority descending, name ascending, then ID ascending. Returns equal-priority overlap warnings in conflictingTableIds and optional server-authoritative resolution when previewShowtimeId is supplied.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      query: listPriceTablesOpenApiQuery,
+    },
+    responses: {
+      200: {
+        description: "Paginated ticket price tables and optional preview resolution.",
+        content: {
+          "application/json": { schema: PricePage },
+        },
+      },
+      400: jsonError("Malformed request."),
+      401: jsonError("Missing, invalid, expired, or revoked Bearer token."),
+      403: jsonError("Admin role required (AUTH_FORBIDDEN)."),
+      404: jsonError("Preview showtime not found (RESOURCE_NOT_FOUND)."),
+      422: jsonError("Invalid or unsupported filter/pagination parameters."),
+      429: jsonError("Rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  pricingRoutes.registerPath({
+    method: "post",
+    path: "/api/v1/admin/price-tables",
+    operationId: "createAdminPriceTable",
+    tags: ["Admin Pricing"],
+    summary: "Create a ticket price table (ADM-18)",
+    description:
+      "Admin-only creation of a ticket price table with integer VND prices and DB-REV-01 applicability criteria. Returns equal-priority overlap warnings in conflictingTableIds.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      body: {
+        required: true,
+        description: "Ticket price table payload.",
+        content: {
+          "application/json": { schema: PriceTableWrite },
+        },
+      },
+    },
+    responses: {
+      201: {
+        description: "Ticket price table created with computed equal-priority conflict warnings.",
+        content: {
+          "application/json": { schema: PriceTable },
+        },
+      },
+      400: jsonError("Invalid Content-Type or malformed JSON."),
+      401: jsonError("Missing, invalid, expired, or revoked Bearer token."),
+      403: jsonError("Admin role required (AUTH_FORBIDDEN)."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Invalid criteria, nonexistent cluster reference, priority, or VND amounts."),
+      429: jsonError("Rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  pricingRoutes.registerPath({
+    method: "get",
+    path: "/api/v1/admin/price-tables/{priceTableId}",
+    operationId: "getAdminPriceTable",
+    tags: ["Admin Pricing"],
+    summary: "Get a ticket price table by ID (ADM-19)",
+    description:
+      "Admin-only retrieval of a saved ticket price table with its criteria and current equal-priority overlap warnings.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      params: priceTableIdParamSchema,
+    },
+    responses: {
+      200: {
+        description: "Ticket price table detail.",
+        content: {
+          "application/json": { schema: PriceTable },
+        },
+      },
+      400: jsonError("Malformed request."),
+      401: jsonError("Missing, invalid, expired, or revoked Bearer token."),
+      403: jsonError("Admin role required (AUTH_FORBIDDEN)."),
+      404: jsonError("Price table not found."),
+      422: jsonError("Invalid priceTableId path parameter."),
+      429: jsonError("Rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  pricingRoutes.registerPath({
+    method: "patch",
+    path: "/api/v1/admin/price-tables/{priceTableId}",
+    operationId: "updateAdminPriceTable",
+    tags: ["Admin Pricing"],
+    summary: "Update a ticket price table (ADM-20)",
+    description:
+      "Admin-only partial update of a ticket price table. When criteria is supplied it replaces criteria as a whole. Recomputes equal-priority overlap warnings without modifying historical locked/confirmed booking snapshots (BR-24, BR-84).",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      params: priceTableIdParamSchema,
+      body: {
+        required: true,
+        description: "Partial ticket price table update payload.",
+        content: {
+          "application/json": { schema: PriceTablePatch },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "Updated ticket price table with recomputed conflict warnings.",
+        content: {
+          "application/json": { schema: PriceTable },
+        },
+      },
+      400: jsonError("Invalid Content-Type or malformed JSON."),
+      401: jsonError("Missing, invalid, expired, or revoked Bearer token."),
+      403: jsonError("Admin role required (AUTH_FORBIDDEN)."),
+      404: jsonError("Price table not found."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Empty patch, invalid criteria, nonexistent cluster reference, priority, or VND amounts."),
+      429: jsonError("Rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  pricingRoutes.registerPath({
+    method: "get",
+    path: "/api/v1/admin/concession-combos",
+    operationId: "listAdminConcessionCombos",
+    tags: ["Admin Concessions"],
+    summary: "List concession combos (ADM-21)",
+    description:
+      "Admin-only paginated list of active and/or archived concession combos sorted by name ascending then ID ascending.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      query: listCombosOpenApiQuery,
+    },
+    responses: {
+      200: {
+        description: "Paginated concession combos.",
+        content: {
+          "application/json": { schema: ComboPage },
+        },
+      },
+      400: jsonError("Malformed request."),
+      401: jsonError("Missing, invalid, expired, or revoked Bearer token."),
+      403: jsonError("Admin role required (AUTH_FORBIDDEN)."),
+      422: jsonError("Invalid or unsupported filter/pagination parameters."),
+      429: jsonError("Rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  pricingRoutes.registerPath({
+    method: "post",
+    path: "/api/v1/admin/concession-combos",
+    operationId: "createAdminConcessionCombo",
+    tags: ["Admin Concessions"],
+    summary: "Create a concession combo (ADM-22)",
+    description:
+      "Admin-only creation of an active concession combo with integer VND unit price.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      body: {
+        required: true,
+        description: "Concession combo creation payload.",
+        content: {
+          "application/json": { schema: ComboCreate },
+        },
+      },
+    },
+    responses: {
+      201: {
+        description: "Active concession combo created.",
+        content: {
+          "application/json": { schema: Combo },
+        },
+      },
+      400: jsonError("Invalid Content-Type or malformed JSON."),
+      401: jsonError("Missing, invalid, expired, or revoked Bearer token."),
+      403: jsonError("Admin role required (AUTH_FORBIDDEN)."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Invalid combo name, description, or VND unit price."),
+      429: jsonError("Rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  pricingRoutes.registerPath({
+    method: "get",
+    path: "/api/v1/admin/concession-combos/{comboId}",
+    operationId: "getAdminConcessionCombo",
+    tags: ["Admin Concessions"],
+    summary: "Get a concession combo by ID (ADM-23)",
+    description:
+      "Admin-only retrieval of a saved concession combo with its current VND unit price and active/archived status.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      params: comboIdParamSchema,
+    },
+    responses: {
+      200: {
+        description: "Concession combo detail.",
+        content: {
+          "application/json": { schema: Combo },
+        },
+      },
+      400: jsonError("Malformed request."),
+      401: jsonError("Missing, invalid, expired, or revoked Bearer token."),
+      403: jsonError("Admin role required (AUTH_FORBIDDEN)."),
+      404: jsonError("Concession combo not found."),
+      422: jsonError("Invalid comboId path parameter."),
+      429: jsonError("Rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  pricingRoutes.registerPath({
+    method: "patch",
+    path: "/api/v1/admin/concession-combos/{comboId}",
+    operationId: "updateAdminConcessionCombo",
+    tags: ["Admin Concessions"],
+    summary: "Update, archive, or restore a concession combo (ADM-24)",
+    description:
+      "Admin-only partial update of a concession combo including archive/restore via status without hard deletion. Preserves existing locked/confirmed booking snapshots (BR-24, BR-84, BR-106, BR-108).",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      params: comboIdParamSchema,
+      body: {
+        required: true,
+        description: "Partial concession combo update payload.",
+        content: {
+          "application/json": { schema: ComboPatch },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "Updated concession combo.",
+        content: {
+          "application/json": { schema: Combo },
+        },
+      },
+      400: jsonError("Invalid Content-Type or malformed JSON."),
+      401: jsonError("Missing, invalid, expired, or revoked Bearer token."),
+      403: jsonError("Admin role required (AUTH_FORBIDDEN)."),
+      404: jsonError("Concession combo not found."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Empty patch or invalid combo attributes."),
+      429: jsonError("Rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
   const showtimeStatus = z.enum(["draft", "on_sale", "started", "completed"]);
   const showtimeName = z.object({ id: z.uuid(), name: z.string() });
   const showtimeSummary = z.object({
@@ -1391,6 +1731,14 @@ export function buildCoreOpenApiDocument() {
       {
         name: "Admin Catalog",
         description: "Admin-only movie genre and movie catalog management (ADM-11 through ADM-16).",
+      },
+      {
+        name: "Admin Pricing",
+        description: "Admin-only ticket price-table configuration, conflict warnings, and showtime pricing resolution preview (ADM-17..ADM-20).",
+      },
+      {
+        name: "Admin Concessions",
+        description: "Admin-only concession combo configuration and archive/restore lifecycle (ADM-21..ADM-24).",
       },
     ],
   });
