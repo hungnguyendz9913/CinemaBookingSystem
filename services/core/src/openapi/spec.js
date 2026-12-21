@@ -1745,6 +1745,188 @@ export function buildCoreOpenApiDocument() {
       429: jsonError("Request rate limit or active-hold cap exceeded."),
     },
   });
+  const quantity = z.object({ comboId: z.uuid(), quantity: z.int().min(0).max(2147483647) });
+  const normalizedPhone = z
+    .string()
+    .regex(/^\+?[0-9]{7,15}$/)
+    .min(7)
+    .max(16)
+    .nullable()
+    .openapi({
+      description:
+        "Normalized contact phone (7–15 digits with an optional leading +) or null.",
+    });
+  const inputPhone = z
+    .string()
+    .max(30)
+    .regex(/^\s*[ ()-]*(?:\+[ ()-]*)?(?:[0-9][ ()-]*){7,15}\s*$/)
+    .nullable()
+    .openapi({
+      description:
+        "Optional contact phone (max 30 raw characters). Trimmed with spaces, parentheses, and hyphens removed; requires 7–15 digits with an optional leading +. Use null to clear; blank strings are rejected.",
+    });
+  const contact = z.object({
+    fullName: z.string().min(1).max(150),
+    email: z.email().max(255),
+    phone: normalizedPhone,
+  });
+  const patchContact = z.strictObject({
+    fullName: z.string().min(1).max(150).regex(/\S/),
+    email: z.email().max(255),
+    phone: inputPhone.optional(),
+  });
+  const mode = z.enum(["simulated", "vnpay_sandbox"]);
+  const instant = z.iso.datetime();
+  const compensation = z.enum(["none", "required", "completed"]);
+  const bookingSchema = registerSharedSchema(
+    registry,
+    "Booking",
+    z.object({
+      id: z.uuid(),
+      bookingVersion: z.string(),
+      status: z.enum(["pending", "confirmed", "expired", "cancelled"]),
+      showtime: seatSnapshot.shape.showtime,
+      serverTime: instant,
+      holdExpiresAt: instant,
+      heldUnitIds: z.array(z.uuid()),
+      seatLabels: z.array(z.string()),
+      checkoutLocked: z.boolean(),
+      contact: contact.nullable(),
+      concessions: z.array(quantity),
+      reviewStatus: z.enum([
+        "ready",
+        "contact_required",
+        "pricing_unavailable",
+        "pricing_conflict",
+        "combo_unavailable",
+        "locked",
+        "ineligible",
+      ]),
+      quote: z
+        .object({
+          reviewVersion: z.string(),
+          seats: z.array(
+            z.object({ unitId: z.uuid(), seatLabels: z.array(z.string()), unitPriceVnd: z.int() }),
+          ),
+          concessions: z.array(quantity.extend({ name: z.string(), unitPriceVnd: z.int() })),
+          seatSubtotalVnd: z.int(),
+          concessionSubtotalVnd: z.int(),
+          totalVnd: z.int(),
+        })
+        .nullable(),
+      unavailableComboIds: z.array(z.uuid()),
+      allowedPaymentModes: z.array(mode),
+      latestAttempt: z
+        .object({
+          id: z.uuid(),
+          mode,
+          status: z.enum(["pending", "succeeded", "failed"]),
+          amountVnd: z.int(),
+          amountCollectedVnd: z.int().nullable(),
+          confirmation: z.enum(["pending", "accepted", "unusable", "not_applicable"]),
+          compensation,
+        })
+        .nullable(),
+      canStartNewAttempt: z.boolean(),
+      compensations: z.array(
+        z.object({
+          attemptId: z.uuid(),
+          kind: z.enum(["refund", "reversal"]),
+          amountVnd: z.int(),
+          status: z.enum(["required", "completed"]),
+          completedAt: instant.nullable(),
+        }),
+      ),
+      tickets: z.object({
+        available: z.boolean(),
+        count: z.int(),
+        emailStatus: z.enum(["not_queued", "queued", "submitted", "failed", "unknown"]),
+      }),
+    }),
+  );
+  const comboOptions = pageSchema(
+    z.object({ id: z.uuid(), name: z.string(), description: z.string().nullable(), unitPriceVnd: z.int() }),
+  );
+  const params = z.object({ bookingId: z.uuid() });
+  const version = z.string().min(1);
+  const patch = z.strictObject({
+    expectedVersion: version,
+    contact: patchContact.optional(),
+    concessions: z.array(quantity.strict()).optional(),
+  }).openapi({ anyOf: [{required:["contact"]},{required:["concessions"]}] });
+  const basePath = "/api/v1/bookings/{bookingId}";
+  const bookingResponses = (schema) => ({
+    200: {
+      description: "Authorized current resource",
+      headers: { "Cache-Control": checkoutHeaders["Cache-Control"] },
+      content: { "application/json": { schema } },
+    },
+    400: jsonError("Invalid JSON, content type or idempotency key."),
+    401: jsonError("Missing or expired credentials."),
+    403: jsonError("Disallowed role or origin."),
+    404: jsonError("Booking not found or outside authorized scope."),
+    409: jsonError(
+      "Ineligible hold, stale version, unavailable combo or pricing, locked checkout, changed quote or conflicting replay.",
+    ),
+    413: jsonError("Request payload exceeds configured limit."),
+    422: jsonError("Invalid fields, duplicate combos or amount overflow."),
+    429: {
+      ...jsonError("IP rate limit exceeded."),
+      headers: { "Retry-After": { description: "Seconds until retry when known.", schema: { type: /** @type {const} */ ("integer") } } },
+    },
+    500: jsonError("Unexpected server error."),
+  });
+  const secured = { tags: ["Checkout"], security: [{ [bearerAuth.name]: [] }, { [guestCheckout.name]: [] }] };
+  registry.registerPath({
+    ...secured,
+    method: "get",
+    path: basePath + "/concession-options",
+    operationId: "listConcessionOptions",
+    summary: "List active combos by name (BKG-03)",
+    request: {
+      params,
+      query: z.object({
+        page: z.int().positive().default(1),
+        pageSize: z.int().min(1).max(100).default(20),
+        q: z.string().min(1).max(100).optional(),
+      }),
+    },
+    responses: bookingResponses(comboOptions),
+  });
+  registry.registerPath({
+    ...secured,
+    method: "get",
+    path: basePath,
+    operationId: "getBooking",
+    summary: "Read the authoritative booking (BKG-04)",
+    description: "An unpriceable stored selection returns a null quote and its current booking version. Remove or replace invalid concessions before confirmation. Overflow on writes returns 422.",
+    request: { params },
+    responses: bookingResponses(bookingSchema),
+  });
+  registry.registerPath({
+    ...secured,
+    method: "patch",
+    path: basePath + "/checkout",
+    operationId: "updateCheckout",
+    summary: "Edit and reprice checkout (BKG-05)",
+    description:
+      "Supply contact or concessions or both. Unique combo IDs replace the selection. Zero removes a combo. Guest writes require an allowed Origin.",
+    request: { params, body: requiredShowtimeBody(patch) },
+    responses: bookingResponses(bookingSchema),
+  });
+  registry.registerPath({
+    ...secured,
+    method: "post",
+    path: basePath + "/checkout-confirmation",
+    operationId: "confirmCheckout",
+    summary: "Lock the current review atomically (BKG-06)",
+    request: {
+      params,
+      headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }),
+      body: requiredShowtimeBody(z.strictObject({ expectedVersion: version, reviewVersion: version })),
+    },
+    responses: bookingResponses(bookingSchema),
+  });
   const generator = new OpenApiGeneratorV31(registry.definitions);
   const document = generator.generateDocument({
     openapi: "3.1.0",
