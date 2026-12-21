@@ -42,7 +42,7 @@ Per `FR-13`, `UC-18`, `SCR-ADM-11`, `SCR-ADM-12`, `OPERATIONS-01`–`04`, `COMMO
 
 #### Scenario: An Admin cannot verify combo creation (COMMON-13)
 - **WHEN** ADM-22 completes without a valid Combo response or its outcome is unknown
-- **THEN** SCR-ADM-12 keeps the submitted values and prevents another POST, including after reload when tab storage is available
+- **THEN** SCR-ADM-12 keeps the submitted values and prevents another POST, including after reopening the same browser profile when local storage is available
 - **AND** an empty, ambiguous or incomplete ADM-21 scan leaves verification available without unlocking save
 - **AND** one match links to the existing combo for inspection
 
@@ -85,3 +85,29 @@ The reusable Core quote calculation SHALL follow BKG-05 (API design §6, ComboQu
 - **WHEN** a unique valid combo ID has quantity zero
 - **THEN** that combo is omitted from the lookup and the quote
 - **AND** a positive quantity for a missing or archived combo still results in 409 COMBO_UNAVAILABLE
+
+### Requirement: Consistent Admin combo edits
+Per `FR-13`, `UC-18`, `BR-106`, `BR-108`, `COMMON-08`–`10`, `COMMON-13`, `OPERATIONS-01`–`04`, and `doc/api-design.md §§2, 5.3`, `SCR-ADM-11`/`12` SHALL preserve unrelated edits, guard unresolved writes and dirty exits, and retain filters when recovering an invalid page.
+
+#### Scenario: Concurrent edits and unresolved writes (#57)
+- **WHEN** another Admin changes an unrelated field while the editor is dirty
+- **THEN** the editor submits only intended changes after checking fresh details
+- **AND** a competing change to the same field requires review before resubmission
+- **WHEN** the editor reopens with a pending write in the same browser profile
+- **THEN** missing or mismatched evidence keeps the action locked and a late response cannot retire a newer attempt
+
+#### Scenario: Navigation and pagination after editing (#57)
+- **WHEN** a dirty editor navigates back or forward to a previously saved entry
+- **THEN** the Admin can cancel navigation or explicitly discard the draft
+- **AND** opening the list for verification or following an uncertain create match also requires confirmation when dirty
+- **WHEN** another tab has a pending write and the current editor verifies its result
+- **THEN** the editor refreshes untouched fields and keeps unsaved local changes
+- **AND** later saves still detect conflicting edits against the original values
+- **WHEN** a filtered page no longer exists
+- **THEN** the list moves to the last valid page while retaining search and filters
+
+#### Scenario: Recover earlier tab attempts alongside browser-local creates (#57)
+- **WHEN** the same Admin has pending creates in both legacy tab storage and local storage for this resource
+- **THEN** the editor validates both sources, retains distinct attempts and blocks equivalent submissions after reopening
+- **AND** the editor removes the legacy copy only after the merged attempts are persisted
+- **AND** resolving one create leaves unrelated pending creates protected
