@@ -1,3 +1,4 @@
+import { useLastValidPage } from "../features/pricing/editor-consistency.js";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -99,6 +100,13 @@ export function AdminPriceTablesPage() {
   );
 
   const items = priceTablesQuery.data?.items ?? [];
+  useLastValidPage(
+    priceTablesQuery,
+    page,
+    PAGE_SIZE,
+    searchParams,
+    setSearchParams,
+  );
   const totalItems = priceTablesQuery.data?.totalItems ?? 0;
 
   const hasActiveFilters = Boolean(
@@ -490,7 +498,6 @@ export function AdminPriceTablesPage() {
         onSelectShowtimeId={(nextId) =>
           updateParams({ previewShowtimeId: nextId }, false)
         }
-        knownTables={items}
         returnSearch={location.search}
       />
     </section>

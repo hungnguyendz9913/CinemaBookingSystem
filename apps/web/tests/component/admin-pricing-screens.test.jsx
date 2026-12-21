@@ -12,7 +12,10 @@ import { ApiError, createAuthApi } from "../../src/features/auth/api.js";
 import { AuthSessionProvider } from "../../src/features/auth/auth-context.jsx";
 import { createAppRoutes } from "../../src/routes/router.jsx";
 
-afterEach(() => sessionStorage.clear());
+afterEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
+});
 
 const ADMIN_STATE = {
   status: /** @type {const} */ ("authenticated"),
@@ -1101,6 +1104,13 @@ describe("SCR-ADM-10 (/admin/prices/new & /:id/edit) — Create/Edit price table
       await waitFor(() => expect(posts).toBe(1));
       await user.click(save());
       expect(posts).toBe(1);
+      visible = true;
+      await verify();
+      await user.click(await screen.findByRole("link", { name: /mở bản ghi đã tồn tại/i }));
+      const dialog = await screen.findByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: /tiếp tục chỉnh sửa/i }));
+      expect(screen.getByLabelText(label)).toHaveValue("Pending test");
+      visible = false;
       cleanup();
       renderAdminRoute(props);
       expect(await screen.findByLabelText(label)).toHaveValue("Pending test");
@@ -1273,6 +1283,7 @@ describe("SCR-ADM-10 (/admin/prices/new & /:id/edit) — Create/Edit price table
     await user.click(screen.getByRole("button", { name: /lưu bảng giá/i }));
     await waitFor(() => expect(posts).toBe(1));
     cleanup();
+    sessionStorage.clear();
     renderAdminRoute(props);
     expect(await screen.findByLabelText(/tên bảng giá/i)).toHaveValue(
       "Pending price",
@@ -1515,7 +1526,8 @@ describe("SCR-ADM-10 (/admin/prices/new & /:id/edit) — Create/Edit price table
       }
       if (path === `/admin/price-tables/${TABLE_1}`) {
         reads += 1;
-        if (reads > 1) {
+        // Initial GET and preflight succeed. Reconciliation fails after PATCH.
+        if (reads > 2) {
           throw new ApiError({
             status: 0,
             code: "NETWORK_ERROR",
@@ -1737,4 +1749,500 @@ describe("Admin editor identity and pending changes", () => {
       expect(field).toHaveValue("Standard 2");
     },
   );
+});
+
+describe("Pricing consistency (#57)", () => {
+  const current = {
+    id: TABLE_1,
+    name: "Weekend evenings",
+    criteria: {
+      cinemaClusterId: null,
+      format: null,
+      dayType: "weekend",
+      timeSlot: "evening",
+      validFrom: null,
+      validTo: null,
+    },
+    priority: 10,
+    regularPriceVnd: 90000,
+    vipPriceVnd: 120000,
+    couplePriceVnd: 170000,
+    active: true,
+    conflictingTableIds: [],
+  };
+  const path = "/admin/prices/" + TABLE_1 + "/edit";
+  /** @param {object & {value: object, write?: Function}} server @param {import("react-router").InitialEntry[]} [entries] */
+  function mount(server, entries = [path]) {
+    return renderAdminRoute({
+      initialEntries: entries,
+      requestAuthorized: vi.fn(async (url, options) => {
+        if (
+          url.startsWith("/admin/cinema-clusters") ||
+          url.startsWith("/operations/")
+        )
+          return { items: [], totalItems: 0 };
+        if (options?.method === "PATCH") return server.write(options.body);
+        return server.value;
+      }),
+    });
+  }
+  it("R1 submits only the changed name when a peer changes the price", async () => {
+    const user = userEvent.setup();
+    const server = {
+      value: current,
+      write: vi.fn((body) => ({ ...server.value, ...body })),
+    };
+    mount(server);
+    const input = await screen.findByLabelText(/tên bảng giá/i);
+    await user.type(input, "A");
+    server.value = { ...current, active: false, regularPriceVnd: 123000 };
+    await user.click(screen.getByRole("button", { name: /lưu bảng giá/i }));
+    await waitFor(() => expect(server.write).toHaveBeenCalled());
+    expect(server.write).toHaveBeenCalledWith({ name: current.name + "A" });
+  });
+  it("R1 blocks a conflicting rename", async () => {
+    const server = { value: current, write: vi.fn(() => server.value) };
+    mount(server);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText(/tên bảng giá/i), "A");
+    server.value = { ...current, name: "Peer" };
+    await user.click(screen.getByRole("button", { name: /lưu bảng giá/i }));
+    expect(await screen.findByText(/dữ liệu đã thay đổi/i)).toBeVisible();
+    expect(server.write).not.toHaveBeenCalled();
+  });
+  it("R2 ignores old bypass flags on history entries", async () => {
+    const { router } = mount({ value: current }, [
+      { pathname: "/admin/prices", state: { bypassUnsavedGuard: true } },
+      path,
+    ]);
+    await userEvent.type(await screen.findByLabelText(/tên bảng giá/i), "A");
+    await router.navigate(-1);
+    expect(await screen.findByRole("dialog")).toBeVisible();
+  });
+  it("R2 protects drafts when moving forward to a saved entry", async () => {
+    const { router } = mount({ value: current });
+    await screen.findByLabelText(/tên bảng giá/i);
+    await router.navigate("/admin/prices/new", {
+      state: { bypassUnsavedGuard: true },
+    });
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/admin/prices/new"),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText(/tên bảng giá/i)).toHaveValue(""),
+    );
+    await router.navigate(-1);
+    const input = await screen.findByDisplayValue(current.name);
+    await userEvent.type(input, "A");
+    expect(input).toHaveValue(current.name + "A");
+    await router.navigate(1);
+    expect(await screen.findByRole("dialog")).toBeVisible();
+  });
+  it("R5 replaces a vanished last page and preserves filters", async () => {
+    const { router } = renderAdminRoute({
+      initialEntries: ["/admin/prices?q=demo&active=true&page=3"],
+      requestAuthorized: vi.fn(async (url) => ({
+        items: [],
+        totalItems: url.includes("cinema-clusters") ? 0 : 21,
+        page: 3,
+        pageSize: 20,
+        resolution: null,
+      })),
+    });
+    await waitFor(() =>
+      expect(
+        new URLSearchParams(router.state.location.search).get("page"),
+      ).toBe("2"),
+    );
+    expect(router.state.location.search).toContain("q=demo");
+    expect(router.state.location.search).toContain("active=true");
+  });
+  it.each(["price", "name"])(
+    "R6 preserves this tab's draft while checking a peer's %s PATCH",
+    async (field) => {
+      const user = userEvent.setup();
+      const server = {
+        value: current,
+        write: vi.fn((body) => ({ ...server.value, ...body })),
+      };
+      const { router } = mount(server);
+      const input = await screen.findByLabelText(/tên bảng giá/i);
+      const save = screen.getByRole("button", { name: /lưu bảng giá/i });
+      await user.type(input, " draft");
+      const patch =
+        field === "name" ? { name: "Peer" } : { regularPriceVnd: 105000 };
+      localStorage.setItem(
+        `pricing:pending-create:${ADMIN_STATE.user.id}:patch:${current.id}`,
+        JSON.stringify({ token: "peer", patch }),
+      );
+      server.value = { ...current, ...patch };
+      await user.click(save);
+      expect(server.write).not.toHaveBeenCalled();
+      await user.click(
+        await screen.findByRole("button", {
+          name: /kiểm tra danh sách trước khi gửi lại/i,
+        }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      await user.click(
+        within(dialog).getByRole("button", { name: /tiếp tục chỉnh sửa/i }),
+      );
+      expect(router.state.location.pathname).toBe(path);
+      expect(input).toHaveValue(current.name + " draft");
+      await user.click(
+        screen.getByRole("button", {
+          name: /kiểm tra trạng thái trên máy chủ/i,
+        }),
+      );
+      await screen.findByText(/đã tải lại dữ liệu mới nhất/i);
+      expect(input).toHaveValue(current.name + " draft");
+      expect(
+        screen.getByText(/các thay đổi chưa lưu vẫn được giữ/i),
+      ).toBeVisible();
+      await user.click(save);
+      if (field === "name") {
+        expect(await screen.findByText(/dữ liệu đã thay đổi/i)).toBeVisible();
+        expect(server.write).not.toHaveBeenCalled();
+      } else {
+        await waitFor(() =>
+          expect(server.write).toHaveBeenCalledWith({
+            name: current.name + " draft",
+          }),
+        );
+      }
+    },
+  );
+
+  it("R6 preserves atomic criteria conflicts across reconciliation", async () => {
+    const user = userEvent.setup();
+    const server = { value: current, write: vi.fn() };
+    mount(server);
+    const format = await screen.findByLabelText(/định dạng chiếu/i);
+    await user.selectOptions(format, "2d");
+    const patch = { criteria: { ...current.criteria, dayType: "weekday" } };
+    localStorage.setItem(
+      `pricing:pending-create:${ADMIN_STATE.user.id}:patch:${current.id}`,
+      JSON.stringify({ token: "peer", patch }),
+    );
+    server.value = { ...current, ...patch };
+    const save = screen.getByRole("button", { name: /lưu bảng giá/i });
+    await user.click(save);
+    await user.click(
+      await screen.findByRole("button", {
+        name: /kiểm tra trạng thái trên máy chủ/i,
+      }),
+    );
+    await screen.findByText(/đã tải lại dữ liệu mới nhất/i);
+    expect(format).toHaveValue("2d");
+    await user.click(save);
+    expect(await screen.findByText(/dữ liệu đã thay đổi/i)).toBeVisible();
+    expect(server.write).not.toHaveBeenCalled();
+  });
+
+  it("R6 keeps a draft while reconciling another tab without leaving", async () => {
+    const user = userEvent.setup();
+    const server = { value: current, write: vi.fn() };
+    mount(server);
+    const input = await screen.findByLabelText(/tên bảng giá/i);
+    await user.type(input, " draft");
+    const patch = { regularPriceVnd: 105000 };
+    localStorage.setItem(
+      `pricing:pending-create:${ADMIN_STATE.user.id}:patch:${current.id}`,
+      JSON.stringify({ token: "peer", patch }),
+    );
+    server.value = { ...current, ...patch };
+    await user.click(screen.getByRole("button", { name: /lưu bảng giá/i }));
+    await user.click(
+      await screen.findByRole("button", {
+        name: /kiểm tra trạng thái trên máy chủ/i,
+      }),
+    );
+    await screen.findByText(/đã tải lại dữ liệu mới nhất/i);
+    expect(input).toHaveValue(current.name + " draft");
+    expect(server.write).not.toHaveBeenCalled();
+  });
+
+  it("R6 locks a lost PATCH across remount", async () => {
+    const server = {
+      value: current,
+      write: vi.fn(() => {
+        throw new ApiError({
+          status: 500,
+          code: "INTERNAL_ERROR",
+          message: "Lost PATCH",
+        });
+      }),
+    };
+    const view = mount(server);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText(/tên bảng giá/i), "A");
+    await user.click(screen.getByRole("button", { name: /lưu bảng giá/i }));
+    await waitFor(() => expect(server.write).toHaveBeenCalled());
+    view.unmount();
+    sessionStorage.clear();
+    mount(server);
+    await screen.findByLabelText(/tên bảng giá/i);
+    expect(
+      screen.getByRole("button", { name: /lưu bảng giá/i }),
+    ).toBeDisabled();
+    const verify = () =>
+      user.click(
+        screen.getByRole("button", {
+          name: /kiểm tra trạng thái trên máy chủ/i,
+        }),
+      );
+    await verify();
+    expect(await screen.findByText(/chưa khớp với yêu cầu/i)).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: /lưu bảng giá/i }),
+    ).toBeDisabled();
+    server.value = { ...current, name: current.name + "A" };
+    await verify();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /lưu bảng giá/i }),
+      ).toBeEnabled(),
+    );
+    expect(server.write).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Preview and recovery consistency (#57)", () => {
+  it.each(["resolved", "ambiguous", "same-page"])(
+    "R4 displays only data from the preview response (%s)",
+    async (mode) => {
+      const old = {
+        id: TABLE_1,
+        name: "Filtered table",
+        criteria: {
+          cinemaClusterId: null,
+          format: "2d",
+          dayType: null,
+          timeSlot: null,
+          validFrom: null,
+          validTo: null,
+        },
+        priority: 1,
+        regularPriceVnd: 75000,
+        vipPriceVnd: 90000,
+        couplePriceVnd: 140000,
+        active: true,
+        conflictingTableIds: [],
+      };
+      const others = Array.from({ length: 100 }, (_, i) => ({
+        ...old,
+        id: "00000000-0000-4000-8000-" + String(1000 + i).padStart(12),
+        name: "Other " + i,
+        criteria: { ...old.criteria, format: "3d" },
+        priority: 2,
+      }));
+      const requestAuthorized = vi.fn(async (path) => {
+        if (path.includes("previewShowtimeId=")) {
+          const included = mode === "same-page";
+          return {
+            items: included
+              ? [{ ...old, name: "Fresh price", regularPriceVnd: 82000 }]
+              : others,
+            page: 1,
+            pageSize: 100,
+            totalItems: included ? 1 : mode === "ambiguous" ? 102 : 101,
+            resolution:
+              mode === "ambiguous"
+                ? { status: "ambiguous", tableIds: [TABLE_1, TABLE_2] }
+                : { status: "resolved", tableIds: [TABLE_1] },
+          };
+        }
+        if (path.startsWith("/admin/price-tables"))
+          return {
+            items: [old],
+            page: 1,
+            pageSize: 20,
+            totalItems: 1,
+            resolution: null,
+          };
+        return { items: [], page: 1, pageSize: 100, totalItems: 0 };
+      });
+      renderAdminRoute({
+        initialEntries: [
+          "/admin/prices?q=Filtered&previewShowtimeId=" + SHOWTIME_1,
+        ],
+        requestAuthorized,
+      });
+      await within(await screen.findByRole("table")).findByText(
+        "Filtered table",
+      );
+      const label =
+        mode === "ambiguous"
+          ? /bảng giá xung đột #1/i
+          : mode === "resolved"
+            ? /xem bảng giá áp dụng/i
+            : /fresh price/i;
+      const link = await screen.findByRole("link", { name: label });
+      expect(link).toHaveAttribute(
+        "href",
+        "/admin/prices/" + TABLE_1 + "/edit",
+      );
+      if (mode === "same-page")
+        expect(await screen.findByText(/82\.000/)).toBeVisible();
+      else expect(screen.getAllByText(/75\.000/)).toHaveLength(1);
+    },
+  );
+  it.each([
+    [
+      "prices",
+      "pending-create",
+      /tên bảng giá/i,
+      /lưu bảng giá/i,
+      /tạo bảng giá khác/i,
+    ],
+    ["combos", "pending-combo", /tên combo/i, /lưu combo/i, /tạo combo khác/i],
+  ])(
+    "R6 protects earlier tab creates alongside newer browser attempts on %s",
+    async (route, scope, label, save, other) => {
+      const key = "pricing:" + scope + ":" + ADMIN_STATE.user.id;
+      const user = userEvent.setup();
+      const posts = [];
+      const props = {
+        initialEntries: ["/admin/" + route + "/new"],
+        requestAuthorized: async (_url, opts) => {
+          if (opts?.method === "POST") {
+            posts.push(opts.body.name);
+            throw new ApiError({
+              status: 500,
+              code: "INTERNAL_ERROR",
+              message: "Lost response",
+            });
+          }
+          return { items: [], totalItems: 0 };
+        },
+      };
+      renderAdminRoute(props);
+      await user.type(await screen.findByLabelText(label), "Pending Old");
+      await user.click(screen.getByRole("button", { name: save }));
+      await screen.findByRole("button", { name: other });
+      cleanup();
+      const [old] = JSON.parse(localStorage.getItem(key));
+      sessionStorage.setItem(key, JSON.stringify(old));
+      localStorage.setItem(
+        key,
+        JSON.stringify([{ ...old, name: "Other Pending" }]),
+      );
+      renderAdminRoute(props);
+      expect(await screen.findByLabelText(label)).toHaveValue("Other Pending");
+      await user.click(screen.getByRole("button", { name: other }));
+      await user.type(screen.getByLabelText(label), "Pending Old");
+      await user.click(screen.getByRole("button", { name: save }));
+      await screen.findByRole("button", {
+        name: /kiểm tra trạng thái trên máy chủ/i,
+      });
+      expect(posts).toEqual(["Pending Old"]);
+      expect(sessionStorage.getItem(key)).toBeNull();
+      cleanup();
+      sessionStorage.clear();
+      renderAdminRoute(props);
+      await user.click(await screen.findByRole("button", { name: other }));
+      await user.type(screen.getByLabelText(label), "Pending Old");
+      await user.click(screen.getByRole("button", { name: save }));
+      expect(posts).toEqual(["Pending Old"]);
+    },
+  );
+  it("R6 avoids unsolicited detail GET on lost PATCH and refreshes preview after reconciliation", async () => {
+    const user = userEvent.setup();
+    let serverTable = {
+      id: TABLE_1,
+      name: "Weekend evenings",
+      criteria: {
+        cinemaClusterId: null,
+        format: null,
+        dayType: "weekend",
+        timeSlot: "evening",
+        validFrom: null,
+        validTo: null,
+      },
+      priority: 10,
+      regularPriceVnd: 90000,
+      vipPriceVnd: 120000,
+      couplePriceVnd: 170000,
+      active: true,
+      conflictingTableIds: [],
+    };
+    let detailReads = 0;
+    let previewReads = 0;
+    const requestAuthorized = vi.fn(async (url, options) => {
+      if (url.startsWith("/admin/cinema-clusters")) {
+        return { items: [], page: 1, pageSize: 100, totalItems: 0 };
+      }
+      if (url.startsWith("/operations/showtimes")) {
+        return {
+          items: [
+            {
+              id: SHOWTIME_1,
+              movie: { id: "m1", title: "Dune" },
+              cinema: { id: CLUSTER_Q1, name: "Q1" },
+              room: { id: "r1", name: "Phòng 1" },
+              scheduledStart: "2026-12-20T12:00:00Z",
+              format: "2d",
+            },
+          ],
+          page: 1,
+          pageSize: 50,
+          totalItems: 1,
+        };
+      }
+      if (url.includes("previewShowtimeId=")) {
+        previewReads += 1;
+        return {
+          items: [serverTable],
+          page: 1,
+          pageSize: 100,
+          totalItems: 1,
+          resolution: { status: "resolved", tableIds: [TABLE_1] },
+        };
+      }
+      if (url === `/admin/price-tables/${TABLE_1}` && options?.method === "PATCH") {
+        serverTable = { ...serverTable, ...options.body };
+        throw new ApiError({
+          status: 500,
+          code: "INTERNAL_ERROR",
+          message: "Lost PATCH response",
+        });
+      }
+      if (url === `/admin/price-tables/${TABLE_1}`) {
+        detailReads += 1;
+        return serverTable;
+      }
+      return { items: [], page: 1, pageSize: 20, totalItems: 0, resolution: null };
+    });
+
+    renderAdminRoute({
+      initialEntries: [`/admin/prices/${TABLE_1}/edit`],
+      requestAuthorized,
+    });
+
+    const nameInput = await screen.findByLabelText(/tên bảng giá/i);
+    await waitFor(() => expect(nameInput).toHaveValue("Weekend evenings"));
+    await user.selectOptions(
+      await screen.findByLabelText(/chọn suất chiếu xem trước/i),
+      SHOWTIME_1,
+    );
+    await screen.findByRole("link", { name: "Weekend evenings" });
+    expect(previewReads).toBe(1);
+
+    await user.type(nameInput, " Updated");
+    await user.click(screen.getByRole("button", { name: /lưu bảng giá/i }));
+    await screen.findByText(/chưa xác định được kết quả lưu/i);
+    // Initial GET + preflight GET only; lost PATCH must not fire an unsolicited detail GET.
+    expect(detailReads).toBe(2);
+    expect(previewReads).toBe(1);
+
+    await user.click(
+      screen.getByRole("button", { name: /kiểm tra trạng thái trên máy chủ/i }),
+    );
+    await screen.findByText(/đã tải lại dữ liệu mới nhất/i);
+    expect(detailReads).toBe(3);
+    await waitFor(() => expect(previewReads).toBe(2));
+    expect(
+      await screen.findByRole("link", { name: "Weekend evenings Updated" }),
+    ).toBeVisible();
+  });
 });
