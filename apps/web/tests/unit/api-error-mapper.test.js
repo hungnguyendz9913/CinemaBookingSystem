@@ -39,10 +39,10 @@ describe("api-error mapper & safe recovery helpers", () => {
     });
     expect(forbidden.mode).toBe("forbidden");
     expect(forbidden.status).toBe("403");
-    expect(forbidden.badge).toContain("AUTH-09");
     expect(forbidden.shouldSuppressRefresh).toBe(true);
     expect(forbidden.requiresSignIn).toBe(false);
     expect(forbidden.alertRole).toBe("alert");
+    expect(JSON.stringify(forbidden)).not.toMatch(/AUTH-\d+|COMMON-\d+/);
 
     const originRejected = mapApiErrorToFeedback({
       status: 403,
@@ -51,10 +51,10 @@ describe("api-error mapper & safe recovery helpers", () => {
     });
     expect(originRejected.mode).toBe("session_rejected");
     expect(originRejected.status).toBe("403");
-    expect(originRejected.badge).toContain("AUTH-10");
     expect(originRejected.shouldSuppressRefresh).toBe(true);
     expect(originRejected.requiresSignIn).toBe(true);
     expect(originRejected.alertRole).toBe("alert");
+    expect(JSON.stringify(originRejected)).not.toMatch(/AUTH-\d+|COMMON-\d+/);
   });
 
   it("produces identical neutral 404 COMMON-12 feedback for missing, wrong-owner, and cross-cluster resources", () => {
@@ -92,11 +92,11 @@ describe("api-error mapper & safe recovery helpers", () => {
     });
     expect(withRetryAfter.mode).toBe("rate_limited");
     expect(withRetryAfter.status).toBe("429");
-    expect(withRetryAfter.badge).toContain("COMMON-11");
     expect(withRetryAfter.description).toContain("45 giây");
     expect(withRetryAfter.retryAfterSeconds).toBe(45);
     expect(withRetryAfter.canRetry).toBe(true);
     expect(withRetryAfter.alertRole).toBe("status");
+    expect(JSON.stringify(withRetryAfter)).not.toMatch(/AUTH-\d+|COMMON-\d+/);
 
     const withoutRetryAfter = mapApiErrorToFeedback({
       status: 429,
@@ -127,10 +127,10 @@ describe("api-error mapper & safe recovery helpers", () => {
       const feedback = mapApiErrorToFeedback(input);
       expect(feedback.mode).toBe("server_error");
       expect(feedback.status).toBe("500");
-      expect(feedback.badge).toContain("COMMON-05");
       expect(feedback.canRetry).toBe(true);
       expect(feedback.alertRole).toBe("alert");
       const serialized = JSON.stringify(feedback);
+      expect(serialized).not.toMatch(/AUTH-\d+|COMMON-\d+/);
       expect(serialized).not.toMatch(/SELECT \*|password_hash|pg_hba|srv\/app|Bad Gateway/i);
     }
 

@@ -76,11 +76,6 @@ export function ApiErrorFeedback({
       className={className}
     >
       <p>{description ?? feedback.description}</p>
-      {feedback.requestId && (
-        <p className="mt-1 text-xs opacity-80">
-          Mã yêu cầu: {feedback.requestId}
-        </p>
-      )}
       <div className="mt-3 flex flex-wrap gap-2">
         {feedback.requiresSignIn && (
           <Link to={signInTarget} className={COMPACT_PRIMARY_LINK_CLASS}>

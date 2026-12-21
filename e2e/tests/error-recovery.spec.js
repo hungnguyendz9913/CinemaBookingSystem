@@ -155,8 +155,12 @@ test.describe("UF-11 Shared Route-Error & Access-Denial Recovery", () => {
     });
 
     await page.goto("/operations/showtimes");
-    await expect(page.getByText(/req-e2e-500/)).toBeVisible();
-    await expect(page.getByText(/SELECT \*|secret_leak/i)).toHaveCount(0);
+    await expect(
+      page.getByText(/^đã xảy ra lỗi hệ thống$/i),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/req-e2e-500|SELECT \*|secret_leak|AUTH-\d+|COMMON-\d+|mã trạng thái|mã yêu cầu/i),
+    ).toHaveCount(0);
 
     await page.getByRole("button", { name: /thử lại/i }).click();
     await expect(

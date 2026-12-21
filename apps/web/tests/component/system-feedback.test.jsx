@@ -127,7 +127,9 @@ describe("Shell-aware route error boundaries & operational fallback routes", () 
       "href",
       "/sign-in?returnTo=%2Fprotected-401-test",
     );
-    expect(within(main).getByText(/req-route-401/)).toBeInTheDocument();
+    expect(
+      within(main).queryByText(/req-route-401|AUTH-\d+|COMMON-\d+|mã trạng thái|mã yêu cầu/i),
+    ).toBeNull();
     consoleErrorSpy.mockRestore();
   });
 
@@ -267,7 +269,10 @@ describe("SCR-SYS-01 variants, Safe Back/Retry, A11y focus & ApiErrorFeedback", 
       name: /không có quyền truy cập/i,
     });
     expect(heading).toHaveFocus();
-    expect(screen.getByRole("alert")).toHaveTextContent(/mã trạng thái 403/i);
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/AUTH-\d+|COMMON-\d+|mã trạng thái|mã yêu cầu/i),
+    ).toBeNull();
 
     const homeLink = screen.getByRole("link", { name: /về trang được phép/i });
     expect(homeLink.className).toMatch(/min-h-11/);
@@ -320,7 +325,9 @@ describe("SCR-SYS-01 variants, Safe Back/Retry, A11y focus & ApiErrorFeedback", 
     const retryButton = await screen.findByRole("button", { name: /thử lại/i });
     await user.click(retryButton);
     expect(onRetry).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(/req-retry-500/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/req-retry-500|AUTH-\d+|COMMON-\d+|mã trạng thái|mã yêu cầu/i),
+    ).toBeNull();
   });
 
   it("renders ApiErrorFeedback for 404, 429, 401, and 500 in compact and full modes without leaking internals", async () => {
@@ -368,9 +375,13 @@ describe("SCR-SYS-01 variants, Safe Back/Retry, A11y focus & ApiErrorFeedback", 
         name: /không tìm thấy trang hoặc tài nguyên/i,
       }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(/mã trạng thái 404/i);
-    expect(screen.getByRole("alert")).toHaveTextContent(/req-compact-500/);
-    expect(screen.queryByText(/SELECT password_hash|Belongs to cluster B/i)).toBeNull();
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        /req-compact-500|AUTH-\d+|COMMON-\d+|mã trạng thái|mã yêu cầu|SELECT password_hash|Belongs to cluster B/i,
+      ),
+    ).toBeNull();
 
     const listLink = screen.getByRole("link", {
       name: /quay lại danh sách phim/i,
@@ -432,8 +443,10 @@ describe("Feature-level shared API error recovery (T-048-02)", () => {
       authApi: { requestAuthorized: retryReq },
     });
 
-    expect(await screen.findByText(/req-ops-500/)).toBeInTheDocument();
-    expect(screen.queryByText(/SELECT \*/i)).toBeNull();
+    expect(
+      await screen.findByText(/^đã xảy ra lỗi hệ thống$/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/SELECT \*|req-ops-500/i)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: /thử lại/i }));
     expect(

@@ -30,7 +30,6 @@ const UNAUTHENTICATED_CODES = new Set([
  * @typedef {{
  *   mode: FeedbackMode,
  *   status: "401" | "403" | "404" | "429" | "500",
- *   badge: string,
  *   title: string,
  *   description: string,
  *   alertVariant: "neutral" | "success" | "warning" | "error" | "info",
@@ -184,7 +183,6 @@ export function mapApiErrorToFeedback(error, { allowRetry = true } = {}) {
     return {
       mode,
       status: "401",
-      badge: "AUTH-08 · Cần đăng nhập",
       title: "Phiên đăng nhập đã hết hạn hoặc chưa xác thực",
       description:
         "Vui lòng đăng nhập lại để tiếp tục truy cập nội dung và thao tác được bảo vệ.",
@@ -202,10 +200,9 @@ export function mapApiErrorToFeedback(error, { allowRetry = true } = {}) {
     return {
       mode,
       status: "403",
-      badge: "AUTH-10 · Phiên bị từ chối",
       title: "Không thể xác minh phiên đăng nhập",
       description:
-        "Yêu cầu làm mới phiên đã bị từ chối theo chính sách bảo mật. Vui lòng đăng nhập lại từ trang chính thức.",
+        "Phiên đăng nhập không thể xác minh hoặc đã hết hiệu lực. Vui lòng đăng nhập lại.",
       alertVariant: "error",
       alertRole: "alert",
       requestId: normalized.requestId,
@@ -220,10 +217,9 @@ export function mapApiErrorToFeedback(error, { allowRetry = true } = {}) {
     return {
       mode,
       status: "403",
-      badge: "AUTH-09 · Không đủ quyền",
       title: "Không có quyền truy cập",
       description:
-        "Tài khoản hiện tại không có quyền truy cập trang hoặc tác vụ này. Hệ thống không tự chuyển hướng lặp lại.",
+        "Tài khoản hiện tại không có quyền truy cập trang hoặc tác vụ này.",
       alertVariant: "warning",
       alertRole: "alert",
       requestId: normalized.requestId,
@@ -238,7 +234,6 @@ export function mapApiErrorToFeedback(error, { allowRetry = true } = {}) {
     return {
       mode,
       status: "404",
-      badge: "COMMON-12 · Không tìm thấy",
       title: "Không tìm thấy trang hoặc tài nguyên",
       description:
         "Đường dẫn hoặc tài nguyên bạn truy cập không tồn tại hoặc nằm ngoài phạm vi được phép xem.",
@@ -260,7 +255,6 @@ export function mapApiErrorToFeedback(error, { allowRetry = true } = {}) {
     return {
       mode,
       status: "429",
-      badge: "COMMON-11 · Tạm giới hạn",
       title: "Tạm thời giới hạn thao tác",
       description: waitGuidance,
       alertVariant: "warning",
@@ -276,7 +270,6 @@ export function mapApiErrorToFeedback(error, { allowRetry = true } = {}) {
   return {
     mode: "server_error",
     status: "500",
-    badge: "COMMON-05 · Lỗi hệ thống",
     title: "Đã xảy ra lỗi hệ thống",
     description: normalized.isNetworkError
       ? "Không thể kết nối tới máy chủ lúc này. Vui lòng kiểm tra kết nối mạng và thử lại."

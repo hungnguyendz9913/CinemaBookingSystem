@@ -13,11 +13,9 @@ import {
   buildSafeSignInTarget,
   canSafelyGoBack,
   mapApiErrorToFeedback,
-  sanitizeRequestId,
 } from "../lib/api-error.js";
 import { PublicShell } from "../components/shells/public-shell.jsx";
 import { Alert } from "../components/ui/alert.jsx";
-import { Badge } from "../components/ui/badge.jsx";
 import { Button } from "../components/ui/button.jsx";
 import { Card } from "../components/ui/card.jsx";
 import { cn } from "../lib/cn.js";
@@ -107,7 +105,6 @@ export function SystemFeedbackPage({
   });
 
   const permittedHome = getDefaultHomeForRole(user?.role);
-  const safeRequestId = sanitizeRequestId(requestId);
   const resolvedSignInTarget =
     signInTarget ??
     (descriptor.mode === "unauthenticated"
@@ -156,14 +153,6 @@ export function SystemFeedbackPage({
       className={cn("mx-auto my-6 max-w-xl", className)}
     >
       <Card className="space-y-5">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge
-            variant={descriptor.alertVariant === "error" ? "error" : "warning"}
-          >
-            {descriptor.badge}
-          </Badge>
-        </div>
-
         <div className="space-y-2">
           <h1
             ref={headingRef}
@@ -181,18 +170,12 @@ export function SystemFeedbackPage({
         <Alert
           variant={descriptor.alertVariant}
           role={descriptor.alertRole}
-          title={`Mã trạng thái ${descriptor.status}`}
         >
           <p>
-            {descriptor.mode === "session_rejected"
-              ? "Tự động làm mới phiên đã dừng để đảm bảo an toàn."
-              : descriptor.mode === "unauthenticated"
-                ? "Hãy đăng nhập để tiếp tục tại điểm đến hợp lệ."
-                : "Chọn một điểm đến hợp lệ bên dưới để tiếp tục sử dụng hệ thống."}
+            {descriptor.requiresSignIn
+              ? "Hãy đăng nhập lại để tiếp tục tại điểm đến hợp lệ."
+              : "Chọn một điểm đến hợp lệ bên dưới để tiếp tục sử dụng hệ thống."}
           </p>
-          {safeRequestId && (
-            <p className="mt-1 text-xs opacity-80">Mã yêu cầu: {safeRequestId}</p>
-          )}
         </Alert>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
