@@ -1,125 +1,198 @@
-import { isRouteErrorResponse, Link, useNavigate, useRouteError } from "react-router";
+import { lazy, Suspense, useEffect, useRef } from "react";
+import {
+  isRouteErrorResponse,
+  Link,
+  useLocation,
+  useNavigate,
+  useRouteError,
+} from "react-router";
+import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
 import { useAuthSession } from "../features/auth/auth-context.jsx";
 import { getDefaultHomeForRole } from "../features/auth/redirect.js";
+import { useReauthenticate } from "../features/auth/use-reauthenticate.js";
+import {
+  buildSafeSignInTarget,
+  canSafelyGoBack,
+  mapApiErrorToFeedback,
+} from "../lib/api-error.js";
 import { PublicShell } from "../components/shells/public-shell.jsx";
 import { Alert } from "../components/ui/alert.jsx";
-import { Badge } from "../components/ui/badge.jsx";
 import { Button } from "../components/ui/button.jsx";
 import { Card } from "../components/ui/card.jsx";
+import { ReauthenticateLink } from "../components/ui/reauthenticate-link.jsx";
+import { cn } from "../lib/cn.js";
 
-/**
- * @typedef {"neutral" | "success" | "warning" | "error" | "info"} AlertVariant
- */
+const LazyOpsAdminShell = lazy(() =>
+  import("../components/shells/ops-admin-shell.jsx").then((mod) => ({
+    default: mod.OpsAdminShell,
+  })),
+);
 
-/** @type {Record<string, { code: string, badge: string, title: string, description: string, alertVariant: AlertVariant }>} */
-const MODE_CONFIG = {
-  forbidden: {
-    code: "403",
-    badge: "AUTH-09 · Không đủ quyền",
-    title: "Không có quyền truy cập",
-    description:
-      "Tài khoản hiện tại không có quyền truy cập trang này. Hệ thống không tự chuyển hướng lặp lại.",
-    alertVariant: "warning",
-  },
-  not_found: {
-    code: "404",
-    badge: "COMMON-12 · Không tìm thấy",
-    title: "Không tìm thấy trang",
-    description:
-      "Đường dẫn bạn truy cập không tồn tại hoặc nằm ngoài phạm vi được phép xem.",
-    alertVariant: "neutral",
-  },
-  session_rejected: {
-    code: "403",
-    badge: "AUTH-10 · Phiên bị từ chối",
-    title: "Không thể xác minh phiên đăng nhập",
-    description:
-      "Yêu cầu làm mới phiên đã bị từ chối theo chính sách bảo mật. Vui lòng đăng nhập lại từ trang chính thức.",
-    alertVariant: "error",
-  },
-  server_error: {
-    code: "500",
-    badge: "COMMON-05 · Lỗi hệ thống",
-    title: "Đã xảy ra lỗi hệ thống",
-    description:
-      "Không thể hoàn tất hiển thị trang lúc này. Vui lòng thử lại hoặc quay về trang được phép.",
-    alertVariant: "error",
-  },
+const OPERATIONAL_ROLE_SET = new Set([
+  ROLES.STAFF,
+  ROLES.MANAGER,
+  ROLES.ADMIN,
+]);
+
+const MODE_SEED_ERRORS = {
+  unauthenticated: { status: 401, code: ERROR_CODES.AUTH_UNAUTHORIZED },
+  forbidden: { status: 403, code: ERROR_CODES.AUTH_FORBIDDEN },
+  session_rejected: { status: 403, code: ERROR_CODES.AUTH_ORIGIN_FORBIDDEN },
+  not_found: { status: 404, code: ERROR_CODES.RESOURCE_NOT_FOUND },
+  rate_limited: { status: 429, code: ERROR_CODES.RATE_LIMIT_EXCEEDED },
+  server_error: { status: 500, code: ERROR_CODES.INTERNAL_ERROR },
 };
+
+const primaryLinkClass =
+  "inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-semibold text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] sm:w-auto";
+
+const outlineLinkClass =
+  "inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] px-4 py-2.5 text-sm font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] sm:w-auto";
+
+function ShellSuspenseFallback() {
+  return (
+    <PublicShell>
+      <div
+        role="status"
+        aria-live="polite"
+        className="mx-auto my-12 flex max-w-md flex-col items-center gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--card)] p-6 text-center"
+      >
+        <p className="text-sm font-medium text-[var(--foreground)]">
+          Đang tải nội dung...
+        </p>
+      </div>
+    </PublicShell>
+  );
+}
 
 /**
  * Shared SCR-SYS-01 access/not-found/route-error feedback view (SEC-03, SEC-05, SEC-08, UF-11).
  * Never exposes stack traces or internal database/resource details.
+ * @param {{
+ *   mode?: string,
+ *   title?: string,
+ *   description?: string,
+ *   requestId?: string | null,
+ *   retryAfterSeconds?: number | null,
+ *   onRetry?: (() => void) | null,
+ *   signInTarget?: string,
+ *   backTo?: { to: string, label: string } | null,
+ *   focusHeadingOnMount?: boolean,
+ *   className?: string,
+ * }} [props]
  */
-export function SystemFeedbackPage({ mode = "not_found" }) {
-  const { user, isAuthenticated, logout } = useAuthSession();
+export function SystemFeedbackPage({
+  mode = "not_found",
+  title = undefined,
+  description = undefined,
+  requestId = null,
+  retryAfterSeconds = null,
+  onRetry = null,
+  signInTarget = undefined,
+  backTo = null,
+  focusHeadingOnMount = true,
+  className = undefined,
+} = {}) {
+  const { user } = useAuthSession();
+  const { reauthenticate, isReauthenticating } = useReauthenticate();
   const navigate = useNavigate();
-  const cfg = MODE_CONFIG[mode] ?? MODE_CONFIG.not_found;
-  const permittedHome = getDefaultHomeForRole(user?.role);
+  const location = useLocation();
+  const headingRef = useRef(/** @type {HTMLHeadingElement | null} */ (null));
 
-  async function handleSwitchAccount() {
-    if (isAuthenticated) {
-      try {
-        await logout();
-      } catch {
-        // Navigate to /sign-in where `logout_failed` warning and retry action are displayed explicitly.
-      }
+  const seed =
+    MODE_SEED_ERRORS[mode] ?? MODE_SEED_ERRORS.not_found;
+  const descriptor = mapApiErrorToFeedback({
+    ...seed,
+    requestId,
+    retryAfterSeconds,
+  });
+
+  const permittedHome = getDefaultHomeForRole(user?.role);
+  const resolvedSignInTarget =
+    signInTarget ??
+    (descriptor.mode === "unauthenticated"
+      ? buildSafeSignInTarget(location)
+      : "/sign-in");
+
+  useEffect(() => {
+    if (focusHeadingOnMount) {
+      headingRef.current?.focus();
     }
-    navigate("/sign-in", { replace: true });
+  }, [focusHeadingOnMount, descriptor.mode]);
+
+  function handleSafeBack() {
+    if (canSafelyGoBack()) {
+      navigate(-1);
+      return;
+    }
+    navigate(backTo?.to ?? permittedHome, { replace: true });
   }
+
+  function handleRetry() {
+    if (typeof onRetry === "function") {
+      onRetry();
+      return;
+    }
+    window.location.reload();
+  }
+
+  const showRetryAction =
+    descriptor.mode === "server_error" || descriptor.mode === "rate_limited";
 
   return (
     <section
       aria-labelledby="sys-feedback-heading"
-      className="mx-auto my-6 max-w-xl"
+      className={cn("mx-auto my-6 max-w-xl", className)}
     >
       <Card className="space-y-5">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={cfg.alertVariant === "error" ? "error" : "warning"}>
-            {cfg.badge}
-          </Badge>
-        </div>
-
         <div className="space-y-2">
           <h1
+            ref={headingRef}
             id="sys-feedback-heading"
-            className="text-[28px] font-bold leading-tight text-[var(--foreground)] md:text-[32px]"
+            tabIndex={-1}
+            className="text-[28px] font-bold leading-tight text-[var(--foreground)] focus:outline-none md:text-[32px]"
           >
-            {cfg.title}
+            {title ?? descriptor.title}
           </h1>
           <p className="text-base text-[var(--muted-foreground)]">
-            {cfg.description}
+            {description ?? descriptor.description}
           </p>
         </div>
 
-        <Alert variant={cfg.alertVariant} title={`Mã trạng thái ${cfg.code}`}>
-          {mode === "session_rejected"
-            ? "Tự động làm mới phiên đã dừng để đảm bảo an toàn."
-            : "Chọn một điểm đến hợp lệ bên dưới để tiếp tục sử dụng hệ thống."}
+        <Alert
+          variant={descriptor.alertVariant}
+          role={descriptor.alertRole}
+        >
+          <p>
+            {descriptor.requiresSignIn
+              ? "Hãy đăng nhập lại để tiếp tục tại điểm đến hợp lệ."
+              : "Chọn một điểm đến hợp lệ bên dưới để tiếp tục sử dụng hệ thống."}
+          </p>
         </Alert>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-          {mode === "session_rejected" ? (
-            <Link
-              to="/sign-in"
-              className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-semibold text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] sm:w-auto"
+          {descriptor.requiresSignIn ? (
+            <ReauthenticateLink
+              to={resolvedSignInTarget}
+              className={primaryLinkClass}
             >
               Đăng nhập
+            </ReauthenticateLink>
+          ) : backTo ? (
+            <Link to={backTo.to} className={primaryLinkClass}>
+              {backTo.label}
             </Link>
           ) : (
-            <Link
-              to={permittedHome}
-              className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-semibold text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] sm:w-auto"
-            >
+            <Link to={permittedHome} className={primaryLinkClass}>
               Về trang được phép
             </Link>
           )}
 
-          {mode === "server_error" ? (
+          {showRetryAction ? (
             <Button
               variant="outline"
               className="w-full sm:w-auto"
-              onClick={() => window.location.reload()}
+              onClick={handleRetry}
             >
               Thử lại
             </Button>
@@ -127,17 +200,26 @@ export function SystemFeedbackPage({ mode = "not_found" }) {
             <Button
               variant="outline"
               className="w-full sm:w-auto"
-              onClick={() => navigate(-1)}
+              onClick={handleSafeBack}
             >
               Quay lại
             </Button>
           )}
 
-          {mode === "forbidden" && (
+          {descriptor.requiresSignIn && (
+            <Link to={backTo?.to ?? permittedHome} className={outlineLinkClass}>
+              {backTo?.label ?? "Về trang chủ"}
+            </Link>
+          )}
+
+          {descriptor.mode === "forbidden" && (
             <Button
               variant="ghost"
               className="w-full sm:w-auto"
-              onClick={handleSwitchAccount}
+              loading={isReauthenticating}
+              onClick={() => {
+                void reauthenticate("/sign-in");
+              }}
             >
               Đăng nhập tài khoản khác
             </Button>
@@ -149,19 +231,112 @@ export function SystemFeedbackPage({ mode = "not_found" }) {
 }
 
 /**
- * React Router v8 contextual ErrorBoundary mapped to SCR-SYS-01 (zero stack trace leakage).
+ * Render `/forbidden` inside the caller's active shell (`OpsAdminShell` for operational roles, `PublicShell` otherwise).
  */
-export function SystemErrorBoundary() {
-  const error = useRouteError();
-  let mode = "server_error";
-  if (isRouteErrorResponse(error)) {
-    if (error.status === 403) mode = "forbidden";
-    else if (error.status === 404) mode = "not_found";
+export function ForbiddenRoute() {
+  const { user, isAuthenticated, isChecking } = useAuthSession();
+
+  if (isChecking) {
+    return <ShellSuspenseFallback />;
+  }
+
+  if (isAuthenticated && user && OPERATIONAL_ROLE_SET.has(user.role)) {
+    return (
+      <Suspense fallback={<ShellSuspenseFallback />}>
+        <LazyOpsAdminShell>
+          <SystemFeedbackPage mode="forbidden" />
+        </LazyOpsAdminShell>
+      </Suspense>
+    );
   }
 
   return (
     <PublicShell>
-      <SystemFeedbackPage mode={mode} />
+      <SystemFeedbackPage mode="forbidden" />
     </PublicShell>
   );
 }
+
+/**
+ * @param {unknown} error
+ * @param {{ pathname?: string, search?: string, hash?: string }} location
+ */
+function buildRouteFeedback(error, location) {
+  const normalizedInput = isRouteErrorResponse(error)
+    ? { status: error.status, data: error.data }
+    : error;
+  const feedback = mapApiErrorToFeedback(normalizedInput);
+  return {
+    feedback,
+    signInTarget:
+      feedback.mode === "unauthenticated"
+        ? buildSafeSignInTarget(location)
+        : "/sign-in",
+  };
+}
+
+/**
+ * React Router v8 contextual ErrorBoundary for public routes (`PublicShell`, zero stack trace leakage).
+ */
+export function PublicErrorBoundary() {
+  const error = useRouteError();
+  const location = useLocation();
+  const { feedback, signInTarget } = buildRouteFeedback(error, location);
+
+  return (
+    <PublicShell>
+      <SystemFeedbackPage
+        mode={feedback.mode}
+        title={feedback.title}
+        description={feedback.description}
+        requestId={feedback.requestId}
+        retryAfterSeconds={feedback.retryAfterSeconds}
+        signInTarget={signInTarget}
+      />
+    </PublicShell>
+  );
+}
+
+/**
+ * Shell-aware ErrorBoundary for `/operations/*` and `/admin/*` preserving `OpsAdminShell`
+ * for authenticated operational callers while falling back to `PublicShell` on auth/session failures.
+ */
+export function OperationalErrorBoundary() {
+  const error = useRouteError();
+  const location = useLocation();
+  const { user, isAuthenticated } = useAuthSession();
+  const { feedback, signInTarget } = buildRouteFeedback(error, location);
+
+  const canUseOpsShell =
+    isAuthenticated &&
+    user &&
+    OPERATIONAL_ROLE_SET.has(user.role) &&
+    feedback.mode !== "unauthenticated" &&
+    feedback.mode !== "session_rejected";
+
+  const content = (
+    <SystemFeedbackPage
+      mode={feedback.mode}
+      title={feedback.title}
+      description={feedback.description}
+      requestId={feedback.requestId}
+      retryAfterSeconds={feedback.retryAfterSeconds}
+      signInTarget={signInTarget}
+    />
+  );
+
+  if (canUseOpsShell) {
+    return (
+      <Suspense fallback={<ShellSuspenseFallback />}>
+        <LazyOpsAdminShell>{content}</LazyOpsAdminShell>
+      </Suspense>
+    );
+  }
+
+  return <PublicShell>{content}</PublicShell>;
+}
+
+/**
+ * Backwards-compatible alias for PublicErrorBoundary.
+ */
+export const SystemErrorBoundary = PublicErrorBoundary;
