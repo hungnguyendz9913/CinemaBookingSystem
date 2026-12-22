@@ -356,16 +356,36 @@ function parseCinemaInstant(instant) {
 }
 
 /**
+ * Extract zero-padded `day`, `month`, and `year` parts in `Asia/Ho_Chi_Minh`.
+ * @param {Date | string} instant
+ * @returns {{ day: string, month: string, year: string }}
+ */
+function getCinemaDateParts(instant) {
+  const parts = cinemaDateFormatter.formatToParts(parseCinemaInstant(instant));
+  const day = parts.find((part) => part.type === "day")?.value ?? "";
+  const month = parts.find((part) => part.type === "month")?.value ?? "";
+  const year = parts.find((part) => part.type === "year")?.value ?? "";
+  return { day, month, year };
+}
+
+/**
  * Format an instant as `DD/MM/YYYY` in `Asia/Ho_Chi_Minh` (`ARC-07`).
  * @param {Date | string} instant
  * @returns {string}
  */
 export function formatCinemaDate(instant) {
-  const parts = cinemaDateFormatter.formatToParts(parseCinemaInstant(instant));
-  const day = parts.find((part) => part.type === "day")?.value;
-  const month = parts.find((part) => part.type === "month")?.value;
-  const year = parts.find((part) => part.type === "year")?.value;
+  const { day, month, year } = getCinemaDateParts(instant);
   return `${day}/${month}/${year}`;
+}
+
+/**
+ * Format an instant (defaulting to current time) as `YYYY-MM-DD` in `Asia/Ho_Chi_Minh` (`ARC-07`).
+ * @param {Date | string} [instant]
+ * @returns {string}
+ */
+export function formatCinemaIsoDate(instant = new Date()) {
+  const { day, month, year } = getCinemaDateParts(instant);
+  return `${year}-${month}-${day}`;
 }
 
 /**
