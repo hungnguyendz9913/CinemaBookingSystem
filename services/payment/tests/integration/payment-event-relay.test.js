@@ -107,6 +107,26 @@ afterEach(async () => {
 afterAll(async () => { await db.destroy(); });
 
 describe("Payment result relay", () => {
+  it("redelivers a stored compensation result with the exact bytes after a lost ACK", async () => {
+    const id = await seed();
+    const pending = await row(id);
+    const completedAt = new Date().toISOString();
+    const { bookingId, paymentId } = pending.payload;
+    const payload = { type: "payment_compensation_result", eventId: id, operationId: randomUUID(),
+      paymentId, bookingId, kind: "reversal", status: "completed", occurredAt: completedAt, completedAt };
+    const wire = Buffer.from(JSON.stringify(payload, null, 2));
+    await db("payment_outbox_events").where({ event_id: id }).update({
+      event_type: payload.type, payload, wire_body: wire,
+    });
+    const core = await peer((res, count) => count === 1 ? res.destroy() : res.writeHead(204).end());
+    const first = await start(core.url);
+    await expect.poll(async () => (await row(id)).attempts, { timeout: 1500 }).toBe(1);
+    await first.shutdown();
+    await db("payment_outbox_events").where({ event_id: id }).update({ next_retry_at: new Date(0) });
+    await start(core.url);
+    await expect.poll(async () => (await row(id)).status, { timeout: 1500 }).toBe("delivered");
+    expect(core.calls.map((call) => call.body)).toEqual([wire, wire]);
+  });
   it("delivers a pre-change success after cutoff with the approved service proof", async () => {
     const id = await seed();
     const core = await peer((res) => res.writeHead(204).end());
@@ -150,7 +170,11 @@ describe("Payment result relay", () => {
       const event = await row(id);
       return [event.status, event.attempts];
     }, { timeout: 1500 }).toEqual(["pending", 1]);
-    expect((await row(id)).next_retry_at.getTime() - Date.now()).toBeGreaterThan(118_000);
+    const { rows: [timing] } = await db.raw(
+      "SELECT EXTRACT(EPOCH FROM next_retry_at - clock_timestamp()) AS seconds FROM payment_outbox_events WHERE event_id = ?",
+      [id],
+    );
+    expect(Number(timing.seconds)).toBeGreaterThan(118);
   });
 
   it.each([[409, 0], [503, 5]])("retains a terminal result after HTTP %d on attempt base %d", async (status, attempts) => {

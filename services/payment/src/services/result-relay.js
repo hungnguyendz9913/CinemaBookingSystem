@@ -3,7 +3,6 @@ import { SignJWT } from "jose";
 import { S2S_CONTRACTS } from "@cinema-booking-system/shared/contracts";
 import { paymentEventRetryDelay, paymentEventSignature, paymentResultDeliveryLimit } from "@cinema-booking-system/shared/payment-event-wire";
 
-const eventType = "payment_attempt_result";
 
 /**
  * @param {{db: import('knex').Knex, coreOrigin: string, apiKey: string, hmacKey: string,
@@ -18,7 +17,8 @@ export function createPaymentResultRelay({ db, coreOrigin, apiKey, hmacKey, priv
 
   async function claim() {
     return db.transaction(async (tx) => {
-      const job = await tx("payment_outbox_events").where({ event_type: eventType })
+      const job = await tx("payment_outbox_events")
+        .whereIn("event_type", ["payment_attempt_result", "payment_compensation_result"])
         .andWhere((due) => due.where((pending) => pending.where({ status: "pending" })
           .whereRaw("next_retry_at <= clock_timestamp()"))
           .orWhere((expired) => expired.where({ status: "processing" })

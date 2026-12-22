@@ -5,6 +5,8 @@ import {
 } from "@asteasolutions/zod-to-openapi";
 import { z } from "zod";
 import {
+  compensationSchema,
+  createCompensationSchema,
   createPaymentExecutionSchema,
   errorEnvelopeSchema,
   healthResponseSchema,
@@ -72,6 +74,59 @@ export function buildPaymentOpenApiDocument() {
     }),
     500: response("Internal error", errors),
   };
+  const compensation = register("Compensation", compensationSchema);
+  const compensationCommand = register("CreateCompensation", createCompensationSchema);
+  const compensationExample = {
+    operationId: "00000000-0000-4000-8000-000000000013",
+    bookingId: attempt.bookingId,
+    paymentId: pending.paymentId,
+    kind: "reversal",
+    reason: "late_payment",
+    amountVnd: attempt.amountVnd,
+  };
+  const missingCompensation = response("Charge or compensation not found", errors, {
+    code: "RESOURCE_NOT_FOUND",
+    message: "Payment charge or compensation not found",
+    requestId: "demo-s2s-compensation",
+  });
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/internal/payment-compensations",
+    operationId: "S2S-03",
+    summary: "Accept a compensation obligation (payment:write)",
+    security,
+    request: {
+      headers,
+      body: {
+        required: true,
+        content: { "application/json": { schema: compensationCommand, example: compensationExample } },
+      },
+    },
+    responses: {
+      ...sharedErrors,
+      202: response("Accepted obligation", compensation, {
+        ...compensationExample, status: "required", completedAt: null,
+      }),
+      404: missingCompensation,
+      409: response("Conflicting obligation", errors),
+      413: response("Payload too large", errors),
+    },
+  });
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/internal/payment-compensations/{operationId}",
+    operationId: "S2S-04",
+    summary: "Read an obligation by operation (payment:read)",
+    security,
+    request: { headers, params: paymentOperationParamsSchema },
+    responses: {
+      ...sharedErrors,
+      200: response("Current obligation", compensation, {
+        ...compensationExample, status: "completed", completedAt: "2026-12-20T13:00:00Z",
+      }),
+      404: missingCompensation,
+    },
+  });
   registry.registerPath({
     method: "post",
     path: "/api/v1/internal/payment-attempts",

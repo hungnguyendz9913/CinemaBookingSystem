@@ -5,6 +5,7 @@ import { parseEnv } from "./config/env.js";
 import { createLogger } from "./config/logger.js";
 import { createDb } from "./db/knex.js";
 import { processPendingExecution } from "./services/executions.js";
+import { processPendingCompensation, runCompensationRecovery } from "./services/compensations.js";
 import { createPaymentResultRelay } from "./services/result-relay.js";
 
 /** @param {Record<string, string | undefined>} [rawEnv] */
@@ -12,6 +13,16 @@ export function startServer(rawEnv = process.env) {
   const config = parseEnv(rawEnv);
   const db = createDb(config.PAYMENT_DATABASE_URL);
   const logger = createLogger({ level: config.LOG_LEVEL });
+  const recoveryConfig = rawEnv.PAYMENT_COMPENSATION_RECOVERY_COMMAND;
+  const recovery = recoveryConfig
+    ? Promise.resolve().then(() => {
+        const { command, deployment, ...unexpected } = JSON.parse(recoveryConfig);
+        if (Object.keys(unexpected).length) throw new Error("Unexpected recovery configuration fields");
+        return runCompensationRecovery(db, command, deployment);
+      }).then((outcome) => {
+        logger.info({ outcome }, "Payment compensation recovery processed");
+      }).catch(() => { logger.error("Payment compensation recovery failed"); })
+    : undefined;
   const app = createApp({ config, db, logger });
   const relay = config.CORE_WEBHOOK_URL && config.CORE_PAYMENT_EVENTS_API_KEY &&
     config.CORE_WEBHOOK_HMAC_SECRET && config.PAYMENT_EVENTS_SIGNING_KEY
@@ -37,9 +48,14 @@ export function startServer(rawEnv = process.env) {
   const timer = setInterval(() => {
     if (activeBatch || stopping) return;
     activeBatch = (async () => {
-      const results = await Promise.allSettled([drain(() => processPendingExecution(db)), relay && drain(relay)]);
+      await recovery;
+      const results = await Promise.allSettled([
+        drain(() => processPendingExecution(db)), relay && drain(relay),
+        drain(() => processPendingCompensation(db)),
+      ]);
       if (results[0].status === "rejected") logger.error("Payment simulation batch failed");
       if (results[1].status === "rejected") logger.error("Payment result relay batch failed");
+      if (results[2].status === "rejected") logger.error("Payment compensation batch failed");
     })().finally(() => { activeBatch = undefined; });
   }, 250);
   timer.unref();
@@ -50,7 +66,7 @@ export function startServer(rawEnv = process.env) {
     clearInterval(timer);
     process.off("SIGTERM", shutdown);
     process.off("SIGINT", shutdown);
-    await Promise.all([activeBatch, new Promise((done) => server.close(done))]);
+    await Promise.all([recovery, activeBatch, new Promise((done) => server.close(done))]);
     await db.destroy();
   }
   process.once("SIGTERM", shutdown);

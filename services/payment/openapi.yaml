@@ -183,8 +183,311 @@ components:
         - "service"
         - "db"
         - "timestamp"
+    Compensation:
+      oneOf:
+        - type: "object"
+          properties:
+            operationId:
+              type: "string"
+              format: "uuid"
+            paymentId:
+              type: "string"
+              format: "uuid"
+            bookingId:
+              type: "string"
+              format: "uuid"
+            kind:
+              type: "string"
+              enum:
+                - "refund"
+                - "reversal"
+            reason:
+              type: "string"
+              enum:
+                - "user_cancellation"
+                - "late_payment"
+                - "amount_mismatch"
+                - "duplicate_payment"
+            amountVnd:
+              type: "integer"
+              minimum: 0
+            status:
+              type: "string"
+              enum:
+                - "required"
+            completedAt:
+              type: "null"
+          required:
+            - "operationId"
+            - "paymentId"
+            - "bookingId"
+            - "kind"
+            - "reason"
+            - "amountVnd"
+            - "status"
+            - "completedAt"
+          additionalProperties: false
+        - type: "object"
+          properties:
+            operationId:
+              type: "string"
+              format: "uuid"
+            paymentId:
+              type: "string"
+              format: "uuid"
+            bookingId:
+              type: "string"
+              format: "uuid"
+            kind:
+              type: "string"
+              enum:
+                - "refund"
+                - "reversal"
+            reason:
+              type: "string"
+              enum:
+                - "user_cancellation"
+                - "late_payment"
+                - "amount_mismatch"
+                - "duplicate_payment"
+            amountVnd:
+              type: "integer"
+              minimum: 0
+            status:
+              type: "string"
+              enum:
+                - "completed"
+            completedAt:
+              type: "string"
+              format: "date-time"
+          required:
+            - "operationId"
+            - "paymentId"
+            - "bookingId"
+            - "kind"
+            - "reason"
+            - "amountVnd"
+            - "status"
+            - "completedAt"
+          additionalProperties: false
+    CreateCompensation:
+      type: "object"
+      properties:
+        operationId:
+          type: "string"
+          format: "uuid"
+        paymentId:
+          type: "string"
+          format: "uuid"
+        bookingId:
+          type: "string"
+          format: "uuid"
+        kind:
+          type: "string"
+          enum:
+            - "refund"
+            - "reversal"
+        reason:
+          type: "string"
+          enum:
+            - "user_cancellation"
+            - "late_payment"
+            - "amount_mismatch"
+            - "duplicate_payment"
+        amountVnd:
+          type: "integer"
+          minimum: 0
+      required:
+        - "operationId"
+        - "paymentId"
+        - "bookingId"
+        - "kind"
+        - "reason"
+        - "amountVnd"
+      additionalProperties: false
   parameters: {}
 paths:
+  "/api/v1/internal/payment-compensations":
+    post:
+      operationId: "S2S-03"
+      summary: "Accept a compensation obligation (payment:write)"
+      security:
+        - ApiKeyAuth: []
+          ServiceBearerAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
+          required: true
+          name: "X-Request-Id"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            example:
+              operationId: "00000000-0000-4000-8000-000000000013"
+              bookingId: "00000000-0000-4000-8000-000000000006"
+              paymentId: "00000000-0000-4000-8000-000000000020"
+              kind: "reversal"
+              reason: "late_payment"
+              amountVnd: 90000
+            schema:
+              "$ref": "#/components/schemas/CreateCompensation"
+      responses:
+        202:
+          description: "Accepted obligation"
+          content:
+            "application/json":
+              example:
+                operationId: "00000000-0000-4000-8000-000000000013"
+                bookingId: "00000000-0000-4000-8000-000000000006"
+                paymentId: "00000000-0000-4000-8000-000000000020"
+                kind: "reversal"
+                reason: "late_payment"
+                amountVnd: 90000
+                status: "required"
+                completedAt: null
+              schema:
+                "$ref": "#/components/schemas/Compensation"
+        400:
+          description: "Malformed request"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Invalid service credentials"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Scope denied"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Charge or compensation not found"
+          content:
+            "application/json":
+              example:
+                code: "RESOURCE_NOT_FOUND"
+                message: "Payment charge or compensation not found"
+                requestId: "demo-s2s-compensation"
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Conflicting obligation"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Payload too large"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Validation failed"
+          content:
+            "application/json":
+              example:
+                code: "VALIDATION_ERROR"
+                message: "Request validation failed"
+                requestId: "demo-payment-validation"
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Internal error"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/internal/payment-compensations/{operationId}":
+    get:
+      operationId: "S2S-04"
+      summary: "Read an obligation by operation (payment:read)"
+      security:
+        - ApiKeyAuth: []
+          ServiceBearerAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "operationId"
+          in: "path"
+        - schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
+          required: true
+          name: "X-Request-Id"
+          in: "header"
+      responses:
+        200:
+          description: "Current obligation"
+          content:
+            "application/json":
+              example:
+                operationId: "00000000-0000-4000-8000-000000000013"
+                bookingId: "00000000-0000-4000-8000-000000000006"
+                paymentId: "00000000-0000-4000-8000-000000000020"
+                kind: "reversal"
+                reason: "late_payment"
+                amountVnd: 90000
+                status: "completed"
+                completedAt: "2026-12-20T13:00:00Z"
+              schema:
+                "$ref": "#/components/schemas/Compensation"
+        400:
+          description: "Malformed request"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Invalid service credentials"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Scope denied"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Charge or compensation not found"
+          content:
+            "application/json":
+              example:
+                code: "RESOURCE_NOT_FOUND"
+                message: "Payment charge or compensation not found"
+                requestId: "demo-s2s-compensation"
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Validation failed"
+          content:
+            "application/json":
+              example:
+                code: "VALIDATION_ERROR"
+                message: "Request validation failed"
+                requestId: "demo-payment-validation"
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Internal error"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
   "/api/v1/internal/payment-attempts":
     post:
       operationId: "S2S-01"

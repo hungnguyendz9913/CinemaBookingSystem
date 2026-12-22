@@ -82,6 +82,54 @@ describe("Payment Service", () => {
       expect(await db.schema.hasTable(table)).toBe(true);
   });
 
+  it.each([["refund", "user_cancellation"], ["reversal", "late_payment"]])(
+    "accepts a single %s and reconciles replay by operation",
+    async (kind, reason) => {
+      const attempt = command();
+      const auth = await headers();
+      const read = await headers("payment:read");
+      const { body: charge } = await request(app).post(api).set(auth).send(attempt).expect(202);
+      const path = "/api/v1/internal/payment-compensations";
+      const input = {
+        operationId: randomUUID(), bookingId: attempt.bookingId, paymentId: charge.paymentId,
+        amountVnd: attempt.amountVnd, kind, reason,
+      };
+      /** @param {typeof input} [payload] @param {Record<string, string>} [credentials] */
+      const post = (payload = input, credentials = auth) => request(app).post(path).set(credentials).send(payload);
+      const get = (operationId = input.operationId, credentials = read) => request(app).get(`${path}/${operationId}`).set(credentials);
+      await post().expect(409);
+      await processPendingExecution(db);
+      /** @type {[typeof input, number][]} */
+      const invalidCommands = [
+        [{ ...input, amountVnd: -1 }, 422],
+        [{ ...input, paymentId: randomUUID() }, 404],
+        [{ ...input, bookingId: randomUUID() }, 409],
+        [{ ...input, amountVnd: 1 }, 409],
+        [{ ...input, kind: kind === "refund" ? "reversal" : "refund" }, 409],
+        [{ ...input, operationId: attempt.operationId }, 409],
+      ];
+      for (const [payload, status] of invalidCommands) await post(payload).expect(status);
+      await post(input, {}).expect(401);
+      await post(input, read).expect(403);
+      await request(app).post(path).set(auth).type("json").send("{").expect(400);
+      const expected = { ...input, status: "required", completedAt: null };
+      const results = await Promise.all([post(), post(), post({ ...input, operationId: randomUUID() })]);
+      expect(results.filter((result) => result.status === 202).length).toBeGreaterThan(0);
+      expect(results.filter((result) => result.status === 409).length).toBeGreaterThan(0);
+      const accepted = results.find((result) => result.status === 202).body;
+      expect(accepted).toEqual({ ...expected, operationId: accepted.operationId });
+      await post(accepted.operationId === input.operationId ? input : { ...input, operationId: accepted.operationId })
+        .expect(202, accepted);
+      await post({ ...input, operationId: accepted.operationId, amountVnd: 1 }).expect(409);
+      await get(accepted.operationId).expect(200, accepted);
+      await get(accepted.operationId, auth).expect(403);
+      await get(randomUUID()).expect(404);
+      const { body: documentation } = await request(app).get("/openapi.json").expect(200);
+      expect(documentation.paths[path].post.operationId).toBe("S2S-03");
+      expect(documentation.paths[`${path}/{operationId}`].get.operationId).toBe("S2S-04");
+    },
+  );
+
   it("reports 503 without database credentials when the database is unavailable", async () => {
     const unreachable = /** @type {typeof db} */ (
       /** @type {unknown} */ ({

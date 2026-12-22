@@ -1,5 +1,6 @@
 import { S2S_CONTRACTS } from "@cinema-booking-system/shared/contracts";
 import {
+  createCompensationSchema,
   createPaymentExecutionSchema,
   paymentOperationParamsSchema,
 } from "@cinema-booking-system/shared/schemas";
@@ -15,6 +16,7 @@ import { createS2sAuthMiddleware } from "./middlewares/s2s-auth.js";
 import { requireJsonContentType } from "./middlewares/validate.js";
 import { buildPaymentOpenApiDocument } from "./openapi/spec.js";
 import { createExecution, readExecution } from "./services/executions.js";
+import { createCompensation, readCompensation } from "./services/compensations.js";
 
 /** @param {{db: import('knex').Knex, config: Pick<ReturnType<import('./config/env.js').parseEnv>, 'CORE_PAYMENT_API_KEY_HASH' | 'CORE_S2S_ED25519_PUBLIC_KEY' | 'JSON_BODY_LIMIT'>, logger: import('pino').Logger, clock?: () => Date}} dependencies */
 export function createApp({ db, config, logger, clock }) {
@@ -47,7 +49,7 @@ export function createApp({ db, config, logger, clock }) {
     next();
   });
   router.post(
-    "/",
+    "/payment-attempts",
     createS2sAuthMiddleware(config, {
       requiredScope: S2S_CONTRACTS.PAYMENT_WRITE_SCOPE,
     }),
@@ -66,7 +68,7 @@ export function createApp({ db, config, logger, clock }) {
     },
   );
   router.get(
-    "/by-operation/:operationId",
+    "/payment-attempts/by-operation/:operationId",
     createS2sAuthMiddleware(config, {
       requiredScope: S2S_CONTRACTS.PAYMENT_READ_SCOPE,
     }),
@@ -75,7 +77,25 @@ export function createApp({ db, config, logger, clock }) {
       res.json(await readExecution(db, sender(req), operationId.toLowerCase()));
     },
   );
-  app.use("/api/v1/internal/payment-attempts", router);
+  router.post(
+    "/payment-compensations",
+    createS2sAuthMiddleware(config, { requiredScope: S2S_CONTRACTS.PAYMENT_WRITE_SCOPE }),
+    requireJsonContentType,
+    express.json({ limit: config.JSON_BODY_LIMIT }),
+    async (req, res) => {
+      const data = createCompensationSchema.parse(req.body);
+      res.status(202).json(await createCompensation(db, sender(req), data));
+    },
+  );
+  router.get(
+    "/payment-compensations/:operationId",
+    createS2sAuthMiddleware(config, { requiredScope: S2S_CONTRACTS.PAYMENT_READ_SCOPE }),
+    async (req, res) => {
+      const { operationId } = paymentOperationParamsSchema.parse(req.params);
+      res.json(await readCompensation(db, sender(req), operationId.toLowerCase()));
+    },
+  );
+  app.use("/api/v1/internal", router);
   const openapi = buildPaymentOpenApiDocument();
   app.get("/openapi.json", (_req, res) => res.json(openapi));
   app.use("/docs", swaggerUi.serve, swaggerUi.setup(openapi));
