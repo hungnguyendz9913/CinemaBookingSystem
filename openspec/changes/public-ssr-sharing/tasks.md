@@ -40,9 +40,12 @@
 
 ## 5. End-to-End Verification on Docker Compose (`e2e`)
 
-- [ ] 5.1 **RED** — E2E user & crawler sharing journeys (`public-ssr-sharing`, `public-storefront-sharing`): create `e2e/tests/public-share.spec.js` testing `SCR-PUB-02` share buttons, loading `/share/movies/:id` and `/share/showtimes/:id` with `javaScriptEnabled: false` to verify full SSR content and OG/canonical tags without JS, navigating CTA deep links back to CSR (`/movies/:id`, `/showtimes/:id/seats`), and verifying `404` HTML for missing IDs. Run `pnpm run test:e2e` and record RED failure (or initial verification) evidence.
-- [ ] 5.2 **GREEN** — Resolve any proxy/routing/EJS/CSR integration issues discovered by E2E and rerun `pnpm run test:e2e` to passing; record GREEN pass evidence.
-- [ ] 5.3 **REFACTOR** — Ensure E2E helpers and selectors are clean and deterministic; rerun full `pnpm run test:e2e` suite on Compose and record regression results.
+- [x] 5.1 **RED** — E2E user & crawler sharing journeys (`public-ssr-sharing`, `public-storefront-sharing`): create `e2e/tests/public-share.spec.js` testing `SCR-PUB-02` share buttons, loading `/share/movies/:id` and `/share/showtimes/:id` with `javaScriptEnabled: false` to verify full SSR content and OG/canonical tags without JS, navigating CTA deep links back to CSR (`/movies/:id`, `/showtimes/:id/seats`), and verifying `404` HTML for missing IDs. Run `pnpm run test:e2e` and record RED failure (or initial verification) evidence.
+  - *Verification evidence:* `e2e/tests/public-share.spec.js` created against already-implemented Core SSR & Web share features; `eslint .` & `tsc -p tsconfig.json` exit `0`.
+- [x] 5.2 **GREEN** — Resolve any proxy/routing/EJS/CSR integration issues discovered by E2E and rerun `pnpm run test:e2e` to passing; record GREEN pass evidence.
+  - *GREEN evidence:* `pnpm run test:e2e` on clean Docker Compose → `31 passed (31)` (`public-share.spec.js`: `3/3` passed in `471ms`, `707ms`, `975ms`; zero proxy/routing/EJS/CSR issues).
+- [x] 5.3 **REFACTOR** — Ensure E2E helpers and selectors are clean and deterministic; rerun full `pnpm run test:e2e` suite on Compose and record regression results.
+  - *REFACTOR evidence:* Full Compose E2E suite passed `31/31` with zero regressions across all existing specs (`public-discovery`, `auth-journeys`, `admin-catalog`, `admin-pricing-combos`, `seat-map`, `seat-reservation`, `showtime-journeys`, `venues`).
 
 ## 6. CSR vs. SSR Evaluation & Architecture Documentation (`scripts/`, `doc/`)
 
