@@ -9,7 +9,7 @@ import { createPricingService } from "./pricing-service.js";
 import { requireGuestGrant } from "./guest-checkout.js";
 import { reviewEligibility, selectedSeats } from "./checkout-eligibility.js";
 import { sha256Hex } from "./payload-crypto.js";
-import { latestPaymentAttempt, paymentAttemptSummary } from "./payment-attempts.js";
+import { bookingCompensations, latestPaymentAttempt, paymentAttemptSummary } from "./payment-attempts.js";
 
 export function bookingPricing(db) {
   return createPricingService({
@@ -272,9 +272,11 @@ export async function checkout(db, { id, actor, input, key, query }) {
         return {
           ...confirmation.result,
           ...current,
+          bookingVersion: b.booking_version,
           showtime: { ...confirmation.result.showtime, bookable },
           latestAttempt: latest ? paymentAttemptSummary(latest, b) : null,
           canStartNewAttempt: eligible && !unresolved,
+          compensations: await bookingCompensations(trx, id),
           reviewStatus: eligible ? "locked" : "ineligible",
         };
       }

@@ -17,9 +17,11 @@ import { createAdminPricingRouter } from "./routes/admin-pricing.js";
 import { createAdminScreeningRoomRouter } from "./routes/admin-screening-rooms.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createHealthRouter } from "./routes/health.js";
+import { createPaymentEventRouter } from "./routes/payment-events.js";
 import { createPublicDiscoveryRouter } from "./routes/public-discovery.js";
 import { createShowtimeRouter } from "./routes/showtimes.js";
 import { createPaymentClient } from "./services/payment-client.js";
+import { reconcilePaymentEvent } from "./services/payment-reconciliation.js";
 
 /**
  * Assemble the Core Express 5 application with security perimeter, OpenAPI docs, and middleware pipeline.
@@ -30,9 +32,12 @@ import { createPaymentClient } from "./services/payment-client.js";
  *   extraRoutes?: (app: import("express").Express) => void,
  *   resolveSeatPrices?: import("./routes/showtimes.js").ResolveSeatPrices,
  *   paymentClient?: import("./services/payment-client.js").PaymentClient,
+ *   applyPaymentResult?: import("./routes/payment-events.js").ApplyPaymentResult,
+ *   paymentEventClock?: () => Date,
+ *   writeTicketIntent?: import("./services/payment-disposition.js").WriteTicketIntent,
  * }} deps
  */
-export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, paymentClient }) {
+export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, paymentClient, applyPaymentResult, paymentEventClock, writeTicketIntent }) {
   const app = express();
   const allowedOrigins = new Set(config.CORS_ALLOWED_ORIGINS);
   const rateLimiters = createCoreRateLimiters(config);
@@ -75,6 +80,17 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
     res.setHeader("Cache-Control", "no-store");
     next();
   });
+  if (config.PAYMENT_EVENTS_API_KEY_HASH && config.PAYMENT_EVENTS_PUBLIC_KEY && config.PAYMENT_WEBHOOK_HMAC_SECRET) {
+    app.use(createPaymentEventRouter({
+      db,
+      apiKeyHash: config.PAYMENT_EVENTS_API_KEY_HASH,
+      publicKey: config.PAYMENT_EVENTS_PUBLIC_KEY,
+      hmacKey: config.PAYMENT_WEBHOOK_HMAC_SECRET,
+      bodyLimit: config.JSON_BODY_LIMIT,
+      clock: paymentEventClock,
+      applyPaymentResult: applyPaymentResult ?? ((tx, event, id) => reconcilePaymentEvent(tx, event, id, writeTicketIntent)),
+    }));
+  }
   app.use(express.json({ limit: config.JSON_BODY_LIMIT }));
 
   app.use(createHealthRouter(db));
@@ -91,7 +107,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
   app.use(createAdminCatalogRouter({ db, config }));
   const authenticate = createAuthenticate({ config, userAuthRepository: createUserAuthRepository(db) });
   const payment = paymentClient ?? (config.PAYMENT_SERVICE_URL && config.PAYMENT_S2S_API_KEY ? createPaymentClient(config) : undefined);
-  app.use(createShowtimeRouter({ db, config, rateLimiters, authenticate, resolveSeatPrices, payment }));
+  app.use(createShowtimeRouter({ db, config, rateLimiters, authenticate, resolveSeatPrices, payment, writeTicketIntent }));
 
   if (typeof extraRoutes === "function") {
     extraRoutes(app);

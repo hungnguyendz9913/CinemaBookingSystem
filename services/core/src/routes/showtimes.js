@@ -123,9 +123,10 @@ function requireOperator(req) {
  * @param {{db: import("knex").Knex, config: ReturnType<import("../config/env.js").parseEnv>,
  * rateLimiters: ReturnType<import("../middlewares/rate-limit.js").createCoreRateLimiters>,
  * authenticate: import("express").RequestHandler, resolveSeatPrices?: ResolveSeatPrices,
- * payment?: import("../services/payment-client.js").PaymentClient}} deps
+ * payment?: import("../services/payment-client.js").PaymentClient,
+ * writeTicketIntent?: import("../services/payment-disposition.js").WriteTicketIntent}} deps
  */
-export function createShowtimeRouter({ db, config, rateLimiters, authenticate, resolveSeatPrices, payment }) {
+export function createShowtimeRouter({ db, config, rateLimiters, authenticate, resolveSeatPrices, payment, writeTicketIntent }) {
   const router = Router();
   const repository = createShowtimeRepository(db);
   const originCheck = createOriginCheck(config.CORS_ALLOWED_ORIGINS);
@@ -220,7 +221,7 @@ export function createShowtimeRouter({ db, config, rateLimiters, authenticate, r
     const attemptId = z.uuid().parse(req.params.attemptId);
     z.strictObject({}).parse(req.query);
     res.json(await readPaymentAttempt(db, { id, attemptId, actor: res.locals.checkoutActor,
-      requestId: String(res.getHeader("X-Request-Id")), client: payment }));
+      requestId: String(res.getHeader("X-Request-Id")), client: payment, writeTicketIntent }));
   });
   router.post("/api/v1/showtimes/:showtimeId/holds", rateLimiters.holdIpLimiter, requireJsonContentType,
     (req, res, next) => req.get("Authorization") === undefined ? originCheck(req, res, next) : authenticate(req, res, next),

@@ -1,17 +1,22 @@
-import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import knex from "knex";
 import request from "supertest";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { decodeJwt } from "jose";
+import { decodeJwt, SignJWT } from "jose";
+import { paymentAttemptSchema } from "@cinema-booking-system/shared/schemas";
 import { createKnexConfig } from "../../knexfile.js";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/config/env.js";
 import { createLogger } from "../../src/config/logger.js";
+import { reapExpiredHolds } from "../../src/repositories/seat-hold-repository.js";
 import { signAccessToken } from "../../src/services/access-token.js";
 import { sha256Hex } from "../../src/services/payload-crypto.js";
 
 const schema = "core_payment_" + randomUUID().replaceAll("-", "");
 const db = knex({ ...createKnexConfig(), searchPath: [schema, "public"] });
+const paymentEventKey = generateKeyPairSync("ed25519");
+const resultApiKey = "test-core-payment-result-api-key";
+const resultHmac = "test-core-payment-result-hmac-key";
 const config = parseEnv({
   NODE_ENV: "test",
   CORE_DATABASE_URL: process.env.CORE_DATABASE_URL,
@@ -26,6 +31,9 @@ const config = parseEnv({
     .toString("base64"),
   NOTIFICATION_SERVICE_URL: "http://notification:4002",
   NOTIFICATION_S2S_API_KEY: "4".repeat(32),
+  PAYMENT_EVENTS_API_KEY_HASH: createHash("sha256").update(resultApiKey).digest("hex"),
+  PAYMENT_EVENTS_PUBLIC_KEY: paymentEventKey.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+  PAYMENT_WEBHOOK_HMAC_SECRET: resultHmac,
 });
 const logger = createLogger({ level: "silent" });
 const api = () => request(createApp({ db, config, logger }));
@@ -49,6 +57,10 @@ const mode = { mode: "simulated" };
 beforeAll(async () => {
   await db.schema.createSchema(schema);
   await db.migrate.latest();
+  await db.schema.createTable("test_payment_tickets", (table) => {
+    table.uuid("selection_id").primary();
+    table.uuid("booking_id").notNullable();
+  });
   await db("roles").insert({ code: "customer", name: "Customer" });
   await db("users").insert(user);
   await db("cinema_clusters").insert({
@@ -181,7 +193,7 @@ async function fixture({
   const headers = guestToken
     ? { Cookie: `guest_checkout=${guestToken}`, Origin: config.APP_ORIGIN }
     : { Authorization: `Bearer ${await signAccessToken({ config, user })}` };
-  return { id, hold, inventory, expiresAt, guestToken, headers };
+  return { id, hold, inventory, showtime, expiresAt, guestToken, headers };
 }
 
 it("requires authorization and validates keys, request bodies, Origin and path IDs", async () => {
@@ -412,6 +424,235 @@ async function relayFixture(options = {}) {
   return { owner, attempt, job };
 }
 
+function terminalEvent(job, overrides = {}) {
+  return {
+    type: "payment_attempt_result", eventId: randomUUID(), occurredAt: new Date().toISOString(),
+    bookingId: job.payload.bookingId, operationId: job.operation_id, paymentId: randomUUID(),
+    outcome: "failed", amountCollectedVnd: null, evidenceSource: "simulated", ...overrides,
+  };
+}
+
+async function reportResult(event, client = api()) {
+  const now = Math.floor(Date.now() / 1000);
+  const payload = JSON.stringify(event);
+  const proof = createHmac("sha256", resultHmac).update(`${now}\n${event.eventId}\n`).update(payload).digest("hex");
+  const token = await new SignJWT({ scope: "payment-events:write" }).setProtectedHeader({ alg: "EdDSA" })
+    .setIssuer("payment-service").setAudience("core-service").setIssuedAt(now)
+    .setExpirationTime(now + 60).sign(paymentEventKey.privateKey);
+  return client.post("/api/v1/internal/payment-events").type("json")
+    .set("Authorization", `Bearer ${token}`).set("X-API-Key", resultApiKey).set("X-Request-Id", randomUUID())
+    .set("X-Timestamp", String(now)).set("X-Event-Id", event.eventId).set("X-Signature", `sha256=${proof}`)
+    .send(payload);
+}
+
+it("binds a failed event before the acknowledgement and ignores a stale pending result", async () => {
+  const { owner, attempt, job } = await relayFixture();
+  const event = terminalEvent(job);
+  expect((await reportResult(event)).status).toBe(204);
+  const { createPaymentWorker } = await import("../../src/workers/payment-worker.js");
+  await db("core_outbox_events").where({ id: job.id }).update({ attempts: 1 });
+  const lookup = vi.fn().mockResolvedValue({ kind: "found", value: {
+    ...job.payload, paymentId: event.paymentId, status: "pending",
+    amountCollectedVnd: null, evidenceSource: null, redirectUrl: null,
+  } });
+  await createPaymentWorker({ db, logger, client: { lookup, submit: vi.fn() } }).processNext();
+  expect(lookup).toHaveBeenCalledOnce();
+  const result = await api().get(`${bookingPath(owner.id)}/${attempt.id}`).set(owner.headers).expect(200);
+  expect(result.body).toMatchObject({ status: "failed", canStartNewAttempt: true });
+  expect(await db("booking_payments").where({ id: attempt.id }).first("payment_id")).toEqual({ payment_id: event.paymentId });
+});
+
+it.each(["booking", "payment", "terminal outcome"])("quarantines a conflicting %s without changing foreign state", async (kind) => {
+  const local = await relayFixture();
+  const foreign = await relayFixture();
+  const event = terminalEvent(local.job);
+  expect((await reportResult(event)).status).toBe(204);
+  const conflict = { ...event, eventId: randomUUID() };
+  if (kind === "booking") conflict.bookingId = foreign.owner.id;
+  if (kind === "payment") conflict.paymentId = randomUUID();
+  if (kind === "terminal outcome") {
+    conflict.outcome = "succeeded";
+    conflict.amountCollectedVnd = 90000;
+  }
+  const result = await reportResult(conflict);
+  expect(result.status).toBe(409);
+  expect(result.body.code).toBe("CONFLICT");
+  expect((await reportResult(conflict)).status).toBe(409);
+  expect(await db("payment_result_conflicts").where({ attempt_id: local.attempt.id }))
+    .toHaveLength(1);
+  expect(await db("booking_payments").where({ id: foreign.attempt.id }).first("payment_id", "attempt_status"))
+    .toEqual({ payment_id: null, attempt_status: "pending" });
+  expect((await api().get(`${bookingPath(local.owner.id)}/${local.attempt.id}`).set(local.owner.headers).expect(200)).body)
+    .toMatchObject({ status: "failed", canStartNewAttempt: false });
+  await api().post(bookingPath(local.owner.id)).set(local.owner.headers)
+    .set("Idempotency-Key", randomUUID()).send(mode).expect(409);
+});
+
+it("preserves a foreign attempt when reporting an unknown initiation operation", async () => {
+  const { attempt, job } = await relayFixture();
+  const event = terminalEvent(job, { operationId: randomUUID() });
+  expect((await reportResult(event)).status).toBe(409);
+  expect(await db("booking_payments").where({ id: attempt.id }).first("attempt_status", "payment_id"))
+    .toEqual({ attempt_status: "pending", payment_id: null });
+  expect(await db("payment_result_conflicts").where({ reason: "unknown_operation" })
+    .whereRaw("evidence ->> 'operationId' = ?", [event.operationId]).first("attempt_id"))
+    .toEqual({ attempt_id: null });
+});
+
+it("checks a stored success awaiting disposition once per read and keeps it on unverifiable lookup", async () => {
+  const { owner, attempt, job } = await relayFixture();
+  await db("booking_payments").where({ id: attempt.id }).update({
+    payment_id: randomUUID(), attempt_status: "succeeded", collected_amount_vnd: 90000,
+  });
+  const lookup = vi.fn().mockResolvedValue({ kind: "missing" });
+  const client = request(createApp({ db, config, logger, paymentClient: { lookup, submit: vi.fn() } }));
+  const response = await client.get(`${bookingPath(owner.id)}/${attempt.id}`).set(owner.headers).expect(200);
+  expect(lookup).toHaveBeenCalledExactlyOnceWith(job.operation_id, expect.any(String));
+  expect(response.body).toMatchObject({ status: "succeeded", confirmation: "pending", canStartNewAttempt: false });
+});
+
+/** @type {(tx: import('knex').Knex.Transaction, input: {booking: {id: string}, selectionIds: string[]}) => Promise<void>} */
+async function ticketWriterFixture(tx, { booking, selectionIds }) {
+  await tx("test_payment_tickets").insert(selectionIds.map((selectionId) => ({
+    selection_id: selectionId, booking_id: booking.id,
+  })));
+  await tx("core_outbox_events").insert({
+    operation_id: randomUUID(), target_service: "notification", event_type: "ticket_e_tickets",
+    aggregate_id: booking.id, payload: {}, request_id: booking.id,
+  });
+}
+
+const successEvent = (job, overrides = {}) => terminalEvent(job, {
+  outcome: "succeeded", amountCollectedVnd: 90000, ...overrides,
+});
+const reversalJobs = (bookingId) => db("core_outbox_events")
+  .where({ event_type: "payment_compensation.required" }).whereRaw("payload ->> 'bookingId' = ?", [bookingId]);
+
+it("commits confirmation, seat ownership, a ticket and email intent once across event and lookup", async () => {
+  const { owner, job, attempt } = await relayFixture();
+  const event = successEvent(job);
+  const lookup = vi.fn().mockResolvedValue({ kind: "found", value: {
+    ...job.payload, paymentId: event.paymentId, status: "succeeded", evidenceSource: "simulated",
+    amountCollectedVnd: 90000, redirectUrl: null,
+  } });
+  const client = request(createApp({ db, config, logger, writeTicketIntent: ticketWriterFixture,
+    paymentClient: { lookup, submit: vi.fn() } }));
+  const [result, view] = await Promise.all([
+    reportResult(event, client),
+    client.get(`${bookingPath(owner.id)}/${attempt.id}`).set(owner.headers).expect(200),
+  ]);
+  expect(result.status).toBe(204);
+  expect(view.body).toMatchObject({ status: "succeeded", confirmation: "accepted" });
+  expect((await reportResult({ ...event, eventId: randomUUID() }, client)).status).toBe(204);
+  expect(await db("bookings").where({ id: owner.id }).first("status", "confirming_payment_id"))
+    .toEqual({ status: "confirmed", confirming_payment_id: event.paymentId });
+  expect(await db("seat_reservations").where({ id: owner.hold }).first("status")).toEqual({ status: "consumed" });
+  expect(await db("showtime_seats").where({ id: owner.inventory }).first("status", "confirmed_booking_id"))
+    .toEqual({ status: "booked", confirmed_booking_id: owner.id });
+  expect(await db("test_payment_tickets").where({ booking_id: owner.id })).toHaveLength(1);
+  expect(await db("core_outbox_events").where({ aggregate_id: owner.id, event_type: "ticket_e_tickets" })).toHaveLength(1);
+  expect((await db("showtimes").where({ id: owner.showtime }).first("seat_version")).seat_version).toBe("1");
+});
+
+it("rolls back confirmation effects when the ticket writer is missing or fails", async () => {
+  const { owner, job } = await relayFixture();
+  const event = successEvent(job);
+  const failingWriter = vi.fn(async (tx, input) => {
+    await ticketWriterFixture(tx, input);
+    throw new Error("test email intent failure");
+  });
+  const failed = request(createApp({ db, config, logger, writeTicketIntent: failingWriter }));
+  expect((await reportResult(event, failed)).status).toBeGreaterThanOrEqual(500);
+  expect((await reportResult(event)).status).toBeGreaterThanOrEqual(500);
+  expect(await db("bookings").where({ id: owner.id }).first("status")).toEqual({ status: "pending" });
+  expect(await db("showtime_seats").where({ id: owner.inventory }).first("status")).toEqual({ status: "held" });
+  expect(await db("test_payment_tickets").where({ booking_id: owner.id })).toHaveLength(0);
+  expect(await db("core_outbox_events").where({ aggregate_id: owner.id, event_type: "ticket_e_tickets" })).toHaveLength(0);
+  expect(await db("core_inbox_events").where({ event_id: event.eventId })).toHaveLength(0);
+  expect(failingWriter).toHaveBeenCalledOnce();
+});
+
+it.each(["hold", "showtime"])("reverses an unused charge while the %s cutoff and reaper race", async (cutoff) => {
+  const { owner, job } = await relayFixture();
+  if (cutoff === "hold") await db("seat_reservations").where({ id: owner.hold }).update({ expires_at: db.raw("clock_timestamp()") });
+  else await db("showtimes").where({ id: owner.showtime }).update({
+    scheduled_start: db.raw("clock_timestamp()"),
+    scheduled_end: db.raw("clock_timestamp() + interval '90 minutes'"),
+  });
+  const event = successEvent(job);
+  const [result] = await Promise.all([reportResult(event), reapExpiredHolds(db)]);
+  expect(result.status).toBe(204);
+  expect((await reportResult({ ...event, eventId: randomUUID() })).status).toBe(204);
+  expect(await db("bookings").where({ id: owner.id }).first("status")).toEqual({ status: "expired" });
+  expect(await db("showtime_seats").where({ id: owner.inventory }).first("status", "active_reservation_id"))
+    .toEqual({ status: "available", active_reservation_id: null });
+  expect(await reversalJobs(owner.id)).toHaveLength(1);
+  expect((await reversalJobs(owner.id).first()).payload).toMatchObject({ kind: "reversal", reason: "late_payment", amountVnd: 90000 });
+});
+
+it("leaves a valid hold eligible when the collected amount is wrong", async () => {
+  const { owner, job, attempt } = await relayFixture();
+  const event = successEvent(job, { amountCollectedVnd: 85000 });
+  expect((await reportResult(event)).status).toBe(204);
+  expect(await db("bookings").where({ id: owner.id }).first("status", "total_amount_vnd"))
+    .toEqual({ status: "pending", total_amount_vnd: "90000" });
+  const { body } = await api().get(`${bookingPath(owner.id)}/${attempt.id}`).set(owner.headers).expect(200);
+  expect(body).toMatchObject({ status: "succeeded", confirmation: "unusable", compensation: "required", canStartNewAttempt: true });
+  const reversal = await reversalJobs(owner.id).first();
+  expect(reversal.payload).toMatchObject({ reason: "amount_mismatch", amountVnd: 85000, paymentId: event.paymentId });
+  expect(reversal.operation_id).not.toBe(job.operation_id);
+});
+
+it("preserves the original payment on repeat after cancellation and reverses a different charge", async () => {
+  const { owner, job } = await relayFixture();
+  const client = request(createApp({ db, config, logger, writeTicketIntent: ticketWriterFixture }));
+  const original = successEvent(job);
+  expect((await reportResult(original, client)).status).toBe(204);
+  expect(await db("bookings").where({ id: owner.id }).first("status")).toEqual({ status: "confirmed" });
+  await db("bookings").where({ id: owner.id }).update({
+    status: "cancelled", cancelled_at: new Date(), cancellation_source: "customer_owner", refund_status: "required",
+    cancelled_by_user_id: user.id,
+  });
+  expect((await reportResult({ ...original, eventId: randomUUID() })).status).toBe(204);
+  const operationId = randomUUID();
+  await db("booking_payments").insert({ booking_id: owner.id, operation_id: operationId, execution_mode: "simulated", amount_vnd: 90000 });
+  const other = successEvent(job, { operationId });
+  expect((await reportResult(other)).status).toBe(204);
+  expect((await reportResult({ ...other, eventId: randomUUID() })).status).toBe(204);
+  expect(await db("bookings").where({ id: owner.id }).first("status", "confirming_payment_id", "refund_status"))
+    .toEqual({ status: "cancelled", confirming_payment_id: original.paymentId, refund_status: "required" });
+  expect(await reversalJobs(owner.id)).toHaveLength(1);
+  expect((await reversalJobs(owner.id).first()).payload).toMatchObject({ reason: "duplicate_payment", paymentId: other.paymentId });
+  expect(await db("test_payment_tickets").where({ booking_id: owner.id })).toHaveLength(1);
+});
+
+it.each([false, true])("shows an earlier reversal in the authorized booking and attempt views (guest=%s)", async (guest) => {
+  const { owner, job, attempt } = await relayFixture({ guest });
+  const token = randomUUID();
+  await db("checkout_confirmations").insert({
+    booking_id: owner.id, key: token, expected_version: token, review_version: token,
+    result: { quote: { totalVnd: 90000 }, checkoutLocked: true, compensations: [], latestAttempt: null },
+    expires_at: new Date(Date.now() + 3600_000),
+  });
+  expect((await reportResult(successEvent(job, { amountCollectedVnd: 85500 }))).status).toBe(204);
+  const client = api();
+  const bookingUrl = `/api/v1/bookings/${owner.id}`;
+  const path = `${bookingPath(owner.id)}/${attempt.id}`;
+  const old = (await client.get(path).set(owner.headers).expect(200)).body;
+  expect(paymentAttemptSchema.parse(old)).toEqual(old);
+  expect(old).toMatchObject({ compensation: "required", confirmation: "unusable", canStartNewAttempt: true });
+  const retry = (await client.post(bookingPath(owner.id)).set(owner.headers)
+    .set("Idempotency-Key", randomUUID()).send(mode).expect(202)).body;
+  const view = (await client.get(bookingUrl).set(owner.headers).expect(200)).body;
+  expect(view).toMatchObject({ latestAttempt: { id: retry.id, status: "pending" }, canStartNewAttempt: false,
+    compensations: [{ attemptId: attempt.id, kind: "reversal", amountVnd: 85500, status: "required", completedAt: null }] });
+  expect((await client.get(path).set(owner.headers).expect(200)).body)
+    .toMatchObject({ id: attempt.id, compensation: "required", canStartNewAttempt: false });
+  await client.get(bookingUrl).expect(401);
+  await client.get(path).expect(401);
+  await client.post(bookingPath(owner.id)).set(owner.headers).set("Idempotency-Key", randomUUID()).send(mode).expect(409);
+});
+
 it("recovers a lost acknowledgement with one lookup and never touches Notification jobs", async () => {
   const { job, attempt } = await relayFixture();
   const notification = randomUUID();
@@ -513,7 +754,7 @@ it("fences an expired worker lease and ignores a stale acknowledgement", async (
     markStarted();
     return stale;
   });
-  const deps = { db, logger, client: { lookup, submit } };
+  const deps = { db, logger, client: { lookup, submit }, writeTicketIntent: ticketWriterFixture };
   const prior = createPaymentWorker(deps).processNext();
   await started;
   try {
@@ -596,7 +837,7 @@ it("returns verified execution from status reads and preserves it on later uncer
     .mockResolvedValue({ kind: "retry", code: "network_error" });
   const submit = vi.fn();
   const client = request(
-    createApp({ db, config, logger, paymentClient: { lookup, submit } }),
+    createApp({ db, config, logger, paymentClient: { lookup, submit }, writeTicketIntent: ticketWriterFixture }),
   );
   expect(
     (await client.get(path).set(owner.headers).expect(200)).body,
@@ -608,7 +849,7 @@ it("returns verified execution from status reads and preserves it on later uncer
   const first = await client.get(path).set(owner.headers).expect(200);
   expect(first.body).toMatchObject({
     status: "succeeded",
-    confirmation: "pending",
+    confirmation: "accepted",
     amountCollectedVnd: amount,
     canStartNewAttempt: false,
   });
@@ -620,12 +861,12 @@ it("returns verified execution from status reads and preserves it on later uncer
     await db("showtime_seats")
       .where({ id: owner.inventory })
       .first("status", "active_reservation_id"),
-  ).toEqual({ status: "held", active_reservation_id: owner.hold });
+  ).toEqual({ status: "booked", active_reservation_id: null });
   expect(
     await db("bookings")
       .where({ id: owner.id })
       .first("status", "confirming_payment_id"),
-  ).toEqual({ status: "pending", confirming_payment_id: null });
+  ).toEqual({ status: "confirmed", confirming_payment_id: value.paymentId });
 });
 
 it("shows the latest attempt on checkout reload and permits retry after verified failure", async () => {

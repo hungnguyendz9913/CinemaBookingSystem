@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import {
   createPaymentExecutionSchema,
-  paymentExecutionSchema,
 } from "@cinema-booking-system/shared/schemas";
 import { AppError } from "../errors/app-error.js";
 import { notFoundError, unauthorizedError } from "../errors/auth-errors.js";
 import { showtimeSummaries } from "../repositories/showtime-repository.js";
 import { reviewEligibility, selectedSeats } from "./checkout-eligibility.js";
+import { applyPaymentEvidence, lockPaymentBooking } from "./payment-reconciliation.js";
+import { PaymentConfirmationUnavailable } from "./payment-disposition.js";
 
 /** @typedef {import("knex").Knex} Db */
 /** @typedef {{ userId?: string, guestHash?: string }} Actor */
@@ -94,12 +95,11 @@ export async function latestPaymentAttempt(db, bookingId) {
       { column: "id", order: "desc" },
     ])
     .first();
-  const unresolved = Boolean(
-    latest &&
-    (latest.attempt_status === "pending" ||
-      (latest.attempt_status === "succeeded" &&
-        latest.compensation_status === "none")),
-  );
+  const conflict = latest && await db("payment_result_conflicts as c")
+    .join("booking_payments as p", "p.id", "c.attempt_id").where("p.booking_id", bookingId)
+    .whereNull("c.resolved_at").first("c.id");
+  const unresolved = Boolean(conflict || (latest && (latest.attempt_status === "pending" ||
+    (latest.attempt_status === "succeeded" && latest.compensation_status === "none"))));
   return { latest, unresolved };
 }
 
@@ -127,6 +127,20 @@ export function paymentAttemptSummary(row, booking) {
     confirmation,
     compensation: row.compensation_status,
   };
+}
+
+/** @param {Db} db @param {string} bookingId */
+export async function bookingCompensations(db, bookingId) {
+  const rows = await db("booking_payments").where({ booking_id: bookingId })
+    .whereIn("compensation_status", ["required", "completed"])
+    .orderBy(["created_at", "id"]);
+  return rows.map((row) => ({
+    attemptId: row.id,
+    kind: row.compensation_reason === "user_cancellation" ? "refund" : "reversal",
+    amountVnd: Number(row.collected_amount_vnd),
+    status: row.compensation_status,
+    completedAt: row.compensation_completed_at?.toISOString() ?? null,
+  }));
 }
 
 /**
@@ -212,84 +226,33 @@ export function createPaymentAttempt(
   });
 }
 
-/** @param {Db} db @param {any} job @param {unknown} value */
-export async function applyPaymentEvidence(db, job, value) {
-  const parsed = paymentExecutionSchema.safeParse(value);
-  if (!parsed.success) return false;
-  const evidence = parsed.data;
-  const cmd = createPaymentExecutionSchema.parse(job.payload);
-  if (
-    evidence.bookingId !== cmd.bookingId ||
-    evidence.operationId !== cmd.operationId ||
-    evidence.amountVnd !== cmd.amountVnd ||
-    evidence.mode !== cmd.mode ||
-    Date.parse(evidence.expiresAt) !== Date.parse(cmd.expiresAt)
-  )
-    return false;
-  if (
-    evidence.status === "succeeded"
-      ? evidence.evidenceSource !== "simulated" ||
-        evidence.amountCollectedVnd === null
-      : evidence.evidenceSource !== null || evidence.amountCollectedVnd !== null
-  )
-    return false;
-  const attempt = await db("booking_payments")
-    .where({
-      id: job.aggregate_id,
-      booking_id: cmd.bookingId,
-      operation_id: cmd.operationId,
-    })
-    .forUpdate()
-    .first();
-  if (
-    !attempt ||
-    (attempt.payment_id && attempt.payment_id !== evidence.paymentId)
-  )
-    return false;
-  const conflicting = await db("booking_payments")
-    .where({ payment_id: evidence.paymentId })
-    .whereNot({ id: attempt.id })
-    .first("id");
-  if (conflicting) return false;
-  if (attempt.attempt_status !== "pending")
-    return (
-      evidence.status === "pending" ||
-      (attempt.attempt_status === evidence.status &&
-        (attempt.collected_amount_vnd === null
-          ? null
-          : Number(attempt.collected_amount_vnd)) ===
-          evidence.amountCollectedVnd)
-    );
-  await db("booking_payments")
-    .where({ id: attempt.id })
-    .update({
-      payment_id: evidence.paymentId,
-      attempt_status: evidence.status,
-      collected_amount_vnd: evidence.amountCollectedVnd,
-      updated_at: db.raw("clock_timestamp()"),
-    });
-  return true;
-}
-
-/** @param {Db} db @param {{ id: string, actor: Actor, attemptId: string, requestId: string, client?: import("./payment-client.js").PaymentClient }} input */
+/** @param {Db} db @param {{ id: string, actor: Actor, attemptId: string, requestId: string,
+ * client?: import("./payment-client.js").PaymentClient, writeTicketIntent?: import("./payment-disposition.js").WriteTicketIntent }} input */
 export async function readPaymentAttempt(
   db,
-  { id, actor, attemptId, requestId, client },
+  { id, actor, attemptId, requestId, client, writeTicketIntent },
 ) {
-  const booking = await authorizedBooking(db, id, actor);
+  let booking = await authorizedBooking(db, id, actor);
   const query = db("booking_payments as p")
     .join("core_outbox_events as o", "o.operation_id", "p.operation_id")
     .where({ "p.id": attemptId, "p.booking_id": id })
     .select("p.*", "o.payload", "o.aggregate_id");
   let row = await query.clone().first();
   if (!row) throw notFoundError();
-  if (client && row.attempt_status === "pending") {
+  if (client && (row.attempt_status === "pending" || (row.attempt_status === "succeeded" &&
+      row.compensation_status === "none" && row.payment_id !== booking.confirming_payment_id))) {
     const result = await client.lookup(row.operation_id, requestId);
     if (result.kind === "found") {
-      await db.transaction(async (tx) => {
-        await authorizedBooking(tx, id, actor, true);
-        await applyPaymentEvidence(tx, row, result.value);
-      });
+      try {
+        await db.transaction(async (tx) => {
+          const locked = await lockPaymentBooking(tx, id);
+          await authorizedBooking(tx, id, actor);
+          await applyPaymentEvidence(tx, locked, { ...row, request_id: requestId }, result.value, writeTicketIntent);
+        });
+      } catch (error) {
+        if (!(error instanceof PaymentConfirmationUnavailable)) throw error;
+      }
+      booking = await authorizedBooking(db, id, actor);
       row = await query.clone().first();
     }
   }

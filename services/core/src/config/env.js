@@ -219,6 +219,9 @@ const coreEnvSchema = z
     NOTIFICATION_S2S_API_KEY: z.string().min(16),
     PAYMENT_SERVICE_URL: z.union([z.literal(""), z.url({ protocol: /^https?$/ })]).optional(),
     PAYMENT_S2S_API_KEY: z.union([z.literal(""), z.string().min(16)]).optional(),
+    PAYMENT_EVENTS_API_KEY_HASH: z.preprocess((value) => value || undefined, z.string().regex(/^[a-f0-9]{64}$/i).optional()),
+    PAYMENT_EVENTS_PUBLIC_KEY: z.preprocess((value) => value || undefined, z.string().min(1).optional()),
+    PAYMENT_WEBHOOK_HMAC_SECRET: z.preprocess((value) => value || undefined, z.string().min(16).optional()),
     CLOUDINARY_CLOUD_NAME: z
       .string()
       .trim()
@@ -262,6 +265,14 @@ const coreEnvSchema = z
     ),
   })
   .superRefine((data, ctx) => {
+    const eventCredentials = [data.PAYMENT_EVENTS_API_KEY_HASH, data.PAYMENT_EVENTS_PUBLIC_KEY, data.PAYMENT_WEBHOOK_HMAC_SECRET];
+    if (eventCredentials.some(Boolean) && !eventCredentials.every(Boolean)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["PAYMENT_EVENTS_API_KEY_HASH"],
+        message: "Configure all Payment event credentials together",
+      });
+    }
     if (data.PAYMENT_S2S_API_KEY && (!data.PAYMENT_SERVICE_URL || data.PAYMENT_S2S_API_KEY === data.NOTIFICATION_S2S_API_KEY)) {
       ctx.addIssue({
         code: "custom",

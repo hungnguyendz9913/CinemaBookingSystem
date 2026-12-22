@@ -12,6 +12,8 @@ servers:
   - url: "http://core:4000"
     description: "Internal Docker Compose Core Service"
 tags:
+  - name: "Payment events"
+    description: "Internal Payment-to-Core event delivery."
   - name: "Operations"
     description: "Service health and readiness endpoints."
   - name: "Showtime operations"
@@ -52,6 +54,15 @@ components:
       in: "cookie"
       name: "guest_checkout"
       description: "Opaque HttpOnly, Secure, SameSite=Strict cookie scoped to /api/v1, with booking-specific grants."
+    PaymentServiceBearer:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+      description: "Payment service Ed25519 JWT for audience core-service with payment-events:write scope."
+    PaymentEventApiKey:
+      type: "apiKey"
+      in: "header"
+      name: "X-API-Key"
   schemas:
     HealthResponse:
       type: "object"
@@ -6757,6 +6768,174 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         500:
           description: "Unexpected server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/internal/payment-events":
+    post:
+      operationId: "receivePaymentResult"
+      tags:
+        - "Payment events"
+      summary: "Receive an authenticated Payment attempt result (S2S-05)"
+      description: "Supports the simulated payment_attempt_result slice of API Design §7.2. Compensation result handling is owned by T-042-04. The signature covers the original JSON bytes and the timestamp and event ID headers."
+      security:
+        - PaymentServiceBearer: []
+          PaymentEventApiKey: []
+      parameters:
+        - schema:
+            type: "string"
+            minLength: 1
+          required: true
+          name: "X-Request-Id"
+          in: "header"
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "X-Event-Id"
+          in: "header"
+        - schema:
+            type: "string"
+            pattern: "^\\d{1,12}$"
+          required: true
+          name: "X-Timestamp"
+          in: "header"
+        - schema:
+            type: "string"
+            pattern: "^sha256=[a-f0-9]{64}$"
+          required: true
+          name: "X-Signature"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              oneOf:
+                - type: "object"
+                  properties:
+                    type:
+                      type: "string"
+                      enum:
+                        - "payment_attempt_result"
+                    eventId:
+                      type: "string"
+                      format: "uuid"
+                    occurredAt:
+                      type: "string"
+                      format: "date-time"
+                    paymentId:
+                      type: "string"
+                      format: "uuid"
+                    operationId:
+                      type: "string"
+                      format: "uuid"
+                    bookingId:
+                      type: "string"
+                      format: "uuid"
+                    evidenceSource:
+                      type: "string"
+                      enum:
+                        - "simulated"
+                    outcome:
+                      type: "string"
+                      enum:
+                        - "succeeded"
+                    amountCollectedVnd:
+                      type: "integer"
+                      minimum: 0
+                  required:
+                    - "type"
+                    - "eventId"
+                    - "occurredAt"
+                    - "paymentId"
+                    - "operationId"
+                    - "bookingId"
+                    - "evidenceSource"
+                    - "outcome"
+                    - "amountCollectedVnd"
+                  additionalProperties: false
+                - type: "object"
+                  properties:
+                    type:
+                      type: "string"
+                      enum:
+                        - "payment_attempt_result"
+                    eventId:
+                      type: "string"
+                      format: "uuid"
+                    occurredAt:
+                      type: "string"
+                      format: "date-time"
+                    paymentId:
+                      type: "string"
+                      format: "uuid"
+                    operationId:
+                      type: "string"
+                      format: "uuid"
+                    bookingId:
+                      type: "string"
+                      format: "uuid"
+                    evidenceSource:
+                      type: "string"
+                      enum:
+                        - "simulated"
+                    outcome:
+                      type: "string"
+                      enum:
+                        - "failed"
+                    amountCollectedVnd:
+                      type: "null"
+                  required:
+                    - "type"
+                    - "eventId"
+                    - "occurredAt"
+                    - "paymentId"
+                    - "operationId"
+                    - "bookingId"
+                    - "evidenceSource"
+                    - "outcome"
+                    - "amountCollectedVnd"
+                  additionalProperties: false
+      responses:
+        204:
+          description: "Durably processed result or identical authenticated replay."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Set-Cookie:
+              description: "Guest checkout bootstrap or remaining lifetime of live grants, when applicable."
+              schema:
+                type: "string"
+        401:
+          description: "Invalid service credentials, scope, signature or timestamp."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Body digest conflict, inconsistent association or contradictory evidence."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid payment event fields or header/body event ID mismatch."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        503:
+          description: "Payment confirmation is temporarily unavailable. Retry the original event."
           content:
             "application/json":
               schema:

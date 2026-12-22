@@ -1,15 +1,17 @@
 import { createPaymentExecutionSchema } from "@cinema-booking-system/shared/schemas";
 import {
-  applyPaymentEvidence,
   paymentEligibility,
   PAYMENT_INITIATION_EVENT,
 } from "../services/payment-attempts.js";
+import { applyPaymentEvidence, lockPaymentBooking } from "../services/payment-reconciliation.js";
+import { PaymentConfirmationUnavailable } from "../services/payment-disposition.js";
 import { CORE_OUTBOX_RETRY_DELAYS_SECONDS } from "./outbox-worker.js";
 
 const MAX_ATTEMPTS = CORE_OUTBOX_RETRY_DELAYS_SECONDS.length + 1;
 
-/** @param {{ db: import("knex").Knex, logger: import("pino").Logger, client: import("../services/payment-client.js").PaymentClient }} deps */
-export function createPaymentWorker({ db, logger, client }) {
+/** @param {{ db: import("knex").Knex, logger: import("pino").Logger, client: import("../services/payment-client.js").PaymentClient,
+ * writeTicketIntent?: import("../services/payment-disposition.js").WriteTicketIntent }} deps */
+export function createPaymentWorker({ db, logger, client, writeTicketIntent }) {
   /** @param {import("knex").Knex} tx @param {any} job */
   const claimed = (tx, job) =>
     tx("core_outbox_events")
@@ -95,23 +97,25 @@ export function createPaymentWorker({ db, logger, client }) {
 
   /** @param {any} job @param {unknown} value */
   async function acknowledge(job, value) {
-    return db.transaction(async (tx) => {
-      await tx("bookings")
-        .where({ id: job.payload.bookingId })
-        .forUpdate()
-        .first("id");
-      if (!(await claimed(tx, job).forUpdate().first("id"))) return true;
-      if (!(await applyPaymentEvidence(tx, job, value))) return false;
-      const updated = await claimed(tx, job).update({
-        status: "delivered",
-        locked_until: null,
-        last_error: null,
-        updated_at: tx.raw("clock_timestamp()"),
+    try {
+      return await db.transaction(async (tx) => {
+        const booking = await lockPaymentBooking(tx, job.payload.bookingId);
+        if (!(await claimed(tx, job).forUpdate().first("id"))) return true;
+        if (!(await applyPaymentEvidence(tx, booking, job, value, writeTicketIntent))) return false;
+        const updated = await claimed(tx, job).update({
+          status: "delivered",
+          locked_until: null,
+          last_error: null,
+          updated_at: tx.raw("clock_timestamp()"),
+        });
+        if (!updated)
+          throw new Error("Payment delivery lease expired during update");
+        return true;
       });
-      if (!updated)
-        throw new Error("Payment delivery lease expired during update");
-      return true;
-    });
+    } catch (error) {
+      if (error instanceof PaymentConfirmationUnavailable) return false;
+      throw error;
+    }
   }
 
   /** @param {any} job */

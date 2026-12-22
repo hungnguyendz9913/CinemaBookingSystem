@@ -35,6 +35,7 @@ import {
   pageSchema,
   paymentAttemptRequestSchema,
   paymentAttemptSchema,
+  simulatedPaymentResultEventSchema,
   priceTableDtoSchema,
   priceTableIdParamSchema,
   priceTablePageResponseSchema,
@@ -1985,6 +1986,37 @@ export function buildCoreOpenApiDocument() {
       200: attemptResponse("Authorized current attempt.", { ...attemptExample, status: "succeeded", amountCollectedVnd: 90000 }),
     },
   });
+  const paymentBearer = registry.registerComponent("securitySchemes", "PaymentServiceBearer", {
+    type: "http", scheme: "bearer", bearerFormat: "JWT",
+    description: "Payment service Ed25519 JWT for audience core-service with payment-events:write scope.",
+  });
+  const paymentEventKey = registry.registerComponent("securitySchemes", "PaymentEventApiKey", {
+    type: "apiKey", in: "header", name: "X-API-Key",
+  });
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/internal/payment-events",
+    operationId: "receivePaymentResult",
+    tags: ["Payment events"],
+    summary: "Receive an authenticated Payment attempt result (S2S-05)",
+    description: "Supports the simulated payment_attempt_result slice of API Design §7.2. Compensation result handling is owned by T-042-04. The signature covers the original JSON bytes and the timestamp and event ID headers.",
+    security: [{ [paymentBearer.name]: [], [paymentEventKey.name]: [] }],
+    request: {
+      headers: z.object({
+        "X-Request-Id": z.string().min(1), "X-Event-Id": z.uuid(),
+        "X-Timestamp": z.string().regex(/^\d{1,12}$/), "X-Signature": z.string().regex(/^sha256=[a-f0-9]{64}$/),
+      }),
+      body: requiredShowtimeBody(simulatedPaymentResultEventSchema),
+    },
+    responses: {
+      204: { description: "Durably processed result or identical authenticated replay.", headers: checkoutHeaders },
+      401: jsonError("Invalid service credentials, scope, signature or timestamp."),
+      409: jsonError("Body digest conflict, inconsistent association or contradictory evidence."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Invalid payment event fields or header/body event ID mismatch."),
+      503: jsonError("Payment confirmation is temporarily unavailable. Retry the original event."),
+    },
+  });
   const generator = new OpenApiGeneratorV31(registry.definitions);
   const document = generator.generateDocument({
     openapi: "3.1.0",
@@ -2009,6 +2041,7 @@ export function buildCoreOpenApiDocument() {
       },
     ],
     tags: [
+      { name: "Payment events", description: "Internal Payment-to-Core event delivery." },
       {
         name: "Operations",
         description: "Service health and readiness endpoints.",
