@@ -111,6 +111,7 @@ function runCli() {
       .toString("base64"),
     NOTIFICATION_S2S_API_KEY: s2sApiKey,
     CORE_S2S_API_KEY_HASH: createHash("sha256").update(s2sApiKey).digest("hex"),
+    CORE_PAYMENT_API_KEY_HASH: createHash("sha256").update(secret32()).digest("hex"),
     EMAIL_FROM: "no-reply@cinema.local",
     CLOUDINARY_CLOUD_NAME: "cinema-test",
     VITE_CLOUDINARY_CLOUD_NAME: "cinema-test",

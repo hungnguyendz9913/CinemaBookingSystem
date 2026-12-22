@@ -3,6 +3,12 @@
 #   docker compose -f docker-compose.yml -f services/docker-compose.prod.yml up -d
 #   docker compose -f services/docker-compose.yml -f services/docker-compose.prod.yml up -d
 services:
+  payment:
+    environment:
+      NODE_ENV: production
+      CORE_S2S_ED25519_PUBLIC_KEY: ${CORE_S2S_ED25519_PUBLIC_KEY:?Required}
+      CORE_PAYMENT_API_KEY_HASH: ${CORE_PAYMENT_API_KEY_HASH:?Required}
+
   core:
     environment:
       NODE_ENV: production

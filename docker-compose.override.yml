@@ -2,6 +2,11 @@
 # NEVER use this file in production; deploy production with explicit `-f` files
 # (e.g., `docker compose -f services/docker-compose.yml -f services/docker-compose.prod.yml`).
 services:
+  payment:
+    environment:
+      CORE_S2S_ED25519_PUBLIC_KEY: ${CORE_S2S_ED25519_PUBLIC_KEY:-MCowBQYDK2VwAyEALBgF0ERJvjbTImAz9z4GlfraOGwX+Euf1OgvFij/55k=}
+      CORE_PAYMENT_API_KEY_HASH: ${CORE_PAYMENT_API_KEY_HASH:-952a843b53413969d9e0b5fa4794779035953df41ab6e352db7c3c282109d4c2}
+
   core:
     environment:
       DEMO_SEED_ENABLED: ${DEMO_SEED_ENABLED:-true}

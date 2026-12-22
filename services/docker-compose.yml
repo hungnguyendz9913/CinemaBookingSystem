@@ -93,6 +93,8 @@ services:
       PORT: "4001"
       PAYMENT_DATABASE_URL: "postgresql://payment_role:${PAYMENT_DB_PASSWORD:?Required}@postgres:5432/payment_db"
       CORE_WEBHOOK_URL: http://core:4000
+      CORE_S2S_ED25519_PUBLIC_KEY: ${CORE_S2S_ED25519_PUBLIC_KEY:-}
+      CORE_PAYMENT_API_KEY_HASH: ${CORE_PAYMENT_API_KEY_HASH:-}
 
   notification:
     <<: *api

@@ -29,4 +29,4 @@ COPY --from=build --chown=node:node /repo/packages/ packages/
 COPY --from=build --chown=node:node /repo/services/payment/ services/payment/
 WORKDIR /repo/services/payment
 USER node
-CMD ["sh", "-ec", "pnpm run db:migrate && exec pnpm start"]
+CMD ["sh", "-ec", "node node_modules/knex/bin/cli.js --knexfile knexfile.js migrate:latest && exec node src/server.js"]
