@@ -53,6 +53,9 @@ function validateGeometry(seats, ctx) {
 
   for (const segment of segments.values()) {
     segment.sort((left, right) => left.gridX - right.gridX);
+    if (segment.some((seat) => seat.gridY !== segment[0].gridY)) {
+      ctx.addIssue({ code: "custom", message: "All seats in a segment must share the same physical row" });
+    }
     if (segment.some((seat, index) => seat.segmentOrder !== index ||
       (index > 0 && seat.gridX !== segment[index - 1].gridX + 1))) {
       ctx.addIssue({ code: "custom", message: "Seat order must follow consecutive physical positions within a segment" });
