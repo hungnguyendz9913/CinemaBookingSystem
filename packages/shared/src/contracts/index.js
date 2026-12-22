@@ -222,6 +222,9 @@ export const NOTIFICATION_TEMPLATE_TYPE_LIST = Object.freeze(
 
 export const S2S_CONTRACTS = Object.freeze({
   CORE_SERVICE_ISSUER: "core-service",
+  CORE_SERVICE_AUDIENCE: "core-service",
+  PAYMENT_SERVICE_ISSUER: "payment-service",
+  PAYMENT_EVENTS_WRITE_SCOPE: "payment-events:write",
   NOTIFICATION_SERVICE_AUDIENCE: "notification-service",
   NOTIFICATION_WRITE_SCOPE: "notification:write",
   PAYMENT_SERVICE_AUDIENCE: "payment-service",

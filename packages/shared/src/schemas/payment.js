@@ -37,11 +37,14 @@ export const paymentExecutionSchema = createPaymentExecutionSchema.extend({
   redirectUrl: z.null(),
 });
 
-export const simulatedPaymentResultEventSchema = z.strictObject({
+const simulatedPaymentResultEvent = z.strictObject({
   type: z.literal("payment_attempt_result"),
   eventId: z.uuid(), occurredAt: instant,
   paymentId: z.uuid(), operationId: z.uuid(), bookingId: z.uuid(),
-  outcome: z.enum(["succeeded", "failed"]),
-  amountCollectedVnd: amountVnd.nullable(),
   evidenceSource: z.literal("simulated"),
 });
+
+export const simulatedPaymentResultEventSchema = z.discriminatedUnion("outcome", [
+  simulatedPaymentResultEvent.extend({ outcome: z.literal("succeeded"), amountCollectedVnd: amountVnd }),
+  simulatedPaymentResultEvent.extend({ outcome: z.literal("failed"), amountCollectedVnd: z.null() }),
+]);

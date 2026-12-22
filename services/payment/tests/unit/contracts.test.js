@@ -74,6 +74,23 @@ describe("Payment wire contracts", () => {
       }).success,
     ).toBe(true);
   });
+
+  it.each([["succeeded", null], ["failed", 90000]])(
+    "rejects %s event with inconsistent collected amount %s",
+    (outcome, amountCollectedVnd) => {
+      expect(simulatedPaymentResultEventSchema.safeParse({
+        type: "payment_attempt_result",
+        eventId: randomUUID(),
+        occurredAt: command.expiresAt,
+        paymentId: randomUUID(),
+        operationId: command.operationId,
+        bookingId: command.bookingId,
+        outcome,
+        amountCollectedVnd,
+        evidenceSource: "simulated",
+      }).success).toBe(false);
+    },
+  );
 });
 
 describe("Payment runtime configuration", () => {

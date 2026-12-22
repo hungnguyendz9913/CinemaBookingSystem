@@ -9,6 +9,7 @@
     "./schemas": "./src/schemas/index.js",
     "./contracts": "./src/contracts/index.js",
     "./domain": "./src/domain/index.js",
+    "./payment-event-wire": "./src/payment-event-wire.js",
     "./formatters": "./src/formatters/index.js"
   },
   "scripts": {
