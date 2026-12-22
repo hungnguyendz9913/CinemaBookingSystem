@@ -48,3 +48,38 @@ export const simulatedPaymentResultEventSchema = z.discriminatedUnion("outcome",
   simulatedPaymentResultEvent.extend({ outcome: z.literal("succeeded"), amountCollectedVnd: amountVnd }),
   simulatedPaymentResultEvent.extend({ outcome: z.literal("failed"), amountCollectedVnd: z.null() }),
 ]);
+
+const compensationIdentity = z.strictObject({
+  operationId: z.uuid(),
+  paymentId: z.uuid(),
+  bookingId: z.uuid(),
+  kind: z.enum(["refund", "reversal"]),
+});
+
+export const createCompensationSchema = compensationIdentity.extend({
+  reason: z.enum(["user_cancellation", "late_payment", "amount_mismatch", "duplicate_payment"]),
+  amountVnd,
+});
+
+const pendingCompensation = { status: z.literal("required"), completedAt: z.null() };
+const completedCompensation = { status: z.literal("completed"), completedAt: instant };
+
+export const compensationSchema = z.discriminatedUnion("status", [
+  createCompensationSchema.extend(pendingCompensation),
+  createCompensationSchema.extend(completedCompensation),
+]);
+
+const compensationEvent = compensationIdentity.extend({
+  type: z.literal("payment_compensation_result"),
+  eventId: z.uuid(),
+  occurredAt: instant,
+});
+
+export const compensationResultEventSchema = z.discriminatedUnion("status", [
+  compensationEvent.extend(pendingCompensation),
+  compensationEvent.extend(completedCompensation),
+]);
+export const simulatedPaymentEventSchema = z.union([
+  simulatedPaymentResultEventSchema,
+  compensationResultEventSchema,
+]);
