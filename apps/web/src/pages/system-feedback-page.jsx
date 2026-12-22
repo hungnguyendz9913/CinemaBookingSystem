@@ -9,6 +9,7 @@ import {
 import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
 import { useAuthSession } from "../features/auth/auth-context.jsx";
 import { getDefaultHomeForRole } from "../features/auth/redirect.js";
+import { useReauthenticate } from "../features/auth/use-reauthenticate.js";
 import {
   buildSafeSignInTarget,
   canSafelyGoBack,
@@ -18,6 +19,7 @@ import { PublicShell } from "../components/shells/public-shell.jsx";
 import { Alert } from "../components/ui/alert.jsx";
 import { Button } from "../components/ui/button.jsx";
 import { Card } from "../components/ui/card.jsx";
+import { ReauthenticateLink } from "../components/ui/reauthenticate-link.jsx";
 import { cn } from "../lib/cn.js";
 
 const LazyOpsAdminShell = lazy(() =>
@@ -91,7 +93,8 @@ export function SystemFeedbackPage({
   focusHeadingOnMount = true,
   className = undefined,
 } = {}) {
-  const { user, isAuthenticated, logout } = useAuthSession();
+  const { user } = useAuthSession();
+  const { reauthenticate, isReauthenticating } = useReauthenticate();
   const navigate = useNavigate();
   const location = useLocation();
   const headingRef = useRef(/** @type {HTMLHeadingElement | null} */ (null));
@@ -116,17 +119,6 @@ export function SystemFeedbackPage({
       headingRef.current?.focus();
     }
   }, [focusHeadingOnMount, descriptor.mode]);
-
-  async function handleSwitchAccount() {
-    if (isAuthenticated) {
-      try {
-        await logout();
-      } catch {
-        // Navigate to /sign-in where `logout_failed` warning and retry action are displayed explicitly.
-      }
-    }
-    navigate("/sign-in", { replace: true });
-  }
 
   function handleSafeBack() {
     if (canSafelyGoBack()) {
@@ -180,9 +172,12 @@ export function SystemFeedbackPage({
 
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
           {descriptor.requiresSignIn ? (
-            <Link to={resolvedSignInTarget} className={primaryLinkClass}>
+            <ReauthenticateLink
+              to={resolvedSignInTarget}
+              className={primaryLinkClass}
+            >
               Đăng nhập
-            </Link>
+            </ReauthenticateLink>
           ) : backTo ? (
             <Link to={backTo.to} className={primaryLinkClass}>
               {backTo.label}
@@ -221,7 +216,10 @@ export function SystemFeedbackPage({
             <Button
               variant="ghost"
               className="w-full sm:w-auto"
-              onClick={handleSwitchAccount}
+              loading={isReauthenticating}
+              onClick={() => {
+                void reauthenticate("/sign-in");
+              }}
             >
               Đăng nhập tài khoản khác
             </Button>

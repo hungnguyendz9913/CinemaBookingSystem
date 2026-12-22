@@ -96,7 +96,8 @@ function renderWithRouter({
 }
 
 describe("Shell-aware route error boundaries & operational fallback routes", () => {
-  it("renders 401 ApiError route failures with safe sign-in recovery inside PublicShell", async () => {
+  it("renders 401 ApiError route failures with safe sign-in recovery inside PublicShell and clears stale auth on Đăng nhập", async () => {
+    const user = userEvent.setup();
     const consoleErrorSpy = vi
       .spyOn(console, "error")
       .mockImplementation(() => {});
@@ -110,7 +111,7 @@ describe("Shell-aware route error boundaries & operational fallback routes", () 
       });
     }
 
-    renderWithRouter({
+    const { router, mockApi } = renderWithRouter({
       initialEntries: ["/protected-401-test"],
       initialAuthState: authedState(DEMO_USERS.customer),
       extraRoutes: [{ path: "protected-401-test", Component: Throw401 }],
@@ -123,13 +124,24 @@ describe("Shell-aware route error boundaries & operational fallback routes", () 
     expect(screen.getByRole("navigation", { name: /điều hướng chính/i })).toBeInTheDocument();
 
     const main = screen.getByRole("main");
-    expect(within(main).getByRole("link", { name: /^đăng nhập$/i })).toHaveAttribute(
+    const signInLink = within(main).getByRole("link", { name: /^đăng nhập$/i });
+    expect(signInLink).toHaveAttribute(
       "href",
       "/sign-in?returnTo=%2Fprotected-401-test",
     );
     expect(
       within(main).queryByText(/req-route-401|AUTH-\d+|COMMON-\d+|mã trạng thái|mã yêu cầu/i),
     ).toBeNull();
+
+    await user.click(signInLink);
+
+    expect(
+      await screen.findByRole("heading", { name: /đăng nhập tài khoản/i }),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(router.state.location.search).toBe("?returnTo=%2Fprotected-401-test");
+    expect(mockApi.logout).toHaveBeenCalledTimes(1);
+    expect(mockApi.refresh).not.toHaveBeenCalled();
     consoleErrorSpy.mockRestore();
   });
 
@@ -230,13 +242,14 @@ describe("Shell-aware route error boundaries & operational fallback routes", () 
   });
 
   it("renders AUTH-10 session_rejected on /operations/* inside a valid shell <main> landmark without refresh loops", async () => {
+    const user = userEvent.setup();
     const refreshMock = vi.fn().mockRejectedValue({
       status: 403,
       code: ERROR_CODES.AUTH_ORIGIN_FORBIDDEN,
       message: "Origin rejected",
     });
 
-    renderWithRouter({
+    const { router, mockApi } = renderWithRouter({
       initialEntries: ["/operations/showtimes"],
       authApi: { refresh: refreshMock },
     });
@@ -249,12 +262,20 @@ describe("Shell-aware route error boundaries & operational fallback routes", () 
     expect(refreshMock).toHaveBeenCalledTimes(1);
 
     const main = screen.getByRole("main");
-    expect(
-      within(main).getByRole("link", { name: /đăng nhập/i }),
-    ).toHaveAttribute("href", "/sign-in");
+    const signInLink = within(main).getByRole("link", { name: /đăng nhập/i });
+    expect(signInLink).toHaveAttribute("href", "/sign-in");
     expect(
       screen.queryByRole("navigation", { name: /điều hướng vận hành/i }),
     ).toBeNull();
+
+    await user.click(signInLink);
+
+    expect(
+      await screen.findByRole("heading", { name: /đăng nhập tài khoản/i }),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(mockApi.logout).not.toHaveBeenCalled();
+    expect(refreshMock).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -391,6 +412,94 @@ describe("SCR-SYS-01 variants, Safe Back/Retry, A11y focus & ApiErrorFeedback", 
 
     await user.click(screen.getByRole("button", { name: /thử lại/i }));
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears stale authenticated state when clicking Đăng nhập on compact ApiErrorFeedback for 401", async () => {
+    const user = userEvent.setup();
+    const { router, mockApi } = renderWithRouter({
+      initialEntries: ["/operations/compact-401"],
+      initialAuthState: authedState(DEMO_USERS.staff),
+      extraOpsRoutes: [
+        {
+          path: "compact-401",
+          element: (
+            <ApiErrorFeedback
+              compact
+              error={
+                new ApiError({
+                  status: 401,
+                  code: ERROR_CODES.AUTH_TOKEN_EXPIRED,
+                  message: "Token expired",
+                })
+              }
+            />
+          ),
+        },
+      ],
+    });
+
+    const signInLink = await screen.findByRole("link", { name: /^đăng nhập$/i });
+    expect(signInLink).toHaveAttribute(
+      "href",
+      "/sign-in?returnTo=%2Foperations%2Fcompact-401",
+    );
+
+    await user.click(signInLink);
+
+    expect(
+      await screen.findByRole("heading", { name: /đăng nhập tài khoản/i }),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(router.state.location.search).toBe(
+      "?returnTo=%2Foperations%2Fcompact-401",
+    );
+    expect(mockApi.logout).toHaveBeenCalledTimes(1);
+    expect(mockApi.refresh).not.toHaveBeenCalled();
+  });
+
+  it("fails closed and preserves sanitized returnTo when logout fails during 401 reauthentication", async () => {
+    const user = userEvent.setup();
+    const { router, mockApi } = renderWithRouter({
+      initialEntries: ["/operations/compact-401-fail"],
+      initialAuthState: authedState(DEMO_USERS.staff),
+      authApi: {
+        logout: vi.fn().mockRejectedValue(new Error("Logout network error")),
+      },
+      extraOpsRoutes: [
+        {
+          path: "compact-401-fail",
+          element: (
+            <ApiErrorFeedback
+              compact
+              error={
+                new ApiError({
+                  status: 401,
+                  code: ERROR_CODES.AUTH_TOKEN_EXPIRED,
+                  message: "Token expired",
+                })
+              }
+            />
+          ),
+        },
+      ],
+    });
+
+    await user.click(
+      await screen.findByRole("link", { name: /^đăng nhập$/i }),
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: /đăng nhập tài khoản/i }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(/đăng xuất máy chủ chưa hoàn tất/i),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(router.state.location.search).toBe(
+      "?returnTo=%2Foperations%2Fcompact-401-fail",
+    );
+    expect(mockApi.logout).toHaveBeenCalledTimes(1);
+    expect(mockApi.refresh).not.toHaveBeenCalled();
   });
 });
 

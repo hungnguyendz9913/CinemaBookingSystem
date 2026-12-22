@@ -95,7 +95,7 @@ export function AuthSessionProvider({
   );
 
   const clearPrivateState = useCallback(
-    (reason, { bumpGeneration = true } = {}) => {
+    (reason, { bumpGeneration = true, preserveReturnTo = false } = {}) => {
       if (bumpGeneration) {
         sessionGenerationRef.current += 1;
       }
@@ -107,7 +107,10 @@ export function AuthSessionProvider({
       } else if (reason === "logout") {
         dispatchState({ type: AUTH_ACTIONS.LOGGED_OUT });
       } else if (reason === "logout_failed") {
-        dispatchState({ type: AUTH_ACTIONS.LOGOUT_FAILED });
+        dispatchState({
+          type: AUTH_ACTIONS.LOGOUT_FAILED,
+          payload: { preserveReturnTo },
+        });
       } else {
         dispatchState({
           type: AUTH_ACTIONS.UNAUTHENTICATED,
@@ -211,20 +214,59 @@ export function AuthSessionProvider({
     [applyAuthenticatedSession, authApi, getCoordinator],
   );
 
-  const logout = useCallback(async () => {
-    sessionGenerationRef.current += 1;
-    try {
-      await getCoordinator().coordinateLogout(() => authApi.logout());
-      getCoordinator().broadcastCleared("logout");
-      clearPrivateState("logout", { bumpGeneration: false });
-    } catch (err) {
-      // Fail-closed locally (wipe RAM + cache + block silent refresh), notify sibling tabs,
-      // and propagate server-side failure explicitly instead of reporting a successful logout.
-      getCoordinator().broadcastCleared("logout_failed");
-      clearPrivateState("logout_failed", { bumpGeneration: false });
-      throw err;
-    }
-  }, [authApi, clearPrivateState, getCoordinator]);
+  const logout = useCallback(
+    /** @param {{ reason?: string, preserveReturnTo?: boolean }} [options] */
+    async (options = {}) => {
+      const reason =
+        typeof options?.reason === "string" && options.reason
+          ? options.reason
+          : "logout";
+      const preserveReturnTo = Boolean(options?.preserveReturnTo);
+      sessionGenerationRef.current += 1;
+      try {
+        await getCoordinator().coordinateLogout(() => authApi.logout());
+        getCoordinator().broadcastCleared(reason);
+        clearPrivateState(reason, { bumpGeneration: false });
+      } catch (err) {
+        // Fail-closed locally (wipe RAM + cache + block silent refresh), notify sibling tabs,
+        // and propagate server-side failure explicitly instead of reporting a successful logout.
+        getCoordinator().broadcastCleared("logout_failed");
+        clearPrivateState("logout_failed", {
+          bumpGeneration: false,
+          preserveReturnTo,
+        });
+        throw err;
+      }
+    },
+    [authApi, clearPrivateState, getCoordinator],
+  );
+
+  const clearOnUnauthorizedError = useCallback(
+    (err) => {
+      if (err?.status !== 401) {
+        return;
+      }
+      const code = err?.code;
+      if (
+        code === ERROR_CODES.AUTH_SESSION_REVOKED ||
+        code === ERROR_CODES.AUTH_UNAUTHORIZED ||
+        code === ERROR_CODES.AUTH_TOKEN_REUSED ||
+        code === ERROR_CODES.AUTH_TOKEN_EXPIRED ||
+        !code
+      ) {
+        const reason =
+          typeof code === "string" && code ? code.toLowerCase() : "unauthorized";
+        if (
+          code === ERROR_CODES.AUTH_SESSION_REVOKED ||
+          code === ERROR_CODES.AUTH_TOKEN_REUSED
+        ) {
+          getCoordinator().broadcastCleared(reason);
+        }
+        clearPrivateState(reason);
+      }
+    },
+    [clearPrivateState, getCoordinator],
+  );
 
   const authorizedRequest = useCallback(
     async (path, options = {}) => {
@@ -242,29 +284,27 @@ export function AuthSessionProvider({
             renewed?.accessToken &&
             requestGeneration === sessionGenerationRef.current
           ) {
-            return authApi.requestAuthorized(path, options, renewed.accessToken);
+            try {
+              return await authApi.requestAuthorized(
+                path,
+                options,
+                renewed.accessToken,
+              );
+            } catch (retryErr) {
+              if (requestGeneration !== sessionGenerationRef.current) {
+                throw retryErr;
+              }
+              clearOnUnauthorizedError(retryErr);
+              throw retryErr;
+            }
           }
           throw err;
         }
-        if (
-          err?.status === 401 &&
-          (err?.code === ERROR_CODES.AUTH_SESSION_REVOKED ||
-            err?.code === ERROR_CODES.AUTH_UNAUTHORIZED ||
-            err?.code === ERROR_CODES.AUTH_TOKEN_REUSED)
-        ) {
-          const reason = err.code.toLowerCase();
-          if (
-            err.code === ERROR_CODES.AUTH_SESSION_REVOKED ||
-            err.code === ERROR_CODES.AUTH_TOKEN_REUSED
-          ) {
-            getCoordinator().broadcastCleared(reason);
-          }
-          clearPrivateState(reason);
-        }
+        clearOnUnauthorizedError(err);
         throw err;
       }
     },
-    [authApi, clearPrivateState, getCoordinator, refreshSession],
+    [authApi, clearOnUnauthorizedError, refreshSession],
   );
 
   const clearLastReason = useCallback(() => {

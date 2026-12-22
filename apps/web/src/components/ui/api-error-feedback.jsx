@@ -8,6 +8,7 @@ import {
 import { SystemFeedbackPage } from "../../pages/system-feedback-page.jsx";
 import { Alert } from "./alert.jsx";
 import { Button } from "./button.jsx";
+import { ReauthenticateLink } from "./reauthenticate-link.jsx";
 
 const COMPACT_LINK_CLASS =
   "inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-sm font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]";
@@ -78,9 +79,12 @@ export function ApiErrorFeedback({
       <p>{description ?? feedback.description}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {feedback.requiresSignIn && (
-          <Link to={signInTarget} className={COMPACT_PRIMARY_LINK_CLASS}>
+          <ReauthenticateLink
+            to={signInTarget}
+            className={COMPACT_PRIMARY_LINK_CLASS}
+          >
             Đăng nhập
-          </Link>
+          </ReauthenticateLink>
         )}
         {feedback.canRetry && typeof onRetry === "function" && (
           <Button
