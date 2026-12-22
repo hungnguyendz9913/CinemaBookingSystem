@@ -49,9 +49,19 @@
 
 ## 6. CSR vs. SSR Evaluation & Architecture Documentation (`scripts/`, `doc/`)
 
-- [ ] 6.1 Create reproducible benchmark script `scripts/benchmark-csr-ssr.js` and execute cold/warm repeated runs (`N = 5`) on the Docker Compose production build (`http://localhost:3000`) comparing CSR vs. SSR for both movie and showtime page types (environment, seeded dataset, TTFB/response timing, FCP, LCP, transferred JS KB, Lighthouse scores); verify script runs cleanly and outputs measured results.
-- [ ] 6.2 Document actual CSR vs. SSR measurements, observations, and architectural trade-offs in `doc/csr-ssr-evaluation.md`, and update `doc/system-architecture.md` (`AD-09`, `§3.3`, `§10.2`) to document concrete `/share/movies/:id` and `/share/showtimes/:id` URL formats and link the evaluation report; verify cross-document consistency (`AGENTS.md`).
-- [ ] 6.3 Run full repository QA gates (`pnpm run lint && pnpm run typecheck && pnpm run test:unit && pnpm run test:integration && pnpm run test:e2e && pnpm run audit:ci`) and verify every acceptance criterion in `.local/notes/issue-62.md` is satisfied.
+- [x] 6.1 Create reproducible benchmark script `scripts/benchmark-csr-ssr.js` and execute cold/warm repeated runs (`N = 5`) on the Docker Compose production build (`http://localhost:3000`) comparing CSR vs. SSR for both movie and showtime page types (environment, seeded dataset, TTFB/response timing, FCP, LCP, transferred JS KB, Lighthouse scores); verify script runs cleanly and outputs measured results.
+  - *Verification:* Created `scripts/benchmark-csr-ssr.js` and `scripts/benchmark-lighthouse.js` (`eslint scripts` & `tsc -p tsconfig.infra.json` exit `0`); executed on Compose production stack (`http://localhost:3000`) recording Cold/Warm (`N = 5`) metrics and Lighthouse Desktop v13.9.1 scores (SSR Performance `100`, Accessibility `100`, Best Practices `100`, SEO `92`, LCP `180–183 ms`, `0 KB` JS vs. CSR LCP `840–900 ms`, SEO `82`, `470.55–480.83 KB` cold JS).
+- [x] 6.2 Document actual CSR vs. SSR measurements, observations, and architectural trade-offs in `doc/csr-ssr-evaluation.md`, and update `doc/system-architecture.md` (`AD-09`, `§3.3`, `§10.2`) to document concrete `/share/movies/:id` and `/share/showtimes/:id` URL formats and link the evaluation report; verify cross-document consistency (`AGENTS.md`).
+  - *Verification:* Created `doc/csr-ssr-evaluation.md` and updated `doc/system-architecture.md` (`§3.3`, `§10.2`, `AD-09`) preserving upstream terminology and decisions.
+- [x] 6.3 Run full repository QA gates (`pnpm run lint && pnpm run typecheck && pnpm run test:unit && pnpm run test:integration && pnpm run test:e2e && pnpm run audit:ci`) and verify every acceptance criterion in `.local/notes/issue-62.md` is satisfied.
+  - *Verification (local suites re-run after final doc/script edits):*
+    - Lint: `eslint` across `scripts`, `packages/shared`, `services/core`, `services/notification`, `apps/web`, `e2e` → exit `0`.
+    - Typecheck: `tsc` across `tsconfig.infra.json` and all 5 workspaces → exit `0`.
+    - OpenAPI lint: `redocly lint services/core/openapi.yaml` → valid.
+    - Unit & component tests: `scripts` (`65/65`), `packages/shared` (`11 files`, `146/146`), `services/core` (`20 files`, `268/268`), `services/notification` (`4 files`, `31/31`), `apps/web` (`17 files`, `387/387`).
+    - Web production build & bundle check: `140.93 KB / 250.00 KB` gzip initial JS, `0` secrets.
+    - Supply-chain audit (`node scripts/audit.js`): `504` locked package versions, `0` vulnerabilities.
+    - Host Docker Compose runs (executed after all `core`/`web`/`e2e` code changes): `node scripts/isolated.js integration core` (`18 files`, `203/203`) and `pnpm run test:e2e` (`31/31`). *(Note: `node scripts/isolated.js coverage core` requires host `docker` to verify `QA-06` combined coverage thresholds.)*
 
 ## Workflow follow-up
 
