@@ -328,6 +328,8 @@ describe("Core Public SSR Sharing integration & security (/share/movies/:id, /sh
 
     const html = res.text;
     expect(html).not.toMatch(/<script\b/i);
+    expect(html).toContain('class="brand-icon"');
+    expect(html).toContain("Cinema Booking");
     expect(html).toContain("Hành Trình Không Gian");
     expect(html).toContain("Bộ phim khoa học viễn tưởng khám phá dải ngân hà.");
     expect(html).toContain("135 phút");
@@ -360,6 +362,8 @@ describe("Core Public SSR Sharing integration & security (/share/movies/:id, /sh
 
     const html = res.text;
     expect(html).not.toMatch(/<script\b/i);
+    expect(html).toContain('class="brand-icon"');
+    expect(html).toContain("Cinema Booking");
     expect(html).toContain("Hành Trình Không Gian");
     expect(html).toContain("Share Active Cinema");
     expect(html).toContain("Phòng Share 01");
