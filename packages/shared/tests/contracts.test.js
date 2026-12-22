@@ -138,6 +138,9 @@ describe("packages/shared contracts", () => {
       CORE_SERVICE_ISSUER: "core-service",
       NOTIFICATION_SERVICE_AUDIENCE: "notification-service",
       NOTIFICATION_WRITE_SCOPE: "notification:write",
+      PAYMENT_SERVICE_AUDIENCE: "payment-service",
+      PAYMENT_READ_SCOPE: "payment:read",
+      PAYMENT_WRITE_SCOPE: "payment:write",
       MAX_JWT_TTL_SECONDS: 60,
       EMAIL_VERIFICATION_EVENT_TYPE: "email_verification.requested",
     });
