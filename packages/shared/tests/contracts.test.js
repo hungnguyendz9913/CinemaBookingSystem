@@ -133,14 +133,17 @@ describe("packages/shared contracts", () => {
     ]);
   });
 
-  it("defines frozen S2S contract constants matching SEC-07 and design.md §5", () => {
+  it("defines frozen S2S contract constants matching SEC-07 and API Design §7.2", () => {
     expect(S2S_CONTRACTS).toEqual({
       CORE_SERVICE_ISSUER: "core-service",
+      CORE_SERVICE_AUDIENCE: "core-service",
       NOTIFICATION_SERVICE_AUDIENCE: "notification-service",
       NOTIFICATION_WRITE_SCOPE: "notification:write",
       PAYMENT_SERVICE_AUDIENCE: "payment-service",
+      PAYMENT_SERVICE_ISSUER: "payment-service",
       PAYMENT_READ_SCOPE: "payment:read",
       PAYMENT_WRITE_SCOPE: "payment:write",
+      PAYMENT_EVENTS_WRITE_SCOPE: "payment-events:write",
       MAX_JWT_TTL_SECONDS: 60,
       EMAIL_VERIFICATION_EVENT_TYPE: "email_verification.requested",
     });
