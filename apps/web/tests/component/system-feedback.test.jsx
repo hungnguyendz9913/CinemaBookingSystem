@@ -54,11 +54,13 @@ function renderWithRouter({
   extraAdminRoutes = [],
 } = {}) {
   const routes = createAppRoutes({ extraRoutes });
-  if (extraOpsRoutes.length > 0 && routes[1]?.children) {
-    routes[1].children.unshift(...extraOpsRoutes);
+  const opsRoute = routes.find((route) => route.path === "/operations");
+  if (extraOpsRoutes.length > 0 && opsRoute?.children) {
+    opsRoute.children.unshift(...extraOpsRoutes);
   }
-  if (extraAdminRoutes.length > 0 && routes[2]?.children) {
-    routes[2].children.unshift(...extraAdminRoutes);
+  const adminRoute = routes.find((route) => route.path === "/admin");
+  if (extraAdminRoutes.length > 0 && adminRoute?.children) {
+    adminRoute.children.unshift(...extraAdminRoutes);
   }
 
   const router = createMemoryRouter(routes, { initialEntries });
