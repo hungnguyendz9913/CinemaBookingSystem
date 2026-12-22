@@ -71,8 +71,11 @@ export function createCoreRateLimiters(config) {
   };
   const emailKey = (req) => `email:${emailDigest(req)}`;
   const loginAccountKey = (req) => `login:${ipKey(req)}:${emailDigest(req)}`;
+  const checkoutPrincipal = (req) => req.res.locals.checkoutPrincipal;
 
   return {
+    paymentInitiationLimiter: buildRateLimiter({ windowMs: 60_000, limit: config.PAYMENT_INITIATION_PRINCIPAL_MAX, keyGenerator: checkoutPrincipal }),
+    paymentPollLimiter: buildRateLimiter({ windowMs: 60_000, limit: config.PAYMENT_POLL_PRINCIPAL_MAX, keyGenerator: checkoutPrincipal }),
     holdIpLimiter: buildRateLimiter({ windowMs: 60_000, limit: config.HOLD_REQUEST_IP_MAX, keyGenerator: ipKey }),
     holdPrincipalLimiter: buildRateLimiter({ windowMs: 60_000, limit: config.HOLD_REQUEST_PRINCIPAL_MAX,
       keyGenerator: (req) => req.res.locals.checkoutPrincipal }),

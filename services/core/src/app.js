@@ -19,6 +19,7 @@ import { createAuthRouter } from "./routes/auth.js";
 import { createHealthRouter } from "./routes/health.js";
 import { createPublicDiscoveryRouter } from "./routes/public-discovery.js";
 import { createShowtimeRouter } from "./routes/showtimes.js";
+import { createPaymentClient } from "./services/payment-client.js";
 
 /**
  * Assemble the Core Express 5 application with security perimeter, OpenAPI docs, and middleware pipeline.
@@ -28,9 +29,10 @@ import { createShowtimeRouter } from "./routes/showtimes.js";
  *   logger: import("pino").Logger,
  *   extraRoutes?: (app: import("express").Express) => void,
  *   resolveSeatPrices?: import("./routes/showtimes.js").ResolveSeatPrices,
+ *   paymentClient?: import("./services/payment-client.js").PaymentClient,
  * }} deps
  */
-export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices }) {
+export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, paymentClient }) {
   const app = express();
   const allowedOrigins = new Set(config.CORS_ALLOWED_ORIGINS);
   const rateLimiters = createCoreRateLimiters(config);
@@ -69,6 +71,10 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices }
     }),
   );
   app.use(cookieParser());
+  app.use("/api/v1/bookings/:bookingId/payment-attempts", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
   app.use(express.json({ limit: config.JSON_BODY_LIMIT }));
 
   app.use(createHealthRouter(db));
@@ -84,7 +90,8 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices }
   app.use(createAdminPricingRouter({ db, config }));
   app.use(createAdminCatalogRouter({ db, config }));
   const authenticate = createAuthenticate({ config, userAuthRepository: createUserAuthRepository(db) });
-  app.use(createShowtimeRouter({ db, config, rateLimiters, authenticate, resolveSeatPrices }));
+  const payment = paymentClient ?? (config.PAYMENT_SERVICE_URL && config.PAYMENT_S2S_API_KEY ? createPaymentClient(config) : undefined);
+  app.use(createShowtimeRouter({ db, config, rateLimiters, authenticate, resolveSeatPrices, payment }));
 
   if (typeof extraRoutes === "function") {
     extraRoutes(app);

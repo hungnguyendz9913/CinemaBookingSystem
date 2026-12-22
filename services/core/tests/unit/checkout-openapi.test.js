@@ -5,6 +5,43 @@ import { buildCoreOpenApiDocument } from "../../src/openapi/spec.js";
 const doc = buildCoreOpenApiDocument();
 const paths = doc.paths;
 const base = "/api/v1/bookings/{bookingId}";
+it("publishes the scoped BKG-07/08 attempt contract", () => {
+  const start = paths[base + "/payment-attempts"]?.post;
+  const read = paths[base + "/payment-attempts/{attemptId}"]?.get;
+  expect(start).toBeDefined();
+  expect(read).toBeDefined();
+  expect(start.security).toHaveLength(2);
+  expect(read.security).toHaveLength(2);
+  expect(start.parameters).toContainEqual(
+    expect.objectContaining({ name: "Idempotency-Key", required: true }),
+  );
+  expect(read.parameters).toContainEqual(
+    expect.objectContaining({ name: "attemptId", required: true }),
+  );
+  for (const code of [
+    "202",
+    "400",
+    "401",
+    "403",
+    "404",
+    "409",
+    "413",
+    "422",
+    "429",
+    "500",
+  ])
+    expect(start.responses).toHaveProperty(code);
+  for (const code of ["200", "401", "403", "404", "422", "429", "500"])
+    expect(read.responses).toHaveProperty(code);
+  expect(start.responses[202]).toHaveProperty(
+    "content.application/json.example.status",
+    "pending",
+  );
+  expect(read.responses[200]).toHaveProperty(
+    "content.application/json.example.confirmation",
+    "pending",
+  );
+});
 const body = paths[base + "/checkout"].patch.requestBody;
 if (!("content" in body))
   throw new Error("Expected inline checkout request body");
@@ -117,7 +154,10 @@ describe("BKG-03 to BKG-06 contract", () => {
           expectedVersion: "v1",
           contact: { fullName: "An", email: "an@example.test", phone },
         }).success;
-        const openApiValid = matchesOpenApiStringOrNull(patchPhoneSchema, phone);
+        const openApiValid = matchesOpenApiStringOrNull(
+          patchPhoneSchema,
+          phone,
+        );
         expect(runtimeValid).toBe(expected);
         expect(openApiValid).toBe(runtimeValid);
       },
@@ -125,10 +165,16 @@ describe("BKG-03 to BKG-06 contract", () => {
 
     it("documents normalization and digit bounds on PATCH phone and normalized format on Booking response", () => {
       expect(patchPhoneSchema.description).toMatch(/7.*15/);
-      expect(matchesOpenApiStringOrNull(responsePhoneSchema, "+84123456789")).toBe(true);
+      expect(
+        matchesOpenApiStringOrNull(responsePhoneSchema, "+84123456789"),
+      ).toBe(true);
       expect(matchesOpenApiStringOrNull(responsePhoneSchema, null)).toBe(true);
-      expect(matchesOpenApiStringOrNull(responsePhoneSchema, "abcdef")).toBe(false);
-      expect(matchesOpenApiStringOrNull(responsePhoneSchema, "+84 (123) 456-789")).toBe(false);
+      expect(matchesOpenApiStringOrNull(responsePhoneSchema, "abcdef")).toBe(
+        false,
+      );
+      expect(
+        matchesOpenApiStringOrNull(responsePhoneSchema, "+84 (123) 456-789"),
+      ).toBe(false);
     });
   });
 });

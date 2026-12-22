@@ -33,6 +33,8 @@ import {
   loginRequestSchema,
   movieDetailSchema,
   pageSchema,
+  paymentAttemptRequestSchema,
+  paymentAttemptSchema,
   priceTableDtoSchema,
   priceTableIdParamSchema,
   priceTablePageResponseSchema,
@@ -1926,6 +1928,62 @@ export function buildCoreOpenApiDocument() {
       body: requiredShowtimeBody(z.strictObject({ expectedVersion: version, reviewVersion: version })),
     },
     responses: bookingResponses(bookingSchema),
+  });
+  const attempt = registerSharedSchema(registry, "PaymentAttempt", paymentAttemptSchema);
+  const attemptExample = {
+    id: "00000000-0000-4000-8000-000000000011",
+    bookingId: "00000000-0000-4000-8000-000000000006",
+    mode: "simulated",
+    status: "pending",
+    amountVnd: 90000,
+    amountCollectedVnd: null,
+    confirmation: "pending",
+    compensation: "none",
+    expiresAt: "2026-12-20T11:10:00Z",
+    redirectUrl: null,
+    canStartNewAttempt: false,
+  };
+  const attemptResponse = (description, example) => ({
+    description, headers: checkoutHeaders, content: { "application/json": { schema: attempt, example } },
+  });
+  const attemptErrors = {
+    400: jsonError("Malformed request or idempotency key."),
+    401: jsonError("Missing or expired Customer credentials or Guest grant."),
+    403: jsonError("Disallowed role or Origin."),
+    404: jsonError("Booking or attempt not found in the authorized scope."),
+    413: jsonError("Request payload exceeds configured limit."),
+    422: jsonError("Invalid path or request body fields."),
+    429: bookingResponses(attempt)[429],
+    500: jsonError("Unexpected server error."),
+  };
+  registry.registerPath({
+    ...secured,
+    method: "post",
+    path: basePath + "/payment-attempts",
+    operationId: "initiateBookingPaymentAttempt",
+    summary: "Accept simulated payment initiation (BKG-07)",
+    request: {
+      params,
+      headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }),
+      body: requiredShowtimeBody(paymentAttemptRequestSchema),
+    },
+    responses: {
+      ...attemptErrors,
+      202: attemptResponse("Durably accepted attempt.", attemptExample),
+      409: jsonError("CONFLICT, HOLD_EXPIRED, SHOWTIME_CLOSED, PAYMENT_IN_PROGRESS, PAYMENT_MODE_UNAVAILABLE or IDEMPOTENCY_CONFLICT."),
+    },
+  });
+  registry.registerPath({
+    ...secured,
+    method: "get",
+    path: basePath + "/payment-attempts/{attemptId}",
+    operationId: "readBookingPaymentAttempt",
+    summary: "Read the last verified payment attempt (BKG-08)",
+    request: { params: params.extend({ attemptId: z.uuid() }) },
+    responses: {
+      ...attemptErrors,
+      200: attemptResponse("Authorized current attempt.", { ...attemptExample, status: "succeeded", amountCollectedVnd: 90000 }),
+    },
   });
   const generator = new OpenApiGeneratorV31(registry.definitions);
   const document = generator.generateDocument({

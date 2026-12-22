@@ -23,6 +23,7 @@ services:
       S2S_ED25519_KEY_ID: ${S2S_ED25519_KEY_ID:?Required}
       S2S_ED25519_PRIVATE_KEY: ${S2S_ED25519_PRIVATE_KEY:?Required}
       NOTIFICATION_S2S_API_KEY: ${NOTIFICATION_S2S_API_KEY:?Required}
+      PAYMENT_S2S_API_KEY: ${PAYMENT_S2S_API_KEY:?Required}
 
   notification:
     environment:

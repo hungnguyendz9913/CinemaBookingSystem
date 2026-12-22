@@ -2491,6 +2491,69 @@ components:
         - "canStartNewAttempt"
         - "compensations"
         - "tickets"
+    PaymentAttempt:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        mode:
+          type: "string"
+          enum:
+            - "simulated"
+            - "vnpay_sandbox"
+        status:
+          type: "string"
+          enum:
+            - "pending"
+            - "succeeded"
+            - "failed"
+        amountVnd:
+          type: "integer"
+          minimum: 0
+        amountCollectedVnd:
+          type:
+            - "integer"
+            - "null"
+          minimum: 0
+        confirmation:
+          type: "string"
+          enum:
+            - "pending"
+            - "accepted"
+            - "unusable"
+            - "not_applicable"
+        compensation:
+          type: "string"
+          enum:
+            - "none"
+            - "required"
+            - "completed"
+        bookingId:
+          type: "string"
+          format: "uuid"
+        expiresAt:
+          type: "string"
+          format: "date-time"
+        redirectUrl:
+          type:
+            - "string"
+            - "null"
+        canStartNewAttempt:
+          type: "boolean"
+      required:
+        - "id"
+        - "mode"
+        - "status"
+        - "amountVnd"
+        - "amountCollectedVnd"
+        - "confirmation"
+        - "compensation"
+        - "bookingId"
+        - "expiresAt"
+        - "redirectUrl"
+        - "canStartNewAttempt"
+      additionalProperties: false
   parameters: {}
 paths:
   "/api/v1/admin/price-tables":
@@ -6450,6 +6513,233 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         422:
           description: "Invalid fields, duplicate combos or amount overflow."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "IP rate limit exceeded."
+          headers:
+            Retry-After:
+              description: "Seconds until retry when known."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/bookings/{bookingId}/payment-attempts":
+    post:
+      tags:
+        - "Checkout"
+      security:
+        - BearerAuth: []
+        - GuestCheckout: []
+      operationId: "initiateBookingPaymentAttempt"
+      summary: "Accept simulated payment initiation (BKG-07)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "bookingId"
+          in: "path"
+        - schema:
+            type: "string"
+            pattern: "^[A-Za-z0-9_-]{16,128}$"
+          required: true
+          name: "Idempotency-Key"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                mode:
+                  type: "string"
+                  enum:
+                    - "simulated"
+                    - "vnpay_sandbox"
+              required:
+                - "mode"
+              additionalProperties: false
+      responses:
+        202:
+          description: "Durably accepted attempt."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Set-Cookie:
+              description: "Guest checkout bootstrap or remaining lifetime of live grants, when applicable."
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              example:
+                id: "00000000-0000-4000-8000-000000000011"
+                bookingId: "00000000-0000-4000-8000-000000000006"
+                mode: "simulated"
+                status: "pending"
+                amountVnd: 90000
+                amountCollectedVnd: null
+                confirmation: "pending"
+                compensation: "none"
+                expiresAt: "2026-12-20T11:10:00Z"
+                redirectUrl: null
+                canStartNewAttempt: false
+              schema:
+                "$ref": "#/components/schemas/PaymentAttempt"
+        400:
+          description: "Malformed request or idempotency key."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing or expired Customer credentials or Guest grant."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Disallowed role or Origin."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Booking or attempt not found in the authorized scope."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "CONFLICT, HOLD_EXPIRED, SHOWTIME_CLOSED, PAYMENT_IN_PROGRESS, PAYMENT_MODE_UNAVAILABLE or IDEMPOTENCY_CONFLICT."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid path or request body fields."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "IP rate limit exceeded."
+          headers:
+            Retry-After:
+              description: "Seconds until retry when known."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/bookings/{bookingId}/payment-attempts/{attemptId}":
+    get:
+      tags:
+        - "Checkout"
+      security:
+        - BearerAuth: []
+        - GuestCheckout: []
+      operationId: "readBookingPaymentAttempt"
+      summary: "Read the last verified payment attempt (BKG-08)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "bookingId"
+          in: "path"
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "attemptId"
+          in: "path"
+      responses:
+        200:
+          description: "Authorized current attempt."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Set-Cookie:
+              description: "Guest checkout bootstrap or remaining lifetime of live grants, when applicable."
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              example:
+                id: "00000000-0000-4000-8000-000000000011"
+                bookingId: "00000000-0000-4000-8000-000000000006"
+                mode: "simulated"
+                status: "succeeded"
+                amountVnd: 90000
+                amountCollectedVnd: 90000
+                confirmation: "pending"
+                compensation: "none"
+                expiresAt: "2026-12-20T11:10:00Z"
+                redirectUrl: null
+                canStartNewAttempt: false
+              schema:
+                "$ref": "#/components/schemas/PaymentAttempt"
+        400:
+          description: "Malformed request or idempotency key."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing or expired Customer credentials or Guest grant."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Disallowed role or Origin."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Booking or attempt not found in the authorized scope."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid path or request body fields."
           content:
             "application/json":
               schema:

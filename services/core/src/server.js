@@ -5,6 +5,8 @@ import { parseEnv } from "./config/env.js";
 import { createLogger } from "./config/logger.js";
 import { createDb } from "./db/knex.js";
 import { createOutboxWorker } from "./workers/outbox-worker.js";
+import { createPaymentWorker } from "./workers/payment-worker.js";
+import { createPaymentClient } from "./services/payment-client.js";
 import { startSeatExpiryWorker } from "./workers/seat-expiry-worker.js";
 import { attachSeatFeed } from "./services/seat-feed.js";
 
@@ -21,6 +23,9 @@ export function startServer(rawEnv = process.env) {
   const app = createApp({ config, db, logger });
   const outboxWorker = createOutboxWorker({ db, config, logger });
   outboxWorker.start();
+  const paymentWorker = config.PAYMENT_SERVICE_URL && config.PAYMENT_S2S_API_KEY
+    ? createPaymentWorker({ db, logger, client: createPaymentClient(config) }) : undefined;
+  paymentWorker?.start();
   const stopSeatExpiryWorker = startSeatExpiryWorker({ db, logger });
 
   const server = app.listen(config.PORT, () => {
@@ -39,6 +44,7 @@ export function startServer(rawEnv = process.env) {
     }
     server.close(async () => {
       await stopSeatExpiryWorker();
+      await paymentWorker?.stop();
       await db.destroy();
       process.exit(0);
     });

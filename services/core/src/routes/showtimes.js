@@ -1,6 +1,7 @@
 import { bookingPricing, checkout } from "../services/checkout.js";
 import { AppError } from "../errors/app-error.js";
-import { checkoutPatchSchema, checkoutConfirmationSchema } from "@cinema-booking-system/shared/schemas";
+import { checkoutPatchSchema, checkoutConfirmationSchema, paymentAttemptRequestSchema } from "@cinema-booking-system/shared/schemas";
+import { createPaymentAttempt, readPaymentAttempt } from "../services/payment-attempts.js";
 import { Router } from "express";
 import { ipKeyGenerator } from "express-rate-limit";
 import { z } from "zod";
@@ -121,9 +122,10 @@ function requireOperator(req) {
  * } | null}>} ResolveSeatPrices
  * @param {{db: import("knex").Knex, config: ReturnType<import("../config/env.js").parseEnv>,
  * rateLimiters: ReturnType<import("../middlewares/rate-limit.js").createCoreRateLimiters>,
- * authenticate: import("express").RequestHandler, resolveSeatPrices?: ResolveSeatPrices}} deps
+ * authenticate: import("express").RequestHandler, resolveSeatPrices?: ResolveSeatPrices,
+ * payment?: import("../services/payment-client.js").PaymentClient}} deps
  */
-export function createShowtimeRouter({ db, config, rateLimiters, authenticate, resolveSeatPrices }) {
+export function createShowtimeRouter({ db, config, rateLimiters, authenticate, resolveSeatPrices, payment }) {
   const router = Router();
   const repository = createShowtimeRepository(db);
   const originCheck = createOriginCheck(config.CORS_ALLOWED_ORIGINS);
@@ -200,6 +202,26 @@ export function createShowtimeRouter({ db, config, rateLimiters, authenticate, r
   router.get(bookingPath + "/concession-options", ...bookingGuard, handleBooking("options"));
   router.patch(bookingPath + "/checkout", ...bookingGuard, requireJsonContentType, handleBooking("patch"));
   router.post(bookingPath + "/checkout-confirmation", ...bookingGuard, requireJsonContentType, handleBooking("confirm"));
+  const paymentPath = bookingPath + "/payment-attempts";
+  router.post(paymentPath, ...bookingGuard, rateLimiters.paymentInitiationLimiter, requireJsonContentType, async (req, res) => {
+    const id = z.uuid().parse(req.params.bookingId);
+    z.strictObject({}).parse(req.query);
+    const parsedKey = seatMapIdempotencyKeySchema.safeParse(req.get("Idempotency-Key"));
+    if (!parsedKey.success) throw new AppError({ code: "BAD_REQUEST", statusCode: 400, message: "Invalid Idempotency-Key" });
+    const { mode } = paymentAttemptRequestSchema.parse(req.body);
+    const result = await createPaymentAttempt(db, {
+      id, mode, key: parsedKey.data, actor: res.locals.checkoutActor, principal: res.locals.checkoutPrincipal,
+      requestId: String(res.getHeader("X-Request-Id")),
+    });
+    res.status(202).json(result);
+  });
+  router.get(paymentPath + "/:attemptId", ...bookingGuard, rateLimiters.paymentPollLimiter, async (req, res) => {
+    const id = z.uuid().parse(req.params.bookingId);
+    const attemptId = z.uuid().parse(req.params.attemptId);
+    z.strictObject({}).parse(req.query);
+    res.json(await readPaymentAttempt(db, { id, attemptId, actor: res.locals.checkoutActor,
+      requestId: String(res.getHeader("X-Request-Id")), client: payment }));
+  });
   router.post("/api/v1/showtimes/:showtimeId/holds", rateLimiters.holdIpLimiter, requireJsonContentType,
     (req, res, next) => req.get("Authorization") === undefined ? originCheck(req, res, next) : authenticate(req, res, next),
     checkoutActor, rateLimiters.holdPrincipalLimiter, async (req, res) => {
