@@ -2,8 +2,8 @@
 
 - [x] 1.1 Cross-check ADM-09/10 and the Key profile in doc/api-design.md against SCR-ADM-05 and BR-01/07/15/87/88/106/107. Record the existing Core migration order, route and schema locations, disposable DB, and fixture cleanup order.
   - Evidence: ADM-09 GET /api/v1/admin/rooms/{roomId}/seat-map and ADM-10 POST to its /versions child serve SCR-ADM-05 and follow doc/api-design.md §§2.1, 5.1, 11.3 and BR-01/07/15/87/88/106/107. Reuse the room router and shared schemas. Core migrations end at 202612170005; use isolated PostgreSQL 17, remove replay and seats before versions, maps, rooms and clusters.
-- [ ] 1.2 Confirm the DB-REV-02 physical current marker, the replay record scope and Core schema ownership with the Core owner. Record the agreed migration and release ordering in the design. Leave affected migration work open if there is an unresolved upstream conflict. Coordinate the T-032-02 group 10 handoff and #36 pin verification.
-  - Review deferred. See `design.md` under “Review for the shared Core release” for the implemented marker and replay scope and the proposed rollout. `node scripts/isolated.js integration core` on the current branch applied all seven migrations and passed 85/85 tests. Core-owner approval and shared rollout coordination remain open.
+- [x] 1.2 Confirm the DB-REV-02 physical current marker, the replay record scope and Core schema ownership with the Core owner. Record the agreed migration and release ordering in the design. Leave affected migration work open if there is an unresolved upstream conflict. Coordinate the T-032-02 group 10 handoff and #36 pin verification.
+  - The user relayed Core's confirmation of the physical current marker, ADM-10 replay scope and ownership, and shared rollout order recorded in `design.md`. The T-032-02 readiness handoff and #36 pin verification were exercised in [PR #69](https://github.com/hungnguyendz9913/CinemaBookingSystem/pull/69).
 
 Record exact commands, scenario names and intended failures before each GREEN phase. Record passing reruns and post-refactor results. Use Vitest and Supertest through createApp on isolated Core PostgreSQL with stubbed peers and independent connections for races.
 
@@ -88,7 +88,7 @@ The #36 migration and OPS-02/SH-01 path are now available on `main`.
 - [x] 10.2 GREEN — If needed, coordinate SH-01 pin reads with the #36 owner and rerun the same real-schema tests. Preserve immutable historic versions and avoid any publication-side update to showtime rows.
   - The new regression passed on the existing production paths. No scheduling or publication changes were needed for version pinning.
 - [x] 10.3 REFACTOR — Review transaction boundaries against the implemented #36 path. Rerun seat-map, room and scheduling integration tests and group 9.
-  - Reviewed the room lock used by publication and the catalog locks used by scheduling. The focused Core rerun from `add-cinema-cluster-api` task 7.3 passed 86/86. `node scripts/isolated.js coverage core` passed 469/469, and `node scripts/workspaces.js coverage core` passed with 92.12% lines, 90.59% statements, 85.16% branches and 94.94% functions. Lint, typecheck, build, OpenAPI and bundle checks passed. See `add-venue-admin-screens` task 10.1 for all 14 Compose browser regressions. Owner confirmation of the physical design and rollout remains in 1.2.
+  - Reviewed the room lock used by publication and the catalog locks used by scheduling. The focused Core rerun from `add-cinema-cluster-api` task 7.3 passed 86/86. `node scripts/isolated.js coverage core` passed 469/469, and `node scripts/workspaces.js coverage core` passed with 92.12% lines, 90.59% statements, 85.16% branches and 94.94% functions. Lint, typecheck, build, OpenAPI and bundle checks passed. See `add-venue-admin-screens` task 10.1 for all 14 Compose browser regressions. See task 1.2 for the physical design and rollout confirmation.
 
 ## 11. Reject segments spanning physical rows (#53 F1)
 
