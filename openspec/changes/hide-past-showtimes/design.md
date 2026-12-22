@@ -25,18 +25,18 @@ Currently on `main` (post PR `#56` `public-movie-discovery`):
 
 ## Decisions
 
-1. **D-01 — PostgreSQL `clock_timestamp()` ICT midnight lower bound (`AD-02`, `PERF-01`):**
-   - Use SQL expression `((date_trunc('day', clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh')) AT TIME ZONE 'Asia/Ho_Chi_Minh')` as the `timestamptz` lower bound for today `00:00:00` ICT (`START_OF_TODAY_ICT_SQL`).
-   - Compare `${showtimeAlias}.scheduled_start >= ${START_OF_TODAY_ICT_SQL}`. Keeping `scheduled_start` untransformed on the left-hand side preserves index range scans on `idx_showtimes_status_start` and `idx_showtimes_movie_start` (`202612190004_create_showtimes.js`).
-   - *Alternative rejected:* Computing `startOfToday` in Node.js `new Date()` — rejected per `AD-02` so PostgreSQL `clock_timestamp()` remains the single time authority for both lower date bound and `bookable` evaluation.
+1. **D-01 — PostgreSQL `clock_timestamp()` ICT midnight lower bound evaluated once (`AD-02`, `PERF-01`):**
+   - Evaluate `SELECT ((date_trunc('day', clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh')) AT TIME ZONE 'Asia/Ho_Chi_Minh') AS start_of_today` (`START_OF_TODAY_ICT_SQL`) **once** via `fetchStartOfTodayIct()` in `createPublicDiscoveryRepository(db)` when a default today-onwards lower bound is needed (`!date`).
+   - Bind that fixed `timestamptz` value as a standard parameter (`${showtimeAlias}.scheduled_start >= ?`) instead of inlining volatile `clock_timestamp()` directly into the `WHERE` predicate. Because PostgreSQL treats bound parameters as fixed constants for index range scans (`Index Cond`), `idx_showtimes_status_start` and `idx_showtimes_movie_start` (`202612190004_create_showtimes.js`) prune historical rows directly at index level, and `PUB-01`'s `countQuery` and `listQuery` share one consistent midnight boundary.
+   - *Alternatives rejected:* Computing `startOfToday` in Node.js `new Date()` (violates `AD-02` server-time authority); inlining `clock_timestamp()` in `WHERE` (blocks `Index Cond` range pruning because `clock_timestamp()` is `VOLATILE`); using `CURRENT_TIMESTAMP` (`STABLE` freezes at transaction start and still evaluates separately across `countQuery` and `listQuery`).
 
-2. **D-02 — Scoped `fromTodayIfNoDate` flag on repository query builders (`M-01`, `PUB-05`):**
-   - Extend `buildShowtimeFilterClause(filters, showtimeAlias, clusterAlias)` and `buildActiveShowtimeBaseQuery(filters)` to accept an explicit `fromTodayIfNoDate = false` option.
-   - Set `fromTodayIfNoDate: true` ONLY in:
-     - `listPublicShowtimes` (`PUB-05`, applies when `!date`), and
-     - `showtimeClause` passed to `applyPublicShowtimeExistsFilter` in `listPublicMovies` (`PUB-01`) and `listSuggestions` (`PUB-02`) (applies when `!date`).
-   - Keep `fromTodayIfNoDate: false` by default on `buildActiveShowtimeBaseQuery` so any future or parallel single-showtime public lookup (such as `/share/showtimes/:id` from `#62`) and explicit `date=YYYY-MM-DD` queries (`doc/api-design.md §11.1`) remain completely unaffected.
-   - *Alternative rejected:* Unconditionally adding `>= START_OF_TODAY_ICT_SQL` inside `buildActiveShowtimeBaseQuery` — rejected because it would break single-showtime lookup reuse (`findPublicShowtimeById`) for past-day showtimes.
+2. **D-02 — Scoped `startOfTodayIct` option on repository query builders (`M-01`, `PUB-05`):**
+   - Extend `buildShowtimeFilterClause(filters, showtimeAlias, clusterAlias, { startOfTodayIct })` and `buildActiveShowtimeBaseQuery(filters, { startOfTodayIct })` to accept an optional fixed `startOfTodayIct` boundary.
+   - Pass `startOfTodayIct` (evaluated once when `!date`) ONLY in:
+     - `listPublicShowtimes` (`PUB-05`), and
+     - `existsShowtimeClause` passed to `applyPublicShowtimeExistsFilter` in `listPublicMovies` (`PUB-01`) and `listSuggestions` (`PUB-02`, when `hasShowtimeFilters && !date`).
+   - Omit `startOfTodayIct` by default on `buildActiveShowtimeBaseQuery` so single-showtime public lookups (such as `/share/showtimes/:id` from `#62`) and explicit `date=YYYY-MM-DD` queries (`doc/api-design.md §11.1`) remain completely unaffected with zero extra DB round-trip.
+   - *Alternative rejected:* Unconditionally adding `>= startOfTodayIct` inside `buildActiveShowtimeBaseQuery` — rejected because it would break single-showtime lookup reuse (`findPublicShowtimeById`) for past-day showtimes.
 
 3. **D-03 — Pure `Asia/Ho_Chi_Minh` ISO date formatter in `packages/shared` (`AD-10`, `ARC-07`):**
    - Add `formatCinemaIsoDate(instant = new Date())` in `packages/shared/src/formatters/index.js` using `Intl.DateTimeFormat("en-GB", { timeZone: CINEMA_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" })` (reusing `parseCinemaInstant` and returning `YYYY-MM-DD`).

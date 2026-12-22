@@ -40,14 +40,14 @@ export const START_OF_TODAY_ICT_SQL =
  * }} filters
  * @param {string} [showtimeAlias]
  * @param {string} [clusterAlias]
- * @param {{ fromTodayIfNoDate?: boolean }} [options]
+ * @param {{ startOfTodayIct?: Date | string }} [options]
  * @returns {{ sql: string, andSql: string, bindings: any[] }}
  */
 export function buildShowtimeFilterClause(
   { cinemaClusterId, date, format, timeSlot },
   showtimeAlias = "s",
   clusterAlias = "cc",
-  { fromTodayIfNoDate = false } = {},
+  { startOfTodayIct } = {},
 ) {
   const clauses = [];
   const bindings = [];
@@ -62,10 +62,9 @@ export function buildShowtimeFilterClause(
     bindings.push(format);
   }
 
-  if (fromTodayIfNoDate && !date) {
-    clauses.push(
-      `${showtimeAlias}.scheduled_start >= ${START_OF_TODAY_ICT_SQL}`,
-    );
+  if (startOfTodayIct && !date) {
+    clauses.push(`${showtimeAlias}.scheduled_start >= ?`);
+    bindings.push(startOfTodayIct);
   }
 
   if (date && timeSlot) {
@@ -142,6 +141,18 @@ const SHOWTIME_CARD_COLUMNS = [
  */
 export function createPublicDiscoveryRepository(db) {
   /**
+   * Evaluate `00:00:00` of the current `Asia/Ho_Chi_Minh` calendar date once from PostgreSQL
+   * `clock_timestamp()` so downstream queries can bind a fixed `timestamptz` for Index Cond range pruning.
+   * @returns {Promise<Date | string>}
+   */
+  async function fetchStartOfTodayIct() {
+    const result = await db.raw(
+      `SELECT ${START_OF_TODAY_ICT_SQL} AS start_of_today`,
+    );
+    return result.rows[0]?.start_of_today;
+  }
+
+  /**
    * Build base query for publicly visible showtimes tied to active movies, rooms, and clusters.
    * @param {{
    *   cinemaClusterId?: string,
@@ -149,14 +160,14 @@ export function createPublicDiscoveryRepository(db) {
    *   format?: string,
    *   timeSlot?: string,
    * }} filters
-   * @param {{ fromTodayIfNoDate?: boolean }} [options]
+   * @param {{ startOfTodayIct?: Date | string }} [options]
    */
   function buildActiveShowtimeBaseQuery(
     filters,
-    { fromTodayIfNoDate = false } = {},
+    { startOfTodayIct } = {},
   ) {
     const showtimeClause = buildShowtimeFilterClause(filters, "s", "cc", {
-      fromTodayIfNoDate,
+      startOfTodayIct,
     });
     const query = db("showtimes as s")
       .join("movies as m", "m.id", "s.movie_id")
@@ -276,11 +287,13 @@ export function createPublicDiscoveryRepository(db) {
         "s",
         "cc",
       );
+      const startOfTodayIct =
+        hasShowtimeFilters && !date ? await fetchStartOfTodayIct() : undefined;
       const existsShowtimeClause = buildShowtimeFilterClause(
         showtimeFilters,
         "s",
         "cc",
-        { fromTodayIfNoDate: true },
+        { startOfTodayIct },
       );
 
       const applyMovieFilters = (qb) => {
@@ -375,11 +388,13 @@ export function createPublicDiscoveryRepository(db) {
       const hasShowtimeFilters = Boolean(
         cinemaClusterId || date || format || timeSlot,
       );
+      const startOfTodayIct =
+        hasShowtimeFilters && !date ? await fetchStartOfTodayIct() : undefined;
       const existsShowtimeClause = buildShowtimeFilterClause(
         showtimeFilters,
         "s",
         "cc",
-        { fromTodayIfNoDate: true },
+        { startOfTodayIct },
       );
 
       const movieQuery = db("movies as m")
@@ -505,6 +520,7 @@ export function createPublicDiscoveryRepository(db) {
       format,
       timeSlot,
     }) {
+      const startOfTodayIct = !date ? await fetchStartOfTodayIct() : undefined;
       const baseQuery = buildActiveShowtimeBaseQuery(
         {
           cinemaClusterId,
@@ -512,7 +528,7 @@ export function createPublicDiscoveryRepository(db) {
           format,
           timeSlot,
         },
-        { fromTodayIfNoDate: true },
+        { startOfTodayIct },
       ).whereIn("s.status", ["on_sale", "started", "completed"]);
 
       if (movieId) {

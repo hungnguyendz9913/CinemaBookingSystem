@@ -1381,14 +1381,42 @@ describe("Core Public Discovery API integration (PUB-01..PUB-05)", () => {
       expect(verifyAlpha.body.id).toBe(movies.alpha);
     });
 
-    it("B7: uses expected PostgreSQL indexes on PUB-01 and PUB-05 queries under EXPLAIN ANALYZE (PERF-01, PERF-06)", async () => {
+    it("B7: uses expected PostgreSQL indexes and Index Cond range pruning on PUB-01 and PUB-05 queries under EXPLAIN ANALYZE (PERF-01, PERF-06)", async () => {
       const explainLines = async (trx, sql, bindings = []) => {
         const res = await trx.raw(`EXPLAIN (ANALYZE, BUFFERS false) ${sql}`, bindings);
         return res.rows.map((row) => row["QUERY PLAN"]).join("\n");
       };
 
-      await db.transaction(async (trx) => {
+      const trx = await db.transaction();
+      try {
+        // Seed representative historical showtimes in an isolated rollback-only transaction
+        const refShowtime = await trx("showtimes")
+          .where({ movie_id: movies.alpha })
+          .first("screening_room_id", "seat_map_version_id");
+        const dayMs = 24 * 60 * 60 * 1000;
+        const baseNow = Date.now();
+        const historicalRows = Array.from({ length: 12 }, (_, idx) => {
+          const daysAgo = idx + 2;
+          const start = new Date(baseNow - daysAgo * dayMs);
+          return {
+            movie_id: movies.alpha,
+            screening_room_id: refShowtime.screening_room_id,
+            seat_map_version_id: refShowtime.seat_map_version_id,
+            format: "2d",
+            scheduled_start: start,
+            scheduled_end: new Date(start.getTime() + 2 * 60 * 60 * 1000),
+            status: idx % 2 === 0 ? "completed" : "on_sale",
+            created_by: adminUserId,
+          };
+        });
+        await trx("showtimes").insert(historicalRows);
+        await trx.raw("ANALYZE showtimes");
         await trx.raw("SET LOCAL enable_seqscan = off");
+
+        const boundaryRes = await trx.raw(
+          "SELECT ((date_trunc('day', clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh')) AT TIME ZONE 'Asia/Ho_Chi_Minh') AS start_of_today",
+        );
+        const startOfTodayIct = boundaryRes.rows[0].start_of_today;
 
         const ftsPlan = await explainLines(
           trx,
@@ -1413,23 +1441,39 @@ describe("Core Public Discovery API integration (PUB-01..PUB-05)", () => {
            FROM showtimes s
            WHERE s.movie_id = ?::uuid
              AND s.status IN ('on_sale', 'started', 'completed')
+             AND s.scheduled_start >= ?
            ORDER BY s.scheduled_start ASC, s.id ASC
            LIMIT 20`,
-          [movies.alpha],
+          [movies.alpha, startOfTodayIct],
         );
         expect(showtimeByMoviePlan).toMatch(/idx_showtimes_movie_start/);
+        expect(showtimeByMoviePlan).toMatch(
+          /Index Cond:[^\n]*scheduled_start\s*>=/,
+        );
+        expect(showtimeByMoviePlan).not.toMatch(
+          /Filter:[^\n]*scheduled_start\s*>=/,
+        );
 
         const showtimeStatusWindowPlan = await explainLines(
           trx,
           `SELECT s.id, s.scheduled_start
            FROM showtimes s
            WHERE s.status IN ('on_sale', 'started', 'completed')
-             AND s.scheduled_start >= ((date_trunc('day', clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh')) AT TIME ZONE 'Asia/Ho_Chi_Minh')
+             AND s.scheduled_start >= ?
            ORDER BY s.scheduled_start ASC, s.id ASC
            LIMIT 20`,
+          [startOfTodayIct],
         );
         expect(showtimeStatusWindowPlan).toMatch(/idx_showtimes_status_start/);
-      });
+        expect(showtimeStatusWindowPlan).toMatch(
+          /Index Cond:[^\n]*scheduled_start\s*>=/,
+        );
+        expect(showtimeStatusWindowPlan).not.toMatch(
+          /Filter:[^\n]*scheduled_start\s*>=/,
+        );
+      } finally {
+        await trx.rollback();
+      }
     });
   });
 
