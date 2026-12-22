@@ -589,16 +589,19 @@ describe("B12: SCR-PUB-02 showtimes filtering, grouping, CHECKOUT-07, SCR-BKG-01
       ).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /chia sẻ phim/i }));
+    const movieShareBtn = screen.getByRole("button", { name: /chia sẻ phim/i });
+    fireEvent.click(movieShareBtn);
 
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(
         `${window.location.origin}/share/movies/${MOVIE_ID}`,
       );
     });
-    expect(screen.getByRole("status")).toHaveTextContent(
-      /đã sao chép liên kết chia sẻ phim/i,
-    );
+    expect(movieShareBtn).toHaveAttribute("data-copied", "true");
+    expect(movieShareBtn).toHaveTextContent(/đã sao chép/i);
+    const toast = screen.getByRole("status");
+    expect(toast).toHaveTextContent(/đã sao chép liên kết chia sẻ phim/i);
+    expect(toast).toHaveClass("fixed");
     expect(router.state.location.pathname).toBe(`/movies/${MOVIE_ID}`);
   });
 
@@ -626,9 +629,12 @@ describe("B12: SCR-PUB-02 showtimes filtering, grouping, CHECKOUT-07, SCR-BKG-01
         `${window.location.origin}/share/showtimes/${SHOWTIME_OPEN}`,
       );
     });
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(openShareButton).toHaveAttribute("data-copied", "true");
+    const toast = screen.getByRole("status");
+    expect(toast).toHaveTextContent(
       /đã sao chép liên kết chia sẻ suất chiếu/i,
     );
+    expect(toast).toHaveClass("fixed");
     expect(router.state.location.pathname).toBe(`/movies/${MOVIE_ID}`);
 
     const closedShareButton = screen.getByRole("button", {
@@ -704,5 +710,6 @@ describe("B12: SCR-PUB-02 showtimes filtering, grouping, CHECKOUT-07, SCR-BKG-01
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(expectedUrl);
     });
+    expect(screen.getByRole("alert")).toHaveClass("fixed");
   });
 });

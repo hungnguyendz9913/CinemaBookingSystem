@@ -269,12 +269,14 @@ export function MovieDetailPage() {
       <Toast
         message={shareToastMessage}
         onDismiss={() => setShareToastMessage(null)}
+        className="fixed inset-x-4 bottom-4 z-50 shadow-lg md:inset-x-auto md:right-6 md:bottom-6 md:w-full md:max-w-md"
       />
 
       {shareFallback && (
         <Alert
           variant="warning"
           title={`Không thể tự động sao chép liên kết chia sẻ ${shareFallback.label}`}
+          className="fixed inset-x-4 bottom-4 z-50 shadow-lg md:inset-x-auto md:right-6 md:bottom-6 md:w-full md:max-w-md"
         >
           <p className="break-all">
             Vui lòng sao chép thủ công:{" "}
@@ -501,14 +503,16 @@ export function MovieDetailPage() {
                             {roomGroup.label}
                           </h4>
 
-                          <div className="flex flex-wrap gap-2">
+                          <div className="flex flex-wrap gap-2.5">
                             {roomGroup.showtimes.map((showtime) => {
                               const timeText = formatCinemaTime(
                                 showtime.scheduledStart,
                               );
-                              const shareShowtimeButton = (
+                              const renderShareSegment = (dividerClassName) => (
                                 <ShareButton
                                   compact
+                                  variant="segmented"
+                                  className={dividerClassName}
                                   sharePath={buildShowtimeSharePath(showtime.id)}
                                   ariaLabel={`Chia sẻ suất chiếu ${timeText} · ${String(showtime.format).toUpperCase()} · ${showtime.cinema.name}`}
                                   onCopied={() =>
@@ -529,16 +533,18 @@ export function MovieDetailPage() {
                                 return (
                                   <div
                                     key={showtime.id}
-                                    className="inline-flex items-center gap-1"
+                                    className="inline-flex items-stretch rounded-lg border border-[var(--border-subtle)] bg-[var(--muted)] opacity-65 transition-opacity hover:opacity-90"
                                   >
                                     <button
                                       type="button"
                                       disabled
-                                      className="inline-flex min-h-11 min-w-11 cursor-not-allowed items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--muted)] px-3.5 py-2 text-sm font-medium text-[var(--muted-foreground)] opacity-65"
+                                      className="inline-flex min-h-11 min-w-11 cursor-not-allowed items-center justify-center rounded-l-[7px] px-3.5 py-2 text-sm font-medium text-[var(--muted-foreground)]"
                                     >
                                       {`${timeText} · Ngừng mở bán`}
                                     </button>
-                                    {shareShowtimeButton}
+                                    {renderShareSegment(
+                                      "border-[var(--border-subtle)] hover:bg-[var(--card)]",
+                                    )}
                                   </div>
                                 );
                               }
@@ -547,12 +553,14 @@ export function MovieDetailPage() {
                                 return (
                                   <div
                                     key={showtime.id}
-                                    className="inline-flex items-center gap-1"
+                                    className="inline-flex items-stretch rounded-lg border border-[var(--border)] bg-[var(--muted)]"
                                   >
-                                    <span className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--muted)] px-3.5 py-2 text-sm font-semibold text-[var(--foreground)]">
+                                    <span className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-l-[7px] px-3.5 py-2 text-sm font-semibold text-[var(--foreground)]">
                                       {`${timeText} · Mở bán`}
                                     </span>
-                                    {shareShowtimeButton}
+                                    {renderShareSegment(
+                                      "border-[var(--border)]/30 hover:bg-[var(--card)]",
+                                    )}
                                   </div>
                                 );
                               }
@@ -560,15 +568,17 @@ export function MovieDetailPage() {
                               return (
                                 <div
                                   key={showtime.id}
-                                  className="inline-flex items-center gap-1"
+                                  className="inline-flex items-stretch rounded-lg border border-[var(--primary)] bg-[var(--card)]"
                                 >
                                   <Link
                                     to={`/showtimes/${showtime.id}/seats`}
-                                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-[var(--primary)] bg-[var(--card)] px-3.5 py-2 text-sm font-semibold text-[var(--primary)] transition-colors hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-l-[7px] px-3.5 py-2 text-sm font-semibold text-[var(--primary)] transition-colors hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
                                   >
                                     {`${timeText} · Đặt vé`}
                                   </Link>
-                                  {shareShowtimeButton}
+                                  {renderShareSegment(
+                                    "border-[var(--primary)]/25",
+                                  )}
                                 </div>
                               );
                             })}
