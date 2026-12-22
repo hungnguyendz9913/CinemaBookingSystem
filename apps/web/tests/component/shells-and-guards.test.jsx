@@ -2121,6 +2121,128 @@ describe("SCR-BKG-01 seat selection", () => {
     sessionStorage.clear();
   });
 
+  describe.each(["Guest", "Customer"])("locked seat recovery for %s", (actor) => {
+    const customer = actor === "Customer";
+    const key = `cinema:seat-booking:${customer ? DEMO_USERS.customer.id : "guest"}:${id}`;
+    const reviewPath = `/checkout/${bookingId}/review`;
+
+    async function backToSeats() {
+      const locked = { ...review, heldUnitIds: [unitId], checkoutLocked: true, reviewStatus: "locked",
+        holdExpiresAt: "2030-12-20T11:00:02Z" };
+      const held = { ...snapshot, units: [{ ...snapshot.units[0], status: "held" }] };
+      const requestAuthorized = vi.fn().mockImplementation(async (path) =>
+        path === `/bookings/${bookingId}` ? locked : held);
+      sessionStorage.setItem(key, bookingId);
+      const { router } = renderApp({
+        initialEntries: [seatPath, reviewPath],
+        initialAuthState: customer ? authedState(DEMO_USERS.customer) : undefined,
+        authApi: { requestAuthorized },
+      });
+      await screen.findByText(/Đặt chỗ đã được khóa/);
+      await act(async () => { await router.navigate(-1); });
+      expect(await screen.findByRole("button", { name: /A1.*Bạn đang giữ/ })).toBeDisabled();
+      return { router, requestAuthorized };
+    }
+
+    afterEach(() => vi.useRealTimers());
+
+    it("blocks a new hold while the authorized booking read is pending", async () => {
+      sessionStorage.setItem(key, bookingId);
+      let finish;
+      const pending = new Promise((resolve) => { finish = resolve; });
+      const requestAuthorized = vi.fn(async (path) => path.startsWith("/bookings/") ? pending : snapshot);
+      renderApp({ initialEntries: [seatPath], authApi: { requestAuthorized },
+        initialAuthState: customer ? authedState(DEMO_USERS.customer) : undefined });
+      const seat = await screen.findByRole("button", { name: /A1/ });
+      expect(seat).toBeDisabled();
+      await act(async () => finish({ ...review, checkoutLocked: true, reviewStatus: "ineligible", heldUnitIds: [] }));
+      expect(sessionStorage.getItem(key)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Quay lại xem đặt chỗ" })).toBeNull();
+      expect(seat).toBeEnabled();
+    });
+
+    it.each(["online", "retry"])("revalidates a failed booking read on %s before allowing any writes", async (trigger) => {
+      sessionStorage.setItem(key, bookingId);
+      let offline = true;
+      const requestAuthorized = vi.fn().mockImplementation(async (path) => {
+        if (path !== `/bookings/${bookingId}`) return snapshot;
+        if (offline) throw Object.assign(new Error("Unavailable"), { status: 503 });
+        return { ...review, heldUnitIds: [unitId], checkoutLocked: true, reviewStatus: "locked" };
+      });
+      renderApp({ initialEntries: [seatPath], authApi: { requestAuthorized },
+        initialAuthState: customer ? authedState(DEMO_USERS.customer) : undefined });
+      await screen.findByText(/Không thể xác minh chỗ đang giữ/);
+      expect(await screen.findByRole("button", { name: /A1/ })).toBeDisabled();
+      offline = false;
+      if (trigger === "online") {
+        await act(async () => { window.dispatchEvent(new Event("online")); });
+      } else {
+        await userEvent.setup().click(screen.getByRole("button", { name: "Thử lại" }));
+      }
+      expect(await screen.findByRole("button", { name: "Quay lại xem đặt chỗ" })).toBeEnabled();
+      expect(screen.queryByText(/Không thể xác minh chỗ đang giữ/)).toBeNull();
+      expect(requestAuthorized.mock.calls.filter(([path]) => path === `/bookings/${bookingId}`)).toHaveLength(2);
+      expect(requestAuthorized.mock.calls.some(([, opts]) => opts?.method === "POST")).toBe(false);
+    });
+
+    it("returns to the same read-only review without any write", async () => {
+      const { router, requestAuthorized } = await backToSeats();
+      expect(screen.getByText("Đặt chỗ đã được khóa và không thể đổi ghế.")).toBeVisible();
+      const resume = screen.getByRole("button", { name: "Quay lại xem đặt chỗ" });
+      resume.focus();
+      await userEvent.setup().keyboard("{Enter}");
+      expect(await screen.findByLabelText(/Email nhận vé/)).toHaveAttribute("readonly");
+      expect(screen.getByText(/Đặt chỗ đã được khóa/)).toBeVisible();
+      expect(router.state.location.pathname).toBe(reviewPath);
+      expect(requestAuthorized.mock.calls.some(([, opts]) => opts?.method === "POST")).toBe(false);
+    });
+
+    it("rejects an in-flight pre-expiry snapshot before enabling new holds", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+      const { requestAuthorized } = await backToSeats();
+      let finish;
+      const pending = new Promise((resolve) => { finish = resolve; });
+      requestAuthorized.mockClear().mockReturnValueOnce(pending)
+        .mockResolvedValue({ ...snapshot, serverTime: "2030-12-20T11:00:02Z",
+          units: [{ ...snapshot.units[0], status: "booked" }] });
+      window.dispatchEvent(new Event("focus"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      await act(async () => finish(snapshot));
+      expect(requestAuthorized).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("button", { name: /A1/ })).toBeDisabled();
+    });
+
+    it.each(["available", "booked", "closed"])("refreshes at expiry with %s seats", async (status) => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+      const { requestAuthorized } = await backToSeats();
+      const fresh = { ...snapshot, seatVersion: "2", serverTime: "2030-12-20T11:00:02Z",
+        showtime: { ...snapshot.showtime, bookable: status !== "closed" },
+        units: [{ ...snapshot.units[0], status: status === "booked" ? "booked" : "available" }] };
+      requestAuthorized.mockClear().mockResolvedValue(fresh);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(sessionStorage.getItem(key)).toBeNull();
+      expect(requestAuthorized).toHaveBeenCalledWith(customer ? seatPath : seatPath + "?checkout=true",
+        expect.anything(), customer ? "in-memory-jwt" : null);
+      expect(screen.getByText(/Đã hết thời gian giữ ghế/)).toBeVisible();
+      expect(screen.getByText("Chưa chọn ghế")).toBeVisible();
+      const seat = screen.getByRole("button", { name: /A1/ });
+      const submit = screen.getByRole("button", { name: "Giữ ghế" });
+      expect(submit).toBeDisabled();
+      if (status !== "available") {
+        expect(seat).toBeDisabled();
+        return;
+      }
+      requestAuthorized.mockResolvedValueOnce({ bookingId: "new", showtimeId: id, unitIds: [unitId],
+        bookingVersion: "b2", serverTime: fresh.serverTime, expiresAt: "2030-12-20T11:10:02Z" });
+      const user = userEvent.setup();
+      await user.click(seat);
+      await user.click(submit);
+      expect(requestAuthorized.mock.calls.find(([url]) => url.endsWith("/holds"))?.[1].body)
+        .toEqual({ unitIds: [unitId] });
+      expect(sessionStorage.getItem(key)).toBe("new");
+    });
+  });
+
   it("supports keyboard selection, shows a server hold and continues to the authorized checkout route", async () => {
     const held = { bookingId, showtimeId: id, unitIds: [unitId], bookingVersion: "b1", serverTime: snapshot.serverTime, expiresAt: "2030-12-20T11:10:00Z" };
     const requestAuthorized = vi.fn().mockImplementation((path) => path.endsWith("/holds") ? held : path.includes("concession-options") ? { items:[], totalItems:0 } : path.startsWith("/bookings/") ? review : snapshot);

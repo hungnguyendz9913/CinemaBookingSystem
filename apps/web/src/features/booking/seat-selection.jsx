@@ -43,6 +43,8 @@ function SeatSelection({ showtimeId, auth }) {
   const selected = draft.showtimeId === showtimeId ? draft.units : [];
   useEffect(() => { dispatch({ type: "OPEN_SEATS", showtimeId }); }, [dispatch, showtimeId]);
   const [hold, setHold] = useState(null);
+  const [recovering, setRecovering] = useState(true);
+  const [failedRecovery, setFailedRecovery] = useState(null);
   const [mode, setMode] = useState("loading");
   const [feedback, setFeedback] = useState(null);
   const [loadError, setLoadError] = useState(null);
@@ -76,16 +78,25 @@ function SeatSelection({ showtimeId, auth }) {
     }
   }, [storageKey]);
 
+  const expireHold = useCallback(() => {
+    remember(null);
+    attempted.current = null;
+    dispatch({ type: "RESET" });
+    setHold(null);
+    setRetryIntent(null);
+    setFeedback(messages.HOLD_EXPIRED);
+    sync.current?.refreshAfterExpiry();
+  }, [remember, dispatch]);
+
   const recover = useCallback(async (bookingId, signal) => {
     try {
       const booking = await request(`/bookings/${encodeURIComponent(bookingId)}`, { signal });
       if (!alive.current || signal?.aborted) return;
-      if (booking?.showtime?.id !== showtimeId || booking?.status !== "pending" || !Array.isArray(booking?.heldUnitIds) ||
+      setFailedRecovery(null);
+      if (booking?.id !== bookingId || booking?.showtime?.id !== showtimeId || booking?.status !== "pending" ||
+        booking.reviewStatus === "ineligible" || !Array.isArray(booking.heldUnitIds) || !booking.heldUnitIds.length ||
         !booking.showtime.bookable || Date.parse(booking.holdExpiresAt) <= Date.parse(booking.serverTime)) {
-        remember(null);
-        dispatch({ type: "RESET" });
-        setHold(null);
-        setFeedback(messages.HOLD_EXPIRED);
+        expireHold();
         return;
       }
       observeServerTime(booking.serverTime);
@@ -95,12 +106,33 @@ function SeatSelection({ showtimeId, auth }) {
       setHold(restored);
     } catch (error) {
       if (!alive.current || signal?.aborted) return;
+      if (signal && (!error?.status || error.status >= 500 || error.status === 429)) {
+        setFailedRecovery({ bookingId, signal });
+        return;
+      }
+      setFailedRecovery(null);
       dispatch({ type: "RESET" });
       setHold(null);
       if ([401, 404].includes(error?.status)) remember(null);
       setFeedback("Không thể xác minh chỗ đang giữ. Bạn có thể tra cứu đặt chỗ hoặc chọn lại.");
     }
-  }, [request, showtimeId, remember, observeServerTime, dispatch]);
+  }, [request, showtimeId, remember, observeServerTime, dispatch, expireHold]);
+
+  const retryReads = useCallback(() => {
+    void sync.current?.refresh();
+    if (!failedRecovery || recovering || failedRecovery.signal.aborted) return;
+    const { bookingId, signal } = failedRecovery;
+    setRecovering(true);
+    void recover(bookingId, signal).finally(() => {
+      if (!signal.aborted) setRecovering(false);
+    });
+  }, [failedRecovery, recovering, recover]);
+
+  useEffect(() => {
+    if (!failedRecovery) return;
+    window.addEventListener("online", retryReads);
+    return () => window.removeEventListener("online", retryReads);
+  }, [failedRecovery, retryReads]);
 
   useEffect(() => {
     alive.current = true;
@@ -117,8 +149,10 @@ function SeatSelection({ showtimeId, auth }) {
     let stored;
     try { stored = sessionStorage.getItem(storageKey); } catch { /* optional history */ }
     const bookingId = typeof state?.bookingId === "string" ? state.bookingId : stored;
-    if (bookingId) queueMicrotask(() => {
-      if (!abort.signal.aborted) void recover(bookingId, abort.signal);
+    queueMicrotask(async () => {
+      if (abort.signal.aborted) return;
+      if (bookingId) await recover(bookingId, abort.signal);
+      if (!abort.signal.aborted) setRecovering(false);
     });
     return () => { alive.current = false; abort.abort(); feed.close(); };
   }, [path, showtimeId, request, user, storageKey, state?.bookingId, recover, observeServerTime, dispatch]);
@@ -133,8 +167,16 @@ function SeatSelection({ showtimeId, auth }) {
   const estimatedNow = clock ? clock.ms + Math.max(0, tick - clock.observed) : Infinity;
   const remaining = hold ? Math.max(0, Math.ceil((Date.parse(hold.expiresAt) - estimatedNow) / 1000)) : 0;
   const heldIds = remaining > 0 ? hold.unitIds : [];
+  useEffect(() => {
+    if (!hold || remaining > 0) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) expireHold();
+    });
+    return () => { cancelled = true; };
+  }, [hold, remaining, expireHold]);
   const bookable = snapshot?.showtime.bookable && estimatedNow < Date.parse(snapshot.showtime.scheduledStart);
-  const fresh = mode === "live" || mode === "polling";
+  const fresh = !recovering && !failedRecovery && (mode === "live" || mode === "polling");
   const units = snapshot?.units ?? [];
   const finalIds = units.filter((unit) => selected.includes(unit.unitId) && (unit.status === "available" || heldIds.includes(unit.unitId))).map(({ unitId }) => unitId);
   const unchanged = heldIds.length > 0 && heldIds.length === finalIds.length && heldIds.every((id) => finalIds.includes(id));
@@ -195,14 +237,17 @@ function SeatSelection({ showtimeId, auth }) {
         compact
         error={loadError}
         title={loadError.status === 404 ? "Không tìm thấy suất chiếu" : undefined}
-        onRetry={() => sync.current?.refresh()}
+        onRetry={failedRecovery ? null : retryReads}
       />
     )}
+    {failedRecovery && <Alert variant="warning">
+      Không thể xác minh chỗ đang giữ. Vui lòng thử lại trước khi chọn ghế.
+      <Button variant="outline" className="ml-2" disabled={recovering} onClick={retryReads}>Thử lại</Button>
+    </Alert>}
     {showtime && !bookable && <Alert variant="warning">{messages.SHOWTIME_CLOSED}</Alert>}
     {showtime && bookable && units.length > 0 && units.every((unit) => unit.status !== "available") && !heldIds.length &&
       <Alert variant="info">Hiện không còn ghế trống cho suất chiếu này.</Alert>}
     {feedback && <Alert variant="warning">{feedback} <Link to="/booking-lookup" className="underline">Tra cứu đặt chỗ</Link></Alert>}
-    {hold && !remaining && <Alert variant="warning">{messages.HOLD_EXPIRED}</Alert>}
     {snapshot && <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)]">
       <SeatMap units={units} selectedIds={finalIds} heldIds={heldIds} disabled={!fresh || !bookable || busy || Boolean(hold?.locked)}
         onToggle={(id) => dispatch({ type: "TOGGLE_SEAT", id, showtimeId })} />
@@ -210,14 +255,18 @@ function SeatSelection({ showtimeId, auth }) {
         <h2 id="seat-summary-heading" className="text-lg font-semibold">Ghế đã chọn</h2>
         <p>{labels.length ? labels.join(", ") : "Chưa chọn ghế"}</p>
         {remaining > 0 && <dl><dt>Thời gian giữ ghế</dt><dd className="font-semibold tabular-nums">{seconds}</dd></dl>}
-        {snapshot.pricingStatus !== "resolved" ? <p className="text-sm">Chưa có giá tham khảo cho suất chiếu này.</p>
+        {hold?.locked ? <p className="text-sm">{messages.CHECKOUT_LOCKED}</p>
+          : snapshot.pricingStatus !== "resolved" ? <p className="text-sm">Chưa có giá tham khảo cho suất chiếu này.</p>
           : labels.length > 0 && price != null && <p>Giá ghế tham khảo <strong>{vnd.format(price)}</strong></p>}
         {isolation && <Alert variant="info">Lựa chọn này để lại ghế lẻ trong dãy.</Alert>}
-        <Button className="w-full" loading={busy} loadingLabel="Đang giữ ghế…"
-          disabled={!fresh || !bookable || !finalIds.length || isolation || Boolean(hold?.locked)} onClick={() => submit()}>
+        {hold?.locked ? <Button className="w-full" disabled={!fresh || !bookable || !remaining || busy}
+          onClick={() => navigate(`/checkout/${encodeURIComponent(hold.bookingId)}/review`)}>
+          Quay lại xem đặt chỗ
+        </Button> : <Button className="w-full" loading={busy} loadingLabel="Đang giữ ghế…"
+          disabled={!fresh || !bookable || !finalIds.length || isolation} onClick={() => submit()}>
           {unchanged ? "Tiếp tục" : remaining > 0 ? "Cập nhật ghế" : "Giữ ghế"}
-        </Button>
-        {retryIntent && <Button variant="outline" onClick={() => submit(retryIntent)}>Kiểm tra lại yêu cầu giữ ghế</Button>}
+        </Button>}
+        {retryIntent && !hold?.locked && <Button variant="outline" onClick={() => submit(retryIntent)}>Kiểm tra lại yêu cầu giữ ghế</Button>}
       </Card>
     </div>}
   </section>;

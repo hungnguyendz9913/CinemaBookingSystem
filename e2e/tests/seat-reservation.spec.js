@@ -36,6 +36,74 @@ async function openShowtime(request, origin) {
   return `/showtimes/${id}/seats`;
 }
 
+/** @param {import("@playwright/test").Page} page @param {string} path */
+async function verifyLockedRecovery(page, path) {
+  const reviewUrl = page.url();
+  const bookingId = new URL(reviewUrl).pathname.split("/")[2];
+  const bookingPath = "/api/v1/bookings/" + bookingId;
+  const writes = [];
+  page.on("request", (req) => {
+    if (req.method() !== "GET" && /\/(holds|checkout|checkout-confirmation)$/.test(req.url()))
+      writes.push(req.postDataJSON());
+  });
+  await page.goBack();
+  await expect(page.getByText(/Đặt chỗ đã được khóa/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Tăng / })).toHaveCount(0);
+  await expect(page.getByLabel(/Email nhận vé/)).toHaveAttribute("readonly", "");
+  await expectNoHorizontalOverflow(page);
+  const recovery = page.waitForResponse((r) => new URL(r.url()).pathname === bookingPath);
+  await page.goBack();
+  await expect(page).toHaveURL(new URL(path, reviewUrl).href);
+  const locked = await (await recovery).json();
+  expect(locked.checkoutLocked).toBe(true);
+  await expect(page.getByRole("button", { name: /A1.*Bạn đang giữ/ })).toBeDisabled();
+  const resume = page.getByRole("button", { name: "Quay lại xem đặt chỗ" });
+  await expect(page.getByText("Đặt chỗ đã được khóa và không thể đổi ghế.")).toBeVisible();
+  for (const width of [1280, 768, 360]) {
+    await page.setViewportSize({ width, height: 760 });
+    await expect(resume).toBeEnabled();
+    await expectNoHorizontalOverflow(page);
+    await page.screenshot({ path: test.info().outputPath("locked-" + width + ".png"), fullPage: true });
+  }
+  const resumed = page.waitForResponse((r) => new URL(r.url()).pathname === bookingPath);
+  await resume.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(reviewUrl);
+  await expect(page.getByText(/Đặt chỗ đã được khóa/)).toBeVisible();
+  await expect(page.getByLabel(/Email nhận vé/)).toHaveAttribute("readonly", "");
+  expect(await (await resumed).json()).toMatchObject({
+    id: bookingId, checkoutLocked: true, holdExpiresAt: locked.holdExpiresAt, quote: locked.quote,
+  });
+  expect(writes).toEqual([]);
+
+  // Advance only the browser clock. Model Core's release and new hold at that same instant.
+  await page.clock.install();
+  await page.goBack();
+  await expect(resume).toBeEnabled();
+  const deadline = Date.parse(locked.holdExpiresAt);
+  const serverTime = new Date(deadline + 1000).toISOString();
+  await page.route("**/api/v1" + path + "*", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.serverTime = serverTime;
+    json.units[0].status = "available";
+    await route.fulfill({ response, json });
+  });
+  const newId = randomUUID();
+  await page.route("**/holds", (route) => route.fulfill({ status: 201, json: {
+    bookingId: newId, bookingVersion: "new", showtimeId: locked.showtime.id,
+    unitIds: locked.heldUnitIds, serverTime, expiresAt: new Date(deadline + 601000).toISOString(),
+  } }));
+  await page.clock.fastForward(601000);
+  await expect(page.getByText(/Đã hết thời gian giữ ghế/)).toBeVisible();
+  await expect(page.getByText("Chưa chọn ghế")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("expired-360.png"), fullPage: true });
+  await page.getByRole("button", { name: /A1.*Còn trống/ }).click();
+  await page.getByRole("button", { name: "Giữ ghế" }).click();
+  await expect(page.getByText("Thời gian giữ ghế")).toBeVisible();
+  expect(writes).toEqual([{ unitIds: locked.heldUnitIds }]);
+}
+
 test("Guest reserves a seat while a second browser sees the committed hold", async ({ page, browser, request, baseURL }) => {
   const path = await openShowtime(request, new URL(baseURL).origin);
   const watcherContext = await browser.newContext({ baseURL });
@@ -79,6 +147,7 @@ test("Guest reserves a seat while a second browser sees the committed hold", asy
     await expect(page.getByText(/Đặt chỗ đã được khóa/)).toBeVisible();
     await page.reload();
     await expect(page.getByText(/Đặt chỗ đã được khóa/)).toBeVisible();
+    await verifyLockedRecovery(page, path);
   } finally {
     await watcherContext.close();
   }
@@ -115,11 +184,7 @@ test("Customer holds a seat and a browser with WebSocket blocked recovers throug
     await expect(page.getByLabel(/Số điện thoại/)).toHaveValue("0901000001");
     await page.getByRole("button", { name: "Xác nhận & Thanh toán" }).click();
     await expect(page.getByText(/Đặt chỗ đã được khóa/)).toBeVisible();
-    await page.goBack();
-    await expect(page.getByText(/Đặt chỗ đã được khóa/)).toBeVisible();
-    await expect(page.getByRole("button",{name:/^Tăng /})).toHaveCount(0);
-    await expect(page.getByLabel(/Email nhận vé/)).toHaveAttribute("readonly","");
-    await expectNoHorizontalOverflow(page);
+    await verifyLockedRecovery(page, path);
   } finally {
     await watcherContext.close();
   }
