@@ -445,6 +445,6 @@ export async function seed(knex) {
   );
   await knex("showtimes")
     .insert(seededShowtimes)
-    .onConflict("id")
+    .onConflict()
     .ignore();
 }
