@@ -1,0 +1,47 @@
+<article class="card share-grid" aria-labelledby="share-showtime-title">
+  <div class="poster-frame">
+<% if (showtime.posterUrl) { -%>
+    <img src="<%= showtime.posterUrl %>" alt="Poster phim <%= showtime.movieTitle %>" width="240" height="360">
+<% } else { -%>
+    <span class="poster-fallback">Chưa có poster</span>
+<% } -%>
+  </div>
+  <div>
+    <p class="eyebrow">Chia sẻ suất chiếu</p>
+    <h1 id="share-showtime-title"><%= showtime.movieTitle %></h1>
+    <div class="meta-row">
+      <span class="badge"><%= schedule.formatLabel %></span>
+<% if (showtime.bookable) { -%>
+      <span class="badge badge-success">Đang mở bán</span>
+<% } else { -%>
+      <span class="badge badge-warning">Suất chiếu đã ngừng mở bán</span>
+<% } -%>
+    </div>
+    <dl class="detail-list">
+      <div>
+        <dt>Cụm rạp</dt>
+        <dd><%= showtime.cinema.name %></dd>
+      </div>
+      <div>
+        <dt>Phòng chiếu</dt>
+        <dd><%= showtime.roomName %></dd>
+      </div>
+      <div>
+        <dt>Ngày chiếu</dt>
+        <dd><%= schedule.dateLabel %></dd>
+      </div>
+      <div>
+        <dt>Giờ chiếu (GMT+7)</dt>
+        <dd><%= schedule.timeLabel %></dd>
+      </div>
+    </dl>
+    <div class="actions">
+<% if (primaryCtaUrl) { -%>
+      <a href="<%= primaryCtaUrl %>" class="btn btn-primary">Chọn ghế &amp; Đặt vé</a>
+      <a href="<%= movieDetailUrl %>" class="btn btn-secondary">Xem chi tiết phim</a>
+<% } else { -%>
+      <a href="<%= movieDetailUrl %>" class="btn btn-primary">Xem chi tiết phim &amp; Suất chiếu khác</a>
+<% } -%>
+    </div>
+  </div>
+</article>

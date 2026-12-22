@@ -270,8 +270,8 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
     await user.type(descInput, "   ");
     await user.clear(durationInput);
     await user.type(durationInput, "0");
-    await user.type(
-      posterInput,
+    await user.click(posterInput);
+    await user.paste(
       "https://res.cloudinary.com/local-dev-cinema/image/upload/c_fill,w_300/v1734567890/posters/river.jpg",
     );
     await user.click(submitBtn);
@@ -306,7 +306,8 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
     await user.clear(durationInput);
     await user.type(durationInput, "105");
     await user.clear(posterInput);
-    await user.type(posterInput, VALID_POSTER);
+    await user.click(posterInput);
+    await user.paste(VALID_POSTER);
     await user.click(submitBtn);
 
     expect(

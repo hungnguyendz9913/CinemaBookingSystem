@@ -500,6 +500,27 @@ export function createPublicDiscoveryRepository(db) {
     },
 
     /**
+     * Find a single publicly visible showtime by ID with movie poster and `bookable` flag (`AD-09`, `BR-56`, `BR-106`).
+     * Excludes `draft` showtimes and any showtime linked to an archived movie, room, or cinema cluster.
+     * @param {string} showtimeId
+     */
+    async findPublicShowtimeById(showtimeId) {
+      const row = await buildActiveShowtimeBaseQuery({})
+        .where("s.id", showtimeId)
+        .whereIn("s.status", ["on_sale", "started", "completed"])
+        .select(
+          ...SHOWTIME_CARD_COLUMNS,
+          "m.poster_url",
+          db.raw(
+            "(s.status = 'on_sale' AND clock_timestamp() < s.scheduled_start) AS bookable",
+          ),
+        )
+        .first();
+
+      return row ?? null;
+    },
+
+    /**
      * List publicly visible showtimes ordered by `scheduled_start ASC, id ASC` (`PUB-05`, `AD-02`, `BR-56`, `BR-106`, `M-01`, `M-02`).
      * @param {{
      *   page: number,
