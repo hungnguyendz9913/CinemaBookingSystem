@@ -8,6 +8,7 @@ import {
 import { ArchiveMovieDialog } from "../../components/admin-catalog/archive-movie-dialog.jsx";
 import { MovieForm } from "../../components/admin-catalog/movie-form.jsx";
 import { Alert } from "../../components/ui/alert.jsx";
+import { ApiErrorFeedback } from "../../components/ui/api-error-feedback.jsx";
 import { Badge } from "../../components/ui/badge.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Card } from "../../components/ui/card.jsx";
@@ -139,38 +140,13 @@ export function AdminMovieEditorPage({ mode }) {
       err?.status === 404 || err?.code === ERROR_CODES.RESOURCE_NOT_FOUND;
 
     return (
-      <section aria-labelledby="movie-error-heading" className="space-y-4">
-        <Card className="space-y-4">
-          <h1
-            id="movie-error-heading"
-            className="text-xl font-bold text-[var(--foreground)]"
-          >
-            {isNotFound
-              ? "Không tìm thấy phim yêu cầu"
-              : "Không thể tải thông tin phim"}
-          </h1>
-          <Alert variant="error" title={isNotFound ? "Bản ghi không tồn tại" : "Lỗi tải dữ liệu"}>
-            <p>
-              {isNotFound
-                ? "Phim không tồn tại hoặc không thuộc quyền truy cập của bạn."
-                : "Đã xảy ra lỗi khi đọc thông tin phim. Vui lòng thử lại."}
-            </p>
-          </Alert>
-          <div className="flex flex-wrap gap-3">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => navigate(returnTo)}
-            >
-              Quay lại danh sách
-            </Button>
-            {!isNotFound && (
-              <Button type="button" onClick={() => movieQuery.refetch()}>
-                Thử lại
-              </Button>
-            )}
-          </div>
-        </Card>
+      <section aria-label="Phản hồi lỗi tải phim" className="space-y-4">
+        <ApiErrorFeedback
+          error={movieQuery.error}
+          title={isNotFound ? "Không tìm thấy phim yêu cầu" : undefined}
+          onRetry={() => movieQuery.refetch()}
+          backTo={{ to: returnTo, label: "Quay lại danh sách" }}
+        />
       </section>
     );
   }

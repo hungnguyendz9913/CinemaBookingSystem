@@ -26,6 +26,9 @@ function resolveCalendarDateBounds(dateStr) {
   };
 }
 
+export const START_OF_TODAY_ICT_SQL =
+  "((date_trunc('day', clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh')) AT TIME ZONE 'Asia/Ho_Chi_Minh')";
+
 /**
  * Build parameterized SQL condition fragment and bindings for showtime filter criteria.
  * Enforces `M-01` (same showing), `M-02` (`late` split window in `Asia/Ho_Chi_Minh`), and `BR-106`.
@@ -37,12 +40,14 @@ function resolveCalendarDateBounds(dateStr) {
  * }} filters
  * @param {string} [showtimeAlias]
  * @param {string} [clusterAlias]
+ * @param {{ startOfTodayIct?: Date | string }} [options]
  * @returns {{ sql: string, andSql: string, bindings: any[] }}
  */
-function buildShowtimeFilterClause(
+export function buildShowtimeFilterClause(
   { cinemaClusterId, date, format, timeSlot },
   showtimeAlias = "s",
   clusterAlias = "cc",
+  { startOfTodayIct } = {},
 ) {
   const clauses = [];
   const bindings = [];
@@ -55,6 +60,11 @@ function buildShowtimeFilterClause(
   if (format) {
     clauses.push(`${showtimeAlias}.format = ?`);
     bindings.push(format);
+  }
+
+  if (startOfTodayIct && !date) {
+    clauses.push(`${showtimeAlias}.scheduled_start >= ?`);
+    bindings.push(startOfTodayIct);
   }
 
   if (date && timeSlot) {
@@ -131,6 +141,18 @@ const SHOWTIME_CARD_COLUMNS = [
  */
 export function createPublicDiscoveryRepository(db) {
   /**
+   * Evaluate `00:00:00` of the current `Asia/Ho_Chi_Minh` calendar date once from PostgreSQL
+   * `clock_timestamp()` so downstream queries can bind a fixed `timestamptz` for Index Cond range pruning.
+   * @returns {Promise<Date | string>}
+   */
+  async function fetchStartOfTodayIct() {
+    const result = await db.raw(
+      `SELECT ${START_OF_TODAY_ICT_SQL} AS start_of_today`,
+    );
+    return result.rows[0]?.start_of_today;
+  }
+
+  /**
    * Build base query for publicly visible showtimes tied to active movies, rooms, and clusters.
    * @param {{
    *   cinemaClusterId?: string,
@@ -138,9 +160,15 @@ export function createPublicDiscoveryRepository(db) {
    *   format?: string,
    *   timeSlot?: string,
    * }} filters
+   * @param {{ startOfTodayIct?: Date | string }} [options]
    */
-  function buildActiveShowtimeBaseQuery(filters) {
-    const showtimeClause = buildShowtimeFilterClause(filters, "s", "cc");
+  function buildActiveShowtimeBaseQuery(
+    filters,
+    { startOfTodayIct } = {},
+  ) {
+    const showtimeClause = buildShowtimeFilterClause(filters, "s", "cc", {
+      startOfTodayIct,
+    });
     const query = db("showtimes as s")
       .join("movies as m", "m.id", "s.movie_id")
       .join("screening_rooms as sr", "sr.id", "s.screening_room_id")
@@ -259,6 +287,14 @@ export function createPublicDiscoveryRepository(db) {
         "s",
         "cc",
       );
+      const startOfTodayIct =
+        hasShowtimeFilters && !date ? await fetchStartOfTodayIct() : undefined;
+      const existsShowtimeClause = buildShowtimeFilterClause(
+        showtimeFilters,
+        "s",
+        "cc",
+        { startOfTodayIct },
+      );
 
       const applyMovieFilters = (qb) => {
         qb.where("m.is_active", true);
@@ -268,7 +304,7 @@ export function createPublicDiscoveryRepository(db) {
           search,
         });
         if (hasShowtimeFilters) {
-          applyPublicShowtimeExistsFilter(qb, showtimeClause);
+          applyPublicShowtimeExistsFilter(qb, existsShowtimeClause);
         }
       };
 
@@ -352,10 +388,13 @@ export function createPublicDiscoveryRepository(db) {
       const hasShowtimeFilters = Boolean(
         cinemaClusterId || date || format || timeSlot,
       );
-      const showtimeClause = buildShowtimeFilterClause(
+      const startOfTodayIct =
+        hasShowtimeFilters && !date ? await fetchStartOfTodayIct() : undefined;
+      const existsShowtimeClause = buildShowtimeFilterClause(
         showtimeFilters,
         "s",
         "cc",
+        { startOfTodayIct },
       );
 
       const movieQuery = db("movies as m")
@@ -367,7 +406,7 @@ export function createPublicDiscoveryRepository(db) {
         search,
       });
       if (hasShowtimeFilters) {
-        applyPublicShowtimeExistsFilter(movieQuery, showtimeClause);
+        applyPublicShowtimeExistsFilter(movieQuery, existsShowtimeClause);
       }
       applyCatalogSearchOrdering(movieQuery, {
         column: "m.title",
@@ -461,6 +500,27 @@ export function createPublicDiscoveryRepository(db) {
     },
 
     /**
+     * Find a single publicly visible showtime by ID with movie poster and `bookable` flag (`AD-09`, `BR-56`, `BR-106`).
+     * Excludes `draft` showtimes and any showtime linked to an archived movie, room, or cinema cluster.
+     * @param {string} showtimeId
+     */
+    async findPublicShowtimeById(showtimeId) {
+      const row = await buildActiveShowtimeBaseQuery({})
+        .where("s.id", showtimeId)
+        .whereIn("s.status", ["on_sale", "started", "completed"])
+        .select(
+          ...SHOWTIME_CARD_COLUMNS,
+          "m.poster_url",
+          db.raw(
+            "(s.status = 'on_sale' AND clock_timestamp() < s.scheduled_start) AS bookable",
+          ),
+        )
+        .first();
+
+      return row ?? null;
+    },
+
+    /**
      * List publicly visible showtimes ordered by `scheduled_start ASC, id ASC` (`PUB-05`, `AD-02`, `BR-56`, `BR-106`, `M-01`, `M-02`).
      * @param {{
      *   page: number,
@@ -481,12 +541,16 @@ export function createPublicDiscoveryRepository(db) {
       format,
       timeSlot,
     }) {
-      const baseQuery = buildActiveShowtimeBaseQuery({
-        cinemaClusterId,
-        date,
-        format,
-        timeSlot,
-      }).whereIn("s.status", ["on_sale", "started", "completed"]);
+      const startOfTodayIct = !date ? await fetchStartOfTodayIct() : undefined;
+      const baseQuery = buildActiveShowtimeBaseQuery(
+        {
+          cinemaClusterId,
+          date,
+          format,
+          timeSlot,
+        },
+        { startOfTodayIct },
+      ).whereIn("s.status", ["on_sale", "started", "completed"]);
 
       if (movieId) {
         baseQuery.where("s.movie_id", movieId);

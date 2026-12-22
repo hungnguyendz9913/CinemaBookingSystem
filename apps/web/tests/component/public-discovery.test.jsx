@@ -128,6 +128,8 @@ describe("B8: MovieDiscoveryCard & PosterImage fallback", () => {
       `/showtimes/${MOVIE_ALPHA.upcomingShowtimes[0].id}/seats`,
     );
     expect(chip1).toHaveClass("min-h-11", "min-w-11");
+    expect(chip1.className).toContain("border-[var(--border)]");
+    expect(chip1.className).not.toContain("border-[var(--border-strong)]");
     expect(screen.getByRole("link", { name: /13:45.*IMAX/i })).toHaveAttribute(
       "href",
       `/showtimes/${MOVIE_ALPHA.upcomingShowtimes[1].id}/seats`,
@@ -499,6 +501,7 @@ describe("B9: DiscoverySearchAutocomplete (PUB-02 & COMMON-11)", () => {
 
 describe("B10: SCR-PUB-01 HomePage filters, sort, pagination, Mobile Filter Sheet & UI states", () => {
   afterEach(() => {
+    vi.useRealTimers();
     window.sessionStorage.clear();
     vi.restoreAllMocks();
   });
@@ -798,5 +801,35 @@ describe("B10: SCR-PUB-01 HomePage filters, sort, pagination, Mobile Filter Shee
       expect(screen.getByText(/chỉ xem công khai/i)).toBeInTheDocument();
       expect(screen.getByText(/bộ lọc không hợp lệ/i)).toBeInTheDocument();
     });
+  });
+
+  it("B10 (hide-past-showtimes): enforces Asia/Ho_Chi_Minh today min date on desktop and Mobile Filter Sheet date inputs", () => {
+    // 2026-12-21T17:30:00Z = 2026-12-22 00:30 ICT (next calendar day in Asia/Ho_Chi_Minh vs UTC)
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-21T17:30:00.000Z"));
+
+    render(
+      <DiscoveryFilterBar
+        clusters={CLUSTERS}
+        values={{
+          cinemaClusterId: "",
+          date: "",
+          format: "",
+          timeSlot: "",
+          sort: "nextShowtime",
+        }}
+        hasActiveFilters={false}
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+      />,
+    );
+
+    const desktopDateInput = screen.getByLabelText(/^ngày$/i);
+    expect(desktopDateInput).toHaveAttribute("min", "2026-12-22");
+
+    fireEvent.click(screen.getByRole("button", { name: /^bộ lọc/i }));
+    const dialog = screen.getByRole("dialog", { name: /bộ lọc suất chiếu/i });
+    const mobileDateInput = within(dialog).getByLabelText(/^ngày$/i);
+    expect(mobileDateInput).toHaveAttribute("min", "2026-12-22");
   });
 });

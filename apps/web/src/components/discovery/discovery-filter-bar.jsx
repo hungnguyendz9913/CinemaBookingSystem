@@ -5,6 +5,7 @@ import {
   SHOWTIME_FORMATS,
   TIME_SLOTS,
 } from "@cinema-booking-system/shared/contracts";
+import { formatCinemaIsoDate } from "@cinema-booking-system/shared/formatters";
 import { Badge } from "../ui/badge.jsx";
 import { Button } from "../ui/button.jsx";
 import { Dialog } from "../ui/dialog.jsx";
@@ -55,6 +56,8 @@ function DiscoveryFilterFields({
   showSort = true,
   onFieldChange,
 }) {
+  const minCinemaDate = formatCinemaIsoDate();
+
   return (
     <>
       <div className="space-y-1.5">
@@ -80,6 +83,7 @@ function DiscoveryFilterFields({
         <Input
           id={`${idPrefix}-date`}
           type="date"
+          min={minCinemaDate}
           value={values.date}
           onChange={(event) => onFieldChange("date", event.target.value)}
         />

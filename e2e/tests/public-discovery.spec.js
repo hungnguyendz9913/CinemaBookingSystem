@@ -21,6 +21,8 @@ test.describe("Public Movie & Showtime Discovery E2E (UC-06, SCR-PUB-01, SCR-PUB
   test("Guest browses, uses autocomplete, combines filters + sort, checks 404/CHECKOUT-07/SCR-BKG-01, preserves Back filters, and passes 360/768/1280px layouts", async ({
     page,
   }) => {
+    const todayDate = ictDateOffset(0);
+    const yesterdayDateLabel = ictDateOffset(-1).split("-").reverse().join("/");
     const tomorrowDate = ictDateOffset(1);
 
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -63,6 +65,7 @@ test.describe("Public Movie & Showtime Discovery E2E (UC-06, SCR-PUB-01, SCR-PUB
     await combobox.fill("");
 
     // Combined showtime filters + sort switch on desktop
+    await expect(page.getByLabel(/^ngày$/i)).toHaveAttribute("min", todayDate);
     await page.getByLabel(/^rạp$/i).selectOption(CLUSTER_Q1_ID);
     await page.getByLabel(/^ngày$/i).fill(tomorrowDate);
     await page.getByLabel(/^định dạng$/i).selectOption("imax");
@@ -131,6 +134,10 @@ test.describe("Public Movie & Showtime Discovery E2E (UC-06, SCR-PUB-01, SCR-PUB
     await expect(
       page.getByRole("heading", { level: 1, name: "Dòng Sông Ký Ức" }),
     ).toBeVisible();
+    await expect(page.getByLabel(/^ngày$/i)).toHaveAttribute("min", todayDate);
+    await expect(
+      page.getByRole("heading", { level: 3, name: yesterdayDateLabel }),
+    ).toHaveCount(0);
 
     const disabledShowtime = page
       .getByRole("button", { name: /ngừng mở bán/i })
@@ -179,6 +186,10 @@ test.describe("Public Movie & Showtime Discovery E2E (UC-06, SCR-PUB-01, SCR-PUB
       name: /bộ lọc suất chiếu/i,
     });
     await expect(filterSheet).toBeVisible();
+    await expect(filterSheet.getByLabel(/^ngày$/i)).toHaveAttribute(
+      "min",
+      todayDate,
+    );
     await filterSheet.getByRole("button", { name: /áp dụng/i }).click();
     await expect(filterSheet).toHaveCount(0);
 

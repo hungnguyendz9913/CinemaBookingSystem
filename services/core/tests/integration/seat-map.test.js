@@ -167,6 +167,20 @@ describe("Seat-map Core routes", () => {
     expect(await db("seat_map_versions")).toHaveLength(0);
   });
 
+  it("ADM-10 rejects a segment across physical rows and leaves the current layout intact", async () => {
+    const id = await createRoom();
+    const first = await publish(id).send({ expectedVersion: null, seats: [slot] });
+    expect(first.status).toBe(201);
+    const diagonal = { ...slot, seatNumber: 2, label: "A2", segmentOrder: 1, gridX: 1, gridY: 1 };
+
+    const result = await publish(id).send({ expectedVersion: 1, seats: [slot, diagonal] });
+
+    expect(result.status).toBe(422);
+    expect(result.body.code).toBe("VALIDATION_ERROR");
+    expect((await read(id)).body).toEqual(first.body);
+    expect(await db("seat_map_versions")).toHaveLength(1);
+  });
+
   it("ADM-10 publishes first and replacement versions, rejecting stale and missing room requests", async () => {
     const id = await createRoom();
     const first = await publish(id).send({ expectedVersion: null, seats: [slot] });

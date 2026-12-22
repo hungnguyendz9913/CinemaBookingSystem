@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
+import { formatCinemaIsoDate } from "@cinema-booking-system/shared/formatters";
 import { AuthSessionProvider } from "../../src/features/auth/auth-context.jsx";
 import { createAppRoutes } from "../../src/routes/router.jsx";
 
@@ -433,6 +434,7 @@ describe("B12: SCR-PUB-02 showtimes filtering, grouping, CHECKOUT-07, SCR-BKG-01
     const formatSelect = screen.getByLabelText(/^định dạng$/i);
     const timeSlotSelect = screen.getByLabelText(/^khung giờ$/i);
     expect(dateInput).toHaveValue("");
+    expect(dateInput).toHaveAttribute("min", formatCinemaIsoDate(new Date()));
     expect(screen.queryByLabelText(/^sắp xếp$/i)).not.toBeInTheDocument();
     expect(
       within(timeSlotSelect).getByRole("option", { name: /22:00–05:00/i }),
@@ -571,5 +573,145 @@ describe("B12: SCR-PUB-02 showtimes filtering, grouping, CHECKOUT-07, SCR-BKG-01
     expect(
       screen.getByRole("link", { name: /quay lại danh sách/i }),
     ).toHaveAttribute("href", `/${fullFromSearch}`);
+  });
+
+  it("copies movie SSR share URL and shows accessible Toast when clicking Chia sẻ phim", async () => {
+    mockMovieAndShowtimes();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const { router } = renderAppRoute();
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { level: 1, name: "Đào, Phở và Piano" }),
+      ).toBeInTheDocument();
+    });
+
+    const movieShareBtn = screen.getByRole("button", { name: /chia sẻ phim/i });
+    fireEvent.click(movieShareBtn);
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(
+        `${window.location.origin}/share/movies/${MOVIE_ID}`,
+      );
+    });
+    expect(movieShareBtn).toHaveAttribute("data-copied", "true");
+    expect(movieShareBtn).toHaveTextContent(/đã sao chép/i);
+    const toast = screen.getByRole("status");
+    expect(toast).toHaveTextContent(/đã sao chép liên kết chia sẻ phim/i);
+    expect(toast).toHaveClass("fixed");
+    expect(router.state.location.pathname).toBe(`/movies/${MOVIE_ID}`);
+  });
+
+  it("copies individual showtime SSR share URLs for both bookable and unavailable showtimes without triggering booking navigation", async () => {
+    mockMovieAndShowtimes();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const { router } = renderAppRoute();
+
+    await waitFor(() => {
+      expect(screen.getByText("21/12/2026")).toBeInTheDocument();
+    });
+
+    const openShareButton = screen.getByRole("button", {
+      name: /chia sẻ suất chiếu 09:30/i,
+    });
+    fireEvent.click(openShareButton);
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(
+        `${window.location.origin}/share/showtimes/${SHOWTIME_OPEN}`,
+      );
+    });
+    expect(openShareButton).toHaveAttribute("data-copied", "true");
+    const toast = screen.getByRole("status");
+    expect(toast).toHaveTextContent(
+      /đã sao chép liên kết chia sẻ suất chiếu/i,
+    );
+    expect(toast).toHaveClass("fixed");
+    expect(router.state.location.pathname).toBe(`/movies/${MOVIE_ID}`);
+
+    const closedShareButton = screen.getByRole("button", {
+      name: /chia sẻ suất chiếu 08:00/i,
+    });
+    fireEvent.click(closedShareButton);
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(
+        `${window.location.origin}/share/showtimes/${SHOWTIME_CLOSED}`,
+      );
+    });
+  });
+
+  it("exposes movie and showtime share actions to operational roles without exposing booking links", async () => {
+    mockMovieAndShowtimes({ showtimes: [SHOWTIMES[0]], totalItems: 1 });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    renderAppRoute({
+      initialAuthState: {
+        status: "authenticated",
+        accessToken: "staff-token",
+        expiresAt: Date.now() + 60_000,
+        user: {
+          id: "u-staff",
+          email: "staff@cinema.local",
+          fullName: "Nhân Viên",
+          role: ROLES.STAFF,
+          cinemaClusterId: CLUSTERS[0].id,
+        },
+        lastReason: null,
+        refreshBlocked: false,
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("21/12/2026")).toBeInTheDocument();
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /chia sẻ suất chiếu 09:30/i }),
+    );
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(
+        `${window.location.origin}/share/showtimes/${SHOWTIME_OPEN}`,
+      );
+    });
+  });
+
+  it("renders accessible manual-copy fallback when clipboard write fails", async () => {
+    mockMovieAndShowtimes();
+    const writeText = vi.fn().mockRejectedValue(new Error("Clipboard denied"));
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    renderAppRoute();
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { level: 1, name: "Đào, Phở và Piano" }),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /chia sẻ phim/i }));
+
+    const expectedUrl = `${window.location.origin}/share/movies/${MOVIE_ID}`;
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(expectedUrl);
+    });
+    expect(screen.getByRole("alert")).toHaveClass("fixed");
   });
 });

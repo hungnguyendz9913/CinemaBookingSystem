@@ -2,8 +2,8 @@
 
 - [x] 1.1 Cross-check ADM-09/10 and the Key profile in doc/api-design.md against SCR-ADM-05 and BR-01/07/15/87/88/106/107. Record the existing Core migration order, route and schema locations, disposable DB, and fixture cleanup order.
   - Evidence: ADM-09 GET /api/v1/admin/rooms/{roomId}/seat-map and ADM-10 POST to its /versions child serve SCR-ADM-05 and follow doc/api-design.md §§2.1, 5.1, 11.3 and BR-01/07/15/87/88/106/107. Reuse the room router and shared schemas. Core migrations end at 202612170005; use isolated PostgreSQL 17, remove replay and seats before versions, maps, rooms and clusters.
-- [ ] 1.2 Confirm the DB-REV-02 physical current marker, the replay record scope and Core schema ownership with the Core owner. Record the agreed migration and release ordering in the design. Leave affected migration work open if there is an unresolved upstream conflict. Coordinate the T-032-02 group 10 handoff and #36 pin verification.
-  - Review deferred. See `design.md` under “Review for the shared Core release” for the implemented marker and replay scope and the proposed rollout. `node scripts/isolated.js integration core` on the current branch applied all seven migrations and passed 85/85 tests. Core-owner approval and shared rollout coordination remain open.
+- [x] 1.2 Confirm the DB-REV-02 physical current marker, the replay record scope and Core schema ownership with the Core owner. Record the agreed migration and release ordering in the design. Leave affected migration work open if there is an unresolved upstream conflict. Coordinate the T-032-02 group 10 handoff and #36 pin verification.
+  - The user relayed Core's confirmation of the physical current marker, ADM-10 replay scope and ownership, and shared rollout order recorded in `design.md`. The T-032-02 readiness handoff and #36 pin verification were exercised in [PR #69](https://github.com/hungnguyendz9913/CinemaBookingSystem/pull/69).
 
 Record exact commands, scenario names and intended failures before each GREEN phase. Record passing reruns and post-refactor results. Use Vitest and Supertest through createApp on isolated Core PostgreSQL with stubbed peers and independent connections for races.
 
@@ -81,10 +81,21 @@ Record exact commands, scenario names and intended failures before each GREEN ph
 
 ## 10. Verify real showtime pins with #36
 
-Deferred pending the actual #36 migration and OPS-02/SH-01 path. The existing Core regression only verifies retention of prior published versions and seats.
+The #36 migration and OPS-02/SH-01 path are now available on `main`.
 
-Pending the Core showtime migration and the real SH-01 route. The implemented publication tests prove retention of old layout IDs and seats.
+- [x] 10.1 RED — With the real SH-01 path and migrations, add a failing acceptance case proving an existing showtime keeps its pinned ID and seats across a new publication while a subsequent showtime pins the new version. If it already passes, record that evidence and skip unnecessary code changes.
+  - `pnpm --dir services/core exec vitest run tests/integration/venue-showtime.test.js --hookTimeout=30000` passed against isolated migrated PostgreSQL. OPS-02 pinned the first draft to V1 with the two original physical seat references and Couple metadata. The next OPS-02 request pinned V2 after ADM-10 publication, and the first draft and all its seat references stayed unchanged.
+- [x] 10.2 GREEN — If needed, coordinate SH-01 pin reads with the #36 owner and rerun the same real-schema tests. Preserve immutable historic versions and avoid any publication-side update to showtime rows.
+  - The new regression passed on the existing production paths. No scheduling or publication changes were needed for version pinning.
+- [x] 10.3 REFACTOR — Review transaction boundaries against the implemented #36 path. Rerun seat-map, room and scheduling integration tests and group 9.
+  - Reviewed the room lock used by publication and the catalog locks used by scheduling. The focused Core rerun from `add-cinema-cluster-api` task 7.3 passed 86/86. `node scripts/isolated.js coverage core` passed 469/469, and `node scripts/workspaces.js coverage core` passed with 92.12% lines, 90.59% statements, 85.16% branches and 94.94% functions. Lint, typecheck, build, OpenAPI and bundle checks passed. See `add-venue-admin-screens` task 10.1 for all 14 Compose browser regressions. See task 1.2 for the physical design and rollout confirmation.
 
-- [ ] 10.1 RED — With the real SH-01 path and migrations, add a failing acceptance case proving an existing showtime keeps its pinned ID and seats across a new publication while a subsequent showtime pins the new version. If it already passes, record that evidence and skip unnecessary code changes.
-- [ ] 10.2 GREEN — If needed, coordinate SH-01 pin reads with the #36 owner and rerun the same real-schema tests. Preserve immutable historic versions and avoid any publication-side update to showtime rows.
-- [ ] 10.3 REFACTOR — Review scheduling and publication transaction boundaries with #36. Rerun seat-map, room and scheduling integration tests and group 9. Leave blocked phases open until the real scheduling path exists.
+## 11. Reject segments spanning physical rows (#53 F1)
+
+- [x] 11.1 RED — Reproduce a diagonal two-seat segment in shared Vitest and Core ADM-10 integration. Record pre-fix results under BR-15/88 and doc/api-design.md §5.1.
+  - `pnpm --dir packages/shared exec vitest run tests/seat-map.test.js` failed only `rejects a segment spanning more than one physical row` (accepted the payload).
+  - With `CORE_DATABASE_URL` pointing to disposable PostgreSQL 17 with `btree_gist`, `pnpm --dir services/core exec vitest run tests/integration/seat-map.test.js` failed only `ADM-10 rejects a segment across physical rows and leaves the current layout intact` (returned 201 instead of 422).
+- [x] 11.2 GREEN — Reject seats on different physical rows within a segment. Rerun both cases and verify a rejected publication preserves the current layout.
+  - The same commands passed all 35 shared cases and all 13 ADM-09/10 integration cases. The diagonal segment returned 422 and left the published layout and version count intact.
+- [x] 11.3 REFACTOR — Rerun layout, Couple, replay, and seat-map editor regressions, including Compose Playwright.
+  - The shared suite passed 138/138, Core coverage run passed 469/469, and `pnpm --dir apps/web exec vitest run --maxWorkers=2` passed 383/383. The two seat-map editor browser journeys passed in the 14-test Compose run. The validator change applies to publication requests; prior layout responses remain readable through ADM-09.

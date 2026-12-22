@@ -55,12 +55,12 @@ For each group below record test names, exact commands and actual results here o
 
 ## 10. Verify real archive journeys with #36
 
-Deferred pending #36 and the Core checks in T-032-01/02. Seed `free`, `draft`, `on_sale` and `started` fixtures in the same disposable Compose Core database. Pass the fixture JSON as `VENUE_SHOWTIME_FIXTURES` to the `e2e` container, for example with `docker compose run --rm -e VENUE_SHOWTIME_FIXTURES e2e` in the seeded Compose project. Each room should begin active, with an active parent and a published seat map, so the test can verify that archiving changes its scheduling eligibility.
+For #53, `venues.spec.js` creates separate `free`, `draft`, `on_sale` and `started` fixtures against the migrated Compose project. It uses the production Admin APIs, OPS-02 and OPS-06. No fixture JSON is required.
 
-Regression on the current branch with `pnpm run test:e2e` passed 8 tests and skipped the 8 BR-106 cases because the real showtime fixtures were unavailable.
-
-- [ ] 10.1 Run the §8 Compose Playwright cases against Core with the real showtime schema. Verify archive and restore with no references and draft-only references for clusters and rooms. Reload to verify child statuses and scheduling restrictions.
-- [ ] 10.2 Verify on_sale and started references each block cluster and room archive with 409 CATALOG_IN_USE and active status after reload. Record real results separately from RTL fixtures. Missing schema is a blocker. Report Core discrepancies to T-032-01/02 and add a RED → GREEN → REFACTOR group before any web fix.
+- [x] 10.1 Run the §8 Compose Playwright cases against Core with the real showtime schema. Verify archive and restore with no references and draft-only references for clusters and rooms. Reload to verify child statuses and scheduling restrictions.
+  - The four `free` and `draft` journeys passed against Core and PostgreSQL on Compose. All eight BR-106 cases ran with host Chrome using `pnpm --dir e2e exec playwright test --config $browserConfig venues.spec.js seat-map.spec.js showtime-journeys.spec.js` (14 passed, 0 skipped). The temporary config retained the project's Playwright settings and selected Chrome. The Compose stack used the E2E rate limits in `scripts/isolated.js` and ran Knex and Node directly from the built images because PNPM's dependency check delayed startup locally.
+- [x] 10.2 Verify on_sale and started references each block cluster and room archive with 409 CATALOG_IN_USE and active status after reload. Record real results separately from RTL fixtures. Missing schema is a blocker. Report Core discrepancies to T-032-01/02 and add a RED → GREEN → REFACTOR group before any web fix.
+  - All four `on_sale` and `started` cases returned `409 CATALOG_IN_USE` through the UI and retained the active state after reload. No frontend changes were needed.
 
 ## 11. Acceptance and regression evidence
 

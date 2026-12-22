@@ -19,6 +19,7 @@ import { createAuthRouter } from "./routes/auth.js";
 import { createHealthRouter } from "./routes/health.js";
 import { createPaymentEventRouter } from "./routes/payment-events.js";
 import { createPublicDiscoveryRouter } from "./routes/public-discovery.js";
+import { createPublicShareRouter } from "./routes/public-share.js";
 import { createShowtimeRouter } from "./routes/showtimes.js";
 import { createPaymentClient } from "./services/payment-client.js";
 import { reconcilePaymentEvent } from "./services/payment-reconciliation.js";
@@ -44,6 +45,20 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
   const openApiDocument = buildCoreOpenApiDocument();
   const defaultHelmet = helmet();
   const docsHelmet = helmet({ contentSecurityPolicy: false });
+  const shareHelmet = helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'none'"],
+        styleSrc: ["'unsafe-inline'"],
+        imgSrc: ["'self'", "https:", "data:"],
+        scriptSrc: ["'none'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'none'"],
+        formAction: ["'none'"],
+        frameAncestors: ["'none'"],
+      },
+    },
+  });
 
   app.disable("x-powered-by");
   app.set("trust proxy", config.TRUST_PROXY_HOPS);
@@ -59,7 +74,9 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
   app.use((req, res, next) => {
     const middleware = req.path.startsWith("/docs")
       ? docsHelmet
-      : defaultHelmet;
+      : req.path === "/share" || req.path.startsWith("/share/")
+        ? shareHelmet
+        : defaultHelmet;
     middleware(req, res, next);
   });
   app.use(compression());
@@ -101,6 +118,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
   app.use(rateLimiters.globalIpLimiter);
   app.use(createAuthRouter({ db, config, rateLimiters }));
   app.use(createPublicDiscoveryRouter({ db, rateLimiters }));
+  app.use(createPublicShareRouter({ db, config }));
   app.use("/api/v1/admin", createAdminScreeningRoomRouter({ db, config }));
   app.use("/api/v1/admin/cinema-clusters", createAdminCinemaClusterRouter({ db, config }));
   app.use(createAdminPricingRouter({ db, config }));

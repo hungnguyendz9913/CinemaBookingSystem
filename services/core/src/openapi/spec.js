@@ -1056,7 +1056,7 @@ export function buildCoreOpenApiDocument() {
     operationId: "listPublicMovies",
     summary: "List public movies with optional showtime filters (PUB-01)",
     description:
-      "Public movie catalog discovery excluding draft and archived movies. Single-showtime combined filtering (cinemaClusterId, date, format, timeSlot), Vietnamese accent-insensitive search (q), and sorting (nextShowtime or title). Caps upcomingShowtimes at 3 per movie.",
+      "Public movie catalog discovery excluding draft and archived movies. Single-showtime combined filtering (cinemaClusterId, date, format, timeSlot; defaults to today onwards in Asia/Ho_Chi_Minh when date is omitted), Vietnamese accent-insensitive search (q), and sorting (nextShowtime or title). Caps upcomingShowtimes at 3 per movie.",
     request: {
       query: publicMoviesQuerySchema,
     },
@@ -1090,7 +1090,7 @@ export function buildCoreOpenApiDocument() {
     operationId: "listPublicMovieSuggestions",
     summary: "Autocomplete matching movies and upcoming showtimes (PUB-02)",
     description:
-      "Returns matching active movies first followed by upcoming on_sale showtimes within the requested limit (1-10, default 8) and optional showtime filters.",
+      "Returns matching active movies first (constraining filtered showtime checks to today onwards in Asia/Ho_Chi_Minh when date is omitted) followed by upcoming on_sale showtimes within the requested limit (1-10, default 8) and optional showtime filters.",
     request: {
       query: publicSuggestionsQuerySchema,
     },
@@ -1185,7 +1185,7 @@ export function buildCoreOpenApiDocument() {
     operationId: "listPublicShowtimes",
     summary: "List and filter publicly visible showtimes (PUB-05)",
     description:
-      "Returns paginated publicly visible showtimes sorted by scheduledStart ASC, id ASC. Excludes draft showtimes and archived movies, rooms, or clusters while computing bookable = (status = 'on_sale' AND clock_timestamp() < scheduled_start).",
+      "Returns paginated publicly visible showtimes sorted by scheduledStart ASC, id ASC (defaulting to today onwards in Asia/Ho_Chi_Minh when date is omitted). Excludes draft showtimes and archived movies, rooms, or clusters while computing bookable = (status = 'on_sale' AND clock_timestamp() < scheduled_start).",
     request: {
       query: publicShowtimesQuerySchema,
     },

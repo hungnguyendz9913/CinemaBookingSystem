@@ -873,6 +873,117 @@ describe("Route guards & SCR-SYS-01 safe recovery without loops", () => {
     ).toHaveAttribute("href", "/sign-in");
   });
 
+  it("never triggers token refresh on 403 AUTH_FORBIDDEN from authorizedRequest", async () => {
+    /** @type {any} */
+    let capturedAuth = null;
+    function AuthProbe() {
+      capturedAuth = useAuthSession();
+      return null;
+    }
+
+    const refreshMock = vi.fn();
+    const requestAuthorizedMock = vi.fn().mockRejectedValue({
+      status: 403,
+      code: "AUTH_FORBIDDEN",
+      message: "Forbidden",
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthSessionProvider
+          initialState={authedState(DEMO_USERS.customer)}
+          authApi={{
+            login: vi.fn(),
+            register: vi.fn(),
+            resendVerification: vi.fn(),
+            verifyEmail: vi.fn(),
+            refresh: refreshMock,
+            logout: vi.fn(),
+            requestAuthorized: requestAuthorizedMock,
+          }}
+          skipBootstrap
+        >
+          <AuthProbe />
+        </AuthSessionProvider>
+      </QueryClientProvider>,
+    );
+
+    await expect(
+      capturedAuth.authorizedRequest("/admin/movies"),
+    ).rejects.toMatchObject({ status: 403, code: "AUTH_FORBIDDEN" });
+    expect(refreshMock).not.toHaveBeenCalled();
+    expect(capturedAuth.status).toBe("authenticated");
+  });
+
+  it("clears stale authenticated session when authorizedRequest retry after refresh still returns 401 without refresh loops", async () => {
+    /** @type {any} */
+    let capturedAuth = null;
+    function AuthProbe() {
+      capturedAuth = useAuthSession();
+      return null;
+    }
+
+    const refreshMock = vi.fn().mockResolvedValue({
+      accessToken: "renewed-jwt",
+      expiresInSeconds: 900,
+      user: DEMO_USERS.customer,
+    });
+    const requestAuthorizedMock = vi
+      .fn()
+      .mockRejectedValueOnce({
+        status: 401,
+        code: "AUTH_TOKEN_EXPIRED",
+        message: "Expired",
+      })
+      .mockRejectedValueOnce({
+        status: 401,
+        code: "AUTH_TOKEN_EXPIRED",
+        message: "Still unauthorized",
+      });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData(["private", "bookings"], [{ id: "b-1" }]);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthSessionProvider
+          initialState={authedState(DEMO_USERS.customer)}
+          authApi={{
+            login: vi.fn(),
+            register: vi.fn(),
+            resendVerification: vi.fn(),
+            verifyEmail: vi.fn(),
+            refresh: refreshMock,
+            logout: vi.fn(),
+            requestAuthorized: requestAuthorizedMock,
+          }}
+          skipBootstrap
+        >
+          <AuthProbe />
+        </AuthSessionProvider>
+      </QueryClientProvider>,
+    );
+
+    await expect(
+      capturedAuth.authorizedRequest("/account/bookings"),
+    ).rejects.toMatchObject({ status: 401, code: "AUTH_TOKEN_EXPIRED" });
+
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+    expect(requestAuthorizedMock).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(capturedAuth.status).toBe("unauthenticated");
+      expect(capturedAuth.isAuthenticated).toBe(false);
+      expect(capturedAuth.user).toBeNull();
+    });
+    expect(queryClient.getQueryData(["private", "bookings"])).toBeUndefined();
+  });
+
   it("catches route render errors in SCR-SYS-01 boundary without leaking stack traces", async () => {
     const consoleErrorSpy = vi
       .spyOn(console, "error")

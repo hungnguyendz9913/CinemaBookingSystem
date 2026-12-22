@@ -1,8 +1,8 @@
 ## 1. Prepare T-032-01
 
 - [x] 1.1 Compare the four operations against doc/api-design.md §§2, 5.1 and 11.3, FR-11, UC-16, BR-106/107 and the change spec. Confirm the existing cinema_clusters migration and seed meet the contract.
-- [ ] 1.2 Coordinate the room and showtime schema owners, fixture scope and lock order. Record prerequisites for §7. Keep unavailable integration checks open while progressing independent tasks.
-  - Coordination deferred. See `design.md` under “Handoff for #36 integration” for the proposed lock order, fixture scope and commit-order assertions. Section 7 still requires the #36 migration and OPS-06/SH-02 path. `node scripts/isolated.js integration core` passed 85/85 against the current schema, including 11 cluster cases with controlled references for archive checks.
+- [x] 1.2 Coordinate the room and showtime schema owners, fixture scope and lock order. Record prerequisites for §7. Keep unavailable integration checks open while progressing independent tasks.
+  - The user relayed the #36 owner's agreement to the handoff in `design.md`. OPS-06 acquires the cluster lock before the room lock and rechecks both active flags. The #53 tests used the migrated Core schema and exercised both commit orders for ADM-04/08 and OPS-06 in [PR #69](https://github.com/hungnguyendz9913/CinemaBookingSystem/pull/69).
 - [x] 1.3 Establish a baseline with the unit and integration commands below. Use isolated data and the existing Core auth test setup. Resolve environment failures separately.
   - Evidence: Pre-edit Core unit baseline was 46/46. After Docker recovery, `node scripts/isolated.js integration core` passed 53/53, including the existing 42 integration cases. The new RED cases were verified separately on a disposable PostgreSQL 17 instance before feature edits.
 
@@ -59,16 +59,17 @@ Record test names, exact commands and observed assertion failures beside each RE
 
 ## 7. BR-106 database integration
 
-Production verification is pending the `screening_rooms` and `showtimes`
-migrations and the parent-lock recheck in SH-02. The transaction-local
-fixtures in §6 verify the reference query and error behavior, but cannot
-verify the actual scheduling transaction. Until the production tables are
-available, the archive request rolls back and returns the shared sanitized
-`500 INTERNAL_ERROR` when the lookup fails.
+The #53 integration runs verify the archive query and SH-02 locking against
+the migrated `screening_rooms` and `showtimes` tables. The controlled
+fixtures in §6 also verify that a failed lookup rolls back and returns a
+sanitized `500 INTERNAL_ERROR`.
 
-- [ ] 7.1 RED — Run the BR-106 database integration tests for the actual room/showtime join and competing archive versus opening sales using two transactions. Confirm both orderings and an unrelated cluster. Record the intended failure.
-- [ ] 7.2 GREEN — Connect the real lookup and coordinate parent locking with the scheduling owner. Verify one consistent outcome and no partial edits. Rerun the same tests and record passes.
-- [ ] 7.3 REFACTOR — For BR-106 database integration, review transaction order against SH-01/02 and rerun both concurrency cases on the migrated schema. Record regression results.
+- [x] 7.1 RED — Run the BR-106 database integration tests for the actual room/showtime join and competing archive versus opening sales using two transactions. Confirm both orderings and an unrelated cluster. Record the intended failure.
+  - #53 baseline on `57b4811` with the #36 migrations already in place. With `CORE_DATABASE_URL` on isolated PostgreSQL 17, `pnpm --dir services/core exec vitest run tests/integration/venue-showtime.test.js --hookTimeout=30000` passed both commit orders and all four reference states on the existing production paths. No pre-existing failure was reproduced in F2/F3. The tests asserted the second PostgreSQL backend was blocked by the first before allowing commit.
+- [x] 7.2 GREEN — Verify the real lookup and parent locking against the implemented #36 path. Check both outcomes and the absence of partial edits. Record the results and track owner confirmation in 1.2.
+  - The #36 code already locks the cinema before the room and checks committed state before opening sales. Archive-first left the target showtime in `draft`. Sales-first returned `409 CATALOG_IN_USE` with the name and active status intact. An unrelated `on_sale` showtime did not prevent archive. See task 1.2 for the owner's agreement.
+- [x] 7.3 REFACTOR — For BR-106 database integration, review transaction order against SH-01/02 and rerun both concurrency cases on the migrated schema. Record regression results.
+  - Reviewed catalog lock acquisition in `showtime-repository.js` against ADM-04. On a fresh isolated database, `pnpm --dir services/core exec vitest run tests/integration/seat-map.test.js tests/integration/venue-showtime.test.js tests/integration/showtime-migration.test.js tests/integration/cinema-cluster.test.js tests/integration/screening-room.test.js --hookTimeout=60000 --testTimeout=30000` passed 86/86.
 
 ## 8. Contract and delivery checks
 

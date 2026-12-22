@@ -201,6 +201,7 @@ export * from "./catalog.js";
 export * from "./discovery.js";
 export * from "./pricing.js";
 export * from "./payment.js";
+export * from "./share.js";
 
 export const checkoutContactSchema = z.strictObject({
   fullName: z.string().trim().min(1).max(150),
