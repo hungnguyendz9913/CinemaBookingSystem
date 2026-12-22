@@ -29,7 +29,7 @@ Core SHALL enforce BR-01/07/15/87/88 and the SeatSlot and PublishLayout contract
 - **THEN** Core returns 422 VALIDATION_ERROR before mutating any layout
 
 #### Scenario: Invalid geometry or segment
-- **WHEN** slots have duplicate labels or coordinates, duplicate row/gridX positions, negative coordinates or segment indices, gaps inside a segment or an order inconsistent with physical placement
+- **WHEN** slots have duplicate labels or coordinates, duplicate row/gridX positions, negative coordinates or segment indices, a segment spanning multiple physical rows, gaps inside a segment or an order inconsistent with physical placement
 - **THEN** Core returns 422 VALIDATION_ERROR and keeps the prior layout
 
 #### Scenario: Invalid Couple group

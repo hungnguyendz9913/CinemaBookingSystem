@@ -92,10 +92,13 @@ Integrated by T-032-03. Room responses read the real current version after publi
 
 ## 11. Integrate real showtimes (#36)
 
-Deferred pending the #36 migration and OPS-06/SH-02 path. Follow the shared lock order and race fixtures proposed in `../add-cinema-cluster-api/design.md`. `node scripts/isolated.js integration core` passed 85/85 on the current schema, including 17 room cases with controlled references for archive checks.
+The #36 migration and OPS-06/SH-02 path are now available on `main`. See the #53 PostgreSQL tests in `services/core/tests/integration/venue-showtime.test.js`.
 
 Pending Core showtime migrations and SH-02. A missing showtime lookup returns a sanitized 500 on archive and rolls back the edit.
 
-- [ ] 11.1 RED — With migrated showtimes and SH-02, run real-reference integration cases and orchestrate both commit orders on independent connections. Record any unsafe archive or sale opening before edits.
-- [ ] 11.2 GREEN — Coordinate cluster then room locking and active-state recheck with #36. Rerun both orders for retained draft or rejected archive and verify real history survives.
-- [ ] 11.3 REFACTOR — Review lock order and transaction cleanup. Rerun ADM-04/08 and SH-02 integration suites, repeat group 9 and record remaining blockers before archive.
+- [x] 11.1 RED — With migrated showtimes and SH-02, run real-reference integration cases and orchestrate both commit orders on independent connections. Record any unsafe archive or sale opening before edits.
+  - The #53 suite passed all four room reference states and both commit orders on the existing ADM-08 and OPS-06 production paths. `pnpm --dir services/core exec vitest run tests/integration/venue-showtime.test.js --hookTimeout=30000` passed on isolated migrated PostgreSQL. No unsafe writes were reproduced.
+- [x] 11.2 GREEN — Verify cluster then room locking and active-state recheck against the implemented #36 path. Rerun both orders for retained draft or rejected archive and verify real history survives.
+  - No production fix was needed. The PostgreSQL blocking check confirmed both commit orders and preserved the showtime seat references. Archive-first rejected opening sales and kept the draft. Sales-first rejected archive without renaming or deactivating the room. Formal coordination remains tracked by `add-cinema-cluster-api` task 1.2.
+- [x] 11.3 REFACTOR — Review lock order and transaction cleanup. Rerun ADM-04/08 and SH-02 integration suites, repeat group 9 and record remaining blockers before archive.
+  - The focused Core rerun from `add-cinema-cluster-api` task 7.3 passed 86/86. The full Core coverage run passed 469/469. Lint, typecheck, OpenAPI validation and the 14 Compose browser regressions from `add-venue-admin-screens` task 10.1 passed. The two owner confirmations remain tracked in the cinema and publication changes.
