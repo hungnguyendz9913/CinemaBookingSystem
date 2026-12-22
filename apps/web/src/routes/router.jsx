@@ -16,10 +16,11 @@ import {
 /**
  * Create React Router v8 Data Router route tree with lazy route chunk splitting
  * per system-architecture.md §7.3 & sitemap.md §4.
- * @param {{ extraRoutes?: import("react-router").RouteObject[] }} [options]
+ * Register SCR-BKG-07 through bookingDetailRoute when its authorized loader and view are available.
+ * @param {{ extraRoutes?: import("react-router").RouteObject[], bookingDetailRoute?: import("react-router").NonIndexRouteObject }} [options]
  * @returns {import("react-router").RouteObject[]}
  */
-export function createAppRoutes({ extraRoutes = [] } = {}) {
+export function createAppRoutes({ extraRoutes = [], bookingDetailRoute } = {}) {
   return [
     {
       path: "/",
@@ -141,6 +142,28 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
             };
           },
         })),
+        ...["payment", "result"].map((step) => ({
+          path: "/checkout/:bookingId/" + step,
+          lazy: async () => {
+            const [{ PaymentCheckout }, route] = await Promise.all([
+              import("../features/booking/payment-checkout.jsx"),
+              import("../features/booking/payment-checkout-route.js"),
+            ]);
+            return {
+              Component: function CheckoutPaymentScreen() {
+                return (
+                  <PaymentCheckout
+                    hasBookingDetailRoute={Boolean(bookingDetailRoute)}
+                  />
+                );
+              },
+              loader: route.loadPaymentCheckout,
+            };
+          },
+        })),
+        ...(bookingDetailRoute
+          ? [{ ...bookingDetailRoute, path: "/bookings/:bookingId" }]
+          : []),
       ],
     },
     {
@@ -356,6 +379,7 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
   ];
 }
 
-export function createWebRouter() {
-  return createBrowserRouter(createAppRoutes());
+/** @param {Parameters<typeof createAppRoutes>[0]} [options] */
+export function createWebRouter(options) {
+  return createBrowserRouter(createAppRoutes(options));
 }

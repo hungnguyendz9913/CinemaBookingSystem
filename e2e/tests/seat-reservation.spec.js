@@ -79,6 +79,68 @@ test("Guest reserves a seat while a second browser sees the committed hold", asy
     await expect(page.getByText(/Đặt chỗ đã được khóa/)).toBeVisible();
     await page.reload();
     await expect(page.getByText(/Đặt chỗ đã được khóa/)).toBeVisible();
+    await openLockedPayment(page);
+    const accepted = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith("/payment-attempts"));
+    const requests = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith("/payment-attempts")) requests.push(request);
+    });
+    await page.getByRole("button", { name: "Thanh toán", exact: true }).dblclick();
+    const response = await accepted;
+    expect(response.status()).toBe(202);
+    const attempt = await response.json();
+    await expect(page).toHaveURL(/\/checkout\/[^/]+\/result$/);
+    await expect(page.getByRole("heading", { name: "Kết quả đặt vé" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Kết quả đặt vé" })).toBeFocused();
+    await reviewPaymentWidths(page, "payment-result");
+    await page.reload();
+    const current = await page.request.get("/api/v1/bookings/" + attempt.bookingId);
+    expect(current.ok()).toBe(true);
+    const booking = await current.json();
+    expect(booking.latestAttempt.id).toBe(attempt.id);
+    expect(requests).toHaveLength(1);
+
+    // Issue #43 supplies real ticket issuance. Exercise its agreed response shape
+    // here only after the real payment attempt and reload assertions above.
+    const confirmed = {
+      ...booking,
+      status: "confirmed",
+      canStartNewAttempt: false,
+      latestAttempt: { ...booking.latestAttempt, status: "succeeded", confirmation: "accepted" },
+      tickets: { available: true, count: 1, emailStatus: "queued" },
+    };
+    await page.route("**/api/v1/bookings/" + attempt.bookingId, async (route) => {
+      await route.fulfill({ json: confirmed });
+    });
+    await page.route("**/api/v1/bookings/" + attempt.bookingId + "/payment-attempts/" + attempt.id, async (route) => {
+      await route.fulfill({ json: { ...attempt, ...confirmed.latestAttempt, canStartNewAttempt: false } });
+    });
+    await page.reload();
+    const successHeading = page.getByRole("heading", { name: "Đặt vé thành công" });
+    await expect(successHeading).toBeFocused();
+    await expect(successHeading).toHaveCSS("outline-style", "none");
+    await expect(page.getByText("Mã đặt chỗ", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Xem vé điện tử & Mã QR" })).toBeDisabled();
+    await expect(page.getByRole("link", { name: "Về trang khám phá phim" })).toBeVisible();
+    await reviewPaymentWidths(page, "confirmed-result-fixture");
+
+    const failed = {
+      ...booking,
+      status: "pending",
+      canStartNewAttempt: true,
+      latestAttempt: { ...booking.latestAttempt, status: "failed", confirmation: "not_applicable" },
+    };
+    await page.route("**/api/v1/bookings/" + attempt.bookingId, async (route) => {
+      await route.fulfill({ json: failed });
+    });
+    await page.route("**/api/v1/bookings/" + attempt.bookingId + "/payment-attempts/" + attempt.id, async (route) => {
+      await route.fulfill({ json: { ...attempt, ...failed.latestAttempt, canStartNewAttempt: true } });
+    });
+    await page.reload();
+    await expect(page.getByText("Thất bại", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Thử thanh toán lại" })).toBeVisible();
+    await reviewPaymentWidths(page, "failed-result-fixture");
   } finally {
     await watcherContext.close();
   }
@@ -120,7 +182,45 @@ test("Customer holds a seat and a browser with WebSocket blocked recovers throug
     await expect(page.getByRole("button",{name:/^Tăng /})).toHaveCount(0);
     await expect(page.getByLabel(/Email nhận vé/)).toHaveAttribute("readonly","");
     await expectNoHorizontalOverflow(page);
+    await openLockedPayment(page);
+    const accepted = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith("/payment-attempts"));
+    const pay = page.getByRole("button", { name: "Thanh toán", exact: true });
+    await pay.focus();
+    await pay.press("Enter");
+    const response = await accepted;
+    expect(response.status()).toBe(202);
+    expect((await response.request().headerValue("authorization"))?.startsWith("Bearer ")).toBe(true);
+    await expect(page).toHaveURL(/\/checkout\/[^/]+\/result$/);
+    await expect(page.getByRole("heading", { name: "Kết quả đặt vé" })).toBeVisible();
   } finally {
     await watcherContext.close();
   }
 });
+
+/** @param {import("@playwright/test").Page} page */
+async function openLockedPayment(page) {
+  const attempts = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/payment-attempts")) {
+      attempts.push(request);
+    }
+  });
+  await page.getByRole("link", { name: "Tiếp tục thanh toán" }).click();
+  await expect(page).toHaveURL(/\/checkout\/[^/]+\/payment$/);
+  const heading = page.getByRole("heading", { name: "Xác nhận thanh toán đơn đặt vé" });
+  await expect(heading).toBeVisible();
+  await page.reload();
+  await expect(heading).toBeVisible();
+  await reviewPaymentWidths(page, "locked-payment");
+  expect(attempts).toHaveLength(0);
+}
+
+/** @param {import("@playwright/test").Page} page @param {string} name */
+async function reviewPaymentWidths(page, name) {
+  for (const width of [360, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expectNoHorizontalOverflow(page);
+    await page.screenshot({ path: test.info().outputPath(name + "-" + width + ".png"), fullPage: true });
+  }
+}

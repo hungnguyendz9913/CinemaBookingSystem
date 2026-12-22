@@ -160,6 +160,8 @@ export function CheckoutShell() {
   const isConcessions = Boolean(useMatch("/checkout/:bookingId/concessions"));
   const isReview = Boolean(useMatch("/checkout/:bookingId/review"));
   const isPayment = Boolean(useMatch("/checkout/:bookingId/payment"));
+  const isResult = Boolean(useMatch("/checkout/:bookingId/result"));
+  const checkoutLayout = isPayment || isResult;
   const [meta, setMeta] = useState(null);
   const metaValue = useMemo(() => ({ setMeta }), []);
 
@@ -174,7 +176,12 @@ export function CheckoutShell() {
     return <Navigate to="/forbidden" replace />;
   } else {
     content = (
-      <div className="mx-auto w-full max-w-6xl">
+      <div
+        className={cn(
+          "mx-auto w-full",
+          checkoutLayout ? "max-w-[1136px]" : "max-w-6xl",
+        )}
+      >
         <BookingProvider key={auth.user?.id ?? "guest"}>
           <CheckoutShellMetaContext.Provider value={metaValue}>
             {step > 0 && <CheckoutStepper step={step} meta={meta} />}
@@ -185,5 +192,5 @@ export function CheckoutShell() {
     );
   }
 
-  return <PublicShell>{content}</PublicShell>;
+  return <PublicShell checkoutLayout={checkoutLayout}>{content}</PublicShell>;
 }
