@@ -154,6 +154,7 @@ export function processPendingExecution(
       payment_id: payment.id,
       event_type: event.type,
       payload: event,
+      wire_body: Buffer.from(JSON.stringify(event), "utf8"),
       request_id: payment.request_id,
     });
     return true;

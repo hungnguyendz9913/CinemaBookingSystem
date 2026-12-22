@@ -5,6 +5,7 @@ import { parseEnv } from "./config/env.js";
 import { createLogger } from "./config/logger.js";
 import { createDb } from "./db/knex.js";
 import { processPendingExecution } from "./services/executions.js";
+import { createPaymentResultRelay } from "./services/result-relay.js";
 
 /** @param {Record<string, string | undefined>} [rawEnv] */
 export function startServer(rawEnv = process.env) {
@@ -12,6 +13,12 @@ export function startServer(rawEnv = process.env) {
   const db = createDb(config.PAYMENT_DATABASE_URL);
   const logger = createLogger({ level: config.LOG_LEVEL });
   const app = createApp({ config, db, logger });
+  const relay = config.CORE_WEBHOOK_URL && config.CORE_PAYMENT_EVENTS_API_KEY &&
+    config.CORE_WEBHOOK_HMAC_SECRET && config.PAYMENT_EVENTS_SIGNING_KEY
+    ? createPaymentResultRelay({ db, logger, coreOrigin: config.CORE_WEBHOOK_URL,
+        apiKey: config.CORE_PAYMENT_EVENTS_API_KEY, hmacKey: config.CORE_WEBHOOK_HMAC_SECRET,
+        privateKey: config.PAYMENT_EVENTS_SIGNING_KEY })
+    : undefined;
   const server = app.listen(config.PORT, () =>
     logger.info({ port: config.PORT }, "Payment service listening"),
   );
@@ -19,19 +26,21 @@ export function startServer(rawEnv = process.env) {
   /** @type {Promise<void> | undefined} */
   let activeBatch;
   let stopping = false;
+
+  /** @param {() => Promise<boolean>} processNext */
+  async function drain(processNext) {
+    for (let count = 0; count < 16 && !stopping; count++) {
+      if (!(await processNext())) return;
+    }
+  }
+
   const timer = setInterval(() => {
     if (activeBatch || stopping) return;
     activeBatch = (async () => {
-      for (let count = 0; count < 16 && !stopping; count++) {
-        if (!(await processPendingExecution(db))) return;
-      }
-    })()
-      .catch(() => {
-        logger.error("Payment simulation batch failed");
-      })
-      .finally(() => {
-        activeBatch = undefined;
-      });
+      const results = await Promise.allSettled([drain(() => processPendingExecution(db)), relay && drain(relay)]);
+      if (results[0].status === "rejected") logger.error("Payment simulation batch failed");
+      if (results[1].status === "rejected") logger.error("Payment result relay batch failed");
+    })().finally(() => { activeBatch = undefined; });
   }, 250);
   timer.unref();
 
