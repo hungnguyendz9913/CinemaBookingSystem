@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
+import { formatCinemaIsoDate } from "@cinema-booking-system/shared/formatters";
 import { AuthSessionProvider } from "../../src/features/auth/auth-context.jsx";
 import { createAppRoutes } from "../../src/routes/router.jsx";
 
@@ -433,6 +434,7 @@ describe("B12: SCR-PUB-02 showtimes filtering, grouping, CHECKOUT-07, SCR-BKG-01
     const formatSelect = screen.getByLabelText(/^định dạng$/i);
     const timeSlotSelect = screen.getByLabelText(/^khung giờ$/i);
     expect(dateInput).toHaveValue("");
+    expect(dateInput).toHaveAttribute("min", formatCinemaIsoDate(new Date()));
     expect(screen.queryByLabelText(/^sắp xếp$/i)).not.toBeInTheDocument();
     expect(
       within(timeSlotSelect).getByRole("option", { name: /22:00–05:00/i }),

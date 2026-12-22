@@ -437,6 +437,15 @@ describe("packages/shared discovery domain helpers and cinema formatters", () =>
       "21/12/2026",
     );
     expect(formatters.formatCinemaTime("2026-12-20T17:30:00Z")).toBe("00:30");
+
+    expect(formatters.formatCinemaIsoDate("2026-12-21T17:30:00Z")).toBe(
+      "2026-12-22",
+    );
+    expect(formatters.formatCinemaIsoDate("2026-12-21T16:59:59Z")).toBe(
+      "2026-12-21",
+    );
+    expect(formatters.formatCinemaIsoDate()).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(sharedRoot.formatCinemaIsoDate).toBe(formatters.formatCinemaIsoDate);
   });
 
   it("exposes domain helpers via @cinema-booking-system/shared/domain and rejects invalid domain/formatter inputs", () => {
@@ -452,6 +461,9 @@ describe("packages/shared discovery domain helpers and cinema formatters", () =>
       RangeError,
     );
     expect(() => formatters.formatCinemaDate("invalid-date")).toThrow(
+      RangeError,
+    );
+    expect(() => formatters.formatCinemaIsoDate("invalid-date")).toThrow(
       RangeError,
     );
     expect(() => formatters.formatCinemaTime("invalid-date")).toThrow(

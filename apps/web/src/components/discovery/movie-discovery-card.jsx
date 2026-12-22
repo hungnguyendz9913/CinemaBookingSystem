@@ -103,7 +103,7 @@ export function MovieDiscoveryCard({
                         aria-label={ariaLabel}
                         className={cn(
                           chipBaseClasses,
-                          "border-[var(--border-strong)] bg-[var(--muted)] text-[var(--foreground)] hover:border-[var(--primary)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)]",
+                          "border-[var(--border)] bg-[var(--muted)] text-[var(--foreground)] hover:border-[var(--primary)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)]",
                         )}
                       >
                         <span className="text-sm font-semibold tabular-nums">

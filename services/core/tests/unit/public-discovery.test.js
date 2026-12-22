@@ -508,4 +508,130 @@ describe("Core public discovery service unit tests (PUB-01 B1)", () => {
       totalItems: 0,
     });
   });
+
+  it("B8 (hide-past-showtimes): repository filter builder uses fixed DB-derived startOfTodayIct parameter without volatile clock_timestamp() in WHERE", async () => {
+    const repoMod = await import(
+      "../../src/repositories/public-discovery-repository.js"
+    );
+
+    expect(typeof repoMod.START_OF_TODAY_ICT_SQL).toBe("string");
+    expect(repoMod.START_OF_TODAY_ICT_SQL).toContain("Asia/Ho_Chi_Minh");
+    expect(repoMod.START_OF_TODAY_ICT_SQL).toContain("clock_timestamp()");
+
+    const fixedBoundary = new Date("2026-12-21T17:00:00.000Z");
+
+    const defaultClause = repoMod.buildShowtimeFilterClause(
+      {},
+      "s",
+      "cc",
+      { startOfTodayIct: fixedBoundary },
+    );
+    expect(defaultClause.sql).toBe("s.scheduled_start >= ?");
+    expect(defaultClause.sql).not.toContain("clock_timestamp()");
+    expect(defaultClause.bindings).toEqual([fixedBoundary]);
+
+    const filterNoDateClause = repoMod.buildShowtimeFilterClause(
+      { format: "2d", cinemaClusterId: CINEMA_ID_1 },
+      "s",
+      "cc",
+      { startOfTodayIct: fixedBoundary },
+    );
+    expect(filterNoDateClause.sql).toContain("s.scheduled_start >= ?");
+    expect(filterNoDateClause.sql).toContain("s.format = ?");
+    expect(filterNoDateClause.sql).not.toContain("clock_timestamp()");
+    expect(filterNoDateClause.bindings).toEqual([
+      CINEMA_ID_1,
+      "2d",
+      fixedBoundary,
+    ]);
+
+    const explicitDateClause = repoMod.buildShowtimeFilterClause(
+      { date: "2026-12-20", format: "2d" },
+      "s",
+      "cc",
+      { startOfTodayIct: fixedBoundary },
+    );
+    expect(explicitDateClause.sql).not.toContain("clock_timestamp()");
+    expect(explicitDateClause.bindings).toHaveLength(3);
+    expect(explicitDateClause.bindings).not.toContain(fixedBoundary);
+
+    const singleLookupClause = repoMod.buildShowtimeFilterClause({}, "s", "cc");
+    expect(singleLookupClause.sql).toBe("");
+    expect(singleLookupClause.bindings).toEqual([]);
+  });
+
+  it("B8 (hide-past-showtimes): repository evaluates DB ICT midnight boundary once when date is omitted and skips lookup when date is provided", async () => {
+    const repoMod = await import(
+      "../../src/repositories/public-discovery-repository.js"
+    );
+    const fixedBoundary = new Date("2026-12-21T17:00:00.000Z");
+
+    /** @type {Array<{ sql: string, bindings: any[] }>} */
+    const whereRawCalls = [];
+
+    const createQueryBuilder = () => {
+      const qb = {
+        join: vi.fn(() => qb),
+        where: vi.fn(() => qb),
+        whereIn: vi.fn(() => qb),
+        whereRaw: vi.fn((sql, bindings) => {
+          whereRawCalls.push({ sql, bindings });
+          return qb;
+        }),
+        clone: vi.fn(() => qb),
+        count: vi.fn(() => qb),
+        first: vi.fn().mockResolvedValue({ total: "0" }),
+        select: vi.fn(() => qb),
+        orderBy: vi.fn(() => qb),
+        limit: vi.fn(() => qb),
+        offset: vi.fn().mockResolvedValue([]),
+      };
+      return qb;
+    };
+
+    const mockDb = Object.assign(
+      vi.fn(() => createQueryBuilder()),
+      {
+        raw: vi.fn(async (sql) => {
+          if (String(sql).includes(repoMod.START_OF_TODAY_ICT_SQL)) {
+            return { rows: [{ start_of_today: fixedBoundary }] };
+          }
+          return { rows: [] };
+        }),
+      },
+    );
+
+    const repo = repoMod.createPublicDiscoveryRepository(
+      /** @type {import("knex").Knex} */ (/** @type {unknown} */ (mockDb)),
+    );
+
+    await repo.listPublicShowtimes({
+      page: 1,
+      pageSize: 20,
+      movieId: MOVIE_ID_1,
+    });
+
+    expect(mockDb.raw).toHaveBeenCalledTimes(1);
+    expect(mockDb.raw.mock.calls[0][0]).toContain(
+      repoMod.START_OF_TODAY_ICT_SQL,
+    );
+    expect(whereRawCalls).toContainEqual({
+      sql: "s.scheduled_start >= ?",
+      bindings: [fixedBoundary],
+    });
+
+    mockDb.raw.mockClear();
+    whereRawCalls.length = 0;
+
+    await repo.listPublicShowtimes({
+      page: 1,
+      pageSize: 20,
+      movieId: MOVIE_ID_1,
+      date: "2026-12-20",
+    });
+
+    expect(mockDb.raw).not.toHaveBeenCalled();
+    expect(whereRawCalls[0].bindings).toHaveLength(2);
+    expect(whereRawCalls[0].bindings).not.toContain(fixedBoundary);
+  });
 });
