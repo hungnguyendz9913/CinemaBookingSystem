@@ -121,7 +121,14 @@ function formatShowtimeSuggestionLabel(row) {
 /**
  * Domain service for public movie & showtime discovery (`PUB-01`–`PUB-05`).
  * @param {{
- *   publicDiscoveryRepository: ReturnType<import("../repositories/public-discovery-repository.js").createPublicDiscoveryRepository>,
+ *   publicDiscoveryRepository: Pick<
+ *     ReturnType<import("../repositories/public-discovery-repository.js").createPublicDiscoveryRepository>,
+ *     | "listPublicMovies"
+ *     | "listSuggestions"
+ *     | "listPublicCinemaClusters"
+ *     | "findPublicMovieById"
+ *     | "listPublicShowtimes"
+ *   >,
  * }} deps
  */
 export function createPublicDiscoveryService({ publicDiscoveryRepository }) {
