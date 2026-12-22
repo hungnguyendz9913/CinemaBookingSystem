@@ -61,8 +61,25 @@ export const DEMO_SHOWTIME_IDS = Object.freeze([
   "9aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   "9bbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
   "9ccccccc-cccc-4ccc-8ccc-cccccccccccc",
+  "9ddddddd-dddd-4ddd-8ddd-dddddddddddd",
   ...EXTRA_SHOWTIME_IDS,
 ]);
+
+/**
+ * Clamp a same-day relative past offset so it never crosses `Asia/Ho_Chi_Minh` midnight into yesterday.
+ * @param {Date} now
+ * @param {Date} todayStartIct
+ * @param {number} offsetMs
+ * @param {number} durationMs
+ * @returns {{ scheduled_start: Date, scheduled_end: Date }}
+ */
+function sameDayPastSlot(now, todayStartIct, offsetMs, durationMs) {
+  const startMs = Math.max(todayStartIct.getTime(), now.getTime() - offsetMs);
+  return {
+    scheduled_start: new Date(startMs),
+    scheduled_end: new Date(startMs + durationMs),
+  };
+}
 
 /**
  * Compute a UTC Date matching a given `Asia/Ho_Chi_Minh` local date offset and clock time.
@@ -105,16 +122,25 @@ export function buildDemoShowtimes(now, createdBy, versionByRoomId) {
   const activeMovie1 = DEMO_MOVIES[0].id;
   const activeMovie2 = DEMO_MOVIES[1].id;
   const archivedMovie = DEMO_MOVIES[2].id;
+  const todayStartIct = ictInstant(now, 0, 0, 0);
 
   const specs = [
-    // Room 1: past on_sale, future 2d morning, future 3d afternoon, future draft, archived movie
+    // Room 1: yesterday completed, same-day past on_sale, future 2d morning, future 3d afternoon, future draft, archived movie
+    {
+      id: DEMO_SHOWTIME_IDS[12],
+      movie_id: activeMovie1,
+      screening_room_id: room1,
+      format: "2d",
+      scheduled_start: ictInstant(now, -1, 15, 0),
+      scheduled_end: ictInstant(now, -1, 17, 0),
+      status: "completed",
+    },
     {
       id: DEMO_SHOWTIME_IDS[0],
       movie_id: activeMovie1,
       screening_room_id: room1,
       format: "2d",
-      scheduled_start: new Date(now.getTime() - 3 * hourMs),
-      scheduled_end: new Date(now.getTime() - 1 * hourMs),
+      ...sameDayPastSlot(now, todayStartIct, 3 * hourMs, 2 * hourMs),
       status: "on_sale",
     },
     {
@@ -153,14 +179,13 @@ export function buildDemoShowtimes(now, createdBy, versionByRoomId) {
       scheduled_end: ictInstant(now, 2, 17, 0),
       status: "on_sale",
     },
-    // Room 2: started (non-bookable) and future imax evening
+    // Room 2: started (same-day non-bookable) and future imax evening
     {
       id: DEMO_SHOWTIME_IDS[5],
       movie_id: activeMovie2,
       screening_room_id: room2,
       format: "imax",
-      scheduled_start: new Date(now.getTime() - 30 * minuteMs),
-      scheduled_end: new Date(now.getTime() + 90 * minuteMs),
+      ...sameDayPastSlot(now, todayStartIct, 30 * minuteMs, 2 * hourMs),
       status: "started",
     },
     {
@@ -172,14 +197,13 @@ export function buildDemoShowtimes(now, createdBy, versionByRoomId) {
       scheduled_end: ictInstant(now, 1, 21, 30),
       status: "on_sale",
     },
-    // Room 3: completed (non-bookable), late 23:00 ICT, post-midnight 00:30 ICT
+    // Room 3: completed (same-day non-bookable), late 23:00 ICT, post-midnight 00:30 ICT
     {
       id: DEMO_SHOWTIME_IDS[7],
       movie_id: activeMovie1,
       screening_room_id: room3,
       format: "2d",
-      scheduled_start: new Date(now.getTime() - 6 * hourMs),
-      scheduled_end: new Date(now.getTime() - 4 * hourMs),
+      ...sameDayPastSlot(now, todayStartIct, 6 * hourMs, 2 * hourMs),
       status: "completed",
     },
     {

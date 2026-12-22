@@ -26,6 +26,9 @@ function resolveCalendarDateBounds(dateStr) {
   };
 }
 
+export const START_OF_TODAY_ICT_SQL =
+  "((date_trunc('day', clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh')) AT TIME ZONE 'Asia/Ho_Chi_Minh')";
+
 /**
  * Build parameterized SQL condition fragment and bindings for showtime filter criteria.
  * Enforces `M-01` (same showing), `M-02` (`late` split window in `Asia/Ho_Chi_Minh`), and `BR-106`.
@@ -37,12 +40,14 @@ function resolveCalendarDateBounds(dateStr) {
  * }} filters
  * @param {string} [showtimeAlias]
  * @param {string} [clusterAlias]
+ * @param {{ fromTodayIfNoDate?: boolean }} [options]
  * @returns {{ sql: string, andSql: string, bindings: any[] }}
  */
-function buildShowtimeFilterClause(
+export function buildShowtimeFilterClause(
   { cinemaClusterId, date, format, timeSlot },
   showtimeAlias = "s",
   clusterAlias = "cc",
+  { fromTodayIfNoDate = false } = {},
 ) {
   const clauses = [];
   const bindings = [];
@@ -55,6 +60,12 @@ function buildShowtimeFilterClause(
   if (format) {
     clauses.push(`${showtimeAlias}.format = ?`);
     bindings.push(format);
+  }
+
+  if (fromTodayIfNoDate && !date) {
+    clauses.push(
+      `${showtimeAlias}.scheduled_start >= ${START_OF_TODAY_ICT_SQL}`,
+    );
   }
 
   if (date && timeSlot) {
@@ -138,9 +149,15 @@ export function createPublicDiscoveryRepository(db) {
    *   format?: string,
    *   timeSlot?: string,
    * }} filters
+   * @param {{ fromTodayIfNoDate?: boolean }} [options]
    */
-  function buildActiveShowtimeBaseQuery(filters) {
-    const showtimeClause = buildShowtimeFilterClause(filters, "s", "cc");
+  function buildActiveShowtimeBaseQuery(
+    filters,
+    { fromTodayIfNoDate = false } = {},
+  ) {
+    const showtimeClause = buildShowtimeFilterClause(filters, "s", "cc", {
+      fromTodayIfNoDate,
+    });
     const query = db("showtimes as s")
       .join("movies as m", "m.id", "s.movie_id")
       .join("screening_rooms as sr", "sr.id", "s.screening_room_id")
@@ -259,6 +276,12 @@ export function createPublicDiscoveryRepository(db) {
         "s",
         "cc",
       );
+      const existsShowtimeClause = buildShowtimeFilterClause(
+        showtimeFilters,
+        "s",
+        "cc",
+        { fromTodayIfNoDate: true },
+      );
 
       const applyMovieFilters = (qb) => {
         qb.where("m.is_active", true);
@@ -268,7 +291,7 @@ export function createPublicDiscoveryRepository(db) {
           search,
         });
         if (hasShowtimeFilters) {
-          applyPublicShowtimeExistsFilter(qb, showtimeClause);
+          applyPublicShowtimeExistsFilter(qb, existsShowtimeClause);
         }
       };
 
@@ -352,10 +375,11 @@ export function createPublicDiscoveryRepository(db) {
       const hasShowtimeFilters = Boolean(
         cinemaClusterId || date || format || timeSlot,
       );
-      const showtimeClause = buildShowtimeFilterClause(
+      const existsShowtimeClause = buildShowtimeFilterClause(
         showtimeFilters,
         "s",
         "cc",
+        { fromTodayIfNoDate: true },
       );
 
       const movieQuery = db("movies as m")
@@ -367,7 +391,7 @@ export function createPublicDiscoveryRepository(db) {
         search,
       });
       if (hasShowtimeFilters) {
-        applyPublicShowtimeExistsFilter(movieQuery, showtimeClause);
+        applyPublicShowtimeExistsFilter(movieQuery, existsShowtimeClause);
       }
       applyCatalogSearchOrdering(movieQuery, {
         column: "m.title",
@@ -481,12 +505,15 @@ export function createPublicDiscoveryRepository(db) {
       format,
       timeSlot,
     }) {
-      const baseQuery = buildActiveShowtimeBaseQuery({
-        cinemaClusterId,
-        date,
-        format,
-        timeSlot,
-      }).whereIn("s.status", ["on_sale", "started", "completed"]);
+      const baseQuery = buildActiveShowtimeBaseQuery(
+        {
+          cinemaClusterId,
+          date,
+          format,
+          timeSlot,
+        },
+        { fromTodayIfNoDate: true },
+      ).whereIn("s.status", ["on_sale", "started", "completed"]);
 
       if (movieId) {
         baseQuery.where("s.movie_id", movieId);

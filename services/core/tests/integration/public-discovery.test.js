@@ -241,6 +241,17 @@ describe("Core Public Discovery API integration (PUB-01..PUB-05)", () => {
 
     const now = Date.now();
     const hour = 60 * 60 * 1000;
+    const ictShifted = new Date(now + 7 * hour);
+    const todayStartIctMs = Date.UTC(
+      ictShifted.getUTCFullYear(),
+      ictShifted.getUTCMonth(),
+      ictShifted.getUTCDate(),
+      -7,
+      0,
+      0,
+      0,
+    );
+    const noShowPastOnSaleStartMs = Math.max(todayStartIctMs, now - 3 * hour);
     const insertShowtimes = [
       // Beta has earliest upcoming showtime (+1h)
       {
@@ -310,8 +321,8 @@ describe("Core Public Discovery API integration (PUB-01..PUB-05)", () => {
         screening_room_id: activeRoom2.roomId,
         seat_map_version_id: activeRoom2.versionId,
         format: "2d",
-        scheduled_start: new Date(now - 3 * hour),
-        scheduled_end: new Date(now - 1 * hour),
+        scheduled_start: new Date(noShowPastOnSaleStartMs),
+        scheduled_end: new Date(noShowPastOnSaleStartMs + 2 * hour),
         status: "on_sale",
         created_by: adminUserId,
       },
@@ -1029,16 +1040,27 @@ describe("Core Public Discovery API integration (PUB-01..PUB-05)", () => {
       const nextIct = new Date(futureIct.getTime() + 24 * 60 * 60 * 1000);
       const nextDate = nextIct.toISOString().slice(0, 10);
       const now = Date.now();
+      const b6IctShifted = new Date(now + 7 * 60 * 60 * 1000);
+      const b6TodayStartIctMs = Date.UTC(
+        b6IctShifted.getUTCFullYear(),
+        b6IctShifted.getUTCMonth(),
+        b6IctShifted.getUTCDate(),
+        -7,
+        0,
+        0,
+        0,
+      );
+      const b6PastCutoffStartMs = Math.max(b6TodayStartIctMs, now - 500);
 
       const rowsToInsert = [
-        // 0: on_sale right past cutoff (-500ms) -> bookable: false
+        // 0: same-day on_sale right past cutoff -> bookable: false
         {
           movie_id: b6MovieId,
           screening_room_id: room1.id,
           seat_map_version_id: versionByRoom.get(room1.id),
           format: "2d",
-          scheduled_start: new Date(now - 500),
-          scheduled_end: new Date(now + 2 * 60 * 60 * 1000),
+          scheduled_start: new Date(b6PastCutoffStartMs),
+          scheduled_end: new Date(b6PastCutoffStartMs + 2 * 60 * 60 * 1000),
           status: "on_sale",
           created_by: adminUserId,
         },
@@ -1402,14 +1424,280 @@ describe("Core Public Discovery API integration (PUB-01..PUB-05)", () => {
           `SELECT s.id, s.scheduled_start
            FROM showtimes s
            WHERE s.status IN ('on_sale', 'started', 'completed')
-             AND s.scheduled_start >= ?
-             AND s.scheduled_start < ?
+             AND s.scheduled_start >= ((date_trunc('day', clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh')) AT TIME ZONE 'Asia/Ho_Chi_Minh')
            ORDER BY s.scheduled_start ASC, s.id ASC
            LIMIT 20`,
-          [new Date(Date.now() - 86400_000), new Date(Date.now() + 7 * 86400_000)],
         );
         expect(showtimeStatusWindowPlan).toMatch(/idx_showtimes_status_start/);
       });
+    });
+  });
+
+  describe("B8 (hide-past-showtimes): ICT today-onwards lower bound for PUB-05, PUB-01, and PUB-02", () => {
+    const hpsClusterIds = [];
+    const hpsRoomIds = [];
+    const hpsSeatMapIds = [];
+    const hpsVersionIds = [];
+    const hpsMovieIds = [];
+    const hpsShowtimeIds = [];
+
+    let hpsClusterId;
+    let hpsMovieId;
+    let yesterdayOnlyMovieId;
+    let yesterdayIctDate;
+    let todayIctDate;
+    let yesterdayLateShowtimeId;
+    let yesterdayOnSaleShowtimeId;
+    let todayPastOnSaleId;
+    let todayStartedId;
+    let todayCompletedId;
+    let futureBookableId;
+
+    function ictInstantOn(dateStr, hour, minute) {
+      const [y, m, d] = dateStr.split("-").map(Number);
+      return new Date(Date.UTC(y, m - 1, d, hour - 7, minute, 0, 0));
+    }
+
+    beforeAll(async () => {
+      const [cluster] = await db("cinema_clusters")
+        .insert({
+          name: "Hide Past Showtimes Cinema",
+          location: "District 7",
+          is_active: true,
+        })
+        .returning("id");
+      hpsClusterId = cluster.id;
+      hpsClusterIds.push(hpsClusterId);
+
+      const [room] = await db("screening_rooms")
+        .insert({
+          cinema_cluster_id: hpsClusterId,
+          name: "Room HPS 01",
+          is_active: true,
+        })
+        .returning("id");
+      hpsRoomIds.push(room.id);
+
+      const [seatMap] = await db("seat_maps")
+        .insert({ screening_room_id: room.id })
+        .returning("id");
+      hpsSeatMapIds.push(seatMap.id);
+
+      const [version] = await db("seat_map_versions")
+        .insert({
+          seat_map_id: seatMap.id,
+          version_number: 1,
+          is_current: true,
+          created_by: adminUserId,
+        })
+        .returning("id");
+      hpsVersionIds.push(version.id);
+
+      const [hpsMovie] = await db("movies")
+        .insert({
+          title: "Midnight Boundary Feature",
+          description: "Tests ICT midnight boundary across yesterday and today",
+          duration_minutes: 110,
+          poster_url: null,
+          is_active: true,
+        })
+        .returning("id");
+      hpsMovieId = hpsMovie.id;
+      hpsMovieIds.push(hpsMovieId);
+
+      const [yesterdayOnlyMovie] = await db("movies")
+        .insert({
+          title: "Yesterday Only Horizon",
+          description: "Only had showtimes prior to today ICT",
+          duration_minutes: 95,
+          poster_url: null,
+          is_active: true,
+        })
+        .returning("id");
+      yesterdayOnlyMovieId = yesterdayOnlyMovie.id;
+      hpsMovieIds.push(yesterdayOnlyMovieId);
+
+      const todayIct = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      todayIctDate = todayIct.toISOString().slice(0, 10);
+      const yesterdayIct = new Date(todayIct.getTime() - 24 * 60 * 60 * 1000);
+      yesterdayIctDate = yesterdayIct.toISOString().slice(0, 10);
+      const futureIct = new Date(todayIct.getTime() + 2 * 24 * 60 * 60 * 1000);
+      const futureIctDate = futureIct.toISOString().slice(0, 10);
+
+      const inserted = await db("showtimes")
+        .insert([
+          // Yesterday 14:00 ICT past on_sale (excluded by default)
+          {
+            movie_id: hpsMovieId,
+            screening_room_id: room.id,
+            seat_map_version_id: version.id,
+            format: "3d",
+            scheduled_start: ictInstantOn(yesterdayIctDate, 14, 0),
+            scheduled_end: ictInstantOn(yesterdayIctDate, 15, 50),
+            status: "on_sale",
+            created_by: adminUserId,
+          },
+          // Yesterday 23:59 ICT completed (excluded by default)
+          {
+            movie_id: hpsMovieId,
+            screening_room_id: room.id,
+            seat_map_version_id: version.id,
+            format: "2d",
+            scheduled_start: ictInstantOn(yesterdayIctDate, 23, 59),
+            scheduled_end: ictInstantOn(todayIctDate, 0, 0),
+            status: "completed",
+            created_by: adminUserId,
+          },
+          // Today 00:00 ICT on_sale past cutoff -> included with bookable: false
+          {
+            movie_id: hpsMovieId,
+            screening_room_id: room.id,
+            seat_map_version_id: version.id,
+            format: "2d",
+            scheduled_start: ictInstantOn(todayIctDate, 0, 0),
+            scheduled_end: ictInstantOn(todayIctDate, 0, 1),
+            status: "on_sale",
+            created_by: adminUserId,
+          },
+          // Today 00:01 ICT started -> included with bookable: false
+          {
+            movie_id: hpsMovieId,
+            screening_room_id: room.id,
+            seat_map_version_id: version.id,
+            format: "2d",
+            scheduled_start: ictInstantOn(todayIctDate, 0, 1),
+            scheduled_end: ictInstantOn(todayIctDate, 0, 2),
+            status: "started",
+            created_by: adminUserId,
+          },
+          // Today 00:02 ICT completed -> included with bookable: false
+          {
+            movie_id: hpsMovieId,
+            screening_room_id: room.id,
+            seat_map_version_id: version.id,
+            format: "2d",
+            scheduled_start: ictInstantOn(todayIctDate, 0, 2),
+            scheduled_end: ictInstantOn(todayIctDate, 1, 50),
+            status: "completed",
+            created_by: adminUserId,
+          },
+          // Future +2d 19:00 ICT on_sale -> included with bookable: true
+          {
+            movie_id: hpsMovieId,
+            screening_room_id: room.id,
+            seat_map_version_id: version.id,
+            format: "imax",
+            scheduled_start: ictInstantOn(futureIctDate, 19, 0),
+            scheduled_end: ictInstantOn(futureIctDate, 21, 0),
+            status: "on_sale",
+            created_by: adminUserId,
+          },
+          // Yesterday-only movie showing (18:00 ICT yesterday)
+          {
+            movie_id: yesterdayOnlyMovieId,
+            screening_room_id: room.id,
+            seat_map_version_id: version.id,
+            format: "3d",
+            scheduled_start: ictInstantOn(yesterdayIctDate, 18, 0),
+            scheduled_end: ictInstantOn(yesterdayIctDate, 19, 45),
+            status: "on_sale",
+            created_by: adminUserId,
+          },
+        ])
+        .returning("id");
+
+      [
+        yesterdayOnSaleShowtimeId,
+        yesterdayLateShowtimeId,
+        todayPastOnSaleId,
+        todayStartedId,
+        todayCompletedId,
+        futureBookableId,
+      ] = inserted.map((r) => r.id);
+      hpsShowtimeIds.push(...inserted.map((r) => r.id));
+    });
+
+    afterAll(async () => {
+      if (hpsShowtimeIds.length > 0) {
+        await db("showtimes").whereIn("id", hpsShowtimeIds).del();
+      }
+      if (hpsVersionIds.length > 0) {
+        await db("seat_map_versions").whereIn("id", hpsVersionIds).del();
+      }
+      if (hpsSeatMapIds.length > 0) {
+        await db("seat_maps").whereIn("id", hpsSeatMapIds).del();
+      }
+      if (hpsRoomIds.length > 0) {
+        await db("screening_rooms").whereIn("id", hpsRoomIds).del();
+      }
+      if (hpsMovieIds.length > 0) {
+        await db("movies").whereIn("id", hpsMovieIds).del();
+      }
+      if (hpsClusterIds.length > 0) {
+        await db("cinema_clusters").whereIn("id", hpsClusterIds).del();
+      }
+    });
+
+    it("B8: default PUB-05 excludes yesterday ICT showtimes (23:59) while preserving same-day (>= 00:00 ICT) bookable=false showtimes and explicit date queries", async () => {
+      const defaultRes = await request(app)
+        .get(`/api/v1/showtimes?movieId=${hpsMovieId}`)
+        .expect(200);
+
+      const returnedIds = defaultRes.body.items.map((s) => s.id);
+      expect(returnedIds).not.toContain(yesterdayOnSaleShowtimeId);
+      expect(returnedIds).not.toContain(yesterdayLateShowtimeId);
+      expect(returnedIds).toEqual([
+        todayPastOnSaleId,
+        todayStartedId,
+        todayCompletedId,
+        futureBookableId,
+      ]);
+      expect(defaultRes.body.items[0].bookable).toBe(false);
+      expect(defaultRes.body.items[1].bookable).toBe(false);
+      expect(defaultRes.body.items[2].bookable).toBe(false);
+      expect(defaultRes.body.items[3].bookable).toBe(true);
+
+      // Explicit date query preserves yesterday lookup contract
+      const explicitYesterdayRes = await request(app)
+        .get(
+          `/api/v1/showtimes?movieId=${hpsMovieId}&date=${yesterdayIctDate}`,
+        )
+        .expect(200);
+      expect(explicitYesterdayRes.body.items.map((s) => s.id)).toEqual([
+        yesterdayOnSaleShowtimeId,
+        yesterdayLateShowtimeId,
+      ]);
+      expect(
+        explicitYesterdayRes.body.items.every((s) => s.bookable === false),
+      ).toBe(true);
+    });
+
+    it("B8: filtered PUB-01 and PUB-02 without date exclude movies with only past-day showtimes while unfiltered PUB-01 keeps M-01 empty-schedule behavior", async () => {
+      for (const query of [
+        `cinemaClusterId=${hpsClusterId}&q=${encodeURIComponent("Yesterday Only Horizon")}`,
+        `format=3d&q=${encodeURIComponent("Yesterday Only Horizon")}`,
+        `timeSlot=evening&q=${encodeURIComponent("Yesterday Only Horizon")}`,
+      ]) {
+        const res = await request(app).get(`/api/v1/movies?${query}`).expect(200);
+        expect(res.body.totalItems).toBe(0);
+        expect(res.body.items).toEqual([]);
+      }
+
+      // Unfiltered PUB-01 preserves active movie with upcomingShowtimes: [] (M-01)
+      const unfiltered = await request(app)
+        .get(`/api/v1/movies?q=${encodeURIComponent("Yesterday Only Horizon")}`)
+        .expect(200);
+      expect(unfiltered.body.totalItems).toBe(1);
+      expect(unfiltered.body.items[0].id).toBe(yesterdayOnlyMovieId);
+      expect(unfiltered.body.items[0].upcomingShowtimes).toEqual([]);
+
+      // Filtered PUB-02 without date excludes yesterday-only movie
+      const suggestions = await request(app)
+        .get(
+          `/api/v1/movies/suggestions?q=${encodeURIComponent("Yesterday Only")}&cinemaClusterId=${hpsClusterId}`,
+        )
+        .expect(200);
+      expect(suggestions.body.items).toEqual([]);
     });
   });
 });

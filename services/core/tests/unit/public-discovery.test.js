@@ -508,4 +508,47 @@ describe("Core public discovery service unit tests (PUB-01 B1)", () => {
       totalItems: 0,
     });
   });
+
+  it("B8 (hide-past-showtimes): repository filter builder restricts default PUB-05 & filtered PUB-01/PUB-02 to Asia/Ho_Chi_Minh today onwards while keeping explicit date and default lookups unbounded", async () => {
+    const repoMod = await import(
+      "../../src/repositories/public-discovery-repository.js"
+    );
+
+    expect(typeof repoMod.START_OF_TODAY_ICT_SQL).toBe("string");
+    expect(repoMod.START_OF_TODAY_ICT_SQL).toContain("Asia/Ho_Chi_Minh");
+    expect(repoMod.START_OF_TODAY_ICT_SQL).toContain("clock_timestamp()");
+
+    const defaultClause = repoMod.buildShowtimeFilterClause(
+      {},
+      "s",
+      "cc",
+      { fromTodayIfNoDate: true },
+    );
+    expect(defaultClause.sql).toContain("s.scheduled_start >=");
+    expect(defaultClause.sql).toContain(repoMod.START_OF_TODAY_ICT_SQL);
+    expect(defaultClause.bindings).toEqual([]);
+
+    const filterNoDateClause = repoMod.buildShowtimeFilterClause(
+      { format: "2d", cinemaClusterId: CINEMA_ID_1 },
+      "s",
+      "cc",
+      { fromTodayIfNoDate: true },
+    );
+    expect(filterNoDateClause.sql).toContain("s.scheduled_start >=");
+    expect(filterNoDateClause.sql).toContain("s.format = ?");
+    expect(filterNoDateClause.bindings).toEqual([CINEMA_ID_1, "2d"]);
+
+    const explicitDateClause = repoMod.buildShowtimeFilterClause(
+      { date: "2026-12-20", format: "2d" },
+      "s",
+      "cc",
+      { fromTodayIfNoDate: true },
+    );
+    expect(explicitDateClause.sql).not.toContain("clock_timestamp()");
+    expect(explicitDateClause.bindings).toHaveLength(3);
+
+    const singleLookupClause = repoMod.buildShowtimeFilterClause({}, "s", "cc");
+    expect(singleLookupClause.sql).toBe("");
+    expect(singleLookupClause.bindings).toEqual([]);
+  });
 });

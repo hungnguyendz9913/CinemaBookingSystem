@@ -98,6 +98,37 @@ describe("Demo seed data pagination & overlap invariants", () => {
           activeRoomIds.has(r.screening_room_id),
       );
       expect(movie1PublicShowtimes.length).toBeGreaterThanOrEqual(25);
+
+      const shifted = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+      const todayStartIct = new Date(
+        Date.UTC(
+          shifted.getUTCFullYear(),
+          shifted.getUTCMonth(),
+          shifted.getUTCDate(),
+          -7,
+          0,
+          0,
+          0,
+        ),
+      );
+
+      // Same-day non-bookable fixtures (0: past on_sale, 5: started, 7: completed) must never slip before todayStartIct
+      for (const idx of [0, 5, 7]) {
+        const row = rows.find((r) => r.id === DEMO_SHOWTIME_IDS[idx]);
+        expect(row).toBeDefined();
+        expect(row.scheduled_start.getTime()).toBeGreaterThanOrEqual(
+          todayStartIct.getTime(),
+        );
+      }
+
+      // Includes a deterministic yesterday completed showtime on DEMO_MOVIES[0] to verify past-day filtering
+      const hasYesterdayCompleted = rows.some(
+        (r) =>
+          r.movie_id === DEMO_MOVIES[0].id &&
+          r.status === "completed" &&
+          r.scheduled_start.getTime() < todayStartIct.getTime(),
+      );
+      expect(hasYesterdayCompleted).toBe(true);
     }
   });
 });
