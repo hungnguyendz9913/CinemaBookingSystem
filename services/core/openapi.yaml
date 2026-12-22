@@ -6812,7 +6812,7 @@ paths:
         content:
           "application/json":
             schema:
-              oneOf:
+              anyOf:
                 - type: "object"
                   properties:
                     type:
@@ -6897,6 +6897,93 @@ paths:
                     - "evidenceSource"
                     - "outcome"
                     - "amountCollectedVnd"
+                  additionalProperties: false
+                - type: "object"
+                  properties:
+                    operationId:
+                      type: "string"
+                      format: "uuid"
+                    paymentId:
+                      type: "string"
+                      format: "uuid"
+                    bookingId:
+                      type: "string"
+                      format: "uuid"
+                    kind:
+                      type: "string"
+                      enum:
+                        - "refund"
+                        - "reversal"
+                    type:
+                      type: "string"
+                      enum:
+                        - "payment_compensation_result"
+                    eventId:
+                      type: "string"
+                      format: "uuid"
+                    occurredAt:
+                      type: "string"
+                      format: "date-time"
+                    status:
+                      type: "string"
+                      enum:
+                        - "required"
+                    completedAt:
+                      type: "null"
+                  required:
+                    - "operationId"
+                    - "paymentId"
+                    - "bookingId"
+                    - "kind"
+                    - "type"
+                    - "eventId"
+                    - "occurredAt"
+                    - "status"
+                    - "completedAt"
+                  additionalProperties: false
+                - type: "object"
+                  properties:
+                    operationId:
+                      type: "string"
+                      format: "uuid"
+                    paymentId:
+                      type: "string"
+                      format: "uuid"
+                    bookingId:
+                      type: "string"
+                      format: "uuid"
+                    kind:
+                      type: "string"
+                      enum:
+                        - "refund"
+                        - "reversal"
+                    type:
+                      type: "string"
+                      enum:
+                        - "payment_compensation_result"
+                    eventId:
+                      type: "string"
+                      format: "uuid"
+                    occurredAt:
+                      type: "string"
+                      format: "date-time"
+                    status:
+                      type: "string"
+                      enum:
+                        - "completed"
+                    completedAt:
+                      type: "string"
+                      format: "date-time"
+                  required:
+                    - "operationId"
+                    - "paymentId"
+                    - "bookingId"
+                    - "kind"
+                    - "type"
+                    - "eventId"
+                    - "occurredAt"
+                    - "status"
+                    - "completedAt"
                   additionalProperties: false
       responses:
         204:

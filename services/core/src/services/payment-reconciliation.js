@@ -1,4 +1,4 @@
-import { createPaymentExecutionSchema, paymentExecutionSchema } from "@cinema-booking-system/shared/schemas";
+import { createCompensationSchema, createPaymentExecutionSchema, paymentExecutionSchema } from "@cinema-booking-system/shared/schemas";
 import { sha256Hex } from "./payload-crypto.js";
 import { settleSuccessfulPayment } from "./payment-disposition.js";
 
@@ -100,4 +100,45 @@ export async function reconcilePaymentEvent(tx, event, requestId, writeTicketInt
   const booking = await lockPaymentBooking(tx, target.booking_id);
   const attempt = await tx("booking_payments").where({ id: target.id }).forUpdate().first();
   if (!(await reconcileEvidence(tx, booking, attempt, evidence, requestId, writeTicketIntent))) return 409;
+}
+
+/** @param {Tx} tx
+ * @param {import("zod").infer<typeof import("@cinema-booking-system/shared/schemas").compensationResultEventSchema>} event
+ * @returns {Promise<void | 409>} */
+export async function reconcileCompensationEvent(tx, event) {
+  const obligation = await tx("core_outbox_events").where({
+    operation_id: event.operationId, target_service: "payment", event_type: "payment_compensation.required",
+  }).first();
+  if (!obligation) return 409;
+  const parsed = createCompensationSchema.safeParse(obligation.payload);
+  if (!parsed.success) return 409;
+
+  const command = parsed.data;
+  if (command.operationId !== event.operationId || command.bookingId !== event.bookingId
+    || command.paymentId !== event.paymentId || command.kind !== event.kind) return 409;
+
+  const booking = await lockPaymentBooking(tx, command.bookingId);
+  if (!booking) return 409;
+  const attempt = await tx("booking_payments").where({
+    id: obligation.aggregate_id, booking_id: booking.id, payment_id: command.paymentId,
+  }).forUpdate().first();
+  if (!attempt || attempt.attempt_status !== "succeeded" || attempt.compensation_status === "none"
+    || attempt.compensation_reason !== command.reason || Number(attempt.collected_amount_vnd) !== command.amountVnd) return 409;
+
+  const isRefund = command.kind === "refund";
+  if ((command.reason === "user_cancellation") !== isRefund) return 409;
+  if (isRefund && (booking.status !== "cancelled" || booking.confirming_payment_id !== attempt.payment_id
+    || booking.refund_status === "none")) return 409;
+  if (!isRefund && booking.confirming_payment_id === attempt.payment_id) return 409;
+  if (event.status === "required") return;
+  const completedAt = new Date(event.completedAt);
+  if (attempt.compensation_status === "completed") {
+    if (attempt.compensation_completed_at?.getTime() !== completedAt.getTime()) return 409;
+    return;
+  }
+  await tx("booking_payments").where({ id: attempt.id }).update({
+    compensation_status: "completed", compensation_completed_at: completedAt,
+    updated_at: tx.raw("clock_timestamp()"),
+  });
+  if (isRefund) await tx("bookings").where({ id: booking.id }).update({ refund_status: "completed" });
 }

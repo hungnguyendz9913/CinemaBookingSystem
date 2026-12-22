@@ -1,11 +1,17 @@
 import { S2S_CONTRACTS } from "@cinema-booking-system/shared/contracts";
-import { paymentExecutionSchema } from "@cinema-booking-system/shared/schemas";
+import { compensationSchema, paymentExecutionSchema } from "@cinema-booking-system/shared/schemas";
 import { signS2sToken } from "./s2s-token.js";
 
-/** @typedef {{kind: "found", value: import("zod").infer<typeof paymentExecutionSchema>} |
- * {kind: "missing"} | {kind: "retry" | "terminal", code: string, retryAfter?: number}} PaymentResult */
+/** @template T
+ * @typedef {{kind: "found", value: T} |
+ * {kind: "missing"} | {kind: "retry" | "terminal", code: string, retryAfter?: number}} PeerResult */
+/** @typedef {PeerResult<import("zod").infer<typeof paymentExecutionSchema>>} PaymentResult */
 /** @typedef {{submit: (command: import("zod").infer<typeof import("@cinema-booking-system/shared/schemas").createPaymentExecutionSchema>, requestId: string) => Promise<PaymentResult>,
  * lookup: (operationId: string, requestId: string) => Promise<PaymentResult>}} PaymentClient */
+/** @typedef {import("zod").infer<typeof import("@cinema-booking-system/shared/schemas").createCompensationSchema>} CompensationCommand */
+/** @typedef {PeerResult<import("zod").infer<typeof compensationSchema>>} CompensationResult */
+/** @typedef {{submitCompensation: (command: CompensationCommand, requestId: string) => Promise<CompensationResult>,
+ * lookupCompensation: (operationId: string, requestId: string) => Promise<CompensationResult>}} CompensationClient */
 
 /** @param {ReturnType<import("../config/env.js").parseEnv>} config */
 export function createPaymentClient(
@@ -15,10 +21,12 @@ export function createPaymentClient(
 ) {
   const endpoint =
     config.PAYMENT_SERVICE_URL?.replace(/\/+$/, "") +
-    "/api/v1/internal/payment-attempts";
+    "/api/v1/internal";
 
-  /** @returns {Promise<PaymentResult>} */
-  async function send(method, suffix, scope, requestId, command = undefined) {
+  /** @template T @param {string} method @param {string} suffix @param {string} scope @param {string} requestId
+   * @param {import("zod").ZodType<T>} schema @param {unknown} [command]
+   * @returns {Promise<PeerResult<T>>} */
+  async function send(method, suffix, scope, requestId, schema, command) {
     if (!config.PAYMENT_S2S_API_KEY || !config.PAYMENT_SERVICE_URL)
       return { kind: "terminal", code: "payment_not_configured" };
     const signal = AbortSignal.timeout(timeoutMs);
@@ -64,7 +72,7 @@ export function createPaymentClient(
             Number.isFinite(seconds) && seconds > 0 ? seconds : undefined,
         };
       }
-      const payload = paymentExecutionSchema.safeParse(await response.json());
+      const payload = schema.safeParse(await response.json());
       return payload.success
         ? { kind: "found", value: payload.data }
         : { kind: "retry", code: "invalid_execution" };
@@ -75,15 +83,20 @@ export function createPaymentClient(
       };
     }
   }
-  return /** @type {PaymentClient} */ ({
+  return /** @type {PaymentClient & CompensationClient} */ ({
     submit: (command, requestId) =>
-      send("POST", "", S2S_CONTRACTS.PAYMENT_WRITE_SCOPE, requestId, command),
+      send("POST", "/payment-attempts", S2S_CONTRACTS.PAYMENT_WRITE_SCOPE, requestId, paymentExecutionSchema, command),
     lookup: (operationId, requestId) =>
       send(
         "GET",
-        `/by-operation/${encodeURIComponent(operationId)}`,
+        `/payment-attempts/by-operation/${encodeURIComponent(operationId)}`,
         S2S_CONTRACTS.PAYMENT_READ_SCOPE,
         requestId,
+        paymentExecutionSchema,
       ),
+    submitCompensation: (command, requestId) =>
+      send("POST", "/payment-compensations", S2S_CONTRACTS.PAYMENT_WRITE_SCOPE, requestId, compensationSchema, command),
+    lookupCompensation: (operationId, requestId) =>
+      send("GET", `/payment-compensations/${encodeURIComponent(operationId)}`, S2S_CONTRACTS.PAYMENT_READ_SCOPE, requestId, compensationSchema),
   });
 }

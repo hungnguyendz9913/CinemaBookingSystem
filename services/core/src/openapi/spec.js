@@ -35,7 +35,7 @@ import {
   pageSchema,
   paymentAttemptRequestSchema,
   paymentAttemptSchema,
-  simulatedPaymentResultEventSchema,
+  simulatedPaymentEventSchema,
   priceTableDtoSchema,
   priceTableIdParamSchema,
   priceTablePageResponseSchema,
@@ -2006,7 +2006,7 @@ export function buildCoreOpenApiDocument() {
         "X-Request-Id": z.string().min(1), "X-Event-Id": z.uuid(),
         "X-Timestamp": z.string().regex(/^\d{1,12}$/), "X-Signature": z.string().regex(/^sha256=[a-f0-9]{64}$/),
       }),
-      body: requiredShowtimeBody(simulatedPaymentResultEventSchema),
+      body: requiredShowtimeBody(simulatedPaymentEventSchema),
     },
     responses: {
       204: { description: "Durably processed result or identical authenticated replay.", headers: checkoutHeaders },

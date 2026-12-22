@@ -4,7 +4,8 @@ import { jwtVerify } from "jose";
 import { z } from "zod";
 import { ERROR_CODES, S2S_CONTRACTS } from "@cinema-booking-system/shared/contracts";
 import { paymentEventSignature } from "@cinema-booking-system/shared/payment-event-wire";
-import { simulatedPaymentResultEventSchema } from "@cinema-booking-system/shared/schemas";
+import { simulatedPaymentEventSchema } from "@cinema-booking-system/shared/schemas";
+import { reconcileCompensationEvent } from "../services/payment-reconciliation.js";
 import { AppError } from "../errors/app-error.js";
 
 export const paymentEventsPath = "/api/v1/internal/payment-events";
@@ -40,7 +41,7 @@ function parsePublicKey(source) {
 }
 
 /**
- * @typedef {import("zod").infer<typeof simulatedPaymentResultEventSchema>} AttemptResult
+ * @typedef {import("zod").infer<typeof import("@cinema-booking-system/shared/schemas").simulatedPaymentResultEventSchema>} AttemptResult
  * @typedef {(tx: import("knex").Knex.Transaction, event: AttemptResult, requestId: string) => Promise<void | 409>} ApplyPaymentResult
  */
 
@@ -108,9 +109,13 @@ export function createPaymentEventRouter({
         const existing = await tx("core_inbox_events").where(key).first();
         return existing.payload_digest === digest ? existing.response_status : 409;
       }
-      const event = simulatedPaymentResultEventSchema.parse(payload);
-      if (!applyPaymentResult) throw new Error("Payment event disposition unavailable");
-      const outcome = (await applyPaymentResult(tx, event, requestId)) ?? 204;
+      const event = simulatedPaymentEventSchema.parse(payload);
+      if (event.type === "payment_attempt_result" && !applyPaymentResult) {
+        throw new Error("Payment event disposition unavailable");
+      }
+      const outcome = (event.type === "payment_compensation_result"
+        ? await reconcileCompensationEvent(tx, event)
+        : await applyPaymentResult(tx, event, requestId)) ?? 204;
       await tx("core_inbox_events").where({ id: receipt.id }).update({ response_status: outcome });
       return outcome;
     });

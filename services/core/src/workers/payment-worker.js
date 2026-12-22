@@ -1,4 +1,4 @@
-import { createPaymentExecutionSchema } from "@cinema-booking-system/shared/schemas";
+import { createCompensationSchema, createPaymentExecutionSchema } from "@cinema-booking-system/shared/schemas";
 import {
   paymentEligibility,
   PAYMENT_INITIATION_EVENT,
@@ -203,6 +203,79 @@ export function createPaymentWorker({ db, logger, client, writeTicketIntent }) {
     return true;
   }
 
+  return runPeriodically(processNext, logger);
+}
+
+/** @param {{ db: import("knex").Knex, logger: import("pino").Logger,
+ * client: import("../services/payment-client.js").CompensationClient }} deps */
+export function createCompensationDispatcher({ db, logger, client }) {
+  const jobs = () => db("core_outbox_events");
+
+  async function claim() {
+    return db.transaction(async (tx) => {
+      const job = await tx("core_outbox_events")
+        .where({ target_service: "payment", event_type: "payment_compensation.required" })
+        .whereRaw(`((status = 'pending' AND next_retry_at <= clock_timestamp())
+          OR (status = 'processing' AND locked_until <= clock_timestamp()))`)
+        .orderBy("next_retry_at").orderBy("id").forUpdate().skipLocked().first();
+      if (!job) return null;
+      if (job.attempts >= MAX_ATTEMPTS) {
+        await tx("core_outbox_events").where({ id: job.id }).update({
+          status: "failed_terminal", locked_until: null, last_error: "delivery_budget_exhausted",
+          updated_at: tx.raw("clock_timestamp()"),
+        });
+        return null;
+      }
+      const [claimed] = await tx("core_outbox_events").where({ id: job.id }).update({
+        status: "processing", attempts: job.attempts + 1,
+        locked_until: tx.raw("date_trunc('milliseconds', clock_timestamp()) + interval '60 seconds'"),
+        updated_at: tx.raw("clock_timestamp()"),
+      }).returning("*");
+      return claimed;
+    });
+  }
+
+  async function processNext() {
+    const job = await claim();
+    if (!job) return false;
+    const command = createCompensationSchema.safeParse(job.payload);
+    let result = /** @type {import("../services/payment-client.js").CompensationResult} */ ({
+      kind: "terminal", code: "invalid_compensation_command",
+    });
+    if (command.success && command.data.operationId === job.operation_id) {
+      result = job.attempts === 1
+        ? { kind: "missing" }
+        : await client.lookupCompensation(command.data.operationId, job.request_id);
+      if (result.kind === "missing") result = await client.submitCompensation(command.data, job.request_id);
+      if (result.kind === "found") {
+        const response = result.value;
+        if (response.operationId !== command.data.operationId || response.bookingId !== command.data.bookingId
+          || response.paymentId !== command.data.paymentId || response.kind !== command.data.kind
+          || response.reason !== command.data.reason || response.amountVnd !== command.data.amountVnd) {
+          result = { kind: "terminal", code: "compensation_association_mismatch" };
+        }
+      }
+    }
+    const retry = result.kind === "retry" && job.attempts < MAX_ATTEMPTS;
+    const delay = retry && result.kind === "retry"
+      ? Math.max(CORE_OUTBOX_RETRY_DELAYS_SECONDS[job.attempts - 1], result.retryAfter ?? 0)
+      : 0;
+    await jobs().where({ id: job.id, status: "processing", locked_until: job.locked_until })
+      .whereRaw("locked_until > clock_timestamp()")
+      .update({
+        status: result.kind === "found" ? "delivered" : retry ? "pending" : "failed_terminal",
+        locked_until: null,
+        last_error: result.kind === "retry" || result.kind === "terminal" ? result.code : null,
+        updated_at: db.raw("clock_timestamp()"),
+        ...(retry ? { next_retry_at: db.raw("clock_timestamp() + make_interval(secs => ?)", [delay]) } : {}),
+      });
+    return true;
+  }
+  return runPeriodically(processNext, logger);
+}
+
+/** @param {() => Promise<unknown>} processNext @param {import("pino").Logger} logger */
+function runPeriodically(processNext, logger) {
   /** @type {ReturnType<typeof setInterval> | undefined} */
   let interval;
   /** @type {Promise<unknown> | undefined} */

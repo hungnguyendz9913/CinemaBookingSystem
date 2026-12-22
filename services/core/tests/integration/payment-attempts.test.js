@@ -432,7 +432,7 @@ function terminalEvent(job, overrides = {}) {
   };
 }
 
-async function reportResult(event, client = api()) {
+async function reportResult(event, client = api(), validProof = true) {
   const now = Math.floor(Date.now() / 1000);
   const payload = JSON.stringify(event);
   const proof = createHmac("sha256", resultHmac).update(`${now}\n${event.eventId}\n`).update(payload).digest("hex");
@@ -441,7 +441,7 @@ async function reportResult(event, client = api()) {
     .setExpirationTime(now + 60).sign(paymentEventKey.privateKey);
   return client.post("/api/v1/internal/payment-events").type("json")
     .set("Authorization", `Bearer ${token}`).set("X-API-Key", resultApiKey).set("X-Request-Id", randomUUID())
-    .set("X-Timestamp", String(now)).set("X-Event-Id", event.eventId).set("X-Signature", `sha256=${proof}`)
+    .set("X-Timestamp", String(now)).set("X-Event-Id", event.eventId).set("X-Signature", `sha256=${validProof ? proof : "0".repeat(64)}`)
     .send(payload);
 }
 
@@ -460,6 +460,62 @@ it("binds a failed event before the acknowledgement and ignores a stale pending 
   const result = await api().get(`${bookingPath(owner.id)}/${attempt.id}`).set(owner.headers).expect(200);
   expect(result.body).toMatchObject({ status: "failed", canStartNewAttempt: true });
   expect(await db("booking_payments").where({ id: attempt.id }).first("payment_id")).toEqual({ payment_id: event.paymentId });
+});
+
+it.each(["refund", "reversal"])("projects a verified %s before command ACK without regressing state", async (kind) => {
+  const { owner, job, attempt } = await relayFixture();
+  const lock = randomUUID();
+  await db("checkout_confirmations").insert({
+    booking_id: owner.id, key: lock, expected_version: lock, review_version: lock,
+    result: { quote: { totalVnd: 90000 }, checkoutLocked: true, compensations: [], latestAttempt: null },
+    expires_at: new Date(Date.now() + 3600_000),
+  });
+  const charge = successEvent(job, { amountCollectedVnd: kind === "refund" ? 90000 : 85500 });
+  const client = request(createApp({ db, config, logger, writeTicketIntent: ticketWriterFixture }));
+  expect((await reportResult(charge, client)).status).toBe(204);
+  if (kind === "refund") {
+    await db("bookings").where({ id: owner.id }).update({
+      status: "cancelled", cancelled_at: new Date(), cancellation_source: "customer_owner",
+      cancelled_by_user_id: user.id, refund_status: "required",
+    });
+    await db("booking_payments").where({ id: attempt.id }).update({
+      compensation_status: "required", compensation_reason: "user_cancellation",
+    });
+    const operationId = randomUUID();
+    await db("core_outbox_events").insert({
+      operation_id: operationId, event_type: "payment_compensation.required", aggregate_id: attempt.id,
+      target_service: "payment", request_id: job.request_id,
+      payload: { operationId, bookingId: owner.id, paymentId: charge.paymentId,
+        kind, reason: "user_cancellation", amountVnd: 90000 },
+    });
+  }
+  const obligation = await reversalJobs(owner.id).first();
+  expect(obligation.status).toBe("pending");
+  const { operationId, bookingId, paymentId } = obligation.payload;
+  const completedAt = new Date().toISOString();
+  const event = { type: "payment_compensation_result", eventId: randomUUID(), operationId,
+    bookingId, paymentId, kind, status: "completed", completedAt, occurredAt: completedAt };
+  expect((await reportResult(event, client, false)).status).toBe(401);
+  expect((await reportResult({ ...event, completedAt: null }, client)).status).toBe(422);
+  expect((await reportResult(event, client)).status).toBe(204);
+  expect((await reportResult(event, client)).status).toBe(204);
+  expect((await reportResult({ ...event, occurredAt: new Date(1).toISOString() }, client)).status).toBe(409);
+  expect((await reportResult({ ...event, eventId: randomUUID(), status: "required", completedAt: null }, client)).status).toBe(204);
+  expect((await reportResult({ ...event, eventId: randomUUID(), completedAt: new Date(1).toISOString() }, client)).status).toBe(409);
+  expect((await reportResult({ ...event, eventId: randomUUID(), bookingId: randomUUID() }, client)).status).toBe(409);
+  const projected = await db("booking_payments").where({ id: attempt.id }).first();
+  expect(projected).toMatchObject({
+    compensation_status: "completed", compensation_completed_at: new Date(completedAt), attempt_status: "succeeded",
+  });
+  expect(await db("bookings").where({ id: owner.id }).first()).toMatchObject(kind === "refund"
+    ? { status: "cancelled", refund_status: "completed" } : { status: "pending", refund_status: "none" });
+  const view = await client.get(`${bookingPath(owner.id)}/${attempt.id}`).set(owner.headers).expect(200);
+  expect(view.body.compensation).toBe("completed");
+  const booking = await client.get(`/api/v1/bookings/${owner.id}`).set(owner.headers).expect(200);
+  expect(booking.body.compensations).toEqual([
+    { attemptId: attempt.id, kind, amountVnd: charge.amountCollectedVnd, status: "completed", completedAt },
+  ]);
+  expect(await db("test_payment_tickets").where({ booking_id: owner.id })).toHaveLength(kind === "refund" ? 1 : 0);
 });
 
 it.each(["booking", "payment", "terminal outcome"])("quarantines a conflicting %s without changing foreign state", async (kind) => {
