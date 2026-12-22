@@ -3,10 +3,15 @@ import { useId, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { ROLES } from "@cinema-booking-system/shared/contracts";
 import {
+  buildMovieSharePath,
+  buildShowtimeSharePath,
+} from "@cinema-booking-system/shared/domain";
+import {
   formatCinemaDate,
   formatCinemaTime,
 } from "@cinema-booking-system/shared/formatters";
 import { DiscoveryFilterBar } from "../components/discovery/discovery-filter-bar.jsx";
+import { ShareButton } from "../components/discovery/share-button.jsx";
 import { Alert } from "../components/ui/alert.jsx";
 import { Badge } from "../components/ui/badge.jsx";
 import { Button } from "../components/ui/button.jsx";
@@ -15,6 +20,7 @@ import { EmptyState } from "../components/ui/empty-state.jsx";
 import { Pagination } from "../components/ui/pagination.jsx";
 import { PosterImage } from "../components/ui/poster-image.jsx";
 import { Skeleton } from "../components/ui/skeleton.jsx";
+import { Toast } from "../components/ui/toast.jsx";
 import { useAuthSession } from "../features/auth/auth-context.jsx";
 import { getDefaultHomeForRole } from "../features/auth/redirect.js";
 import {
@@ -166,6 +172,12 @@ export function MovieDetailPage() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user, isAuthenticated } = useAuthSession();
+  const [shareToastMessage, setShareToastMessage] = useState(
+    /** @type {string | null} */ (null),
+  );
+  const [shareFallback, setShareFallback] = useState(
+    /** @type {{ label: string, url: string } | null} */ (null),
+  );
 
   const isOperational =
     isAuthenticated &&
@@ -224,6 +236,21 @@ export function MovieDetailPage() {
     });
   }
 
+  /** @param {string} message */
+  function handleShareCopied(message) {
+    setShareFallback(null);
+    setShareToastMessage(message);
+  }
+
+  /**
+   * @param {string} label
+   * @param {string} url
+   */
+  function handleShareFallback(label, url) {
+    setShareToastMessage(null);
+    setShareFallback({ label, url });
+  }
+
   return (
     <section
       aria-labelledby={movie ? "movie-detail-heading" : "movie-detail-status"}
@@ -238,6 +265,38 @@ export function MovieDetailPage() {
           <span>Quay lại danh sách</span>
         </Link>
       </div>
+
+      <Toast
+        message={shareToastMessage}
+        onDismiss={() => setShareToastMessage(null)}
+      />
+
+      {shareFallback && (
+        <Alert
+          variant="warning"
+          title={`Không thể tự động sao chép liên kết chia sẻ ${shareFallback.label}`}
+        >
+          <p className="break-all">
+            Vui lòng sao chép thủ công:{" "}
+            <a
+              href={shareFallback.url}
+              className="font-semibold underline"
+            >
+              {shareFallback.url}
+            </a>
+          </p>
+          <div className="mt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              onClick={() => setShareFallback(null)}
+            >
+              Đóng
+            </Button>
+          </div>
+        </Alert>
+      )}
 
       {isOperational && user && (
         <Alert
@@ -303,20 +362,32 @@ export function MovieDetailPage() {
             </div>
 
             <div className="space-y-4">
-              <div className="space-y-2">
-                <h1
-                  id="movie-detail-heading"
-                  className="text-[28px] font-bold leading-tight text-[var(--foreground)] md:text-[32px]"
-                >
-                  {movie.title}
-                </h1>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-2">
+                  <h1
+                    id="movie-detail-heading"
+                    className="text-[28px] font-bold leading-tight text-[var(--foreground)] md:text-[32px]"
+                  >
+                    {movie.title}
+                  </h1>
 
-                <div className="flex flex-wrap items-center gap-2 text-sm text-[var(--muted-foreground)]">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-[var(--foreground)]">
-                    <Clock aria-hidden="true" className="h-4 w-4" />
-                    <span>{movie.durationMinutes} phút</span>
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2 text-sm text-[var(--muted-foreground)]">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[var(--foreground)]">
+                      <Clock aria-hidden="true" className="h-4 w-4" />
+                      <span>{movie.durationMinutes} phút</span>
+                    </span>
+                  </div>
                 </div>
+
+                <ShareButton
+                  sharePath={buildMovieSharePath(movie.id)}
+                  label="Chia sẻ phim"
+                  ariaLabel={`Chia sẻ phim ${movie.title}`}
+                  onCopied={() =>
+                    handleShareCopied("Đã sao chép liên kết chia sẻ phim.")
+                  }
+                  onFallback={(url) => handleShareFallback("phim", url)}
+                />
               </div>
 
               {movie.genres && movie.genres.length > 0 && (
@@ -435,39 +506,70 @@ export function MovieDetailPage() {
                               const timeText = formatCinemaTime(
                                 showtime.scheduledStart,
                               );
+                              const shareShowtimeButton = (
+                                <ShareButton
+                                  compact
+                                  sharePath={buildShowtimeSharePath(showtime.id)}
+                                  ariaLabel={`Chia sẻ suất chiếu ${timeText} · ${String(showtime.format).toUpperCase()} · ${showtime.cinema.name}`}
+                                  onCopied={() =>
+                                    handleShareCopied(
+                                      `Đã sao chép liên kết chia sẻ suất chiếu ${timeText}.`,
+                                    )
+                                  }
+                                  onFallback={(url) =>
+                                    handleShareFallback(
+                                      `suất chiếu ${timeText}`,
+                                      url,
+                                    )
+                                  }
+                                />
+                              );
 
                               if (!showtime.bookable) {
                                 return (
-                                  <button
+                                  <div
                                     key={showtime.id}
-                                    type="button"
-                                    disabled
-                                    className="inline-flex min-h-11 min-w-11 cursor-not-allowed items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--muted)] px-3.5 py-2 text-sm font-medium text-[var(--muted-foreground)] opacity-65"
+                                    className="inline-flex items-center gap-1"
                                   >
-                                    {`${timeText} · Ngừng mở bán`}
-                                  </button>
+                                    <button
+                                      type="button"
+                                      disabled
+                                      className="inline-flex min-h-11 min-w-11 cursor-not-allowed items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--muted)] px-3.5 py-2 text-sm font-medium text-[var(--muted-foreground)] opacity-65"
+                                    >
+                                      {`${timeText} · Ngừng mở bán`}
+                                    </button>
+                                    {shareShowtimeButton}
+                                  </div>
                                 );
                               }
 
                               if (isOperational) {
                                 return (
-                                  <span
+                                  <div
                                     key={showtime.id}
-                                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--muted)] px-3.5 py-2 text-sm font-semibold text-[var(--foreground)]"
+                                    className="inline-flex items-center gap-1"
                                   >
-                                    {`${timeText} · Mở bán`}
-                                  </span>
+                                    <span className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--muted)] px-3.5 py-2 text-sm font-semibold text-[var(--foreground)]">
+                                      {`${timeText} · Mở bán`}
+                                    </span>
+                                    {shareShowtimeButton}
+                                  </div>
                                 );
                               }
 
                               return (
-                                <Link
+                                <div
                                   key={showtime.id}
-                                  to={`/showtimes/${showtime.id}/seats`}
-                                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-[var(--primary)] bg-[var(--card)] px-3.5 py-2 text-sm font-semibold text-[var(--primary)] transition-colors hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                                  className="inline-flex items-center gap-1"
                                 >
-                                  {`${timeText} · Đặt vé`}
-                                </Link>
+                                  <Link
+                                    to={`/showtimes/${showtime.id}/seats`}
+                                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-[var(--primary)] bg-[var(--card)] px-3.5 py-2 text-sm font-semibold text-[var(--primary)] transition-colors hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                                  >
+                                    {`${timeText} · Đặt vé`}
+                                  </Link>
+                                  {shareShowtimeButton}
+                                </div>
                               );
                             })}
                           </div>
