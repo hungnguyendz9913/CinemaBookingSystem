@@ -1,3 +1,4 @@
+import { useBookingDraft } from "./use-booking-draft.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { createsIsolatedSeat, ROLES } from "@cinema-booking-system/shared";
@@ -37,7 +38,9 @@ function SeatSelection({ showtimeId, auth }) {
   const navigate = useNavigate();
   const { authorizedRequest, authApi, user } = auth;
   const [snapshot, setSnapshot] = useState(null);
-  const [selected, setSelected] = useState([]);
+  const [draft, dispatch] = useBookingDraft();
+  const selected = draft.showtimeId === showtimeId ? draft.units : [];
+  useEffect(() => { dispatch({ type: "OPEN_SEATS", showtimeId }); }, [dispatch, showtimeId]);
   const [hold, setHold] = useState(null);
   const [mode, setMode] = useState("loading");
   const [feedback, setFeedback] = useState(null);
@@ -79,21 +82,24 @@ function SeatSelection({ showtimeId, auth }) {
       if (booking?.showtime?.id !== showtimeId || booking?.status !== "pending" || !Array.isArray(booking?.heldUnitIds) ||
         !booking.showtime.bookable || Date.parse(booking.holdExpiresAt) <= Date.parse(booking.serverTime)) {
         remember(null);
+        dispatch({ type: "RESET" });
         setHold(null);
         setFeedback(messages.HOLD_EXPIRED);
         return;
       }
       observeServerTime(booking.serverTime);
-      setSelected(booking.heldUnitIds);
-      setHold({ bookingId, unitIds: booking.heldUnitIds, expiresAt: booking.holdExpiresAt,
-        bookingVersion: booking.bookingVersion, locked: booking.checkoutLocked });
+      const restored = { bookingId, unitIds: booking.heldUnitIds, expiresAt: booking.holdExpiresAt,
+        bookingVersion: booking.bookingVersion, locked: booking.checkoutLocked, showtimeId };
+      dispatch({ type: "ACCEPT_HOLD", hold: restored });
+      setHold(restored);
     } catch (error) {
       if (!alive.current || signal?.aborted) return;
+      dispatch({ type: "RESET" });
       setHold(null);
       if ([401, 404].includes(error?.status)) remember(null);
       setFeedback("Không thể xác minh chỗ đang giữ. Bạn có thể tra cứu đặt chỗ hoặc chọn lại.");
     }
-  }, [request, showtimeId, remember, observeServerTime]);
+  }, [request, showtimeId, remember, observeServerTime, dispatch]);
 
   useEffect(() => {
     alive.current = true;
@@ -104,7 +110,7 @@ function SeatSelection({ showtimeId, auth }) {
       readSnapshot: (signal) => request(`${path}/seats${user ? "" : "?checkout=true"}`, { signal }),
       onSnapshot: (next) => { observeServerTime(next.serverTime); setSnapshot(next); setLoadError(null); },
       onMode: setMode, onError: setLoadError,
-      onInvalidated: () => { setSnapshot(null); setSelected([]); setHold(null); },
+      onInvalidated: () => { setSnapshot(null); dispatch({ type: "RESET" }); setHold(null); },
     });
     sync.current = feed;
     let stored;
@@ -114,7 +120,7 @@ function SeatSelection({ showtimeId, auth }) {
       if (!abort.signal.aborted) void recover(bookingId, abort.signal);
     });
     return () => { alive.current = false; abort.abort(); feed.close(); };
-  }, [path, showtimeId, request, user, storageKey, state?.bookingId, recover, observeServerTime]);
+  }, [path, showtimeId, request, user, storageKey, state?.bookingId, recover, observeServerTime, dispatch]);
 
   const hasClock = Boolean(clock);
   useEffect(() => {
@@ -151,7 +157,7 @@ function SeatSelection({ showtimeId, auth }) {
       if (!alive.current) return;
       observeServerTime(accepted.serverTime);
       setHold(accepted);
-      setSelected(accepted.unitIds);
+      dispatch({ type: "ACCEPT_HOLD", hold: accepted });
       remember(accepted.bookingId);
       attempted.current = null;
       void sync.current?.refresh();
@@ -193,7 +199,7 @@ function SeatSelection({ showtimeId, auth }) {
     {hold && !remaining && <Alert variant="warning">{messages.HOLD_EXPIRED}</Alert>}
     {snapshot && <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)]">
       <SeatMap units={units} selectedIds={finalIds} heldIds={heldIds} disabled={!fresh || !bookable || busy || Boolean(hold?.locked)}
-        onToggle={(id) => setSelected((previous) => previous.includes(id) ? previous.filter((value) => value !== id) : [...previous, id])} />
+        onToggle={(id) => dispatch({ type: "TOGGLE_SEAT", id, showtimeId })} />
       <Card className="space-y-4" aria-labelledby="seat-summary-heading">
         <h2 id="seat-summary-heading" className="text-lg font-semibold">Ghế đã chọn</h2>
         <p>{labels.length ? labels.join(", ") : "Chưa chọn ghế"}</p>

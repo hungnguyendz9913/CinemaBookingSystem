@@ -836,6 +836,7 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
   });
 
   it("rolls back only the showtime migration and can apply it again", async () => {
+    await db.migrate.down({ name: "202612210001_checkout.js" });
     const holdVersionMigration = "202612200001_add_booking_hold_versions_and_replays.js";
     await db.migrate.down({ name: "202612200003_notify_seat_availability_changes.js" });
     await db.migrate.down({ name: "202612200002_create_guest_checkout_sessions.js" });

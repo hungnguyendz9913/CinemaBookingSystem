@@ -375,6 +375,8 @@ describe("Core Admin Pricing & Concession Combo APIs (ADM-17..ADM-24)", () => {
       expect(bookingIndex).toBeGreaterThanOrEqual(0);
       expect(replays).toBeGreaterThan(bookingIndex);
       expect(applied.indexOf(migration)).toBeGreaterThan(replays);
+      await db.migrate.down({ name: "202612210001_checkout.js" });
+      expect(await db.schema.hasTable("concession_selections")).toBe(false);
       await db.migrate.down({ name: migration });
       expect(await db.schema.hasTable("price_tables")).toBe(false);
       expect(
@@ -384,6 +386,7 @@ describe("Core Admin Pricing & Concession Combo APIs (ADM-17..ADM-24)", () => {
         unit_price_vnd: 90000,
       });
       await db.migrate.latest();
+      expect(await db.schema.hasTable("concession_selections")).toBe(true);
       await expect(
         db("seat_selections")
           .where(selection)

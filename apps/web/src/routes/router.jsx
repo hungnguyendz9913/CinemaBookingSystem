@@ -9,7 +9,6 @@ import {
 import { WorkspacePlaceholderPage } from "../pages/workspace-placeholder-page.jsx";
 import {
   GuestOnlyRoute,
-  PublicBookingRoute,
   RequireAuth,
   RouteLoadingFallback,
 } from "./guards.jsx";
@@ -35,21 +34,6 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
             const mod = await import("../pages/movie-detail-page.jsx");
             return { Component: mod.MovieDetailPage };
           },
-        },
-        {
-          path: "showtimes/:showtimeId/seats",
-          element: <PublicBookingRoute />,
-          children: [
-            {
-              index: true,
-              lazy: async () => {
-                const { SeatSelectionRoute } = await import(
-                  "../features/booking/seat-selection.jsx"
-                );
-                return { Component: SeatSelectionRoute };
-              },
-            },
-          ],
         },
         {
           path: "booking-lookup",
@@ -123,6 +107,40 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
           path: "*",
           element: <SystemFeedbackPage mode="not_found" />,
         },
+      ],
+    },
+    {
+      lazy: async () => ({
+        Component: (await import("../components/shells/checkout-shell.jsx"))
+          .CheckoutShell,
+      }),
+      ErrorBoundary: SystemErrorBoundary,
+      HydrateFallback: RouteLoadingFallback,
+      children: [
+        {
+          path: "/showtimes/:showtimeId/seats",
+          lazy: async () => {
+            const { SeatSelectionRoute } = await import(
+              "../features/booking/seat-selection.jsx"
+            );
+            return { Component: SeatSelectionRoute };
+          },
+        },
+        ...["concessions", "review"].map((step) => ({
+          path: "/checkout/:bookingId/" + step,
+          lazy: async () => {
+            const [{ CheckoutRoute }, routeHandlers] = await Promise.all([
+              import("../features/booking/checkout.jsx"),
+              import("../features/booking/checkout-route.js"),
+            ]);
+            return {
+              Component: CheckoutRoute,
+              loader: routeHandlers.checkoutLoader,
+              action: routeHandlers.checkoutAction,
+              shouldRevalidate: routeHandlers.checkoutShouldRevalidate,
+            };
+          },
+        })),
       ],
     },
     {

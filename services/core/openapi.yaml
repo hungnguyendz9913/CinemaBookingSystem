@@ -101,6 +101,7 @@ components:
             - "IDEMPOTENCY_CONFLICT"
             - "OPERATION_PENDING"
             - "BOOKING_VERSION_CONFLICT"
+            - "QUOTE_CHANGED"
             - "CHECKOUT_LOCKED"
             - "HOLD_EXPIRED"
             - "INVALID_SEAT_SELECTION"
@@ -2175,6 +2176,321 @@ components:
         - "expiresAt"
         - "serverTime"
         - "seatVersion"
+    Booking:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        bookingVersion:
+          type: "string"
+        status:
+          type: "string"
+          enum:
+            - "pending"
+            - "confirmed"
+            - "expired"
+            - "cancelled"
+        showtime:
+          type: "object"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            movieId:
+              type: "string"
+              format: "uuid"
+            movieTitle:
+              type: "string"
+            cinema:
+              type: "object"
+              properties:
+                id:
+                  type: "string"
+                  format: "uuid"
+                name:
+                  type: "string"
+              required:
+                - "id"
+                - "name"
+            roomName:
+              type: "string"
+            scheduledStart:
+              type: "string"
+              format: "date-time"
+            format:
+              type: "string"
+              enum:
+                - "2d"
+                - "3d"
+                - "imax"
+            bookable:
+              type: "boolean"
+          required:
+            - "id"
+            - "movieId"
+            - "movieTitle"
+            - "cinema"
+            - "roomName"
+            - "scheduledStart"
+            - "format"
+            - "bookable"
+        serverTime:
+          type: "string"
+          format: "date-time"
+        holdExpiresAt:
+          type: "string"
+          format: "date-time"
+        heldUnitIds:
+          type: "array"
+          items:
+            type: "string"
+            format: "uuid"
+        seatLabels:
+          type: "array"
+          items:
+            type: "string"
+        checkoutLocked:
+          type: "boolean"
+        contact:
+          type:
+            - "object"
+            - "null"
+          properties:
+            fullName:
+              type: "string"
+              minLength: 1
+              maxLength: 150
+            email:
+              type: "string"
+              maxLength: 255
+              format: "email"
+            phone:
+              type:
+                - "string"
+                - "null"
+              minLength: 7
+              maxLength: 16
+              pattern: "^\\+?[0-9]{7,15}$"
+              description: "Normalized contact phone (7–15 digits with an optional leading +) or null."
+          required:
+            - "fullName"
+            - "email"
+            - "phone"
+        concessions:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              comboId:
+                type: "string"
+                format: "uuid"
+              quantity:
+                type: "integer"
+                minimum: 0
+                maximum: 2147483647
+            required:
+              - "comboId"
+              - "quantity"
+        reviewStatus:
+          type: "string"
+          enum:
+            - "ready"
+            - "contact_required"
+            - "pricing_unavailable"
+            - "pricing_conflict"
+            - "combo_unavailable"
+            - "locked"
+            - "ineligible"
+        quote:
+          type:
+            - "object"
+            - "null"
+          properties:
+            reviewVersion:
+              type: "string"
+            seats:
+              type: "array"
+              items:
+                type: "object"
+                properties:
+                  unitId:
+                    type: "string"
+                    format: "uuid"
+                  seatLabels:
+                    type: "array"
+                    items:
+                      type: "string"
+                  unitPriceVnd:
+                    type: "integer"
+                required:
+                  - "unitId"
+                  - "seatLabels"
+                  - "unitPriceVnd"
+            concessions:
+              type: "array"
+              items:
+                type: "object"
+                properties:
+                  comboId:
+                    type: "string"
+                    format: "uuid"
+                  quantity:
+                    type: "integer"
+                    minimum: 0
+                    maximum: 2147483647
+                  name:
+                    type: "string"
+                  unitPriceVnd:
+                    type: "integer"
+                required:
+                  - "comboId"
+                  - "quantity"
+                  - "name"
+                  - "unitPriceVnd"
+            seatSubtotalVnd:
+              type: "integer"
+            concessionSubtotalVnd:
+              type: "integer"
+            totalVnd:
+              type: "integer"
+          required:
+            - "reviewVersion"
+            - "seats"
+            - "concessions"
+            - "seatSubtotalVnd"
+            - "concessionSubtotalVnd"
+            - "totalVnd"
+        unavailableComboIds:
+          type: "array"
+          items:
+            type: "string"
+            format: "uuid"
+        allowedPaymentModes:
+          type: "array"
+          items:
+            type: "string"
+            enum:
+              - "simulated"
+              - "vnpay_sandbox"
+        latestAttempt:
+          type:
+            - "object"
+            - "null"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            mode:
+              type: "string"
+              enum:
+                - "simulated"
+                - "vnpay_sandbox"
+            status:
+              type: "string"
+              enum:
+                - "pending"
+                - "succeeded"
+                - "failed"
+            amountVnd:
+              type: "integer"
+            amountCollectedVnd:
+              type:
+                - "integer"
+                - "null"
+            confirmation:
+              type: "string"
+              enum:
+                - "pending"
+                - "accepted"
+                - "unusable"
+                - "not_applicable"
+            compensation:
+              type: "string"
+              enum:
+                - "none"
+                - "required"
+                - "completed"
+          required:
+            - "id"
+            - "mode"
+            - "status"
+            - "amountVnd"
+            - "amountCollectedVnd"
+            - "confirmation"
+            - "compensation"
+        canStartNewAttempt:
+          type: "boolean"
+        compensations:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              attemptId:
+                type: "string"
+                format: "uuid"
+              kind:
+                type: "string"
+                enum:
+                  - "refund"
+                  - "reversal"
+              amountVnd:
+                type: "integer"
+              status:
+                type: "string"
+                enum:
+                  - "required"
+                  - "completed"
+              completedAt:
+                type:
+                  - "string"
+                  - "null"
+                format: "date-time"
+            required:
+              - "attemptId"
+              - "kind"
+              - "amountVnd"
+              - "status"
+              - "completedAt"
+        tickets:
+          type: "object"
+          properties:
+            available:
+              type: "boolean"
+            count:
+              type: "integer"
+            emailStatus:
+              type: "string"
+              enum:
+                - "not_queued"
+                - "queued"
+                - "submitted"
+                - "failed"
+                - "unknown"
+          required:
+            - "available"
+            - "count"
+            - "emailStatus"
+      required:
+        - "id"
+        - "bookingVersion"
+        - "status"
+        - "showtime"
+        - "serverTime"
+        - "holdExpiresAt"
+        - "heldUnitIds"
+        - "seatLabels"
+        - "checkoutLocked"
+        - "contact"
+        - "concessions"
+        - "reviewStatus"
+        - "quote"
+        - "unavailableComboIds"
+        - "allowedPaymentModes"
+        - "latestAttempt"
+        - "canStartNewAttempt"
+        - "compensations"
+        - "tickets"
   parameters: {}
 paths:
   "/api/v1/admin/price-tables":
@@ -5662,6 +5978,495 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         429:
           description: "Request rate limit or active-hold cap exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/bookings/{bookingId}/concession-options":
+    get:
+      tags:
+        - "Checkout"
+      security:
+        - BearerAuth: []
+        - GuestCheckout: []
+      operationId: "listConcessionOptions"
+      summary: "List active combos by name (BKG-03)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "bookingId"
+          in: "path"
+        - schema:
+            type: "integer"
+            exclusiveMinimum: 0
+            default: 1
+          required: false
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            default: 20
+          required: false
+          name: "pageSize"
+          in: "query"
+        - schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
+          required: false
+          name: "q"
+          in: "query"
+      responses:
+        200:
+          description: "Authorized current resource"
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                properties:
+                  items:
+                    type: "array"
+                    items:
+                      type: "object"
+                      properties:
+                        id:
+                          type: "string"
+                          format: "uuid"
+                        name:
+                          type: "string"
+                        description:
+                          type:
+                            - "string"
+                            - "null"
+                        unitPriceVnd:
+                          type: "integer"
+                      required:
+                        - "id"
+                        - "name"
+                        - "description"
+                        - "unitPriceVnd"
+                  page:
+                    type: "integer"
+                    minimum: 1
+                  pageSize:
+                    type: "integer"
+                    minimum: 1
+                    maximum: 100
+                  totalItems:
+                    type: "integer"
+                    minimum: 0
+                required:
+                  - "items"
+                  - "page"
+                  - "pageSize"
+                  - "totalItems"
+        400:
+          description: "Invalid JSON, content type or idempotency key."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing or expired credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Disallowed role or origin."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Booking not found or outside authorized scope."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Ineligible hold, stale version, unavailable combo or pricing, locked checkout, changed quote or conflicting replay."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid fields, duplicate combos or amount overflow."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "IP rate limit exceeded."
+          headers:
+            Retry-After:
+              description: "Seconds until retry when known."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/bookings/{bookingId}":
+    get:
+      tags:
+        - "Checkout"
+      security:
+        - BearerAuth: []
+        - GuestCheckout: []
+      operationId: "getBooking"
+      summary: "Read the authoritative booking (BKG-04)"
+      description: "An unpriceable stored selection returns a null quote and its current booking version. Remove or replace invalid concessions before confirmation. Overflow on writes returns 422."
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "bookingId"
+          in: "path"
+      responses:
+        200:
+          description: "Authorized current resource"
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Booking"
+        400:
+          description: "Invalid JSON, content type or idempotency key."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing or expired credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Disallowed role or origin."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Booking not found or outside authorized scope."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Ineligible hold, stale version, unavailable combo or pricing, locked checkout, changed quote or conflicting replay."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid fields, duplicate combos or amount overflow."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "IP rate limit exceeded."
+          headers:
+            Retry-After:
+              description: "Seconds until retry when known."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/bookings/{bookingId}/checkout":
+    patch:
+      tags:
+        - "Checkout"
+      security:
+        - BearerAuth: []
+        - GuestCheckout: []
+      operationId: "updateCheckout"
+      summary: "Edit and reprice checkout (BKG-05)"
+      description: "Supply contact or concessions or both. Unique combo IDs replace the selection. Zero removes a combo. Guest writes require an allowed Origin."
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "bookingId"
+          in: "path"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                expectedVersion:
+                  type: "string"
+                  minLength: 1
+                contact:
+                  type: "object"
+                  properties:
+                    fullName:
+                      type: "string"
+                      minLength: 1
+                      maxLength: 150
+                      pattern: "\\S"
+                    email:
+                      type: "string"
+                      maxLength: 255
+                      format: "email"
+                    phone:
+                      type:
+                        - "string"
+                        - "null"
+                      maxLength: 30
+                      pattern: "^\\s*[ ()-]*(?:\\+[ ()-]*)?(?:[0-9][ ()-]*){7,15}\\s*$"
+                      description: "Optional contact phone (max 30 raw characters). Trimmed with spaces, parentheses, and hyphens removed; requires 7–15 digits with an optional leading +. Use null to clear; blank strings are rejected."
+                  required:
+                    - "fullName"
+                    - "email"
+                  additionalProperties: false
+                concessions:
+                  type: "array"
+                  items:
+                    type: "object"
+                    properties:
+                      comboId:
+                        type: "string"
+                        format: "uuid"
+                      quantity:
+                        type: "integer"
+                        minimum: 0
+                        maximum: 2147483647
+                    required:
+                      - "comboId"
+                      - "quantity"
+                    additionalProperties: false
+              required:
+                - "expectedVersion"
+              additionalProperties: false
+              anyOf:
+                - required:
+                    - "contact"
+                - required:
+                    - "concessions"
+      responses:
+        200:
+          description: "Authorized current resource"
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Booking"
+        400:
+          description: "Invalid JSON, content type or idempotency key."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing or expired credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Disallowed role or origin."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Booking not found or outside authorized scope."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Ineligible hold, stale version, unavailable combo or pricing, locked checkout, changed quote or conflicting replay."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid fields, duplicate combos or amount overflow."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "IP rate limit exceeded."
+          headers:
+            Retry-After:
+              description: "Seconds until retry when known."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/bookings/{bookingId}/checkout-confirmation":
+    post:
+      tags:
+        - "Checkout"
+      security:
+        - BearerAuth: []
+        - GuestCheckout: []
+      operationId: "confirmCheckout"
+      summary: "Lock the current review atomically (BKG-06)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "bookingId"
+          in: "path"
+        - schema:
+            type: "string"
+            pattern: "^[A-Za-z0-9_-]{16,128}$"
+          required: true
+          name: "Idempotency-Key"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                expectedVersion:
+                  type: "string"
+                  minLength: 1
+                reviewVersion:
+                  type: "string"
+                  minLength: 1
+              required:
+                - "expectedVersion"
+                - "reviewVersion"
+              additionalProperties: false
+      responses:
+        200:
+          description: "Authorized current resource"
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Booking"
+        400:
+          description: "Invalid JSON, content type or idempotency key."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing or expired credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Disallowed role or origin."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Booking not found or outside authorized scope."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Ineligible hold, stale version, unavailable combo or pricing, locked checkout, changed quote or conflicting replay."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid fields, duplicate combos or amount overflow."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "IP rate limit exceeded."
+          headers:
+            Retry-After:
+              description: "Seconds until retry when known."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
           content:
             "application/json":
               schema:
