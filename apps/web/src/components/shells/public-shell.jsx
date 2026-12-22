@@ -13,7 +13,7 @@ function navLinkClasses({ isActive }) {
     "inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-sm font-semibold transition-colors",
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]",
     isActive
-      ? "bg-[var(--muted)] text-[var(--primary)] underline decoration-2 underline-offset-4"
+      ? "bg-[var(--error-bg)] text-[var(--primary)]"
       : "text-[var(--foreground)] hover:bg-[var(--muted)]",
   );
 }
@@ -107,7 +107,7 @@ export function PublicShell({ children = undefined } = {}) {
       </a>
 
       <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--card)]">
-        <div className="mx-auto flex min-h-16 w-full max-w-[1200px] items-center justify-between gap-4 px-4 md:px-6 xl:px-8">
+        <div className="mx-auto flex min-h-16 w-full items-center justify-between gap-4 px-4 md:px-6 xl:px-10 2xl:px-12">
           <Link
             to="/"
             className="inline-flex min-h-11 items-center gap-2 rounded-lg text-lg font-bold tracking-tight text-[var(--foreground)]"
@@ -241,7 +241,7 @@ export function PublicShell({ children = undefined } = {}) {
       <main
         id="main-content"
         tabIndex={-1}
-        className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-6 md:px-6 xl:px-8"
+        className="w-full flex-1 px-4 py-6 md:px-6 xl:px-10 2xl:px-12"
       >
         {lastReason === "logout_failed" && location.pathname !== "/sign-in" && (
           <Alert
@@ -272,7 +272,7 @@ export function PublicShell({ children = undefined } = {}) {
       </main>
 
       <footer className="border-t border-[var(--border-subtle)] bg-[var(--card)] py-6 text-sm text-[var(--muted-foreground)]">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-2 px-4 sm:flex-row sm:items-center sm:justify-between md:px-6 xl:px-8">
+        <div className="mx-auto flex w-full flex-col gap-2 px-4 sm:flex-row sm:items-center sm:justify-between md:px-6 xl:px-10 2xl:px-12">
           <p className="font-medium text-[var(--foreground)]">
             Cinema Booking — Hệ thống đặt vé xem phim
           </p>

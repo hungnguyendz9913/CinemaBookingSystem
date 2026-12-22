@@ -4,12 +4,17 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
 } from "react";
 import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
 import { defaultAuthApi } from "./api.js";
+import {
+  registerRouterBridge,
+  unregisterRouterBridge,
+} from "./router-bridge.js";
 import {
   AUTH_ACTIONS,
   authReducer,
@@ -49,9 +54,18 @@ export function AuthSessionProvider({
   const accessTokenRef = useRef(initialState.accessToken);
   const activeUserRef = useRef(initialState.user ?? null);
   const sessionGenerationRef = useRef(0);
+  const bridgeIdRef = useRef(Symbol("auth-router-bridge"));
+  /** @type {import("react").MutableRefObject<Set<() => void>>} */
+  const authReadyWaitersRef = useRef(new Set());
   useEffect(() => {
     stateRef.current = state;
     activeUserRef.current = state.user ?? null;
+    if (state.status !== "idle" && state.status !== "checking") {
+      for (const resolve of authReadyWaitersRef.current) {
+        resolve();
+      }
+      authReadyWaitersRef.current.clear();
+    }
   }, [state]);
 
   const dispatchState = useCallback(
@@ -310,6 +324,57 @@ export function AuthSessionProvider({
   const clearLastReason = useCallback(() => {
     dispatchState({ type: AUTH_ACTIONS.CLEAR_REASON });
   }, [dispatchState]);
+
+  const authorizedRequestRef = useRef(authorizedRequest);
+  const authApiRef = useRef(authApi);
+  useLayoutEffect(() => {
+    authorizedRequestRef.current = authorizedRequest;
+    authApiRef.current = authApi;
+  }, [authorizedRequest, authApi]);
+
+  useLayoutEffect(() => {
+    const id = bridgeIdRef.current;
+    registerRouterBridge({
+      id,
+      queryClient,
+      getAuth: () => ({
+        status: stateRef.current.status,
+        user: stateRef.current.user,
+        isChecking:
+          stateRef.current.status === "idle" ||
+          stateRef.current.status === "checking",
+        authorizedRequest: authorizedRequestRef.current,
+        authApi: authApiRef.current,
+      }),
+      waitUntilAuthReady: (signal) => {
+        if (
+          stateRef.current.status !== "idle" &&
+          stateRef.current.status !== "checking"
+        ) {
+          return Promise.resolve();
+        }
+        return new Promise((resolve, reject) => {
+          if (signal?.aborted) {
+            reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+            return;
+          }
+          function onReady() {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+          }
+          function onAbort() {
+            authReadyWaitersRef.current.delete(onReady);
+            reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+          }
+          authReadyWaitersRef.current.add(onReady);
+          signal?.addEventListener("abort", onAbort, { once: true });
+        });
+      },
+    });
+    return () => {
+      unregisterRouterBridge(id);
+    };
+  }, [queryClient]);
 
   const value = useMemo(
     () => ({

@@ -31,10 +31,10 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
       children: [
         { index: true, Component: HomePage },
         {
-          path: "showtimes/:showtimeId/seats",
+          path: "movies/:movieId",
           lazy: async () => {
-            const { SeatSelectionRoute } = await import("../features/booking/seat-selection.jsx");
-            return { Component: SeatSelectionRoute };
+            const mod = await import("../pages/movie-detail-page.jsx");
+            return { Component: mod.MovieDetailPage };
           },
         },
         {
@@ -105,6 +105,40 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
           path: "*",
           element: <SystemFeedbackPage mode="not_found" />,
         },
+      ],
+    },
+    {
+      lazy: async () => ({
+        Component: (await import("../components/shells/checkout-shell.jsx"))
+          .CheckoutShell,
+      }),
+      ErrorBoundary: PublicErrorBoundary,
+      HydrateFallback: RouteLoadingFallback,
+      children: [
+        {
+          path: "/showtimes/:showtimeId/seats",
+          lazy: async () => {
+            const { SeatSelectionRoute } = await import(
+              "../features/booking/seat-selection.jsx"
+            );
+            return { Component: SeatSelectionRoute };
+          },
+        },
+        ...["concessions", "review"].map((step) => ({
+          path: "/checkout/:bookingId/" + step,
+          lazy: async () => {
+            const [{ CheckoutRoute }, routeHandlers] = await Promise.all([
+              import("../features/booking/checkout.jsx"),
+              import("../features/booking/checkout-route.js"),
+            ]);
+            return {
+              Component: CheckoutRoute,
+              loader: routeHandlers.checkoutLoader,
+              action: routeHandlers.checkoutAction,
+              shouldRevalidate: routeHandlers.checkoutShouldRevalidate,
+            };
+          },
+        })),
       ],
     },
     {

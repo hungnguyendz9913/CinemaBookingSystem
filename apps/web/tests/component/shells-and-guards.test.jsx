@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -121,10 +121,14 @@ describe("PublicShell — Guest vs Customer navigation and mobile 360px drawer",
     const nav = await screen.findByRole("navigation", {
       name: /điều hướng chính/i,
     });
-    expect(within(nav).getByRole("link", { name: "Phim" })).toHaveAttribute(
-      "href",
-      "/",
-    );
+    const moviesLink = within(nav).getByRole("link", { name: "Phim" });
+    expect(moviesLink).toHaveAttribute("href", "/");
+    expect(moviesLink.className).toContain("bg-[var(--error-bg)]");
+    expect(moviesLink.className).toContain("text-[var(--primary)]");
+    expect(moviesLink.className).not.toMatch(/underline/);
+    const mainEl = screen.getByRole("main");
+    expect(mainEl.className).toContain("w-full");
+    expect(mainEl.className).not.toMatch(/max-w-/);
     expect(
       within(nav).getByRole("link", { name: "Tra cứu vé" }),
     ).toHaveAttribute("href", "/booking-lookup");
@@ -1418,6 +1422,699 @@ describe("SCR-BKG-01 seat selection", () => {
     units: [{ unitId, seatType: "regular", status: "available", slots: [{ label: "A1", gridX: 0, gridY: 0, rowLabel: "A", segmentIndex: 0 }] }],
   };
 
+  it("reconciles a lost confirmation response before allowing another action", async () => {
+    const user = userEvent.setup();
+    let locked = false;
+    const requestAuthorized = vi.fn(async (_url, opts) => {
+      if (opts?.method === "POST") {
+        locked = true;
+        throw new Error("lost response");
+      }
+      return { ...review, checkoutLocked: locked, reviewStatus: locked ? "locked" : "ready" };
+    });
+    renderApp({
+      initialEntries: ["/checkout/" + bookingId + "/review"],
+      initialAuthState: authedState(DEMO_USERS.customer),
+      authApi: { requestAuthorized },
+    });
+    await user.click(await screen.findByRole("button", { name: /Xác nhận & Thanh toán/ }));
+    expect(await screen.findByText(/Đặt chỗ đã được khóa/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Xác nhận & Thanh toán/ })).toBeNull();
+    expect(requestAuthorized.mock.calls.filter(([, opts]) => opts?.method === "POST")).toHaveLength(1);
+  });
+  const review = {
+    id: bookingId,
+    bookingVersion: "b1",
+    status: "pending",
+    ...snapshot,
+    holdExpiresAt: "2030-12-20T11:10:00Z",
+    seatLabels: ["A1"],
+    concessions: [],
+    contact: { fullName: "An", email: "an@example.test", phone: null },
+    reviewStatus: "ready",
+    quote: {
+      reviewVersion: "q1",
+      seats: [{ seatLabels: ["A1"], unitId, unitPriceVnd: 90000 }],
+      concessions: [],
+      totalVnd: 90000,
+      seatSubtotalVnd: 90000,
+      concessionSubtotalVnd: 0,
+    },
+  };
+  describe("SCR-BKG-02/03 recovery", () => {
+    const reviewPath = "/checkout/" + bookingId + "/review";
+    /** @param {(url:string, options?: {method?:string,body?:object,idempotencyKey?:string})=>Promise<unknown>} handler */
+    function mount(handler, path = reviewPath) {
+      const requestAuthorized = vi.fn(handler);
+      const { router } = renderApp({
+        initialEntries: [path],
+        initialAuthState: authedState(DEMO_USERS.customer),
+        authApi: { requestAuthorized },
+      });
+      return { user: userEvent.setup(), router, requestAuthorized };
+    }
+    const confirm = () => screen.findByRole("button", { name: /Xác nhận & Thanh toán/ });
+    it("honors Retry-After on a rate limited booking read", async () => {
+      mount(async () => {
+        throw { status: 429, retryAfterSeconds: 30 };
+      });
+      expect(await screen.findByRole("button", { name: "Thử lại" })).toBeDisabled();
+      expect(screen.getByText(/quá nhiều yêu cầu/i)).toBeVisible();
+    });
+    it("does not navigate away from another screen after a slow checkout patch", async () => {
+      let resolve;
+      const { user, router } = mount(async (url, opts) => {
+        if (url.includes("concession-options")) return { items: [], totalItems: 0 };
+        if (opts?.method === "PATCH")
+          return new Promise((done) => {
+            resolve = done;
+          });
+        return review;
+      }, concessionsPath);
+      await user.click(await screen.findByRole("button", { name: /Tiếp tục kiểm tra thông tin/ }));
+      await waitFor(() => expect(resolve).toBeTypeOf("function"));
+      await act(async () => router.navigate("/booking-lookup"));
+      await act(async () => resolve({ ...review, bookingVersion: "b2" }));
+      expect(router.state.location.pathname).toBe("/booking-lookup");
+    });
+    it("blocks immediate retries after 429", async () => {
+      const { user, requestAuthorized } = mount(async (_, opts) => {
+        if (opts?.method === "POST") throw { status: 429, retryAfterSeconds: 60 };
+        return review;
+      });
+      await user.click(await confirm());
+      expect(await screen.findByText(/quá nhiều yêu cầu/i)).toBeVisible();
+      expect(await confirm()).toBeDisabled();
+      await user.click(await confirm());
+      expect(requestAuthorized.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(1);
+    });
+    it("preserves invalid server input and associates the field error", async () => {
+      const { user } = mount(async (_, opts) => {
+        if (opts?.method === "PATCH")
+          throw { status: 422, details: [{ field: "contact.email", message: "invalid" }] };
+        return review;
+      });
+      const email = await screen.findByDisplayValue(review.contact.email);
+      await user.clear(email);
+      await user.type(email, "new@example.test");
+      await user.click(await confirm());
+      await waitFor(() => expect(email).toHaveAttribute("aria-invalid", "true"));
+      expect(email).toHaveValue("new@example.test");
+      expect(email).toHaveAccessibleDescription(/email/i);
+    });
+    it("keeps the summary while reconciling the lock on tab resume", async () => {
+      let resolve;
+      let resumed = false;
+      mount(async () =>
+        resumed
+          ? new Promise((done) => {
+              resolve = done;
+            })
+          : review,
+      );
+      await confirm();
+      resumed = true;
+      act(() => window.dispatchEvent(new Event("pageshow")));
+      expect(await screen.findByText(/Đang cập nhật đặt chỗ/)).toBeVisible();
+      expect(screen.getByDisplayValue(review.contact.email)).toBeVisible();
+      expect(await confirm()).toBeDisabled();
+      await act(async () => resolve({ ...review, checkoutLocked: true, reviewStatus: "locked" }));
+      expect(await screen.findByText(/Đặt chỗ đã được khóa/)).toBeVisible();
+      expect(screen.getByDisplayValue(review.contact.email)).toHaveAttribute("readonly");
+    });
+    it("warns before discarding contact changes", async () => {
+      const { user } = mount(async () => review);
+      await user.type(await screen.findByDisplayValue("An"), " Na");
+      await user.click(screen.getByRole("link", { name: /Quay lại chỉnh bắp nước/ }));
+      expect(await screen.findByRole("button", { name: "Bỏ thay đổi" })).toBeVisible();
+      await user.keyboard("{Escape}");
+      expect(screen.getByDisplayValue("An Na")).toBeVisible();
+    });
+    it("routes lost authorization to safe lookup", async () => {
+      const { router } = mount(async () => {
+        throw { status: 404 };
+      });
+      await waitFor(() => expect(router.state.location.pathname).toBe("/booking-lookup"));
+      expect(screen.queryByDisplayValue(review.contact.email)).toBeNull();
+    });
+    it("identifies unavailable selections and prevents confirmation", async () => {
+      mount(async () => ({
+        ...review,
+        concessions: [{ comboId: unitId, quantity: 2 }],
+        unavailableComboIds: [unitId],
+        quote: null,
+        reviewStatus: "combo_unavailable",
+      }));
+      expect(await screen.findByText(new RegExp(unitId))).toHaveTextContent(/× 2/);
+      expect(screen.getByRole("button", { name: /Xác nhận & Thanh toán/ })).toBeDisabled();
+    });
+    it("allows removing an overflowing line without guessing a total", async () => {
+      let saved = false;
+      const { user, requestAuthorized } = mount(async (url, opts) => {
+        if (url.includes("concession-options"))
+          return { items: [{ id: unitId, name: "Bắp", unitPriceVnd: 1100000000 }], totalItems: 1 };
+        if (opts?.method === "PATCH") saved = true;
+        return saved
+          ? { ...review, bookingVersion: "b2" }
+          : {
+              ...review,
+              reviewStatus: "pricing_unavailable",
+              quote: null,
+              concessions: [{ comboId: unitId, quantity: 2 }],
+            };
+      }, concessionsPath);
+      const remove = await screen.findByRole("button", { name: "Bỏ Bắp" });
+      expect(screen.getByRole("button", { name: /Tiếp tục kiểm tra thông tin/ })).toBeDisabled();
+      await user.click(remove);
+      await user.click(screen.getByRole("button", { name: /Tiếp tục kiểm tra thông tin/ }));
+      await confirm();
+      expect(requestAuthorized.mock.calls.find(([, o]) => o?.method === "PATCH")[1].body).toEqual({
+        expectedVersion: "b1",
+        concessions: [],
+      });
+    });
+    it("requires the same key after a lost response and a failed verification", async () => {
+      let reads = 0;
+      const keys = [];
+      const { user } = mount(async (_, opts) => {
+        if (opts?.method === "POST") {
+          keys.push(opts.idempotencyKey);
+          if (keys.length === 1) throw { status: 504 };
+          return { ...review, checkoutLocked: true, reviewStatus: "locked" };
+        }
+        if (++reads === 2) throw { status: 503 };
+        return review;
+      });
+      await user.click(await confirm());
+      await user.click(await screen.findByRole("button", { name: "Thử lại" }));
+      await user.click(await confirm());
+      await screen.findByText(/Đặt chỗ đã được khóa/);
+      expect(keys).toHaveLength(2);
+      expect(keys[0]).toBeTruthy();
+      expect(keys[0]).toBe(keys[1]);
+    });
+
+    describe("Issue #41 regression fixes, CheckoutShell & Figma alignment", () => {
+      it("does not queue or send checkout confirmation after leaving an offline page", async () => {
+        const { user, router, requestAuthorized } = mount(async () => review);
+        const btn = await screen.findByRole("button", { name: /Xác nhận/ });
+        try {
+          act(() => onlineManager.setOnline(false));
+          await waitFor(() => expect(btn).toBeDisabled());
+          await user.click(btn);
+          expect(requestAuthorized.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(0);
+          await act(async () => {
+            await router.navigate("/booking-lookup");
+          });
+          await act(async () => {
+            onlineManager.setOnline(true);
+            await new Promise((r) => setTimeout(r, 150));
+          });
+          expect(requestAuthorized.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(0);
+        } finally {
+          act(() => onlineManager.setOnline(true));
+        }
+      });
+
+      it("does not queue or send concession PATCH after leaving an offline page", async () => {
+        const { user, router, requestAuthorized } = mount(
+          async (url) => (url.includes("concession-options") ? { items: [], page: 1, pageSize: 100, totalItems: 0 } : review),
+          concessionsPath,
+        );
+        const btn = await screen.findByRole("button", { name: /Tiếp tục/ });
+        await waitFor(() => expect(btn).toBeEnabled());
+        try {
+          act(() => onlineManager.setOnline(false));
+          await waitFor(() => expect(btn).toBeDisabled());
+          await user.click(btn);
+          expect(requestAuthorized.mock.calls.filter(([, o]) => o?.method === "PATCH")).toHaveLength(0);
+          await act(async () => {
+            await router.navigate("/booking-lookup");
+          });
+          await act(async () => {
+            onlineManager.setOnline(true);
+            await new Promise((r) => setTimeout(r, 150));
+          });
+          expect(requestAuthorized.mock.calls.filter(([, o]) => o?.method === "PATCH")).toHaveLength(0);
+        } finally {
+          act(() => onlineManager.setOnline(true));
+        }
+      });
+
+      it("explains offline read failure rather than hanging on infinite loading", async () => {
+        try {
+          act(() => onlineManager.setOnline(false));
+          mount(async () => review);
+          expect(await screen.findByRole("alert")).toHaveTextContent(/mạng|ngoại tuyến|kết nối/i);
+          expect(screen.queryByText("Đang tải đặt chỗ…")).toBeNull();
+          expect(screen.getByRole("button", { name: "Thử lại" })).toBeInTheDocument();
+        } finally {
+          act(() => onlineManager.setOnline(true));
+        }
+      });
+
+      it("retains previous booking summary marked stale and locks writes when background refresh fails", async () => {
+        let reads = 0;
+        mount(async () => {
+          if (reads++ > 0) throw new Error("network");
+          return review;
+        });
+        const btn = await screen.findByRole("button", { name: /Xác nhận/ });
+        expect(screen.getAllByText(/River/).length).toBeGreaterThan(0);
+        act(() => window.dispatchEvent(new Event("pageshow")));
+        expect(await screen.findByRole("button", { name: "Thử lại" })).toBeVisible();
+        expect(screen.getAllByText(/River/).length).toBeGreaterThan(0);
+        expect(screen.getByRole("alert")).toHaveTextContent(/cũ|kết nối|cập nhật/i);
+        expect(btn).toBeDisabled();
+      });
+
+      it("preserves unsaved contact edits and shows conflict warning when another tab updates booking version", async () => {
+        let reads = 0;
+        const { user } = mount(async () =>
+          reads++ > 0
+            ? { ...review, bookingVersion: "b2", quote: { ...review.quote, reviewVersion: "q2" } }
+            : review,
+        );
+        const nameInput = await screen.findByDisplayValue("An");
+        await user.type(nameInput, " Local");
+        expect(nameInput).toHaveValue("An Local");
+        act(() => window.dispatchEvent(new Event("pageshow")));
+        await waitFor(() => expect(reads).toBeGreaterThan(1));
+        expect(await screen.findByText(/đã thay đổi/i)).toBeVisible();
+        expect(screen.getByDisplayValue("An Local")).toBeVisible();
+        await user.click(screen.getByRole("button", { name: /Dùng dữ liệu mới nhất/i }));
+        expect(await screen.findByDisplayValue("An")).toBeVisible();
+      });
+
+      it("preserves unsaved combo quantities and warns when another tab updates booking version", async () => {
+        let reads = 0;
+        const item = { id: unitId, name: "Pop", description: "1 Bắp", unitPriceVnd: 30000 };
+        const { user } = mount(async (url) => {
+          if (url.includes("concession-options")) {
+            return { items: [item], page: 1, pageSize: 100, totalItems: 1 };
+          }
+          return reads++ > 0
+            ? { ...review, bookingVersion: "b2", quote: { ...review.quote, reviewVersion: "q2" } }
+            : review;
+        }, concessionsPath);
+        await user.click(await screen.findByRole("button", { name: "Tăng Pop" }));
+        expect(screen.getByLabelText("Số lượng Pop")).toHaveTextContent("1");
+        act(() => window.dispatchEvent(new Event("pageshow")));
+        await waitFor(() => expect(reads).toBeGreaterThan(1));
+        expect(await screen.findByText(/đã thay đổi/i)).toBeVisible();
+        expect(screen.getByLabelText("Số lượng Pop")).toHaveTextContent("1");
+      });
+
+      it("renders consistent AUTH-09 forbidden feedback on POST 403 without redirecting to lookup", async () => {
+        const { user, router } = mount(async (_, opts) => {
+          if (opts?.method === "POST") throw { status: 403, code: "AUTH_FORBIDDEN" };
+          return review;
+        });
+        await user.click(await screen.findByRole("button", { name: /Xác nhận/ }));
+        expect(await screen.findByRole("heading", { name: "Không có quyền truy cập" })).toBeVisible();
+        expect(router.state.location.pathname).not.toBe("/booking-lookup");
+        expect(screen.queryByDisplayValue(review.contact.email)).toBeNull();
+      });
+
+      it("renders AUTH-10 feedback on PATCH 403 AUTH_ORIGIN_FORBIDDEN without redirecting to lookup", async () => {
+        const { user, router } = mount(
+          async (url, opts) => {
+            if (url.includes("concession-options")) return { items: [], page: 1, pageSize: 100, totalItems: 0 };
+            if (opts?.method === "PATCH") throw { status: 403, code: "AUTH_ORIGIN_FORBIDDEN" };
+            return review;
+          },
+          concessionsPath,
+        );
+        await user.click(await screen.findByRole("button", { name: /Tiếp tục/ }));
+        expect(await screen.findByRole("heading", { name: "Không thể xác minh phiên đăng nhập" })).toBeVisible();
+        expect(router.state.location.pathname).not.toBe("/booking-lookup");
+      });
+
+      it("deduplicates shifted concession pages, computes subtotal once, and sends unique combo IDs", async () => {
+        const item = { id: unitId, name: "Pop", description: "1 Bắp", unitPriceVnd: 30000 };
+        const page1 = [
+          ...Array.from({ length: 99 }, (_, i) => ({
+            id: String(crypto.randomUUID()),
+            name: "A" + String(i).padStart(2, "0"),
+            description: null,
+            unitPriceVnd: 25000,
+          })),
+          item,
+        ];
+        const { user, requestAuthorized } = mount(async (url, opts) => {
+          if (url.includes("concession-options")) {
+            return url.endsWith("page=1")
+              ? { items: page1, page: 1, pageSize: 100, totalItems: 101 }
+              : {
+                  items: [item, { id: crypto.randomUUID(), name: "Z", description: null, unitPriceVnd: 30000 }],
+                  page: 2,
+                  pageSize: 100,
+                  totalItems: 102,
+                };
+          }
+          if (opts?.method === "PATCH") return { ...review, bookingVersion: "b2" };
+          return review;
+        }, concessionsPath);
+        const buttons = await screen.findAllByRole("button", { name: "Tăng Pop" });
+        expect(buttons).toHaveLength(1);
+        await user.click(buttons[0]);
+        expect(screen.getByText(/1× Pop/)).toBeVisible();
+        expect(screen.getByText(/120\.000\s*₫/)).toBeVisible();
+        await user.click(screen.getByRole("button", { name: /Tiếp tục/ }));
+        await waitFor(() =>
+          expect(requestAuthorized.mock.calls.some(([, o]) => o?.method === "PATCH")).toBe(true),
+        );
+        const sent = requestAuthorized.mock.calls.find(([, o]) => o?.method === "PATCH")[1].body.concessions;
+        expect(sent).toEqual([{ comboId: unitId, quantity: 1 }]);
+      });
+
+      it("preserves an existing booking combo instead of dropping it when catalog pagination drifted", async () => {
+        const existingId = "00000000-0000-4000-8000-000000000099";
+        const shiftedItem = { id: unitId, name: "Pop", description: "1 Bắp", unitPriceVnd: 30000 };
+        const page1 = [
+          ...Array.from({ length: 99 }, (_, i) => ({
+            id: String(crypto.randomUUID()),
+            name: "A" + String(i).padStart(2, "0"),
+            description: null,
+            unitPriceVnd: 25000,
+          })),
+          shiftedItem,
+        ];
+        const bookingWithExisting = {
+          ...review,
+          concessions: [{ comboId: existingId, quantity: 2 }],
+          quote: {
+            ...review.quote,
+            concessions: [{ comboId: existingId, name: "Combo Cũ", quantity: 2, unitPriceVnd: 40000 }],
+            concessionSubtotalVnd: 80000,
+            totalVnd: 170000,
+          },
+        };
+        const { user, requestAuthorized } = mount(async (url, opts) => {
+          if (url.includes("concession-options")) {
+            return url.endsWith("page=1")
+              ? { items: page1, page: 1, pageSize: 100, totalItems: 101 }
+              : { items: [shiftedItem], page: 2, pageSize: 100, totalItems: 102 };
+          }
+          if (opts?.method === "PATCH") return { ...bookingWithExisting, bookingVersion: "b2" };
+          return bookingWithExisting;
+        }, concessionsPath);
+        await screen.findByRole("button", { name: "Tăng Pop" });
+        expect(screen.queryByText(/sẽ được bỏ khi tiếp tục/i)).toBeNull();
+        await user.click(screen.getByRole("button", { name: /Tiếp tục/ }));
+        await waitFor(() =>
+          expect(requestAuthorized.mock.calls.some(([, o]) => o?.method === "PATCH")).toBe(true),
+        );
+        const sent = requestAuthorized.mock.calls.find(([, o]) => o?.method === "PATCH")[1].body.concessions;
+        expect(sent).toContainEqual({ comboId: existingId, quantity: 2 });
+      });
+
+      it("exposes CheckoutShell with Data Router loader and action per system-architecture.md §7.3", async () => {
+        const routes = createAppRoutes();
+        const checkoutGroup = routes.find((route) =>
+          route.children?.some((child) => child.path?.includes("checkout/:bookingId/review")),
+        );
+        expect(checkoutGroup).toBeDefined();
+        expect(typeof checkoutGroup.lazy).toBe("function");
+        const shellMod = await /** @type {() => Promise<any>} */ (checkoutGroup.lazy)();
+        expect(shellMod.Component?.name).toBe("CheckoutShell");
+        const reviewRoute = checkoutGroup.children.find((child) => child.path?.includes("review"));
+        expect(typeof reviewRoute.lazy).toBe("function");
+        const reviewMod = await /** @type {() => Promise<any>} */ (reviewRoute.lazy)();
+        expect(typeof reviewMod.loader).toBe("function");
+        expect(typeof reviewMod.action).toBe("function");
+      });
+
+      it("matches Figma SCR-BKG-02 and SCR-BKG-03 layout structure, 4-step stepper, timer, Customer badge, and labels", async () => {
+        const { user } = mount(
+          async (url, opts) => {
+            if (url.includes("concession-options")) {
+              return {
+                items: [{ id: unitId, name: "Combo Bắp Ngọt", description: "1 Bắp + 1 Nước", unitPriceVnd: 65000 }],
+                page: 1,
+                pageSize: 100,
+                totalItems: 1,
+              };
+            }
+            if (opts?.method === "PATCH") {
+              return {
+                ...review,
+                bookingVersion: "b2",
+                concessions: [{ comboId: unitId, quantity: 1 }],
+                quote: {
+                  ...review.quote,
+                  reviewVersion: "q2",
+                  concessions: [{ comboId: unitId, name: "Combo Bắp Ngọt", quantity: 1, unitPriceVnd: 65000 }],
+                  concessionSubtotalVnd: 65000,
+                  totalVnd: 155000,
+                },
+              };
+            }
+            return review;
+          },
+          concessionsPath,
+        );
+        expect(await screen.findByRole("heading", { name: "Chọn combo bắp nước (Tùy chọn)" })).toBeVisible();
+        const stepper = screen.getByRole("navigation", { name: "Tiến trình đặt vé" });
+        const stepList = within(stepper).getByRole("list");
+        expect(within(stepList).getByText("Chọn ghế")).toBeVisible();
+        expect(within(stepList).getByText(/Bắp nước/)).toBeVisible();
+        expect(within(stepList).getByText(/Thông tin & Xác nhận/)).toBeVisible();
+        expect(within(stepList).getByText("Thanh toán")).toBeVisible();
+        expect(screen.getByRole("heading", { name: "Tóm tắt đặt vé" })).toBeVisible();
+        expect(screen.getByText(/Thời gian giữ ghế còn lại:/)).toBeVisible();
+        expect(screen.getByText("Tổng tạm tính")).toBeVisible();
+        expect(screen.getByRole("link", { name: "Quay lại chọn ghế" })).toBeVisible();
+
+        await user.click(await screen.findByRole("button", { name: "Tăng Combo Bắp Ngọt" }));
+        expect(screen.getByText(/1× Combo Bắp Ngọt/)).toBeVisible();
+        await user.click(screen.getByRole("button", { name: "Tiếp tục kiểm tra thông tin" }));
+
+        expect(await screen.findByRole("heading", { name: "Thông tin liên hệ nhận vé" })).toBeVisible();
+        expect(screen.getByText("Đã điền sẵn từ tài khoản Customer")).toBeVisible();
+        expect(screen.getByText(/Lưu ý khóa đơn:/)).toBeVisible();
+        expect(screen.getByRole("heading", { name: "Tổng kết & Xác nhận" })).toBeVisible();
+        expect(screen.getByText("Tổng thanh toán")).toBeVisible();
+        expect(screen.getByRole("button", { name: "Xác nhận & Thanh toán" })).toBeVisible();
+        expect(screen.getByRole("link", { name: "Quay lại chỉnh bắp nước" })).toBeVisible();
+      });
+
+      it("renders Guest checkout review guidance without the Customer prefill badge", async () => {
+        const requestAuthorized = vi.fn(async () => ({
+          ...review,
+          contact: null,
+          reviewStatus: "contact_required",
+        }));
+        renderApp({
+          initialEntries: [reviewPath],
+          initialAuthState: {
+            status: "unauthenticated",
+            accessToken: null,
+            expiresAt: null,
+            user: null,
+            lastReason: null,
+            refreshBlocked: false,
+          },
+          authApi: { requestAuthorized },
+        });
+        expect(await screen.findByRole("heading", { name: "Thông tin liên hệ nhận vé" })).toBeVisible();
+        expect(
+          screen.getByText("Đặt vé không cần tài khoản. Mã đặt chỗ và vé QR sẽ gửi về email này."),
+        ).toBeVisible();
+        expect(screen.queryByText("Đã điền sẵn từ tài khoản Customer")).toBeNull();
+      });
+
+      it("scrolls to the top so the 4-step stepper stays visible and announces saved contact politely (COMMON-08)", async () => {
+        const user = userEvent.setup();
+        const scrollToSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+        const scrollIntoViewSpy = vi.fn();
+        const origScrollIntoView = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = scrollIntoViewSpy;
+        try {
+          const requestAuthorized = vi.fn(async (_url, opts) =>
+            opts?.method === "PATCH"
+              ? {
+                  ...review,
+                  bookingVersion: "b2",
+                  contact: { fullName: "Khách Mới", email: "khach@example.test", phone: null },
+                }
+              : {
+                  ...review,
+                  contact: null,
+                  reviewStatus: "contact_required",
+                },
+          );
+          renderApp({
+            initialEntries: [reviewPath],
+            initialAuthState: {
+              status: "unauthenticated",
+              accessToken: null,
+              expiresAt: null,
+              user: null,
+              lastReason: null,
+              refreshBlocked: false,
+            },
+            authApi: { requestAuthorized },
+          });
+
+          const heading = await screen.findByRole("heading", { name: "Thông tin liên hệ nhận vé" });
+          expect(scrollToSpy).toHaveBeenCalledWith(0, 0);
+          expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+          expect(document.activeElement).toBe(heading);
+
+          await user.type(screen.getByLabelText(/Họ và tên người nhận vé/), "Khách Mới");
+          await user.type(screen.getByLabelText(/Email nhận vé QR/), "khach@example.test");
+          await user.click(screen.getByRole("button", { name: "Xác nhận & Thanh toán" }));
+
+          const statusBanner = await screen.findByRole("status");
+          expect(statusBanner).toHaveTextContent(/Đã lưu thông tin/);
+          expect(statusBanner).toHaveAttribute("aria-live", "polite");
+          expect(statusBanner.closest('[role="alert"]')).toBeNull();
+        } finally {
+          Element.prototype.scrollIntoView = origScrollIntoView;
+          scrollToSpy.mockRestore();
+        }
+      });
+
+      it("announces explicit re-confirm guidance instead of silently clearing conflict when contact matches server", async () => {
+        const user = userEvent.setup();
+        let reads = 0;
+        const requestAuthorized = vi.fn(async (_url, opts) => {
+          if (opts?.method === "POST") {
+            return {
+              ...review,
+              bookingVersion: "b3",
+              checkoutLocked: true,
+              reviewStatus: "locked",
+              quote: { ...review.quote, reviewVersion: "q2" },
+            };
+          }
+          return reads++ === 0
+            ? review
+            : {
+                ...review,
+                bookingVersion: "b2",
+                quote: { ...review.quote, reviewVersion: "q2", totalVnd: 115000 },
+              };
+        });
+        renderApp({
+          initialEntries: [reviewPath],
+          initialAuthState: authedState(DEMO_USERS.customer),
+          authApi: { requestAuthorized },
+        });
+        const nameInput = await screen.findByDisplayValue("An");
+        await user.type(nameInput, " X");
+        act(() => {
+          window.dispatchEvent(new Event("pageshow"));
+        });
+        expect(await screen.findByText(/Đơn đặt chỗ đã thay đổi/)).toBeVisible();
+
+        // User reverts their name back to match server contact while conflict banner is active.
+        await user.clear(nameInput);
+        await user.type(nameInput, "An");
+        await user.click(screen.getByRole("button", { name: "Xác nhận & Thanh toán" }));
+
+        expect(
+          requestAuthorized.mock.calls.filter(([, o]) => o?.method === "POST"),
+        ).toHaveLength(0);
+        expect(screen.queryByText(/Đơn đặt chỗ đã thay đổi/)).toBeNull();
+        expect(
+          await screen.findByText(/bấm 'Xác nhận & Thanh toán' lần nữa để khóa đơn/i),
+        ).toBeVisible();
+
+        // Second click proceeds to lock against the refreshed version & quote.
+        await user.click(screen.getByRole("button", { name: "Xác nhận & Thanh toán" }));
+        expect(await screen.findByText(/Đặt chỗ đã được khóa/)).toBeVisible();
+        expect(
+          requestAuthorized.mock.calls.find(([, o]) => o?.method === "POST")?.[1].body,
+        ).toEqual({
+          expectedVersion: "b2",
+          reviewVersion: "q2",
+        });
+      });
+
+      it("does not repopulate private booking cache when a slow checkout action resolves after logout (AUTH-08)", async () => {
+        const user = userEvent.setup();
+        /** @type {(value: any) => void} */
+        let resolvePost;
+        const postPromise = new Promise((resolve) => {
+          resolvePost = resolve;
+        });
+        const requestAuthorized = vi.fn((_url, opts) =>
+          opts?.method === "POST" ? postPromise : Promise.resolve(review),
+        );
+        const { queryClient } = renderApp({
+          initialEntries: [reviewPath],
+          initialAuthState: authedState(DEMO_USERS.customer),
+          authApi: { requestAuthorized },
+        });
+        const confirmBtn = await screen.findByRole("button", {
+          name: "Xác nhận & Thanh toán",
+        });
+        await user.click(confirmBtn);
+        await waitFor(() =>
+          expect(
+            requestAuthorized.mock.calls.filter(([, o]) => o?.method === "POST"),
+          ).toHaveLength(1),
+        );
+
+        // Customer logs out while the confirmation request is still in flight.
+        const nav = screen.getByRole("navigation", { name: /điều hướng chính/i });
+        await user.click(within(nav).getByRole("button", { name: "Đăng xuất" }));
+        await waitFor(() =>
+          expect(
+            queryClient.getQueryData(["checkout", DEMO_USERS.customer.id, bookingId]),
+          ).toBeUndefined(),
+        );
+
+        // Late server response resolves after logout — cache MUST stay empty.
+        await act(async () => {
+          resolvePost({ ...review, checkoutLocked: true, reviewStatus: "locked" });
+          await new Promise((r) => setTimeout(r, 30));
+        });
+        expect(
+          queryClient.getQueryData(["checkout", DEMO_USERS.customer.id, bookingId]),
+        ).toBeUndefined();
+      });
+
+      it("redirects operational roles from /checkout/:bookingId/review directly to /forbidden without calling Core", async () => {
+        const requestAuthorized = vi.fn();
+        const { router } = renderApp({
+          initialEntries: [reviewPath],
+          initialAuthState: authedState(DEMO_USERS.staff),
+          authApi: { requestAuthorized },
+        });
+        await waitFor(() =>
+          expect(router.state.location.pathname).toBe("/forbidden"),
+        );
+        expect(requestAuthorized).not.toHaveBeenCalled();
+      });
+    });
+  });
+  it("opens optional concessions and reviews prefilled contact before locking", async () => {
+    const user = userEvent.setup();
+    const requestAuthorized = vi.fn(async (url, opts) =>
+      url.includes("concession-options")
+        ? { items: [], totalItems: 0 }
+        : opts?.method === "POST"
+          ? { ...review, checkoutLocked: true, reviewStatus: "locked" }
+          : review,
+    );
+    renderApp({
+      initialEntries: [concessionsPath],
+      initialAuthState: authedState(DEMO_USERS.customer),
+      authApi: { requestAuthorized },
+    });
+    expect(await screen.findByText(/Chưa có combo/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Tiếp tục/ }));
+    expect(await screen.findByDisplayValue("an@example.test")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Xác nhận/ }));
+    expect(await screen.findByText(/Đặt chỗ đã được khóa/)).toBeVisible();
+    expect(requestAuthorized.mock.calls.find(([, opts]) => opts?.method === "POST")[1].body).toEqual({
+      expectedVersion: "b1",
+      reviewVersion: "q1",
+    });
+  });
   beforeEach(() => vi.stubGlobal("WebSocket", class { constructor() { throw new Error("Offline feed"); } }));
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -1426,10 +2123,9 @@ describe("SCR-BKG-01 seat selection", () => {
 
   it("supports keyboard selection, shows a server hold and continues to the authorized checkout route", async () => {
     const held = { bookingId, showtimeId: id, unitIds: [unitId], bookingVersion: "b1", serverTime: snapshot.serverTime, expiresAt: "2030-12-20T11:10:00Z" };
-    const requestAuthorized = vi.fn().mockImplementation((path) => path.endsWith("/holds") ? held : snapshot);
+    const requestAuthorized = vi.fn().mockImplementation((path) => path.endsWith("/holds") ? held : path.includes("concession-options") ? { items:[], totalItems:0 } : path.startsWith("/bookings/") ? review : snapshot);
     const { router } = renderApp({ initialEntries: [seatPath], initialAuthState: authedState(DEMO_USERS.customer),
       authApi: { requestAuthorized },
-      extraRoutes: [{ path: "checkout/:bookingId/concessions", element: <h1>Concessions fixture</h1> }],
     });
     const user = userEvent.setup();
     const seat = await screen.findByRole("button", { name: /A1.*Còn trống/i });
@@ -1444,7 +2140,7 @@ describe("SCR-BKG-01 seat selection", () => {
     }), "in-memory-jwt");
     await user.click(screen.getByRole("button", { name: "Tiếp tục" }));
     expect(router.state.location.pathname).toBe(concessionsPath);
-    expect(await screen.findByRole("heading", { name: "Concessions fixture" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Chọn combo bắp nước (Tùy chọn)" })).toBeInTheDocument();
   });
 
   it("refreshes conflicts and never displays ownership inferred from a public held flag", async () => {

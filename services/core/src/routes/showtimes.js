@@ -1,3 +1,6 @@
+import { bookingPricing, checkout } from "../services/checkout.js";
+import { AppError } from "../errors/app-error.js";
+import { checkoutPatchSchema, checkoutConfirmationSchema } from "@cinema-booking-system/shared/schemas";
 import { Router } from "express";
 import { ipKeyGenerator } from "express-rate-limit";
 import { z } from "zod";
@@ -135,32 +138,71 @@ export function createShowtimeRouter({ db, config, rateLimiters, authenticate, r
     const snapshot = await readPublicSeatSnapshot(db, showtimeId);
     const pricing = resolveSeatPrices
       ? await resolveSeatPrices(snapshot.showtime)
-      : { pricingStatus: "no_match", prices: null };
+      : await bookingPricing(db).resolvePricingForShowtime(showtimeId).then(({status,prices})=>({pricingStatus:status,prices}));
     if (req.method === "GET" && checkout === "true" && req.get("Authorization") === undefined) {
       await bootstrapGuestCheckout(db, req, res, guestCookieOptions);
     }
     res.json({ ...snapshot, ...pricing });
   });
+
+  const checkoutActor = async (req, res, next) => {
+    if (req.get("Authorization") !== undefined) {
+      const user = requireOperator(req);
+      if (user.role !== ROLES.CUSTOMER) throw forbiddenError();
+      res.locals.checkoutActor = { userId: user.userId };
+      res.locals.checkoutPrincipal = `customer:${user.userId}`;
+    } else {
+      const token = guestCheckoutToken(req);
+      if (!token) throw unauthorizedError("Guest checkout session is missing or expired");
+      const guestHash = sha256Hex(token);
+      if (!(await liveGuestSession(db, guestHash).first("session.token_hash"))) {
+        throw unauthorizedError("Guest checkout session is missing or expired");
+      }
+      res.locals.checkoutActor = { guestHash };
+      res.locals.checkoutPrincipal = `guest:${guestHash}`;
+    }
+    next();
+  };
+  const bookingPath = "/api/v1/bookings/:bookingId";
+  const bookingGuard = [
+    (req, res, next) => {
+      res.setHeader("Cache-Control", "no-store");
+      if (req.get("Authorization") !== undefined) return authenticate(req, res, next);
+      return ["GET", "HEAD"].includes(req.method) ? next() : originCheck(req, res, next);
+    },
+    checkoutActor,
+  ];
+  const handleBooking = (action) => async (req, res) => {
+    const id = z.uuid().parse(req.params.bookingId);
+    if (action !== "options") z.strictObject({}).parse(req.query);
+    const query =
+      action === "options"
+        ? z
+            .strictObject({
+              page: pagination.page,
+              pageSize: pagination.pageSize,
+              q: z.string().trim().min(1).max(100).optional(),
+            })
+            .parse(req.query)
+        : undefined;
+    const key = action === "confirm" ? req.get("Idempotency-Key") : undefined;
+    if (action === "confirm" && !seatMapIdempotencyKeySchema.safeParse(key).success)
+      throw new AppError({ code: "BAD_REQUEST", statusCode: 400, message: "Invalid Idempotency-Key" });
+    const input =
+      action === "confirm"
+        ? checkoutConfirmationSchema.parse(req.body)
+        : action === "patch"
+          ? checkoutPatchSchema.parse(req.body)
+          : undefined;
+    res.json(await checkout(db, { id, actor: res.locals.checkoutActor, query, input, key }));
+  };
+  router.get(bookingPath, ...bookingGuard, handleBooking("read"));
+  router.get(bookingPath + "/concession-options", ...bookingGuard, handleBooking("options"));
+  router.patch(bookingPath + "/checkout", ...bookingGuard, requireJsonContentType, handleBooking("patch"));
+  router.post(bookingPath + "/checkout-confirmation", ...bookingGuard, requireJsonContentType, handleBooking("confirm"));
   router.post("/api/v1/showtimes/:showtimeId/holds", rateLimiters.holdIpLimiter, requireJsonContentType,
     (req, res, next) => req.get("Authorization") === undefined ? originCheck(req, res, next) : authenticate(req, res, next),
-    async (req, res, next) => {
-      if (req.get("Authorization") !== undefined) {
-        const user = requireOperator(req);
-        if (user.role !== ROLES.CUSTOMER) throw forbiddenError();
-        res.locals.checkoutActor = { userId: user.userId };
-        res.locals.checkoutPrincipal = `customer:${user.userId}`;
-      } else {
-        const token = guestCheckoutToken(req);
-        if (!token) throw unauthorizedError("Guest checkout session is missing or expired");
-        const guestHash = sha256Hex(token);
-        if (!await liveGuestSession(db, guestHash).first("session.token_hash")) {
-          throw unauthorizedError("Guest checkout session is missing or expired");
-        }
-        res.locals.checkoutActor = { guestHash };
-        res.locals.checkoutPrincipal = `guest:${guestHash}`;
-      }
-      next();
-    }, rateLimiters.holdPrincipalLimiter, async (req, res) => {
+    checkoutActor, rateLimiters.holdPrincipalLimiter, async (req, res) => {
       const { showtimeId } = showtimeParamsSchema.parse(req.params);
       const key = seatMapIdempotencyKeySchema.parse(req.get("Idempotency-Key"));
       const input = holdRequest.parse(req.body);

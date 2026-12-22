@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
 import { AppError } from "../../src/errors/app-error.js";
 import { createShowtimeReferenceRepository } from "../../src/repositories/showtime-reference-repository.js";
+import { escapeLikePattern } from "../../src/services/catalog-search.js";
 import {
   createGenreService,
-  escapeLikePattern,
   toGenreDto,
 } from "../../src/services/genre-service.js";
 import {

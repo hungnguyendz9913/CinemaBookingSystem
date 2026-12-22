@@ -146,54 +146,56 @@ export function createPricingService({
      * }} query
      */
     async listPriceTables(query) {
-      let showtime = null;
-      if (query.previewShowtimeId) {
-        showtime = await priceTableRepository.findShowtimeForPricing(
-          query.previewShowtimeId,
-        );
-        if (!showtime) {
-          throw notFoundError("Preview showtime not found");
-        }
-      }
+      return priceTableRepository.transaction(
+        async (repo) => {
+          let showtime = null;
+          if (query.previewShowtimeId) {
+            showtime = await repo.findShowtimeForPricing(
+              query.previewShowtimeId,
+            );
+            if (!showtime) {
+              throw notFoundError("Preview showtime not found");
+            }
+          }
 
-      const [{ rows, totalItems }, activeRows, holidayDates] =
-        await Promise.all([
-          priceTableRepository.listPriceTables(query),
-          priceTableRepository.listAllActivePriceTables(),
-          showtime
-            ? priceTableRepository.listActiveHolidayDates()
-            : Promise.resolve(/** @type {string[]} */ ([])),
-        ]);
+          const { rows, totalItems } = await repo.listPriceTables(query);
+          const activeRows = await repo.listAllActivePriceTables();
+          const holidayDates = showtime
+            ? await repo.listActiveHolidayDates()
+            : /** @type {string[]} */ ([]);
 
-      const allActiveRecords = activeRows.map(mapPriceTableRowToRecord);
-      const items = rows
-        .map(mapPriceTableRowToRecord)
-        .map((record) => toPriceTableDto(record, allActiveRecords));
+          const allActiveRecords = activeRows.map(mapPriceTableRowToRecord);
+          const items = rows
+            .map(mapPriceTableRowToRecord)
+            .map((record) => toPriceTableDto(record, allActiveRecords));
 
-      let resolution = null;
-      if (showtime) {
-        const resolved = resolveTicketPricing({
-          showtime: {
-            cinemaClusterId: showtime.cinema_cluster_id,
-            format: showtime.format,
-            scheduledStart: showtime.scheduled_start,
-          },
-          activePriceTables: allActiveRecords,
-          holidayDates,
-        });
-        resolution = {
-          status: resolved.status,
-          tableIds: resolved.tableIds,
-        };
-      }
+          let resolution = null;
+          if (showtime) {
+            const resolved = resolveTicketPricing({
+              showtime: {
+                cinemaClusterId: showtime.cinema_cluster_id,
+                format: showtime.format,
+                scheduledStart: showtime.scheduled_start,
+              },
+              activePriceTables: allActiveRecords,
+              holidayDates,
+            });
+            resolution = {
+              status: resolved.status,
+              tableIds: resolved.tableIds,
+            };
+          }
 
-      return {
-        items,
-        page: query.page,
-        pageSize: query.pageSize,
-        totalItems,
-        resolution,
-      };
+          return {
+            items,
+            page: query.page,
+            pageSize: query.pageSize,
+            totalItems,
+            resolution,
+          };
+        },
+        { snapshot: true },
+      );
     },
 
     /**
@@ -338,13 +340,13 @@ export function createPricingService({
       const selections = normalizeConcessionRequests(concessionRequests);
       const uniqueComboIds = selections.map((item) => item.comboId);
 
-      const [activeRows, holidayDates, comboRows] = await Promise.all([
-        priceTableRepository.listAllActivePriceTables(),
-        priceTableRepository.listActiveHolidayDates(),
+      // Execute reads sequentially so a shared Knex transaction client never overlaps pg.Client queries (pg@9.0).
+      const activeRows = await priceTableRepository.listAllActivePriceTables();
+      const holidayDates = await priceTableRepository.listActiveHolidayDates();
+      const comboRows =
         concessionComboRepository && uniqueComboIds.length > 0
-          ? concessionComboRepository.findCombosByIds(uniqueComboIds)
-          : Promise.resolve(/** @type {any[]} */ ([])),
-      ]);
+          ? await concessionComboRepository.findCombosByIds(uniqueComboIds)
+          : /** @type {any[]} */ ([]);
 
       return calculateBookingPriceQuote({
         showtime: {

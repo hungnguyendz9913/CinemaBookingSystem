@@ -128,5 +128,10 @@ export function createCoreRateLimiters(config) {
       limit: config.RATE_LIMIT_EMAIL_HOURLY_MAX,
       keyGenerator: emailKey,
     }),
+    suggestionsIpLimiter: buildRateLimiter({
+      windowMs: 60 * 1000,
+      limit: config.RATE_LIMIT_SUGGESTIONS_MAX,
+      keyGenerator: ipKey,
+    }),
   };
 }

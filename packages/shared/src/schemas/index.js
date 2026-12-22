@@ -198,4 +198,33 @@ export const createNotificationJobResponseSchema = z.object({
 
 export { publishSeatMapSchema, seatMapLayoutSchema, seatMapIdempotencyKeySchema } from "./seat-map.js";
 export * from "./catalog.js";
+export * from "./discovery.js";
 export * from "./pricing.js";
+
+export const checkoutContactSchema = z.strictObject({
+  fullName: z.string().trim().min(1).max(150),
+  email: emailSchema,
+  phone: z
+    .string()
+    .max(30)
+    .transform((value) => value.trim().replace(/[ ()-]/g, ""))
+    .pipe(z.string().regex(/^\+?[0-9]{7,15}$/))
+    .nullable()
+    .default(null),
+});
+export const checkoutPatchSchema = z
+  .strictObject({
+    expectedVersion: z.string().min(1),
+    contact: checkoutContactSchema.optional(),
+    concessions: z
+      .array(z.strictObject({ comboId: z.uuid().toLowerCase(), quantity: z.int().min(0).max(2147483647) }))
+      .optional(),
+  })
+  .refine((input) => input.contact !== undefined || input.concessions !== undefined)
+  .refine(
+    ({ concessions = [] }) => new Set(concessions.map((item) => item.comboId)).size === concessions.length,
+  );
+export const checkoutConfirmationSchema = z.strictObject({
+  expectedVersion: z.string().min(1),
+  reviewVersion: z.string().min(1),
+});

@@ -8,7 +8,10 @@ import { ApiError } from "../../src/features/auth/api.js";
 import { AuthSessionProvider } from "../../src/features/auth/auth-context.jsx";
 import { createAppRoutes } from "../../src/routes/router.jsx";
 
-afterEach(() => sessionStorage.clear());
+afterEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
+});
 
 const ADMIN_STATE = {
   status: /** @type {const} */ ("authenticated"),
@@ -523,7 +526,7 @@ describe("SCR-ADM-12 (/admin/combos/new & /:id/edit) — Create/Edit combo", () 
         if (options?.method === "PATCH") {
           return new Promise((resolve) => {
             finish.mockImplementationOnce(() =>
-              resolve({ ...combo, ...options.body }),
+              resolve(Object.assign(combo, options.body)),
             );
           });
         }
@@ -1121,7 +1124,8 @@ describe("SCR-ADM-12 (/admin/combos/new & /:id/edit) — Create/Edit combo", () 
       }
       if (path === `/admin/concession-combos/${COMBO_ACTIVE}`) {
         reads += 1;
-        if (reads > 1) {
+        // Initial GET and preflight succeed. Reconciliation fails after PATCH.
+        if (reads > 2) {
           throw new ApiError({
             status: 0,
             code: "NETWORK_ERROR",
@@ -1278,6 +1282,11 @@ it.each([
         }),
       );
     if (lost) {
+      await user.click(await screen.findByRole("button", { name: /kiểm tra danh sách trước khi gửi lại/i }));
+      const discard = await screen.findByRole("dialog");
+      await user.click(within(discard).getByRole("button", { name: /tiếp tục chỉnh sửa/i }));
+      expect(name).toHaveValue("Combo One draft");
+      expect(amount).toHaveValue(95000);
       const verify = await screen.findByRole("button", {
         name: /kiểm tra trạng thái trên máy chủ/i,
       });
@@ -1303,3 +1312,340 @@ it.each([
     expect(name).toHaveValue("Combo One draft");
   },
 );
+
+describe("Pricing consistency (#57)", () => {
+  const current = {
+    id: COMBO_ACTIVE,
+    name: "Combo Solo",
+    description: null,
+    unitPriceVnd: 65000,
+    status: "active",
+  };
+  const path = "/admin/combos/" + COMBO_ACTIVE + "/edit";
+  /** @param {object & {value: object, write?: Function}} server @param {import("react-router").InitialEntry[]} [entries] */
+  function mount(server, entries = [path]) {
+    return renderComboRoute({
+      initialEntries: entries,
+      requestAuthorized: vi.fn(async (url, options) => {
+        if (
+          url.startsWith("/admin/cinema-clusters") ||
+          url.startsWith("/operations/")
+        )
+          return { items: [], totalItems: 0 };
+        if (options?.method === "PATCH") return server.write(options.body);
+        return server.value;
+      }),
+    });
+  }
+  it("R1 submits only the changed name when a peer changes the price", async () => {
+    const user = userEvent.setup();
+    const server = {
+      value: current,
+      write: vi.fn((body) => ({ ...server.value, ...body })),
+    };
+    mount(server);
+    const input = await screen.findByLabelText(/tên combo/i);
+    await user.type(input, "A");
+    server.value = { ...current, unitPriceVnd: 123000 };
+    await user.click(screen.getByRole("button", { name: /lưu combo/i }));
+    await waitFor(() => expect(server.write).toHaveBeenCalled());
+    expect(server.write).toHaveBeenCalledWith({ name: current.name + "A" });
+  });
+  it("R1 blocks a conflicting rename", async () => {
+    const server = { value: current, write: vi.fn(() => server.value) };
+    mount(server);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText(/tên combo/i), "A");
+    server.value = { ...current, name: "Peer" };
+    await user.click(screen.getByRole("button", { name: /lưu combo/i }));
+    expect(await screen.findByText(/dữ liệu đã thay đổi/i)).toBeVisible();
+    expect(server.write).not.toHaveBeenCalled();
+  });
+  it("R2 ignores old bypass flags on history entries", async () => {
+    const { router } = mount({ value: current }, [
+      { pathname: "/admin/combos", state: { bypassUnsavedGuard: true } },
+      path,
+    ]);
+    await userEvent.type(await screen.findByLabelText(/tên combo/i), "A");
+    await router.navigate(-1);
+    expect(await screen.findByRole("dialog")).toBeVisible();
+  });
+  it("R2 protects drafts when moving forward to a saved entry", async () => {
+    const { router } = mount({ value: current });
+    await screen.findByLabelText(/tên combo/i);
+    await router.navigate("/admin/combos/new", {
+      state: { bypassUnsavedGuard: true },
+    });
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/admin/combos/new"),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText(/tên combo/i)).toHaveValue(""),
+    );
+    await router.navigate(-1);
+    const input = await screen.findByDisplayValue(current.name);
+    await userEvent.type(input, "A");
+    expect(input).toHaveValue(current.name + "A");
+    await router.navigate(1);
+    expect(await screen.findByRole("dialog")).toBeVisible();
+  });
+  it("R5 replaces a vanished last page and preserves filters", async () => {
+    const { router } = renderComboRoute({
+      initialEntries: ["/admin/combos?q=demo&status=active&page=3"],
+      requestAuthorized: vi.fn(async (url) => ({
+        items: [],
+        totalItems: url.includes("cinema-clusters") ? 0 : 21,
+        page: 3,
+        pageSize: 20,
+        resolution: null,
+      })),
+    });
+    await waitFor(() =>
+      expect(
+        new URLSearchParams(router.state.location.search).get("page"),
+      ).toBe("2"),
+    );
+    expect(router.state.location.search).toContain("q=demo");
+    expect(router.state.location.search).toContain("status=active");
+  });
+  it.each(["price", "name"])(
+    "R6 preserves this tab's draft while checking a peer's %s PATCH",
+    async (field) => {
+      const user = userEvent.setup();
+      const server = {
+        value: current,
+        write: vi.fn((body) => ({ ...server.value, ...body })),
+      };
+      const { router } = mount(server);
+      const input = await screen.findByLabelText(/tên combo/i);
+      const save = screen.getByRole("button", { name: /lưu combo/i });
+      await user.type(input, " draft");
+      const patch =
+        field === "name" ? { name: "Peer" } : { unitPriceVnd: 105000 };
+      localStorage.setItem(
+        `pricing:pending-combo:${ADMIN_STATE.user.id}:patch:${current.id}`,
+        JSON.stringify({ token: "peer", patch }),
+      );
+      server.value = { ...current, ...patch };
+      await user.click(save);
+      expect(server.write).not.toHaveBeenCalled();
+      await user.click(
+        await screen.findByRole("button", {
+          name: /kiểm tra danh sách trước khi gửi lại/i,
+        }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      await user.click(
+        within(dialog).getByRole("button", { name: /tiếp tục chỉnh sửa/i }),
+      );
+      expect(router.state.location.pathname).toBe(path);
+      expect(input).toHaveValue(current.name + " draft");
+      await user.click(
+        screen.getByRole("button", {
+          name: /kiểm tra trạng thái trên máy chủ/i,
+        }),
+      );
+      await screen.findByText(/đã tải lại dữ liệu mới nhất/i);
+      expect(input).toHaveValue(current.name + " draft");
+      expect(
+        screen.getByText(/các thay đổi chưa lưu vẫn được giữ/i),
+      ).toBeVisible();
+      await user.click(save);
+      if (field === "name") {
+        expect(await screen.findByText(/dữ liệu đã thay đổi/i)).toBeVisible();
+        expect(server.write).not.toHaveBeenCalled();
+      } else {
+        await waitFor(() =>
+          expect(server.write).toHaveBeenCalledWith({
+            name: current.name + " draft",
+          }),
+        );
+      }
+    },
+  );
+
+  it("R6 closes archive confirmation when a different tab owns the pending write", async () => {
+    const user = userEvent.setup();
+    const server = { value: current, write: vi.fn() };
+    mount(server);
+    const input = await screen.findByLabelText(/tên combo/i);
+    await user.type(input, " draft");
+    await user.click(screen.getByRole("button", { name: /lưu trữ combo/i }));
+    const dialog = await screen.findByRole("dialog");
+    const patch = { unitPriceVnd: 105000 };
+    localStorage.setItem(
+      `pricing:pending-combo:${ADMIN_STATE.user.id}:patch:${current.id}`,
+      JSON.stringify({ token: "peer", patch }),
+    );
+    server.value = { ...current, ...patch };
+    await user.click(
+      within(dialog).getByRole("button", { name: /xác nhận lưu trữ/i }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(
+      await screen.findByRole("button", {
+        name: /kiểm tra trạng thái trên máy chủ/i,
+      }),
+    );
+    await screen.findByText(/đã tải lại dữ liệu mới nhất/i);
+    expect(input).toHaveValue(current.name + " draft");
+    expect(server.write).not.toHaveBeenCalled();
+  });
+
+  it("R6 keeps a draft while reconciling another tab without leaving", async () => {
+    const user = userEvent.setup();
+    const server = { value: current, write: vi.fn() };
+    mount(server);
+    const input = await screen.findByLabelText(/tên combo/i);
+    await user.type(input, " draft");
+    const patch = { unitPriceVnd: 105000 };
+    localStorage.setItem(
+      `pricing:pending-combo:${ADMIN_STATE.user.id}:patch:${current.id}`,
+      JSON.stringify({ token: "peer", patch }),
+    );
+    server.value = { ...current, ...patch };
+    await user.click(screen.getByRole("button", { name: /lưu combo/i }));
+    await user.click(
+      await screen.findByRole("button", {
+        name: /kiểm tra trạng thái trên máy chủ/i,
+      }),
+    );
+    await screen.findByText(/đã tải lại dữ liệu mới nhất/i);
+    expect(input).toHaveValue(current.name + " draft");
+    expect(server.write).not.toHaveBeenCalled();
+  });
+
+  it("R6 locks a lost PATCH across remount", async () => {
+    const server = {
+      value: current,
+      write: vi.fn(() => {
+        throw new ApiError({
+          status: 500,
+          code: "INTERNAL_ERROR",
+          message: "Lost PATCH",
+        });
+      }),
+    };
+    const view = mount(server);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText(/tên combo/i), "A");
+    await user.click(screen.getByRole("button", { name: /lưu combo/i }));
+    await waitFor(() => expect(server.write).toHaveBeenCalled());
+    view.unmount();
+    sessionStorage.clear();
+    mount(server);
+    await screen.findByLabelText(/tên combo/i);
+    expect(screen.getByRole("button", { name: /lưu combo/i })).toBeDisabled();
+    const verify = () =>
+      user.click(
+        screen.getByRole("button", {
+          name: /kiểm tra trạng thái trên máy chủ/i,
+        }),
+      );
+    await verify();
+    expect(await screen.findByText(/chưa khớp với yêu cầu/i)).toBeVisible();
+    expect(screen.getByRole("button", { name: /lưu combo/i })).toBeDisabled();
+    server.value = { ...current, name: current.name + "A" };
+    await verify();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /lưu combo/i })).toBeEnabled(),
+    );
+    expect(server.write).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["archived", "active"])(
+    "R6 ignores late status-%s errors after another tab starts a newer attempt",
+    async (targetStatus) => {
+      const user = userEvent.setup();
+      const rejectWrite = vi.fn();
+      const startStatus = targetStatus === "archived" ? "active" : "archived";
+      const server = {
+        value: { ...current, status: startStatus },
+        write: vi.fn(
+          () =>
+            new Promise((_resolve, reject) => {
+              rejectWrite.mockImplementationOnce(reject);
+            }),
+        ),
+      };
+      mount(server);
+      await screen.findByLabelText(/tên combo/i);
+      if (targetStatus === "archived") {
+        await user.click(screen.getByRole("button", { name: /lưu trữ combo/i }));
+        const dialog = await screen.findByRole("dialog");
+        await user.click(
+          within(dialog).getByRole("button", { name: /xác nhận lưu trữ/i }),
+        );
+      } else {
+        await user.click(
+          screen.getByRole("button", { name: /khôi phục combo/i }),
+        );
+      }
+      await waitFor(() => expect(server.write).toHaveBeenCalledTimes(1));
+
+      const patchKey = `pricing:pending-combo:${ADMIN_STATE.user.id}:patch:${current.id}`;
+      localStorage.setItem(
+        patchKey,
+        JSON.stringify({ token: "newer-peer", patch: { unitPriceVnd: 99000 } }),
+      );
+      rejectWrite(
+        new ApiError({
+          status: 500,
+          code: "INTERNAL_ERROR",
+          message: "Late status error",
+        }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).toBeNull(),
+      );
+      expect(
+        screen.queryByText(/chưa xác định được kết quả lưu/i),
+      ).toBeNull();
+      expect(JSON.parse(localStorage.getItem(patchKey))).toEqual({
+        token: "newer-peer",
+        patch: { unitPriceVnd: 99000 },
+      });
+    },
+  );
+
+  it("R6 ignores rapid double-click on restore without leaking pendingPayload", async () => {
+    const finishRestore = vi.fn();
+    let reads = 0;
+    const server = {
+      value: { ...current, status: "archived" },
+      write: vi.fn(
+        (body) =>
+          new Promise((resolve) => {
+            finishRestore.mockImplementationOnce(() =>
+              resolve({ ...server.value, ...body }),
+            );
+          }),
+      ),
+    };
+    renderComboRoute({
+      initialEntries: [path],
+      requestAuthorized: vi.fn(async (url, options) => {
+        if (options?.method === "PATCH") return server.write(options.body);
+        reads += 1;
+        if (reads === 2) {
+          // Hold preflight open so a leaked pendingPayload becomes visible.
+          return new Promise(() => {});
+        }
+        return server.value;
+      }),
+    });
+    const restore = await screen.findByRole("button", {
+      name: /khôi phục combo/i,
+    });
+    // Two clicks in the same turn before React disables the button.
+    restore.click();
+    restore.click();
+    await waitFor(() => expect(server.write).toHaveBeenCalledTimes(1));
+    finishRestore();
+    await screen.findByText(/đã khôi phục combo/i);
+    await userEvent.type(screen.getByLabelText(/tên combo/i), "X");
+    await userEvent.click(screen.getByRole("button", { name: /lưu combo/i }));
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.queryByText(/chưa xác định được kết quả lưu/i)).toBeNull();
+  });
+});

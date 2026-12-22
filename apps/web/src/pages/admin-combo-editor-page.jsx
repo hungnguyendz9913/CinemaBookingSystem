@@ -1,5 +1,13 @@
+import {
+  useEditorExit,
+  reconcileEditorDraft,
+  planPatch,
+  conflictAlert,
+  pendingPatch,
+  confirmsPatch,
+} from "../features/pricing/editor-consistency.js";
 import { useAuthSession } from "../features/auth/auth-context.jsx";
-import { pendingCreates, pendingCreateAlert } from "../features/pricing/pending-create.js";
+import { usePendingCreates, pendingCreateAlert } from "../features/pricing/pending-create.js";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { Archive, ArrowLeft, CheckCircle2, Info, RotateCcw } from "lucide-react";
@@ -7,7 +15,6 @@ import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import {
   Link,
-  useBlocker,
   useLocation,
   useNavigate,
   useParams,
@@ -100,14 +107,15 @@ function AdminComboEditorInner({ comboId }) {
   const { user } = useAuthSession();
   const attemptKey = `pricing:pending-combo:${user.id}`;
   const submitting = useRef(false);
-  const attempts = pendingCreates(
+  const attempts = usePendingCreates(
     attemptKey,
     comboFormSchema,
     parseComboFormToPayload,
     matchesSubmittedCombo,
   );
+  const patchAttempt = pendingPatch(attemptKey + ":patch:" + comboId);
   const [pendingPayload, setPendingPayload] = useState(() =>
-    isEdit ? null : attempts.latest(),
+    isEdit ? patchAttempt.read() : attempts.latest(),
   );
   const [reconciling, setReconciling] = useState(false);
   const [reconciledMatchId, setReconciledMatchId] = useState(null);
@@ -128,7 +136,12 @@ function AdminComboEditorInner({ comboId }) {
 
   const visibleFormAlert =
     formAlert ??
-    (pendingPayload ? mapPricingApiError({ status: 0 }, { operation: "create" }) : null) ??
+    (pendingPayload
+      ? mapPricingApiError(
+          { status: 0 },
+          { operation: isEdit ? "update" : "create" },
+        )
+      : null) ??
     (isEdit && routeState.justCreated && currentCombo
       ? {
           variant: /** @type {const} */ ("success"),
@@ -161,6 +174,7 @@ function AdminComboEditorInner({ comboId }) {
   const isBusy =
     isSubmitting || createMutation.isPending || updateMutation.isPending;
   const fieldsLocked =
+    isSubmitting ||
     createMutation.isPending ||
     updateMutation.isPending ||
     isOutcomeUncertain ||
@@ -195,13 +209,7 @@ function AdminComboEditorInner({ comboId }) {
   }, [isEdit, comboId, currentCombo, isDirty, reset]);
 
   // Guard all in-app navigation when form has unsaved edits (COMMON-09 / OPERATIONS-04).
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      isDirty &&
-      !/** @type {any} */ (nextLocation.state)?.bypassUnsavedGuard &&
-      (currentLocation.pathname !== nextLocation.pathname ||
-        currentLocation.search !== nextLocation.search),
-  );
+  const { blocker, leave, mounted } = useEditorExit(isDirty);
 
   useEffect(() => {
     if (!isDirty) return undefined;
@@ -219,6 +227,7 @@ function AdminComboEditorInner({ comboId }) {
   async function onSubmit(values) {
     if (submitting.current || isOutcomeUncertain || reconciling) return;
     submitting.current = true;
+    let patchSent = false;
     setFormAlert(null);
     setReconciledMatchId(null);
     const payload = parseComboFormToPayload(values);
@@ -233,22 +242,55 @@ function AdminComboEditorInner({ comboId }) {
         attempts.add(values);
         const created = await createMutation.mutateAsync(payload);
         attempts.remove(payload);
-        navigate(`/admin/combos/${created.id}/edit`, {
-          replace: true,
-          state: {
-            returnSearch,
-            justCreated: true,
-            createdName: created.name,
-            bypassUnsavedGuard: true,
-          },
-        });
+        if (!mounted.current) return;
+        leave(() =>
+          navigate(`/admin/combos/${created.id}/edit`, {
+            replace: true,
+            state: {
+              returnSearch,
+              justCreated: true,
+              createdName: created.name,
+            },
+          }),
+        );
         return;
       }
 
-      const updated = await updateMutation.mutateAsync({
-        comboId: String(comboId),
+      const existingAttempt = patchAttempt.read();
+      if (existingAttempt) {
+        setPendingPayload(existingAttempt);
+        return;
+      }
+      const original = parseComboFormToPayload(
+        JSON.parse(lastSyncedSignatureRef.current),
+      );
+      const latest = await detailQuery.refetch({ throwOnError: true });
+      if (!mounted.current) return;
+      if (!latest.data || latest.data.id !== comboId)
+        throw new Error("Missing current record");
+      const patch = planPatch(
+        original,
         payload,
-      });
+        parseComboFormToPayload(comboDtoToFormValues(latest.data)),
+      );
+      if (!patch) {
+        setFormAlert(conflictAlert);
+        return;
+      }
+      let updated = latest.data;
+      if (Object.keys(patch).length) {
+        if (!patchAttempt.save(patch)) {
+          setPendingPayload(patchAttempt.read());
+          return;
+        }
+        patchSent = true;
+        updated = await updateMutation.mutateAsync({
+          comboId: String(comboId),
+          payload: patch,
+          current: patchAttempt.current,
+        });
+        if (!patchAttempt.save(null) || !mounted.current) return;
+      }
       syncEditorResult(updated, false);
       setPendingPayload(null);
       setFormAlert({
@@ -258,6 +300,21 @@ function AdminComboEditorInner({ comboId }) {
         uncertainOutcome: false,
       });
     } catch (err) {
+      if (patchSent && !patchAttempt.current()) return;
+      if (isEdit && !patchSent) {
+        setFormAlert({
+          variant: "error",
+          title: "Không thể kiểm tra dữ liệu mới nhất",
+          message: "Chưa gửi thay đổi. Vui lòng thử lại.",
+          uncertainOutcome: false,
+        });
+        return;
+      }
+      if (
+        isEdit &&
+        !mapPricingApiError(err, { operation: "update" }).uncertainOutcome
+      )
+        patchAttempt.save(null);
       if (err?.code === ERROR_CODES.VALIDATION_ERROR && err.status === 422 && Array.isArray(err.details)) {
         if (!isEdit) attempts.remove(payload);
         let mappedAny = false;
@@ -290,7 +347,7 @@ function AdminComboEditorInner({ comboId }) {
         operation: isEdit ? "update" : "create",
       });
       if (mapped.uncertainOutcome) {
-        setPendingPayload(payload);
+        setPendingPayload(isEdit ? patchAttempt.read() : payload);
         void queryClient.invalidateQueries({
           queryKey: PRICING_QUERY_KEYS.combosLists,
         });
@@ -302,35 +359,52 @@ function AdminComboEditorInner({ comboId }) {
     }
   }
 
-  // ADM-24 status changes never submit the editor fields. Rebase only local
-  // edits on the latest ADM-23/24 record so Cancel still guards unsaved values.
   function syncEditorResult(record, preserveDraft) {
     const next = comboDtoToFormValues(record);
-    const draft = getValues();
+    if (preserveDraft) {
+      return reconcileEditorDraft(next, {
+        getValues,
+        dirtyFields,
+        reset,
+        setValue,
+        lastSyncedSignatureRef,
+      });
+    }
     lastSyncedSignatureRef.current = JSON.stringify(next);
     reset(next);
-    if (!preserveDraft) return false;
-
-    let retained = false;
-    const fields = /** @type {const} */ (["name", "unitPriceVnd", "description"]);
-    for (const field of fields) {
-      if (dirtyFields[field] && draft[field] !== next[field]) {
-        setValue(field, draft[field], { shouldDirty: true });
-        retained = true;
-      }
-    }
-    return retained;
+    return false;
   }
 
   async function handleConfirmArchive() {
-    if (!currentCombo || isOutcomeUncertain || reconciling) return;
+    if (
+      !currentCombo ||
+      submitting.current ||
+      isOutcomeUncertain ||
+      reconciling
+    )
+      return;
+    submitting.current = true;
+    let patchSent = false;
     setFormAlert(null);
     try {
+      const payload = { status: CATALOG_STATUSES.ARCHIVED };
+      if (!patchAttempt.save(payload)) {
+        setConfirmArchiveOpen(false);
+        setPendingPayload(patchAttempt.read());
+        return;
+      }
+      patchSent = true;
       const updated = await updateMutation.mutateAsync({
         comboId: currentCombo.id,
-        payload: { status: CATALOG_STATUSES.ARCHIVED },
+        payload,
+        current: patchAttempt.current,
       });
+      if (!patchAttempt.save(null) || !mounted.current) {
+        if (mounted.current) setConfirmArchiveOpen(false);
+        return;
+      }
       syncEditorResult(updated, true);
+      setPendingPayload(null);
       setConfirmArchiveOpen(false);
       setFormAlert({
         variant: "success",
@@ -339,27 +413,55 @@ function AdminComboEditorInner({ comboId }) {
         uncertainOutcome: false,
       });
     } catch (err) {
-      setConfirmArchiveOpen(false);
+      if (patchSent && !patchAttempt.current()) {
+        if (mounted.current) setConfirmArchiveOpen(false);
+        return;
+      }
       const mapped = mapPricingApiError(err, { operation: "update" });
+      if (!mapped.uncertainOutcome) patchAttempt.save(null);
       if (mapped.uncertainOutcome) {
         void queryClient.invalidateQueries({
           queryKey: PRICING_QUERY_KEYS.combosLists,
         });
       }
+      if (!mounted.current) return;
+      setConfirmArchiveOpen(false);
+      if (mapped.uncertainOutcome) {
+        setPendingPayload(patchAttempt.read());
+      }
       setFormAlert(mapped);
+    } finally {
+      submitting.current = false;
     }
   }
 
   async function handleRestore() {
-    if (!currentCombo || isOutcomeUncertain || reconciling) return;
+    if (
+      !currentCombo ||
+      submitting.current ||
+      isOutcomeUncertain ||
+      reconciling
+    )
+      return;
+    submitting.current = true;
+    let patchSent = false;
     rememberSaveFocus();
     setFormAlert(null);
     try {
+      const payload = { status: CATALOG_STATUSES.ACTIVE };
+      if (!patchAttempt.save(payload)) {
+        setPendingPayload(patchAttempt.read());
+        return;
+      }
+      patchSent = true;
       const updated = await updateMutation.mutateAsync({
         comboId: currentCombo.id,
-        payload: { status: CATALOG_STATUSES.ACTIVE },
+        payload,
+        current: patchAttempt.current,
       });
+      if (!patchAttempt.save(null) || !mounted.current) return;
       syncEditorResult(updated, true);
+      setPendingPayload(null);
       setFormAlert({
         variant: "success",
         title: "Đã khôi phục combo",
@@ -367,13 +469,21 @@ function AdminComboEditorInner({ comboId }) {
         uncertainOutcome: false,
       });
     } catch (err) {
+      if (patchSent && !patchAttempt.current()) return;
       const mapped = mapPricingApiError(err, { operation: "update" });
+      if (!mapped.uncertainOutcome) patchAttempt.save(null);
       if (mapped.uncertainOutcome) {
         void queryClient.invalidateQueries({
           queryKey: PRICING_QUERY_KEYS.combosLists,
         });
       }
+      if (!mounted.current) return;
+      if (mapped.uncertainOutcome) {
+        setPendingPayload(patchAttempt.read());
+      }
       setFormAlert(mapped);
+    } finally {
+      submitting.current = false;
     }
   }
 
@@ -432,6 +542,7 @@ function AdminComboEditorInner({ comboId }) {
         return;
       }
 
+      const pending = patchAttempt.read();
       const refetched = await detailQuery.refetch({ throwOnError: true });
       if (
         !refetched.isSuccess ||
@@ -441,8 +552,27 @@ function AdminComboEditorInner({ comboId }) {
       ) {
         throw refetched.error ?? new Error("Refetch did not confirm server state");
       }
-      // Only a form save sets pendingPayload. Archive and restore send status alone.
-      const retained = syncEditorResult(refetched.data, !pendingPayload);
+      if (!patchAttempt.current())
+        throw new Error("Attempt changed during verification");
+      if (
+        pending &&
+        !confirmsPatch(pending, {
+          ...refetched.data,
+          ...parseComboFormToPayload(comboDtoToFormValues(refetched.data)),
+        })
+      ) {
+        setFormAlert({
+          variant: "warning",
+          title: "Chưa xác định được kết quả lưu",
+          message:
+            "Dữ liệu mới nhất chưa khớp với yêu cầu đã gửi. Hãy kiểm tra lại sau.",
+          uncertainOutcome: true,
+        });
+        return;
+      }
+      patchAttempt.save(null);
+
+      const retained = syncEditorResult(refetched.data, true);
       setPendingPayload(null);
       void queryClient.invalidateQueries({
         queryKey: PRICING_QUERY_KEYS.combosLists,
@@ -477,10 +607,12 @@ function AdminComboEditorInner({ comboId }) {
   }
 
   function handleVerifyListAfterUncertainSave() {
+    // Cancelling the discard dialog must not refetch the open editor.
     void queryClient.invalidateQueries({
-      queryKey: PRICING_QUERY_KEYS.allCombos,
+      queryKey: PRICING_QUERY_KEYS.combosLists,
+      refetchType: "none",
     });
-    navigate(listPath, { state: { bypassUnsavedGuard: true } });
+    navigate(listPath);
   }
 
   if (isEdit && detailQuery.isLoading && !currentCombo) {
@@ -601,12 +733,27 @@ function AdminComboEditorInner({ comboId }) {
           title={visibleFormAlert.title}
         >
           <p>{visibleFormAlert.message}</p>
+          {visibleFormAlert === conflictAlert && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="compact"
+              className="mt-3"
+              onClick={() => {
+                if (!detailQuery.data) return;
+                syncEditorResult(detailQuery.data, false);
+                setFormAlert(null);
+              }}
+            >
+              Bỏ bản nháp và tải dữ liệu mới nhất
+            </Button>
+          )}
           {visibleFormAlert.uncertainOutcome && (
             <div className="mt-3 flex flex-wrap gap-2">
               {reconciledMatchId && (
                 <Link
                   to={`/admin/combos/${reconciledMatchId}/edit`}
-                  state={{ returnSearch, bypassUnsavedGuard: true }}
+                  state={{ returnSearch }}
                   className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--primary)] px-3.5 py-2 text-sm font-semibold text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]"
                 >
                   Mở bản ghi đã tồn tại

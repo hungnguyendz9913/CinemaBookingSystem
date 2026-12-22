@@ -11,6 +11,15 @@ async function openShowtime(request, origin) {
   });
   expect(cluster.status()).toBe(201);
   const { id: clusterId } = await cluster.json();
+  // Other journeys deliberately leave overlapping global tables. Give this cinema a unique winner.
+  const pricing = await request.post("/api/v1/admin/price-tables", {
+    headers, data: {
+      name: "Checkout " + randomUUID(), active: true, priority: 1000,
+      criteria: { cinemaClusterId: clusterId, format: "2d", dayType: null, timeSlot: null, validFrom: null, validTo: null },
+      regularPriceVnd: 75000, vipPriceVnd: 95000, couplePriceVnd: 150000,
+    },
+  });
+  expect(pricing.status()).toBe(201);
   const room = await publishSchedulingRoom(request, headers, clusterId);
   const options = await request.get("/api/v1/operations/showtime-options?type=movie", { headers });
   expect(options.ok()).toBe(true);
@@ -48,6 +57,28 @@ test("Guest reserves a seat while a second browser sees the committed hold", asy
       await page.setViewportSize({ width, height: 760 });
       await expectNoHorizontalOverflow(page);
     }
+    await page.getByRole("button", { name: "Tiếp tục" }).click();
+    await expect(page.getByRole("heading", { name: "Chọn combo bắp nước (Tùy chọn)" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Tiếp tục kiểm tra thông tin" })).toBeEnabled();
+    for (const width of [1280, 768, 360]) {
+      await page.setViewportSize({ width, height: 760 });
+      await page.screenshot({ path: test.info().outputPath("combos-" + width + ".png"), fullPage: true });
+      await expectNoHorizontalOverflow(page);
+    }
+    await page.getByRole("button", { name: "Tiếp tục kiểm tra thông tin" }).click();
+    await page.getByLabel(/Họ và tên/).fill("An");
+    await page.getByLabel(/Email nhận vé/).fill("an@example.test");
+    await page.getByRole("button", { name: /Xác nhận & Thanh toán/ }).click();
+    await expect(page.getByText(/Đã lưu thông tin/)).toBeVisible();
+    for (const width of [1280, 768, 360]) {
+      await page.setViewportSize({ width, height: 760 });
+      await expectNoHorizontalOverflow(page);
+      await page.screenshot({ path: test.info().outputPath("review-" + width + ".png"), fullPage: true });
+    }
+    await page.getByRole("button", { name: /Xác nhận & Thanh toán/ }).click();
+    await expect(page.getByText(/Đặt chỗ đã được khóa/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByText(/Đặt chỗ đã được khóa/)).toBeVisible();
   } finally {
     await watcherContext.close();
   }
@@ -75,6 +106,20 @@ test("Customer holds a seat and a browser with WebSocket blocked recovers throug
     expect(authorization?.startsWith("Bearer ")).toBe(true);
     await expect(page.getByText("Thời gian giữ ghế")).toBeVisible();
     await expect(watcher.getByRole("button", { name: /A1.*Đang được giữ/i })).toBeDisabled({ timeout: 7000 });
+    await page.getByRole("button", { name: "Tiếp tục" }).click();
+    await page.getByRole("button", { name: /^Tăng / }).first().click();
+    await page.getByRole("button", { name: "Tiếp tục kiểm tra thông tin" }).click();
+    await expect(page.getByText("Đã điền sẵn từ tài khoản Customer")).toBeVisible();
+    await expect(page.getByLabel(/Họ và tên/)).toHaveValue("Nguyễn Khách Hàng");
+    await expect(page.getByLabel(/Email nhận vé/)).toHaveValue("customer@cinema.local");
+    await expect(page.getByLabel(/Số điện thoại/)).toHaveValue("0901000001");
+    await page.getByRole("button", { name: "Xác nhận & Thanh toán" }).click();
+    await expect(page.getByText(/Đặt chỗ đã được khóa/)).toBeVisible();
+    await page.goBack();
+    await expect(page.getByText(/Đặt chỗ đã được khóa/)).toBeVisible();
+    await expect(page.getByRole("button",{name:/^Tăng /})).toHaveCount(0);
+    await expect(page.getByLabel(/Email nhận vé/)).toHaveAttribute("readonly","");
+    await expectNoHorizontalOverflow(page);
   } finally {
     await watcherContext.close();
   }
