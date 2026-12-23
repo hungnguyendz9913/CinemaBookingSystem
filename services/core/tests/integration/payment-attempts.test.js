@@ -832,7 +832,7 @@ it("fences an expired worker lease and ignores a stale acknowledgement", async (
     await db("core_outbox_events")
       .where({ id: job.id })
       .first("status", "attempts"),
-  ).toEqual({ status: "delivered", attempts: 1 });
+  ).toEqual({ status: "delivered", attempts: 2 });
 });
 
 it("preserves the delivery budget and stops mutation at cutoff or after the sixth submission", async () => {
@@ -870,6 +870,58 @@ it("preserves the delivery budget and stops mutation at cutoff or after the sixt
     "pending",
   );
 });
+
+it.each(["retry", "unusable acknowledgement"])(
+  "bounds delivery rounds when Payment lookup returns %s",
+  async (outcome) => {
+    const { job } = await relayFixture({ holdDurationMs: 7_200_000 });
+    const { createPaymentWorker } =
+      await import("../../src/workers/payment-worker.js");
+    const readJob = () => db("core_outbox_events").where({ id: job.id });
+    const submit = vi.fn().mockResolvedValue({ kind: "retry", code: "http_503" });
+    const lookup = vi.fn(async () => {
+      expect((await readJob().first("attempts")).attempts).toBe(lookup.mock.calls.length + 1);
+      return outcome === "retry"
+        ? { kind: /** @type {const} */ ("retry"), code: "http_503" }
+        : {
+            kind: /** @type {const} */ ("found"),
+            value: {
+              ...job.payload,
+              bookingId: randomUUID(),
+              paymentId: randomUUID(),
+              status: "pending",
+              amountCollectedVnd: null,
+              evidenceSource: null,
+              redirectUrl: null,
+            },
+          };
+    });
+    const worker = createPaymentWorker({ db, logger, client: { lookup, submit } });
+
+    const retryDelays = [15, 60, 300, 900, 3600];
+    for (let round = 1; round <= 6; round++) {
+      await readJob().update({ next_retry_at: new Date(0) });
+      expect(await worker.processNext()).toBe(true);
+      const row = await readJob().first(
+        "status",
+        "attempts",
+        "last_error",
+        db.raw("round(extract(epoch from next_retry_at - updated_at))::int AS delay"),
+      );
+      expect(row).toMatchObject({
+        status: round < 6 ? "pending" : "failed_terminal",
+        attempts: round,
+      });
+      if (round < 6) expect(row.delay).toBe(retryDelays[round - 1]);
+    }
+    expect((await readJob().first("last_error")).last_error).toBe(
+      outcome === "retry" ? "http_503" : "execution_mismatch",
+    );
+    expect(await worker.processNext()).toBe(false);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(lookup).toHaveBeenCalledTimes(5);
+  },
+);
 
 it("returns verified execution from status reads and preserves it on later uncertainty", async () => {
   const { job, owner, attempt } = await relayFixture();

@@ -51,10 +51,20 @@ export function createPaymentWorker({ db, logger, client, writeTicketIntent }) {
         .skipLocked()
         .first();
       if (!job) return null;
+      if (job.attempts >= MAX_ATTEMPTS) {
+        await tx("core_outbox_events").where({ id: job.id }).update({
+          status: "failed_terminal",
+          locked_until: null,
+          last_error: "delivery_budget_exhausted",
+          updated_at: tx.raw("clock_timestamp()"),
+        });
+        return null;
+      }
       const [row] = await tx("core_outbox_events")
         .where({ id: job.id })
         .update({
           status: "processing",
+          attempts: job.attempts + 1,
           locked_until: tx.raw(
             "date_trunc('milliseconds', clock_timestamp()) + interval '60 second'",
           ),
@@ -65,12 +75,9 @@ export function createPaymentWorker({ db, logger, client, writeTicketIntent }) {
     });
   }
 
-  /** @param {any} job @param {string} code @param {number} attempts @param {number} [retryAfter] */
-  async function retry(job, code, attempts, retryAfter = 0) {
-    const index = Math.max(
-      0,
-      Math.min(attempts - 1, CORE_OUTBOX_RETRY_DELAYS_SECONDS.length - 1),
-    );
+  /** @param {any} job @param {string} code @param {number} [retryAfter] */
+  async function retry(job, code, retryAfter = 0) {
+    const index = Math.min(job.attempts - 1, CORE_OUTBOX_RETRY_DELAYS_SECONDS.length - 1);
     const delay = Math.max(CORE_OUTBOX_RETRY_DELAYS_SECONDS[index], retryAfter);
     const {
       rows: [state],
@@ -78,7 +85,7 @@ export function createPaymentWorker({ db, logger, client, writeTicketIntent }) {
       "SELECT clock_timestamp() + make_interval(secs => ?) < ?::timestamptz AS eligible",
       [Math.min(delay, 86400), job.payload.expiresAt],
     );
-    const allowed = attempts < MAX_ATTEMPTS && delay <= 86400 && state.eligible;
+    const allowed = job.attempts < MAX_ATTEMPTS && delay <= 86400 && state.eligible;
     await claimed(db, job).update({
       status: allowed ? "pending" : "failed_terminal",
       last_error: code,
@@ -119,7 +126,7 @@ export function createPaymentWorker({ db, logger, client, writeTicketIntent }) {
   }
 
   /** @param {any} job */
-  async function reserveSubmission(job) {
+  async function canSubmit(job) {
     return db.transaction(async (tx) => {
       const target = await tx("bookings")
         .where({ id: job.payload.bookingId })
@@ -142,11 +149,11 @@ export function createPaymentWorker({ db, logger, client, writeTicketIntent }) {
         return false;
       return Boolean(
         await claimed(tx, job)
-          .where("attempts", "<", MAX_ATTEMPTS)
           .whereRaw("clock_timestamp() < ?::timestamptz", [
             job.payload.expiresAt,
           ])
-          .increment("attempts", 1),
+          .forUpdate()
+          .first("id"),
       );
     });
   }
@@ -155,15 +162,15 @@ export function createPaymentWorker({ db, logger, client, writeTicketIntent }) {
     const job = await claim();
     if (!job) return false;
     const command = createPaymentExecutionSchema.parse(job.payload);
-    if (job.attempts > 0) {
+    if (job.attempts > 1) {
       const lookup = await client.lookup(command.operationId, job.request_id);
       if (lookup.kind === "found") {
         if (!(await acknowledge(job, lookup.value)))
-          await retry(job, "execution_mismatch", job.attempts);
+          await retry(job, "execution_mismatch");
         return true;
       }
       if (lookup.kind === "retry") {
-        await retry(job, lookup.code, job.attempts, lookup.retryAfter);
+        await retry(job, lookup.code, lookup.retryAfter);
         return true;
       }
       if (lookup.kind === "terminal") {
@@ -175,7 +182,7 @@ export function createPaymentWorker({ db, logger, client, writeTicketIntent }) {
         return true;
       }
     }
-    if (!(await reserveSubmission(job))) {
+    if (!(await canSubmit(job))) {
       await claimed(db, job).update({
         status: "failed_terminal",
         locked_until: null,
@@ -197,7 +204,6 @@ export function createPaymentWorker({ db, logger, client, writeTicketIntent }) {
     await retry(
       job,
       response.kind === "retry" ? response.code : "execution_unresolved",
-      job.attempts + 1,
       response.kind === "retry" ? response.retryAfter : undefined,
     );
     return true;
