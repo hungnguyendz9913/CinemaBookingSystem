@@ -260,6 +260,7 @@ describe("Core perimeter config validation & pino redaction", () => {
           headers: {
             authorization: "Bearer top-secret-jwt",
             "x-api-key": "top-secret-api-key",
+            "x-signature": "signed-payment-event-proof",
             cookie: "refresh_token=raw-cookie-value",
           },
         },
@@ -282,6 +283,7 @@ describe("Core perimeter config validation & pino redaction", () => {
     const output = chunks.join("");
     expect(output).not.toContain("top-secret-jwt");
     expect(output).not.toContain("top-secret-api-key");
+    expect(output).not.toContain("signed-payment-event-proof");
     expect(output).not.toContain("raw-cookie-value");
     expect(output).not.toContain("rawProofToken");
     expect(output).not.toContain("alice@example.com");

@@ -200,6 +200,7 @@ export { publishSeatMapSchema, seatMapLayoutSchema, seatMapIdempotencyKeySchema 
 export * from "./catalog.js";
 export * from "./discovery.js";
 export * from "./pricing.js";
+export * from "./payment.js";
 export * from "./share.js";
 
 export const checkoutContactSchema = z.strictObject({

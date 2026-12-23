@@ -8,6 +8,7 @@ import { signAccessToken } from "../../src/services/access-token.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createKnexConfig } from "../../knexfile.js";
 import { createShowtimeRepository } from "../../src/repositories/showtime-repository.js";
+import { rollBackThrough } from "./helpers/rollback-migrations.js";
 
 const showtimeMigration = "202612190004_create_showtimes.js";
 const schema = `showtime_migration_${randomUUID().replaceAll("-", "")}`;
@@ -783,7 +784,7 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
       ).rejects.toMatchObject({ code: "CONFLICT", statusCode: 409 });
       await db("seat_reservations")
         .where({ id: holdId })
-        .update({ expires_at: db.raw("clock_timestamp()") });
+        .update({ expires_at: db.raw("clock_timestamp() - interval '1 second'") });
       await expect(
         repository.editSchedule(showtime.id, { format: "3d" }, clusterId),
       ).resolves.toMatchObject({ format: "3d" });
@@ -836,7 +837,7 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
   });
 
   it("rolls back only the showtime migration and can apply it again", async () => {
-    await db.migrate.down({ name: "202612210001_checkout.js" });
+    await rollBackThrough(db, "202612210001_checkout.js");
     const holdVersionMigration = "202612200001_add_booking_hold_versions_and_replays.js";
     await db.migrate.down({ name: "202612200003_notify_seat_availability_changes.js" });
     await db.migrate.down({ name: "202612200002_create_guest_checkout_sessions.js" });
@@ -862,5 +863,5 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
 
     await db.migrate.latest();
     expect(await db.schema.hasTable("showtimes")).toBe(true);
-  });
+  }, 15_000);
 });

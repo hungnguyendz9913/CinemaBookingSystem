@@ -33,6 +33,9 @@ import {
   loginRequestSchema,
   movieDetailSchema,
   pageSchema,
+  paymentAttemptRequestSchema,
+  paymentAttemptSchema,
+  simulatedPaymentEventSchema,
   priceTableDtoSchema,
   priceTableIdParamSchema,
   priceTablePageResponseSchema,
@@ -1927,6 +1930,93 @@ export function buildCoreOpenApiDocument() {
     },
     responses: bookingResponses(bookingSchema),
   });
+  const attempt = registerSharedSchema(registry, "PaymentAttempt", paymentAttemptSchema);
+  const attemptExample = {
+    id: "00000000-0000-4000-8000-000000000011",
+    bookingId: "00000000-0000-4000-8000-000000000006",
+    mode: "simulated",
+    status: "pending",
+    amountVnd: 90000,
+    amountCollectedVnd: null,
+    confirmation: "pending",
+    compensation: "none",
+    expiresAt: "2026-12-20T11:10:00Z",
+    redirectUrl: null,
+    canStartNewAttempt: false,
+  };
+  const attemptResponse = (description, example) => ({
+    description, headers: checkoutHeaders, content: { "application/json": { schema: attempt, example } },
+  });
+  const attemptErrors = {
+    400: jsonError("Malformed request or idempotency key."),
+    401: jsonError("Missing or expired Customer credentials or Guest grant."),
+    403: jsonError("Disallowed role or Origin."),
+    404: jsonError("Booking or attempt not found in the authorized scope."),
+    413: jsonError("Request payload exceeds configured limit."),
+    422: jsonError("Invalid path or request body fields."),
+    429: bookingResponses(attempt)[429],
+    500: jsonError("Unexpected server error."),
+  };
+  registry.registerPath({
+    ...secured,
+    method: "post",
+    path: basePath + "/payment-attempts",
+    operationId: "initiateBookingPaymentAttempt",
+    summary: "Accept simulated payment initiation (BKG-07)",
+    request: {
+      params,
+      headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }),
+      body: requiredShowtimeBody(paymentAttemptRequestSchema),
+    },
+    responses: {
+      ...attemptErrors,
+      202: attemptResponse("Durably accepted attempt.", attemptExample),
+      409: jsonError("CONFLICT, HOLD_EXPIRED, SHOWTIME_CLOSED, PAYMENT_IN_PROGRESS, PAYMENT_MODE_UNAVAILABLE or IDEMPOTENCY_CONFLICT."),
+    },
+  });
+  registry.registerPath({
+    ...secured,
+    method: "get",
+    path: basePath + "/payment-attempts/{attemptId}",
+    operationId: "readBookingPaymentAttempt",
+    summary: "Read the last verified payment attempt (BKG-08)",
+    request: { params: params.extend({ attemptId: z.uuid() }) },
+    responses: {
+      ...attemptErrors,
+      200: attemptResponse("Authorized current attempt.", { ...attemptExample, status: "succeeded", amountCollectedVnd: 90000 }),
+    },
+  });
+  const paymentBearer = registry.registerComponent("securitySchemes", "PaymentServiceBearer", {
+    type: "http", scheme: "bearer", bearerFormat: "JWT",
+    description: "Payment service Ed25519 JWT for audience core-service with payment-events:write scope.",
+  });
+  const paymentEventKey = registry.registerComponent("securitySchemes", "PaymentEventApiKey", {
+    type: "apiKey", in: "header", name: "X-API-Key",
+  });
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/internal/payment-events",
+    operationId: "receivePaymentResult",
+    tags: ["Payment events"],
+    summary: "Receive an authenticated Payment attempt result (S2S-05)",
+    description: "Supports the simulated payment_attempt_result slice of API Design §7.2. Compensation result handling is owned by T-042-04. The signature covers the original JSON bytes and the timestamp and event ID headers.",
+    security: [{ [paymentBearer.name]: [], [paymentEventKey.name]: [] }],
+    request: {
+      headers: z.object({
+        "X-Request-Id": z.string().min(1), "X-Event-Id": z.uuid(),
+        "X-Timestamp": z.string().regex(/^\d{1,12}$/), "X-Signature": z.string().regex(/^sha256=[a-f0-9]{64}$/),
+      }),
+      body: requiredShowtimeBody(simulatedPaymentEventSchema),
+    },
+    responses: {
+      204: { description: "Durably processed result or identical authenticated replay.", headers: checkoutHeaders },
+      401: jsonError("Invalid service credentials, scope, signature or timestamp."),
+      409: jsonError("Body digest conflict, inconsistent association or contradictory evidence."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Invalid payment event fields or header/body event ID mismatch."),
+      503: jsonError("Payment confirmation is temporarily unavailable. Retry the original event."),
+    },
+  });
   const generator = new OpenApiGeneratorV31(registry.definitions);
   const document = generator.generateDocument({
     openapi: "3.1.0",
@@ -1951,6 +2041,7 @@ export function buildCoreOpenApiDocument() {
       },
     ],
     tags: [
+      { name: "Payment events", description: "Internal Payment-to-Core event delivery." },
       {
         name: "Operations",
         description: "Service health and readiness endpoints.",

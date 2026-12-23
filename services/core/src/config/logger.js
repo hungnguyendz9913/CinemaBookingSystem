@@ -4,6 +4,7 @@ export const LOGGER_REDACT_PATHS = Object.freeze([
   "req.headers.authorization",
   "req.headers.cookie",
   "req.headers['x-api-key']",
+  "req.headers['x-signature']",
   "res.headers['set-cookie']",
   "*.password",
   "*.password_hash",

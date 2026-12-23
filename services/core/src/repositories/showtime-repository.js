@@ -366,7 +366,7 @@ export async function expirePendingBookings(trx, showtimeId, dueOnly = false) {
 }
 
 /** @param {import("knex").Knex.Transaction} trx @param {string[]} bookingIds @param {string[]} reservationIds @param {string[]} seatIds */
-async function releaseExpiredReservations(trx, bookingIds, reservationIds, seatIds) {
+export async function releaseExpiredReservations(trx, bookingIds, reservationIds, seatIds) {
   if (!bookingIds.length) return [];
   await trx("bookings")
     .whereIn("id", bookingIds)

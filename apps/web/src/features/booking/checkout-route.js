@@ -92,9 +92,9 @@ export async function loadConcessionOptions(request, path, signal) {
  * React Router Data Router loader for SCR-BKG-02 & SCR-BKG-03 per system-architecture.md §7.3.
  * Verifies authoritative server booking state via BKG-04 without extending hold deadlines
  * and primes TanStack Query so initial render avoids duplicate GET calls.
- * @param {{ params: { bookingId?: string }, request: Request }} args
+ * @param {{ params: { bookingId?: string }, request: Request, cancelOnNavigation?: boolean }} args
  */
-export async function checkoutLoader({ params, request }) {
+export async function checkoutLoader({ params, request, cancelOnNavigation = false }) {
   const bookingId = params.bookingId ?? "";
   const bridge = await getRouterBridge(request.signal);
   await bridge.waitUntilAuthReady(request.signal);
@@ -122,8 +122,11 @@ export async function checkoutLoader({ params, request }) {
       queryKey,
       queryFn: async ({ signal }) => {
         if (!onlineManager.isOnline()) throw createOfflineError();
+        const readSignal = cancelOnNavigation ? AbortSignal.any([signal, request.signal]) : signal;
+        const value = await requester(path, { signal: readSignal });
+        readSignal.throwIfAborted();
         return {
-          value: await requester(path, { signal }),
+          value,
           at: performance.now(),
         };
       },

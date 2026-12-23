@@ -12,6 +12,8 @@ servers:
   - url: "http://core:4000"
     description: "Internal Docker Compose Core Service"
 tags:
+  - name: "Payment events"
+    description: "Internal Payment-to-Core event delivery."
   - name: "Operations"
     description: "Service health and readiness endpoints."
   - name: "Showtime operations"
@@ -52,6 +54,15 @@ components:
       in: "cookie"
       name: "guest_checkout"
       description: "Opaque HttpOnly, Secure, SameSite=Strict cookie scoped to /api/v1, with booking-specific grants."
+    PaymentServiceBearer:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+      description: "Payment service Ed25519 JWT for audience core-service with payment-events:write scope."
+    PaymentEventApiKey:
+      type: "apiKey"
+      in: "header"
+      name: "X-API-Key"
   schemas:
     HealthResponse:
       type: "object"
@@ -2491,6 +2502,69 @@ components:
         - "canStartNewAttempt"
         - "compensations"
         - "tickets"
+    PaymentAttempt:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        mode:
+          type: "string"
+          enum:
+            - "simulated"
+            - "vnpay_sandbox"
+        status:
+          type: "string"
+          enum:
+            - "pending"
+            - "succeeded"
+            - "failed"
+        amountVnd:
+          type: "integer"
+          minimum: 0
+        amountCollectedVnd:
+          type:
+            - "integer"
+            - "null"
+          minimum: 0
+        confirmation:
+          type: "string"
+          enum:
+            - "pending"
+            - "accepted"
+            - "unusable"
+            - "not_applicable"
+        compensation:
+          type: "string"
+          enum:
+            - "none"
+            - "required"
+            - "completed"
+        bookingId:
+          type: "string"
+          format: "uuid"
+        expiresAt:
+          type: "string"
+          format: "date-time"
+        redirectUrl:
+          type:
+            - "string"
+            - "null"
+        canStartNewAttempt:
+          type: "boolean"
+      required:
+        - "id"
+        - "mode"
+        - "status"
+        - "amountVnd"
+        - "amountCollectedVnd"
+        - "confirmation"
+        - "compensation"
+        - "bookingId"
+        - "expiresAt"
+        - "redirectUrl"
+        - "canStartNewAttempt"
+      additionalProperties: false
   parameters: {}
 paths:
   "/api/v1/admin/price-tables":
@@ -6467,6 +6541,488 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         500:
           description: "Unexpected server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/bookings/{bookingId}/payment-attempts":
+    post:
+      tags:
+        - "Checkout"
+      security:
+        - BearerAuth: []
+        - GuestCheckout: []
+      operationId: "initiateBookingPaymentAttempt"
+      summary: "Accept simulated payment initiation (BKG-07)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "bookingId"
+          in: "path"
+        - schema:
+            type: "string"
+            pattern: "^[A-Za-z0-9_-]{16,128}$"
+          required: true
+          name: "Idempotency-Key"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                mode:
+                  type: "string"
+                  enum:
+                    - "simulated"
+                    - "vnpay_sandbox"
+              required:
+                - "mode"
+              additionalProperties: false
+      responses:
+        202:
+          description: "Durably accepted attempt."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Set-Cookie:
+              description: "Guest checkout bootstrap or remaining lifetime of live grants, when applicable."
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              example:
+                id: "00000000-0000-4000-8000-000000000011"
+                bookingId: "00000000-0000-4000-8000-000000000006"
+                mode: "simulated"
+                status: "pending"
+                amountVnd: 90000
+                amountCollectedVnd: null
+                confirmation: "pending"
+                compensation: "none"
+                expiresAt: "2026-12-20T11:10:00Z"
+                redirectUrl: null
+                canStartNewAttempt: false
+              schema:
+                "$ref": "#/components/schemas/PaymentAttempt"
+        400:
+          description: "Malformed request or idempotency key."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing or expired Customer credentials or Guest grant."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Disallowed role or Origin."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Booking or attempt not found in the authorized scope."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "CONFLICT, HOLD_EXPIRED, SHOWTIME_CLOSED, PAYMENT_IN_PROGRESS, PAYMENT_MODE_UNAVAILABLE or IDEMPOTENCY_CONFLICT."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid path or request body fields."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "IP rate limit exceeded."
+          headers:
+            Retry-After:
+              description: "Seconds until retry when known."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/bookings/{bookingId}/payment-attempts/{attemptId}":
+    get:
+      tags:
+        - "Checkout"
+      security:
+        - BearerAuth: []
+        - GuestCheckout: []
+      operationId: "readBookingPaymentAttempt"
+      summary: "Read the last verified payment attempt (BKG-08)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "bookingId"
+          in: "path"
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "attemptId"
+          in: "path"
+      responses:
+        200:
+          description: "Authorized current attempt."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Set-Cookie:
+              description: "Guest checkout bootstrap or remaining lifetime of live grants, when applicable."
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              example:
+                id: "00000000-0000-4000-8000-000000000011"
+                bookingId: "00000000-0000-4000-8000-000000000006"
+                mode: "simulated"
+                status: "succeeded"
+                amountVnd: 90000
+                amountCollectedVnd: 90000
+                confirmation: "pending"
+                compensation: "none"
+                expiresAt: "2026-12-20T11:10:00Z"
+                redirectUrl: null
+                canStartNewAttempt: false
+              schema:
+                "$ref": "#/components/schemas/PaymentAttempt"
+        400:
+          description: "Malformed request or idempotency key."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing or expired Customer credentials or Guest grant."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Disallowed role or Origin."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Booking or attempt not found in the authorized scope."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid path or request body fields."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "IP rate limit exceeded."
+          headers:
+            Retry-After:
+              description: "Seconds until retry when known."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/internal/payment-events":
+    post:
+      operationId: "receivePaymentResult"
+      tags:
+        - "Payment events"
+      summary: "Receive an authenticated Payment attempt result (S2S-05)"
+      description: "Supports the simulated payment_attempt_result slice of API Design §7.2. Compensation result handling is owned by T-042-04. The signature covers the original JSON bytes and the timestamp and event ID headers."
+      security:
+        - PaymentServiceBearer: []
+          PaymentEventApiKey: []
+      parameters:
+        - schema:
+            type: "string"
+            minLength: 1
+          required: true
+          name: "X-Request-Id"
+          in: "header"
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "X-Event-Id"
+          in: "header"
+        - schema:
+            type: "string"
+            pattern: "^\\d{1,12}$"
+          required: true
+          name: "X-Timestamp"
+          in: "header"
+        - schema:
+            type: "string"
+            pattern: "^sha256=[a-f0-9]{64}$"
+          required: true
+          name: "X-Signature"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              anyOf:
+                - type: "object"
+                  properties:
+                    type:
+                      type: "string"
+                      enum:
+                        - "payment_attempt_result"
+                    eventId:
+                      type: "string"
+                      format: "uuid"
+                    occurredAt:
+                      type: "string"
+                      format: "date-time"
+                    paymentId:
+                      type: "string"
+                      format: "uuid"
+                    operationId:
+                      type: "string"
+                      format: "uuid"
+                    bookingId:
+                      type: "string"
+                      format: "uuid"
+                    evidenceSource:
+                      type: "string"
+                      enum:
+                        - "simulated"
+                    outcome:
+                      type: "string"
+                      enum:
+                        - "succeeded"
+                    amountCollectedVnd:
+                      type: "integer"
+                      minimum: 0
+                  required:
+                    - "type"
+                    - "eventId"
+                    - "occurredAt"
+                    - "paymentId"
+                    - "operationId"
+                    - "bookingId"
+                    - "evidenceSource"
+                    - "outcome"
+                    - "amountCollectedVnd"
+                  additionalProperties: false
+                - type: "object"
+                  properties:
+                    type:
+                      type: "string"
+                      enum:
+                        - "payment_attempt_result"
+                    eventId:
+                      type: "string"
+                      format: "uuid"
+                    occurredAt:
+                      type: "string"
+                      format: "date-time"
+                    paymentId:
+                      type: "string"
+                      format: "uuid"
+                    operationId:
+                      type: "string"
+                      format: "uuid"
+                    bookingId:
+                      type: "string"
+                      format: "uuid"
+                    evidenceSource:
+                      type: "string"
+                      enum:
+                        - "simulated"
+                    outcome:
+                      type: "string"
+                      enum:
+                        - "failed"
+                    amountCollectedVnd:
+                      type: "null"
+                  required:
+                    - "type"
+                    - "eventId"
+                    - "occurredAt"
+                    - "paymentId"
+                    - "operationId"
+                    - "bookingId"
+                    - "evidenceSource"
+                    - "outcome"
+                    - "amountCollectedVnd"
+                  additionalProperties: false
+                - type: "object"
+                  properties:
+                    operationId:
+                      type: "string"
+                      format: "uuid"
+                    paymentId:
+                      type: "string"
+                      format: "uuid"
+                    bookingId:
+                      type: "string"
+                      format: "uuid"
+                    kind:
+                      type: "string"
+                      enum:
+                        - "refund"
+                        - "reversal"
+                    type:
+                      type: "string"
+                      enum:
+                        - "payment_compensation_result"
+                    eventId:
+                      type: "string"
+                      format: "uuid"
+                    occurredAt:
+                      type: "string"
+                      format: "date-time"
+                    status:
+                      type: "string"
+                      enum:
+                        - "required"
+                    completedAt:
+                      type: "null"
+                  required:
+                    - "operationId"
+                    - "paymentId"
+                    - "bookingId"
+                    - "kind"
+                    - "type"
+                    - "eventId"
+                    - "occurredAt"
+                    - "status"
+                    - "completedAt"
+                  additionalProperties: false
+                - type: "object"
+                  properties:
+                    operationId:
+                      type: "string"
+                      format: "uuid"
+                    paymentId:
+                      type: "string"
+                      format: "uuid"
+                    bookingId:
+                      type: "string"
+                      format: "uuid"
+                    kind:
+                      type: "string"
+                      enum:
+                        - "refund"
+                        - "reversal"
+                    type:
+                      type: "string"
+                      enum:
+                        - "payment_compensation_result"
+                    eventId:
+                      type: "string"
+                      format: "uuid"
+                    occurredAt:
+                      type: "string"
+                      format: "date-time"
+                    status:
+                      type: "string"
+                      enum:
+                        - "completed"
+                    completedAt:
+                      type: "string"
+                      format: "date-time"
+                  required:
+                    - "operationId"
+                    - "paymentId"
+                    - "bookingId"
+                    - "kind"
+                    - "type"
+                    - "eventId"
+                    - "occurredAt"
+                    - "status"
+                    - "completedAt"
+                  additionalProperties: false
+      responses:
+        204:
+          description: "Durably processed result or identical authenticated replay."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Set-Cookie:
+              description: "Guest checkout bootstrap or remaining lifetime of live grants, when applicable."
+              schema:
+                type: "string"
+        401:
+          description: "Invalid service credentials, scope, signature or timestamp."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Body digest conflict, inconsistent association or contradictory evidence."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid payment event fields or header/body event ID mismatch."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        503:
+          description: "Payment confirmation is temporarily unavailable. Retry the original event."
           content:
             "application/json":
               schema:
