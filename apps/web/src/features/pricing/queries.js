@@ -197,9 +197,10 @@ export function useUpdatePriceTableMutation(priceTableId) {
   const api = usePricingAdminApi();
   const queryClient = useQueryClient();
   return useMutation({
-    /** @param {Record<string, any>} payload */
-    mutationFn: (payload) => api.updatePriceTable(priceTableId, payload),
-    onSuccess: (updated) => {
+    /** @param {{payload: Record<string, any>,current:()=>boolean}} args */
+    mutationFn: ({ payload }) => api.updatePriceTable(priceTableId, payload),
+    onSuccess: (updated, { current }) => {
+      if (!current()) return;
       queryClient.setQueryData(
         PRICING_QUERY_KEYS.priceTableDetail(priceTableId),
         updated,
@@ -264,10 +265,14 @@ export function useUpdateComboMutation() {
   const api = usePricingAdminApi();
   const queryClient = useQueryClient();
   return useMutation({
-    /** @param {{ comboId: string, payload: Record<string, any> }} args */
+    /** @param {{ comboId: string, payload: Record<string, any>,current:()=>boolean }} args */
     mutationFn: ({ comboId, payload }) => api.updateCombo(comboId, payload),
-    onSuccess: (updated, { comboId }) => {
-      queryClient.setQueryData(PRICING_QUERY_KEYS.comboDetail(comboId), updated);
+    onSuccess: (updated, { comboId, current }) => {
+      if (!current()) return;
+      queryClient.setQueryData(
+        PRICING_QUERY_KEYS.comboDetail(comboId),
+        updated,
+      );
       void queryClient.invalidateQueries({
         queryKey: PRICING_QUERY_KEYS.combosLists,
       });

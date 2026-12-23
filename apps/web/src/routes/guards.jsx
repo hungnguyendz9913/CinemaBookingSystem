@@ -1,4 +1,6 @@
-import { Navigate, Outlet, useLocation } from "react-router";
+import { Navigate, Outlet, useLocation, useNavigation } from "react-router";
+import { ROLES } from "@cinema-booking-system/shared/contracts";
+import { PublicShell } from "../components/shells/public-shell.jsx";
 import { useAuthSession } from "../features/auth/auth-context.jsx";
 import {
   resolvePostLoginDestination,
@@ -30,8 +32,10 @@ export function RouteLoadingFallback() {
  * @param {{ allowedRoles?: readonly string[], children?: import("react").ReactNode }} [props]
  */
 export function RequireAuth({ allowedRoles = undefined, children = undefined } = {}) {
-  const { status, user, isChecking, lastReason } = useAuthSession();
+  const { status, user, isChecking, lastReason, preserveReturnTo } =
+    useAuthSession();
   const location = useLocation();
+  const navigation = useNavigation();
 
   if (isChecking) {
     return (
@@ -52,11 +56,20 @@ export function RequireAuth({ allowedRoles = undefined, children = undefined } =
   }
 
   if (status === "error") {
-    return <SystemFeedbackPage mode="session_rejected" />;
+    const feedback = <SystemFeedbackPage mode="session_rejected" />;
+    return children ? <PublicShell>{feedback}</PublicShell> : feedback;
   }
 
   if (status !== "authenticated" || !user) {
-    if (lastReason === "logout" || lastReason === "logout_failed") {
+    // Allow an explicit navigation to /sign-in (e.g., reauthenticate with returnTo) to finish
+    // loading its lazy route chunk without being overwritten by a plain /sign-in redirect.
+    if (navigation.location?.pathname === "/sign-in") {
+      return <RouteLoadingFallback />;
+    }
+    if (
+      (lastReason === "logout" || lastReason === "logout_failed") &&
+      !preserveReturnTo
+    ) {
       return <Navigate to="/sign-in" replace />;
     }
     const rawCurrent = `${location.pathname}${location.search}${location.hash}`;
@@ -108,6 +121,25 @@ export function GuestOnlyRoute({ children = undefined } = {}) {
       user.role,
     );
     return <Navigate to={destination} replace />;
+  }
+
+  return children ?? <Outlet />;
+}
+
+/**
+ * Route guard for public customer booking entry (`SCR-BKG-01`, `M-07`):
+ * allows Guest and Customer, blocking Staff/Manager/Admin to `/forbidden`.
+ * @param {{ children?: import("react").ReactNode }} [props]
+ */
+export function PublicBookingRoute({ children = undefined } = {}) {
+  const { isAuthenticated, user, isChecking } = useAuthSession();
+
+  if (isChecking) {
+    return <RouteLoadingFallback />;
+  }
+
+  if (isAuthenticated && user && user.role !== ROLES.CUSTOMER) {
+    return <Navigate to="/forbidden" replace />;
   }
 
   return children ?? <Outlet />;

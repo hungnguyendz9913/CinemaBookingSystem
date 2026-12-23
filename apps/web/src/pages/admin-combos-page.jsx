@@ -1,3 +1,4 @@
+import { useLastValidPage } from "../features/pricing/editor-consistency.js";
 import { CheckCircle2, Plus, RotateCcw, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
@@ -48,6 +49,7 @@ export function AdminCombosPage() {
   const combosQuery = useAdminCombosQuery(queryParams);
 
   const items = combosQuery.data?.items ?? [];
+  useLastValidPage(combosQuery, page, PAGE_SIZE, searchParams, setSearchParams);
   const totalItems = combosQuery.data?.totalItems ?? 0;
   const hasActiveFilters = Boolean(q || status);
 

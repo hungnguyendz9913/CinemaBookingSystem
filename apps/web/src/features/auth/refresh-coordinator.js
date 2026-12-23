@@ -445,7 +445,8 @@ export function createRefreshCoordinator(options = {}) {
         const isExplicitLogout =
           msg.type === "LOGOUT_STARTED" ||
           msg.reason === "logout" ||
-          msg.reason === "logout_failed";
+          msg.reason === "logout_failed" ||
+          msg.reason === "reauthenticate";
         const effectiveClearTimestamp =
           !isExplicitLogout && typeof msg.startedAt === "number"
             ? msg.startedAt
@@ -682,7 +683,10 @@ export function createRefreshCoordinator(options = {}) {
     senderSeq += 1;
     logicalClock += 1;
     const now = Date.now();
-    const isExplicitLogout = reason === "logout" || reason === "logout_failed";
+    const isExplicitLogout =
+      reason === "logout" ||
+      reason === "logout_failed" ||
+      reason === "reauthenticate";
     const markerTimestamp =
       !isExplicitLogout && typeof meta.startedAt === "number"
         ? meta.startedAt

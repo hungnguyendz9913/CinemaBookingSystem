@@ -43,6 +43,8 @@ describe("BKG-01 public seat snapshot", () => {
   const httpGuestShowtimeId = randomUUID();
   const firstCustomer = { id: randomUUID(), role_code: "customer", email: "first-seat@example.test", full_name: "First", session_version: 1, email_verified_at: new Date() };
   const secondCustomer = { ...firstCustomer, id: randomUUID(), email: "second-seat@example.test", full_name: "Second" };
+  const checkoutId = randomUUID();
+  const guestCheckoutId = randomUUID();
   const seatIds = Array.from({ length: 4 }, () => randomUUID());
   const path = (id) => `/api/v1/showtimes/${id}/seats`;
   const env = {
@@ -93,7 +95,7 @@ describe("BKG-01 public seat snapshot", () => {
       [quotaShowtimeId, 11, "on_sale"], [expiryShowtimeId, 13, "on_sale"], [reapShowtimeId, 15, "on_sale"],
       [socketShowtimeId, 17, "on_sale"], [guestSecondShowtimeId, 19, "on_sale"], [cutoffShowtimeId, 21, "on_sale"],
       [secondQuotaShowtimeId, 23, "on_sale"], [invalidationShowtimeId, 25, "on_sale"], [startShowtimeId, 27, "on_sale"],
-      [httpGuestShowtimeId, 29, "on_sale"]];
+      [httpGuestShowtimeId, 29, "on_sale"], [checkoutId, 31, "on_sale"], [guestCheckoutId, 33, "on_sale"]];
     for (const [id, offset, status] of showtimes) {
       await db("showtimes").insert({
         id, movie_id: movieId, screening_room_id: roomId, seat_map_version_id: layoutId,
@@ -443,5 +445,296 @@ describe("BKG-01 public seat snapshot", () => {
       await stop();
       await new Promise((resolve) => http.close(resolve));
     }
+  });
+  describe("BKG-03 to BKG-06", () => {
+    const owner = { ...firstCustomer, id: randomUUID(), email: "checkout@example.test" };
+    const staffActor = {
+      id: randomUUID(),
+      role_code: "staff",
+      email: "checkout-staff@example.test",
+      full_name: "Checkout Staff",
+      cinema_cluster_id: cinemaId,
+      session_version: 1,
+      email_verified_at: new Date(),
+      password_hash: "fixture",
+    };
+    const managerActor = {
+      id: randomUUID(),
+      role_code: "manager",
+      email: "checkout-manager@example.test",
+      full_name: "Checkout Manager",
+      cinema_cluster_id: cinemaId,
+      session_version: 1,
+      email_verified_at: new Date(),
+      password_hash: "fixture",
+    };
+    const adminActor = {
+      id: adminId,
+      role_code: "admin",
+      email: "seat-admin@example.test",
+      full_name: "Admin",
+      cinema_cluster_id: null,
+      session_version: 1,
+    };
+    const checkoutClient = request(createApp({ db, config, logger }));
+    const comboId = randomUUID();
+    const contact = { fullName: " An ", email: "AN@example.test", phone: "+84 (123) 456-789" };
+    async function start(guest = false) {
+      const id = guest ? guestCheckoutId : checkoutId;
+      const snapshot = await checkoutClient.get(path(id) + "?checkout=true").expect(200);
+      const headers = guest
+        ? { Cookie: snapshot.headers["set-cookie"][0].split(";")[0], Origin: env.APP_ORIGIN }
+        : { Authorization: "Bearer " + (await signAccessToken({ config, user: owner })) };
+      const { body } = await checkoutClient
+        .post("/api/v1/showtimes/" + id + "/holds")
+        .set(headers)
+        .set("Idempotency-Key", randomUUID())
+        .send({ unitIds: [snapshot.body.units[2].unitId] })
+        .expect(201);
+      const url = "/api/v1/bookings/" + body.bookingId;
+      const read = () => checkoutClient.get(url).set(headers);
+      const patch = (input) =>
+        checkoutClient
+          .patch(url + "/checkout")
+          .set(headers)
+          .send({ expectedVersion: body.bookingVersion, ...input });
+      const confirm = (b, key = randomUUID()) =>
+        checkoutClient
+          .post(url + "/checkout-confirmation")
+          .set(headers)
+          .set("Idempotency-Key", key)
+          .send({ expectedVersion: b.bookingVersion, reviewVersion: b.quote.reviewVersion });
+      return { url, headers, read, patch, confirm, body };
+    }
+    beforeAll(async () => {
+      await db("roles")
+        .insert([
+          { code: "staff", name: "Staff" },
+          { code: "manager", name: "Manager" },
+        ])
+        .onConflict("code")
+        .ignore();
+      await db("users").insert([owner, staffActor, managerActor]);
+      await db("price_tables").insert({
+        name: "Default",
+        regular_price_vnd: 90000,
+        vip_price_vnd: 120000,
+        couple_price_vnd: 170000,
+      });
+      await db("concession_combos").insert({ id: comboId, name: "Popcorn", unit_price_vnd: 30000 });
+    });
+    it("reviews a customer pair, rejects foreign access, stale edits and drift, then replays a single lock", async () => {
+      const { url, headers, read, patch, confirm, body } = await start();
+      await checkoutClient
+        .get(url + "/concession-options?pageSize=101")
+        .set(headers)
+        .expect(422);
+      await checkoutClient.get(url + "/concession-options").expect(401);
+      await checkoutClient
+        .post(url + "/checkout-confirmation")
+        .set(headers)
+        .send({})
+        .expect(400);
+      const options = await checkoutClient
+        .get(url + "/concession-options?q=pop")
+        .set(headers)
+        .expect(200);
+      expect(options.body.items[0].id).toBe(comboId);
+      await checkoutClient
+        .get(url)
+        .set("Authorization", "Bearer " + (await signAccessToken({ config, user: secondCustomer })))
+        .expect(404);
+      for (const operator of [staffActor, managerActor, adminActor]) {
+        const opAuth = "Bearer " + (await signAccessToken({ config, user: operator }));
+        await checkoutClient.get(url + "/concession-options").set("Authorization", opAuth).expect(403);
+        await checkoutClient.get(url).set("Authorization", opAuth).expect(403);
+        await checkoutClient
+          .patch(url + "/checkout")
+          .set("Authorization", opAuth)
+          .send({ expectedVersion: body.bookingVersion, concessions: [] })
+          .expect(403);
+        await checkoutClient
+          .post(url + "/checkout-confirmation")
+          .set("Authorization", opAuth)
+          .set("Idempotency-Key", randomUUID())
+          .send({ expectedVersion: body.bookingVersion, reviewVersion: "x" })
+          .expect(403);
+      }
+      expect((await read().expect(200)).body.contact.email).toBe(owner.email);
+      const edits = await Promise.all([1, 2].map(() => patch({ concessions: [{ comboId, quantity: 2 }] })));
+      expect(edits.map((r) => r.status).sort()).toEqual([200, 409]);
+      const reviewed = edits.find((r) => r.status === 200).body;
+      expect(reviewed.quote.totalVnd).toBe(230000);
+      const combo = db("concession_combos").where({ id: comboId });
+      await combo.clone().update({ is_active: false });
+      expect((await read().expect(200)).body).toMatchObject({
+        reviewStatus: "combo_unavailable",
+        unavailableComboIds: [comboId],
+        quote: null,
+      });
+      expect((await confirm(reviewed).expect(409)).body.code).toBe("COMBO_UNAVAILABLE");
+      await combo.clone().update({ is_active: true, unit_price_vnd: 1_100_000_000 });
+      expect((await confirm(reviewed).expect(422)).body.code).toBe("VALIDATION_ERROR");
+      const invalid = (await read().expect(200)).body;
+      expect(invalid).toMatchObject({
+        bookingVersion: reviewed.bookingVersion,
+        reviewStatus: "pricing_unavailable",
+        quote: null,
+        concessions: [{ comboId, quantity: 2 }],
+      });
+      await patch({ expectedVersion: invalid.bookingVersion, concessions: invalid.concessions }).expect(422);
+      await combo.clone().update({ unit_price_vnd: 40000 });
+      expect((await confirm(reviewed).expect(409)).body.code).toBe("QUOTE_CHANGED");
+      const latest = (await read()).body;
+      await db.raw("ALTER TABLE checkout_confirmations ADD CONSTRAINT inject_failure CHECK (false)");
+      await confirm(latest).expect(500);
+      expect((await read()).body.checkoutLocked).toBe(false);
+      expect(
+        (await db("concession_selections").where({ booking_id: body.bookingId }).first()).unit_price_vnd,
+      ).toBe(30000);
+      await db.raw("ALTER TABLE checkout_confirmations DROP CONSTRAINT inject_failure");
+      // Force a deferred constraint failure only at COMMIT, after all snapshot writes.
+      await db.raw(`ALTER TABLE checkout_confirmations ADD CONSTRAINT fail_at_commit
+        FOREIGN KEY (booking_id) REFERENCES concession_combos(id) DEFERRABLE INITIALLY DEFERRED`);
+      try {
+        await confirm(latest).expect(500);
+        expect(await db("checkout_confirmations").where({ booking_id: body.bookingId })).toEqual([]);
+        expect((await read()).body).toMatchObject({
+          bookingVersion: latest.bookingVersion,
+          checkoutLocked: false,
+        });
+        expect(
+          (await db("concession_selections").where({ booking_id: body.bookingId }).first()).unit_price_vnd,
+        ).toBe(30000);
+      } finally {
+        await db.raw("ALTER TABLE checkout_confirmations DROP CONSTRAINT fail_at_commit");
+      }
+      const key = randomUUID();
+      const locks = await Promise.all([confirm(latest, key).expect(200), confirm(latest, key).expect(200)]);
+      expect(locks[0].body).toEqual(locks[1].body);
+      expect(locks[0].body.checkoutLocked).toBe(true);
+      expect(locks[0].body.quote.totalVnd).toBe(250000);
+      await confirm(reviewed, key).expect(409);
+      const receipt = db("checkout_confirmations").where({ booking_id: body.bookingId });
+      const { remaining } = await receipt.clone().first(
+        "*", db.raw("extract(epoch from expires_at - clock_timestamp())::integer as remaining"),
+      );
+      expect(remaining).toBeGreaterThan(86340);
+      expect(remaining).toBeLessThanOrEqual(86400);
+      await receipt.clone().update({ expires_at: db.raw("clock_timestamp()") });
+      expect((await confirm(latest, key).expect(409)).body.code).toBe("CHECKOUT_LOCKED");
+      await patch({ expectedVersion: locks[0].body.bookingVersion, concessions: [] }).expect(409);
+      await db("concession_combos").where({ id: comboId }).update({ is_active: false });
+      expect((await read()).body.quote).toEqual(locks[0].body.quote);
+      expect((await db("seat_selections").where({ booking_id: body.bookingId }).first()).unit_price_vnd).toBe(
+        170000,
+      );
+    });
+    it("validates guest input, rejects archives and expiration and permits empty selections", async () => {
+      await db("concession_combos").where({ id: comboId }).update({ is_active: false });
+      const { read, patch, body, confirm, headers, url } = await start(true);
+      await checkoutClient
+        .get(url + "?sort=name")
+        .set(headers)
+        .expect(422);
+      expect((await read().expect(200)).body.reviewStatus).toBe("contact_required");
+      await db("price_tables").update({ is_active: false });
+      expect((await read()).body).toMatchObject({ reviewStatus: "pricing_unavailable", quote: null });
+      await db("price_tables").update({ is_active: true });
+      await patch({ contact: { ...contact, email: "bad" } }).expect(422);
+      await patch({ concessions: [{ comboId, quantity: 1 }] }).expect(409);
+      const saved = (await patch({ contact, concessions: [{ comboId, quantity: 0 }] }).expect(200)).body;
+      expect(saved.contact).toEqual({ fullName: "An", email: "an@example.test", phone: "+84123456789" });
+      expect(saved.quote.concessions).toEqual([]);
+      const combo = db("concession_combos").where({ id: comboId });
+      await combo.clone().update({ is_active: true });
+      const selected = (
+        await patch({
+          expectedVersion: saved.bookingVersion,
+          concessions: [{ comboId, quantity: 2 }],
+        }).expect(200)
+      ).body;
+      await combo.clone().update({ unit_price_vnd: 1_100_000_000 });
+      const unavailable = (await read().expect(200)).body;
+      expect(unavailable).toMatchObject({
+        reviewStatus: "pricing_unavailable",
+        quote: null,
+        bookingVersion: selected.bookingVersion,
+      });
+      const cleared = (
+        await patch({ expectedVersion: unavailable.bookingVersion, concessions: [] }).expect(200)
+      ).body;
+      expect(cleared.quote.concessions).toEqual([]);
+      await db("seat_reservations")
+        .where({ booking_id: body.bookingId })
+        .update({ expires_at: db.raw("clock_timestamp()") });
+      await confirm(cleared).expect(409);
+      await db("guest_checkout_grants")
+        .where({ booking_id: body.bookingId })
+        .update({ expires_at: db.raw("clock_timestamp()") });
+      await read().expect(404);
+    });
+
+    it("scopes booking auth middleware to #41 routes without hijacking sibling /bookings endpoints", async () => {
+      const appWithSibling = createApp({
+        db,
+        config,
+        logger,
+        extraRoutes: (app) => {
+          app.post("/api/v1/bookings/lookup-probe", (_req, res) => {
+            res.status(200).json({ ok: true });
+          });
+          app.get("/api/v1/bookings/lookup-probe/details", (_req, res) => {
+            res.status(200).json({ ok: true });
+          });
+        },
+      });
+      const siblingClient = request(appWithSibling);
+      await siblingClient.post("/api/v1/bookings/lookup-probe").send({}).expect(200);
+      await siblingClient.get("/api/v1/bookings/lookup-probe/details").expect(200);
+      await siblingClient.get("/api/v1/bookings/" + randomUUID() + "/unknown-subpath").expect(404);
+    });
+
+    it("normalizes formatted Customer phone on direct BKG-04 read and BKG-06 lock", async () => {
+      const formattedCustomer = {
+        ...firstCustomer,
+        id: randomUUID(),
+        email: "formatted-phone@example.test",
+        phone: "+84 (901) 234-567",
+      };
+      await db("users").insert(formattedCustomer);
+      const authHeaders = {
+        Authorization: "Bearer " + (await signAccessToken({ config, user: formattedCustomer })),
+      };
+      const snap = await checkoutClient.get(path(checkoutId)).expect(200);
+      const availableIds = snap.body.units
+        .filter((unit) => unit.status === "available")
+        .map((unit) => unit.unitId);
+      const held = await checkoutClient
+        .post("/api/v1/showtimes/" + checkoutId + "/holds")
+        .set(authHeaders)
+        .set("Idempotency-Key", randomUUID())
+        .send({ unitIds: availableIds })
+        .expect(201);
+      const bookingUrl = "/api/v1/bookings/" + held.body.bookingId;
+
+      const view = (await checkoutClient.get(bookingUrl).set(authHeaders).expect(200)).body;
+      expect(view.contact.phone).toBe("+84901234567");
+
+      const locked = (
+        await checkoutClient
+          .post(bookingUrl + "/checkout-confirmation")
+          .set(authHeaders)
+          .set("Idempotency-Key", randomUUID())
+          .send({
+            expectedVersion: view.bookingVersion,
+            reviewVersion: view.quote.reviewVersion,
+          })
+          .expect(200)
+      ).body;
+      expect(locked.contact.phone).toBe("+84901234567");
+      const stored = await db("bookings").where({ id: held.body.bookingId }).first("contact_phone");
+      expect(stored.contact_phone).toBe("+84901234567");
+    });
   });
 });

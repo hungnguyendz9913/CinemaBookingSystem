@@ -2,19 +2,9 @@ import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
 import {
   hasControlCharacters,
   normalizeGenreName,
-  normalizeSearchText,
-  tokenizeSearchQuery,
 } from "@cinema-booking-system/shared/formatters";
 import { AppError } from "../errors/app-error.js";
-
-/**
- * Escape `%`, `_`, and `\` wildcards for parameterized PostgreSQL `ILIKE ... ESCAPE '\\'` queries.
- * @param {string} value
- * @returns {string}
- */
-export function escapeLikePattern(value) {
-  return value.replace(/[\\%_]/g, "\\$&");
-}
+import { buildCatalogSearchParams } from "./catalog-search.js";
 
 /**
  * Map a `genres` DB row to the allowlisted `Genre` DTO (`SEC-08`).
@@ -25,40 +15,6 @@ export function toGenreDto(row) {
   return {
     id: row.id,
     name: row.name,
-  };
-}
-
-/**
- * Build normalized accent-insensitive FTS & substring search parameters from a raw query string.
- * @param {unknown} q
- */
-export function buildCatalogSearchParams(q) {
-  const rawTrimmed = typeof q === "string" ? q.trim() : "";
-  if (rawTrimmed.length === 0) {
-    return undefined;
-  }
-
-  const normalizedQuery = normalizeSearchText(rawTrimmed);
-  const hasWildcardChars = /[%_\\]/.test(rawTrimmed);
-  const tokens = tokenizeSearchQuery(normalizedQuery);
-  const tsQueryText =
-    !hasWildcardChars && tokens.length > 0
-      ? tokens.map((token) => `${token}:*`).join(" & ")
-      : undefined;
-
-  return {
-    rawTrimmed,
-    rawPattern: `%${escapeLikePattern(rawTrimmed)}%`,
-    rawPrefixPattern: `${escapeLikePattern(rawTrimmed)}%`,
-    normalizedQuery,
-    normalizedPattern: normalizedQuery
-      ? `%${escapeLikePattern(normalizedQuery)}%`
-      : `%${escapeLikePattern(rawTrimmed)}%`,
-    normalizedPrefixPattern: normalizedQuery
-      ? `${escapeLikePattern(normalizedQuery)}%`
-      : `${escapeLikePattern(rawTrimmed)}%`,
-    tsQueryText,
-    hasWildcardChars,
   };
 }
 

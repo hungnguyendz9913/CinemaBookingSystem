@@ -287,9 +287,19 @@ describe("Core authenticate, authorize & scopeToCinema integration/security", ()
     const foreignSingle = await request(app)
       .post(`/test/scoped-items/res-b-1?cinemaClusterId=${CLUSTER_B}`)
       .set("Authorization", `Bearer ${staffToken}`)
+      .set("X-Request-Id", "req-scope-same")
       .send({ cinemaClusterId: CLUSTER_B });
     expect(foreignSingle.status).toBe(404);
     expect(foreignSingle.body.code).toBe(ERROR_CODES.RESOURCE_NOT_FOUND);
+
+    // Nonexistent resource must produce the exact same 404 envelope as cross-cluster access (BR-92, SEC-03)
+    const missingSingle = await request(app)
+      .post("/test/scoped-items/res-does-not-exist")
+      .set("Authorization", `Bearer ${staffToken}`)
+      .set("X-Request-Id", "req-scope-same");
+    expect(missingSingle.status).toBe(404);
+    expect(missingSingle.body).toEqual(foreignSingle.body);
+    expect(JSON.stringify(foreignSingle.body)).not.toMatch(/Cluster|res-b-1|Thu Duc/i);
 
     // Foreign cluster path param
     const foreignPath = await request(app)

@@ -1,4 +1,12 @@
-import { pendingCreates, pendingCreateAlert } from "../features/pricing/pending-create.js";
+import {
+  useEditorExit,
+  reconcileEditorDraft,
+  planPatch,
+  conflictAlert,
+  pendingPatch,
+  confirmsPatch,
+} from "../features/pricing/editor-consistency.js";
+import { usePendingCreates, pendingCreateAlert } from "../features/pricing/pending-create.js";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CheckCircle2, Info } from "lucide-react";
@@ -6,7 +14,6 @@ import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import {
   Link,
-  useBlocker,
   useLocation,
   useNavigate,
   useParams,
@@ -20,6 +27,7 @@ import {
 import { useAuthSession } from "../features/auth/auth-context.jsx";
 import { formatVnd } from "@cinema-booking-system/shared/formatters";
 import { Alert } from "../components/ui/alert.jsx";
+import { ApiErrorFeedback } from "../components/ui/api-error-feedback.jsx";
 import { Badge } from "../components/ui/badge.jsx";
 import { Button } from "../components/ui/button.jsx";
 import { Card } from "../components/ui/card.jsx";
@@ -121,14 +129,15 @@ function AdminPriceTableEditorInner({ priceTableId }) {
   const { user } = useAuthSession();
   const attemptKey = `pricing:pending-create:${user.id}`;
   const submitting = useRef(false);
-  const attempts = pendingCreates(
+  const attempts = usePendingCreates(
     attemptKey,
     priceTableFormSchema,
     parsePriceTableFormToPayload,
     matchesSubmittedPriceTable,
   );
+  const patchAttempt = pendingPatch(attemptKey + ":patch:" + priceTableId);
   const [pendingPayload, setPendingPayload] = useState(() =>
-    isEdit ? null : attempts.latest(),
+    isEdit ? patchAttempt.read() : attempts.latest(),
   );
   const [formAlert, setFormAlert] = useState(null);
   const [reconciling, setReconciling] = useState(false);
@@ -151,7 +160,12 @@ function AdminPriceTableEditorInner({ priceTableId }) {
 
   const visibleFormAlert =
     formAlert ??
-    (pendingPayload ? mapPricingApiError({ status: 0 }, { operation: "create" }) : null) ??
+    (pendingPayload
+      ? mapPricingApiError(
+          { status: 0 },
+          { operation: isEdit ? "update" : "create" },
+        )
+      : null) ??
     (isEdit && routeState.justCreated && activeTable
       ? {
           variant: /** @type {const} */ ("success"),
@@ -173,7 +187,9 @@ function AdminPriceTableEditorInner({ priceTableId }) {
     reset,
     setError,
     control,
-    formState: { errors, isDirty, isSubmitting },
+    getValues,
+    setValue,
+    formState: { dirtyFields, errors, isDirty, isSubmitting },
   } = useForm({
     resolver: zodResolver(priceTableFormSchema),
     defaultValues: initialFormValues,
@@ -182,6 +198,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
   const isBusy =
     isSubmitting || createMutation.isPending || updateMutation.isPending;
   const fieldsLocked =
+    isSubmitting ||
     createMutation.isPending ||
     updateMutation.isPending ||
     isOutcomeUncertain ||
@@ -216,13 +233,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
   }, [isEdit, priceTableId, activeTable, isDirty, reset]);
 
   // Guard all in-app navigation (Hủy, Quay lại danh sách, breadcrumb, sidebar, conflict links, Back) when dirty (COMMON-09 / OPERATIONS-04).
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      isDirty &&
-      !/** @type {any} */ (nextLocation.state)?.bypassUnsavedGuard &&
-      (currentLocation.pathname !== nextLocation.pathname ||
-        currentLocation.search !== nextLocation.search),
-  );
+  const { blocker, leave, mounted } = useEditorExit(isDirty);
 
   // Guard browser tab close / reload when dirty.
   useEffect(() => {
@@ -248,6 +259,7 @@ function AdminPriceTableEditorInner({ priceTableId }) {
   async function onSubmit(values) {
     if (submitting.current || isOutcomeUncertain || reconciling) return;
     submitting.current = true;
+    let patchSent = false;
     setFormAlert(null);
     setReconciledMatchId(null);
     const payload = parsePriceTableFormToPayload(values);
@@ -262,20 +274,57 @@ function AdminPriceTableEditorInner({ priceTableId }) {
         attempts.add(values);
         const created = await createMutation.mutateAsync(payload);
         attempts.remove(payload);
-        navigate(`/admin/prices/${created.id}/edit`, {
-          replace: true,
-          state: {
-            returnSearch,
-            justCreated: true,
-            createdName: created.name,
-            bypassUnsavedGuard: true,
-          },
-        });
+        if (!mounted.current) return;
+        leave(() =>
+          navigate(`/admin/prices/${created.id}/edit`, {
+            replace: true,
+            state: {
+              returnSearch,
+              justCreated: true,
+              createdName: created.name,
+            },
+          }),
+        );
         return;
       }
 
-      const updated = await updateMutation.mutateAsync(payload);
-      reset(priceTableDtoToFormValues(updated));
+      const existingAttempt = patchAttempt.read();
+      if (existingAttempt) {
+        setPendingPayload(existingAttempt);
+        return;
+      }
+      const original = parsePriceTableFormToPayload(
+        JSON.parse(lastSyncedSignatureRef.current),
+      );
+      const latest = await detailQuery.refetch({ throwOnError: true });
+      if (!mounted.current) return;
+      if (!latest.data || latest.data.id !== priceTableId)
+        throw new Error("Missing current record");
+      const patch = planPatch(
+        original,
+        payload,
+        parsePriceTableFormToPayload(priceTableDtoToFormValues(latest.data)),
+      );
+      if (!patch) {
+        setFormAlert(conflictAlert);
+        return;
+      }
+      let updated = latest.data;
+      if (Object.keys(patch).length) {
+        if (!patchAttempt.save(patch)) {
+          setPendingPayload(patchAttempt.read());
+          return;
+        }
+        patchSent = true;
+        updated = await updateMutation.mutateAsync({
+          payload: patch,
+          current: patchAttempt.current,
+        });
+        if (!patchAttempt.save(null) || !mounted.current) return;
+      }
+      const nextValues = priceTableDtoToFormValues(updated);
+      lastSyncedSignatureRef.current = JSON.stringify(nextValues);
+      reset(nextValues);
       setPendingPayload(null);
       setFormAlert({
         variant: "success",
@@ -284,6 +333,21 @@ function AdminPriceTableEditorInner({ priceTableId }) {
         uncertainOutcome: false,
       });
     } catch (err) {
+      if (patchSent && !patchAttempt.current()) return;
+      if (isEdit && !patchSent) {
+        setFormAlert({
+          variant: "error",
+          title: "Không thể kiểm tra dữ liệu mới nhất",
+          message: "Chưa gửi thay đổi. Vui lòng thử lại.",
+          uncertainOutcome: false,
+        });
+        return;
+      }
+      if (
+        isEdit &&
+        !mapPricingApiError(err, { operation: "update" }).uncertainOutcome
+      )
+        patchAttempt.save(null);
       if (err?.code === ERROR_CODES.VALIDATION_ERROR && err.status === 422 && Array.isArray(err.details)) {
         if (!isEdit) attempts.remove(payload);
         let mappedAny = false;
@@ -313,9 +377,14 @@ function AdminPriceTableEditorInner({ priceTableId }) {
         operation: isEdit ? "update" : "create",
       });
       if (mapped.uncertainOutcome) {
-        setPendingPayload(payload);
+        setPendingPayload(isEdit ? patchAttempt.read() : payload);
         void queryClient.invalidateQueries({
-          queryKey: PRICING_QUERY_KEYS.allPriceTables,
+          queryKey: PRICING_QUERY_KEYS.priceTablesLists,
+          refetchType: "none",
+        });
+        void queryClient.invalidateQueries({
+          queryKey: PRICING_QUERY_KEYS.pricePreviews,
+          refetchType: "none",
         });
       }
       if (!isEdit && !mapped.uncertainOutcome) attempts.remove(payload);
@@ -385,19 +454,53 @@ function AdminPriceTableEditorInner({ priceTableId }) {
         return;
       }
 
+      const pending = patchAttempt.read();
       const refetched = await detailQuery.refetch({ throwOnError: true });
       if (!refetched.isSuccess || refetched.isError || !refetched.data) {
         throw refetched.error ?? new Error("Refetch did not confirm server state");
       }
+      if (!patchAttempt.current())
+        throw new Error("Attempt changed during verification");
+      if (
+        pending &&
+        !confirmsPatch(pending, {
+          ...refetched.data,
+          ...parsePriceTableFormToPayload(
+            priceTableDtoToFormValues(refetched.data),
+          ),
+        })
+      ) {
+        setFormAlert({
+          variant: "warning",
+          title: "Chưa xác định được kết quả lưu",
+          message:
+            "Dữ liệu mới nhất chưa khớp với yêu cầu đã gửi. Hãy kiểm tra lại sau.",
+          uncertainOutcome: true,
+        });
+        return;
+      }
+      patchAttempt.save(null);
       const nextValues = priceTableDtoToFormValues(refetched.data);
-      lastSyncedSignatureRef.current = JSON.stringify(nextValues);
-      reset(nextValues);
+      const retained = reconcileEditorDraft(nextValues, {
+        getValues,
+        dirtyFields,
+        reset,
+        setValue,
+        lastSyncedSignatureRef,
+      });
       setPendingPayload(null);
+      void queryClient.invalidateQueries({
+        queryKey: PRICING_QUERY_KEYS.priceTablesLists,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: PRICING_QUERY_KEYS.pricePreviews,
+      });
       setFormAlert({
         variant: "info",
         title: "Đã tải lại dữ liệu mới nhất từ máy chủ",
-        message:
-          "Biểu mẫu đã được đồng bộ với dữ liệu xác nhận hiện tại trên máy chủ. Hãy kiểm tra lại trước khi lưu thay đổi mới.",
+        message: retained
+          ? "Các thay đổi chưa lưu vẫn được giữ trên biểu mẫu. Hãy kiểm tra lại trước khi lưu."
+          : "Biểu mẫu đã được đồng bộ với dữ liệu xác nhận hiện tại trên máy chủ. Hãy kiểm tra lại trước khi lưu thay đổi mới.",
         uncertainOutcome: false,
       });
     } catch {
@@ -418,10 +521,12 @@ function AdminPriceTableEditorInner({ priceTableId }) {
   }
 
   function handleVerifyListAfterUncertainSave() {
+    // Cancelling the discard dialog must not refetch the open editor.
     void queryClient.invalidateQueries({
-      queryKey: PRICING_QUERY_KEYS.allPriceTables,
+      queryKey: PRICING_QUERY_KEYS.priceTablesLists,
+      refetchType: "none",
     });
-    navigate(listPath, { state: { bypassUnsavedGuard: true } });
+    navigate(listPath);
   }
 
   if (isEdit && detailQuery.isLoading && !activeTable) {
@@ -464,28 +569,18 @@ function AdminPriceTableEditorInner({ priceTableId }) {
   }
 
   if (isEdit && detailQuery.error && !activeTable) {
-    const mapped = mapPricingApiError(detailQuery.error);
+    const err = /** @type {any} */ (detailQuery.error);
+    const isNotFound =
+      err?.status === 404 || err?.code === ERROR_CODES.RESOURCE_NOT_FOUND;
     return (
       <section className="mx-auto w-full max-w-4xl space-y-4">
-        <Alert variant={mapped.variant} title={mapped.title}>
-          <p>{mapped.message}</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="compact"
-              onClick={() => void detailQuery.refetch()}
-            >
-              Thử lại
-            </Button>
-            <Link
-              to={listPath}
-              className="inline-flex min-h-11 items-center rounded-lg border border-[var(--border)] bg-[var(--card)] px-4 py-2 text-sm font-semibold text-[var(--foreground)]"
-            >
-              Quay lại danh sách
-            </Link>
-          </div>
-        </Alert>
+        <ApiErrorFeedback
+          compact
+          error={detailQuery.error}
+          title={isNotFound ? "Không tìm thấy bảng giá" : undefined}
+          onRetry={() => void detailQuery.refetch()}
+          backTo={{ to: listPath, label: "Quay lại danh sách" }}
+        />
       </section>
     );
   }
@@ -543,12 +638,29 @@ function AdminPriceTableEditorInner({ priceTableId }) {
           title={visibleFormAlert.title}
         >
           <p>{visibleFormAlert.message}</p>
+          {visibleFormAlert === conflictAlert && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="compact"
+              className="mt-3"
+              onClick={() => {
+                if (!detailQuery.data) return;
+                const nextValues = priceTableDtoToFormValues(detailQuery.data);
+                lastSyncedSignatureRef.current = JSON.stringify(nextValues);
+                reset(nextValues);
+                setFormAlert(null);
+              }}
+            >
+              Bỏ bản nháp và tải dữ liệu mới nhất
+            </Button>
+          )}
           {visibleFormAlert.uncertainOutcome && (
             <div className="mt-3 flex flex-wrap gap-2">
               {reconciledMatchId && (
                 <Link
                   to={`/admin/prices/${reconciledMatchId}/edit`}
-                  state={{ returnSearch, bypassUnsavedGuard: true }}
+                  state={{ returnSearch }}
                   className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--primary)] px-3.5 py-2 text-sm font-semibold text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]"
                 >
                   Mở bản ghi đã tồn tại

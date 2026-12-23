@@ -59,10 +59,7 @@ export function connectSeatAvailability({ showtimeId, url, readSnapshot, onSnaps
       try {
         let fresh = await readSnapshot(abort.signal);
         if (abort.signal.aborted) return;
-        if (requestGeneration !== generation) {
-          retry = true;
-          return;
-        }
+        if (requestGeneration !== generation) return;
         const events = buffered;
         buffered = [];
         for (const event of events) {
@@ -77,12 +74,12 @@ export function connectSeatAvailability({ showtimeId, url, readSnapshot, onSnaps
         onSnapshot(fresh);
         onMode(ready ? "live" : "polling");
       } catch (error) {
-        if (abort.signal.aborted) return;
+        if (abort.signal.aborted || requestGeneration !== generation) return;
         onError(error);
         onMode("stale");
       } finally {
         pending = null;
-        if (retry && !abort.signal.aborted && !document.hidden) void refresh();
+        if ((retry || requestGeneration !== generation) && !abort.signal.aborted && !document.hidden) void refresh();
         else scheduleRead();
       }
     })();
@@ -173,6 +170,13 @@ export function connectSeatAvailability({ showtimeId, url, readSnapshot, onSnaps
   startSocket();
   return {
     refresh,
+    refreshAfterExpiry() {
+      // A read started before expiry cannot establish post-release availability.
+      generation += 1;
+      current = null;
+      onMode("stale");
+      void refresh();
+    },
     close() {
       abort.abort();
       stopTimers();

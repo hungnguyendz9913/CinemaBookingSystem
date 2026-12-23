@@ -20,6 +20,10 @@ describe("seat map contracts", () => {
   it.each([undefined, 0, -1, 1.5, 2147483648])("rejects invalid expectedVersion %s", (expectedVersion) => {
     expect(schemas.publishSeatMapSchema.safeParse({ expectedVersion, seats: [seat] }).success).toBe(false);
   });
+  it("rejects a segment spanning more than one physical row", () => {
+    const seats = [seat, { ...next, gridY: 1 }];
+    expect(schemas.publishSeatMapSchema.safeParse({ expectedVersion: 1, seats }).success).toBe(false);
+  });
   it.each([
     [], [{ ...seat, extra: true }], [{ ...seat, rowLabel: " " }], [{ ...seat, rowLabel: "a".repeat(11) }],
     [{ ...seat, label: "".padEnd(21, "a") }], [{ ...seat, gridX: -1 }], [{ ...seat, segmentIndex: -1 }],

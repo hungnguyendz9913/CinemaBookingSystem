@@ -5,9 +5,10 @@ import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/config/env.js";
 import { createLogger } from "../../src/config/logger.js";
 import { signAccessToken } from "../../src/services/access-token.js";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createKnexConfig } from "../../knexfile.js";
 import { createShowtimeRepository } from "../../src/repositories/showtime-repository.js";
+import { rollBackThrough } from "./helpers/rollback-migrations.js";
 
 const showtimeMigration = "202612190004_create_showtimes.js";
 const schema = `showtime_migration_${randomUUID().replaceAll("-", "")}`;
@@ -339,6 +340,7 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
       const tokens = new Map();
       /** @type {import("express").Express} */
       let app;
+      let operationsRoomId;
       const base = "/api/v1/operations/showtimes";
 
       beforeAll(async () => {
@@ -392,6 +394,17 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
         });
       });
 
+      beforeEach(async () => {
+        operationsRoomId = randomUUID();
+        await db("screening_rooms").insert({
+          id: operationsRoomId,
+          cinema_cluster_id: clusterId,
+          name: `Test Room ${operationsRoomId}`,
+          is_active: true,
+        });
+        await publishLayout(operationsRoomId, randomUUID());
+      });
+
       function as(role, method, path = base) {
         const client = request(app);
         return client[method](path).set(
@@ -403,6 +416,7 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
       function schedule(hours) {
         return {
           ...draftInput(),
+          roomId: operationsRoomId,
           scheduledStart: new Date(
             Date.now() + (hours < 0 ? hours : hours + 720) * 3_600_000,
           ).toISOString(),
@@ -458,6 +472,14 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
               .expect(200)
           ).body.format,
         ).toBe("imax");
+      });
+
+      it("creates a draft when the same interval is occupied in another room", async () => {
+        const occupied = showtime("19:00", "20:45");
+        await db("showtimes").insert(occupied);
+        await as("manager", "post")
+          .send({ ...schedule(0), scheduledStart: occupied.scheduled_start })
+          .expect(201);
       });
 
       it("accepts adjacent room intervals and returns SHOWTIME_OVERLAP to the concurrent loser", async () => {
@@ -575,7 +597,7 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
 
       it("blocks opening sales for a missed or archived draft and preserves the status", async () => {
         const { body: missed } = await as("manager", "post")
-          .send(schedule(-10))
+          .send(schedule(-720))
           .expect(201);
         expect(missed.blocks).toContainEqual({
           target: "open_sales",
@@ -762,7 +784,7 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
       ).rejects.toMatchObject({ code: "CONFLICT", statusCode: 409 });
       await db("seat_reservations")
         .where({ id: holdId })
-        .update({ expires_at: db.raw("clock_timestamp()") });
+        .update({ expires_at: db.raw("clock_timestamp() - interval '1 second'") });
       await expect(
         repository.editSchedule(showtime.id, { format: "3d" }, clusterId),
       ).resolves.toMatchObject({ format: "3d" });
@@ -815,6 +837,7 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
   });
 
   it("rolls back only the showtime migration and can apply it again", async () => {
+    await rollBackThrough(db, "202612210001_checkout.js");
     const holdVersionMigration = "202612200001_add_booking_hold_versions_and_replays.js";
     await db.migrate.down({ name: "202612200003_notify_seat_availability_changes.js" });
     await db.migrate.down({ name: "202612200002_create_guest_checkout_sessions.js" });
@@ -840,5 +863,5 @@ describe("Showtime scheduling against the venue and catalog migrations", () => {
 
     await db.migrate.latest();
     expect(await db.schema.hasTable("showtimes")).toBe(true);
-  });
+  }, 15_000);
 });
