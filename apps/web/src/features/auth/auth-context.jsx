@@ -48,7 +48,10 @@ export function AuthSessionProvider({
   const stateRef = useRef(state);
   const accessTokenRef = useRef(initialState.accessToken);
   const activeUserRef = useRef(initialState.user ?? null);
+  // Tracks all session boundaries (including cross-tab logins) to invalidate stale refreshes/requests.
   const sessionGenerationRef = useRef(0);
+  // Tracks only operations that truly supersede an executing login (logout, revocation/clear, or a newer local login).
+  const loginInvalidationGenerationRef = useRef(0);
   useEffect(() => {
     stateRef.current = state;
     activeUserRef.current = state.user ?? null;
@@ -67,13 +70,27 @@ export function AuthSessionProvider({
   const applyAuthenticatedSession = useCallback(
     /**
      * @param {any} session
-     * @param {{ expectedGeneration?: number, forceBumpGeneration?: boolean }} [options]
+     * @param {{
+     *   expectedGeneration?: number,
+     *   expectedLoginGeneration?: number,
+     *   forceBumpGeneration?: boolean,
+     * }} [options]
      */
     (session, options = {}) => {
-      const { expectedGeneration, forceBumpGeneration = false } = options;
+      const {
+        expectedGeneration,
+        expectedLoginGeneration,
+        forceBumpGeneration = false,
+      } = options;
       if (
         expectedGeneration !== undefined &&
         expectedGeneration !== sessionGenerationRef.current
+      ) {
+        return false;
+      }
+      if (
+        expectedLoginGeneration !== undefined &&
+        expectedLoginGeneration !== loginInvalidationGenerationRef.current
       ) {
         return false;
       }
@@ -103,6 +120,7 @@ export function AuthSessionProvider({
     (reason, { bumpGeneration = true } = {}) => {
       if (bumpGeneration) {
         sessionGenerationRef.current += 1;
+        loginInvalidationGenerationRef.current += 1;
       }
       activeUserRef.current = null;
       accessTokenRef.current = null;
@@ -222,18 +240,20 @@ export function AuthSessionProvider({
       let activeLoginGeneration;
       return getCoordinator().coordinateLogin(
         () => {
-          activeLoginGeneration = ++sessionGenerationRef.current;
+          sessionGenerationRef.current += 1;
+          activeLoginGeneration = ++loginInvalidationGenerationRef.current;
           return authApi.login({ email, password });
         },
         (session) => {
           if (
             activeLoginGeneration === undefined ||
-            activeLoginGeneration !== sessionGenerationRef.current
+            activeLoginGeneration !== loginInvalidationGenerationRef.current
           ) {
             return false;
           }
           return applyAuthenticatedSession(session, {
-            expectedGeneration: activeLoginGeneration,
+            expectedLoginGeneration: activeLoginGeneration,
+            forceBumpGeneration: true,
           });
         },
       );
@@ -243,6 +263,7 @@ export function AuthSessionProvider({
 
   const logout = useCallback(async () => {
     sessionGenerationRef.current += 1;
+    loginInvalidationGenerationRef.current += 1;
     try {
       await getCoordinator().coordinateLogout(() => authApi.logout());
       getCoordinator().broadcastCleared("logout");

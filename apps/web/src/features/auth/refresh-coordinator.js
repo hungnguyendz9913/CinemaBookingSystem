@@ -219,6 +219,7 @@ export function createRefreshCoordinator(options = {}) {
   let logoutInProgress = 0;
   let loginInProgress = 0;
   let refreshAbortedByRemoteLogin = false;
+  let disposed = false;
 
   /** @type {string | null} */
   let currentSessionId = null;
@@ -228,6 +229,14 @@ export function createRefreshCoordinator(options = {}) {
 
   /** @type {BoundaryMarker | null} */
   let lastAuthMarker = null;
+
+  /**
+   * External `SESSION_AUTHENTICATED` delivered while a local `coordinateLogin` is active.
+   * Discarded if the local login succeeds or a clear/logout intervenes; flushed only if the
+   * local login fails without superseding it.
+   * @type {{ session: any, sessionId: string, marker: BoundaryMarker } | null}
+   */
+  let deferredExternalAuth = null;
 
   /** @type {Map<string, number>} */
   const lastClearBySender = new Map();
@@ -266,6 +275,115 @@ export function createRefreshCoordinator(options = {}) {
     }
   }
 
+  /** @param {{ revokeSession?: boolean }} [params] */
+  function clearDeferredExternalAuth({ revokeSession = false } = {}) {
+    if (revokeSession && deferredExternalAuth?.sessionId) {
+      markSessionRevoked(deferredExternalAuth.sessionId);
+    }
+    deferredExternalAuth = null;
+  }
+
+  /**
+   * @param {{
+   *   timestamp: number,
+   *   clock: number,
+   *   senderId?: string | null,
+   *   senderSeq?: number | null,
+   *   tieKey?: string | null,
+   * }} event
+   * @param {{ markerWinsEqualClock?: boolean }} [opts]
+   * @returns {boolean}
+   */
+  function isSupersededByDeferredAuth(event, opts = {}) {
+    if (!deferredExternalAuth) {
+      return false;
+    }
+    /** @type {Map<string, number>} */
+    const deferredSenderSeq = new Map();
+    recordSenderSeq(
+      deferredSenderSeq,
+      deferredExternalAuth.marker.senderId,
+      deferredExternalAuth.marker.senderSeq,
+    );
+    return isEventSupersededByMarker(
+      event,
+      deferredExternalAuth.marker,
+      deferredSenderSeq,
+      opts,
+    );
+  }
+
+  /**
+   * Apply a validated external `SESSION_AUTHENTICATED` event to coordinator state and notify listeners.
+   * @param {{ session: any, sessionId: string, marker: BoundaryMarker }} entry
+   */
+  function applyExternalAuthenticated({ session, sessionId, marker }) {
+    if (disposed || !session?.accessToken) {
+      return;
+    }
+    if (currentSessionId && currentSessionId !== sessionId) {
+      markSessionRevoked(currentSessionId);
+    }
+    refreshGeneration += 1;
+    refreshAbortedByRemoteLogin = false;
+    terminatedByClear = false;
+    currentSessionId = sessionId;
+    lastAuthMarker = advanceMarker(lastAuthMarker, {
+      ...marker,
+      sessionId,
+      userId: session.user?.id ?? null,
+    });
+    recordSenderSeq(lastAuthBySender, marker.senderId, marker.senderSeq);
+    latestBroadcast = {
+      session,
+      sessionId,
+      updatedAt: marker.timestamp,
+      startClock: marker.clock,
+      startedAt: marker.timestamp,
+    };
+    abortActiveRefresh();
+    if (options.onExternalAuthenticated) {
+      options.onExternalAuthenticated(session);
+    } else {
+      options.onExternalSession?.(session);
+    }
+  }
+
+  function flushDeferredExternalAuth() {
+    if (disposed || loginInProgress > 0 || !deferredExternalAuth) {
+      return;
+    }
+    const pending = deferredExternalAuth;
+    deferredExternalAuth = null;
+    if (logoutInProgress > 0 || terminatedByClear) {
+      return;
+    }
+    if (
+      isEventSupersededByMarker(
+        pending.marker,
+        lastClearMarker,
+        lastClearBySender,
+        { markerWinsEqualClock: true },
+      )
+    ) {
+      return;
+    }
+    if (
+      isEventSupersededByMarker(
+        {
+          ...pending.marker,
+          tieKey: pending.sessionId ?? pending.marker.senderId,
+        },
+        lastAuthMarker,
+        lastAuthBySender,
+        { markerWinsEqualClock: false },
+      )
+    ) {
+      return;
+    }
+    applyExternalAuthenticated(pending);
+  }
+
   if (channel) {
     channel.onmessage = (event) => {
       const msg = event?.data;
@@ -295,7 +413,8 @@ export function createRefreshCoordinator(options = {}) {
         if (
           logoutInProgress > 0 ||
           isEventSupersededByMarker(msgMarker, lastClearMarker, lastClearBySender) ||
-          isEventSupersededByMarker(msgMarker, lastAuthMarker, lastAuthBySender)
+          isEventSupersededByMarker(msgMarker, lastAuthMarker, lastAuthBySender) ||
+          isSupersededByDeferredAuth(msgMarker)
         ) {
           return;
         }
@@ -363,6 +482,7 @@ export function createRefreshCoordinator(options = {}) {
         logoutGeneration += 1;
         refreshAbortedByRemoteLogin = false;
         activeRemoteLoginIds.clear();
+        clearDeferredExternalAuth({ revokeSession: true });
         markSessionRevoked(currentSessionId);
         markSessionRevoked(msgSessionId);
         currentSessionId = null;
@@ -407,32 +527,38 @@ export function createRefreshCoordinator(options = {}) {
         }
 
         const nextSessionId = msgSessionId ?? createUniqueId("ext-sess");
-        if (currentSessionId && currentSessionId !== nextSessionId) {
-          markSessionRevoked(currentSessionId);
+        if (loginInProgress > 0) {
+          if (
+            isSupersededByDeferredAuth(
+              { ...msgMarker, tieKey: nextSessionId ?? msgSenderId },
+              { markerWinsEqualClock: false },
+            )
+          ) {
+            return;
+          }
+          if (
+            deferredExternalAuth?.sessionId &&
+            deferredExternalAuth.sessionId !== nextSessionId
+          ) {
+            markSessionRevoked(deferredExternalAuth.sessionId);
+          }
+          deferredExternalAuth = {
+            session: msg.session,
+            sessionId: nextSessionId,
+            marker: {
+              ...msgMarker,
+              sessionId: nextSessionId,
+              userId: msg.session.user?.id ?? null,
+            },
+          };
+          return;
         }
-        refreshGeneration += 1;
-        refreshAbortedByRemoteLogin = false;
-        terminatedByClear = false;
-        currentSessionId = nextSessionId;
-        lastAuthMarker = advanceMarker(lastAuthMarker, {
-          ...msgMarker,
-          sessionId: nextSessionId,
-          userId: msg.session.user?.id ?? null,
-        });
-        recordSenderSeq(lastAuthBySender, msgSenderId, msgSenderSeq);
-        latestBroadcast = {
+
+        applyExternalAuthenticated({
           session: msg.session,
           sessionId: nextSessionId,
-          updatedAt: msgTimestamp,
-          startClock: msgClock,
-          startedAt: msgTimestamp,
-        };
-        abortActiveRefresh();
-        if (options.onExternalAuthenticated) {
-          options.onExternalAuthenticated(msg.session);
-        } else {
-          options.onExternalSession?.(msg.session);
-        }
+          marker: msgMarker,
+        });
         return;
       }
 
@@ -523,6 +649,7 @@ export function createRefreshCoordinator(options = {}) {
     logoutGeneration += 1;
     refreshAbortedByRemoteLogin = false;
     activeRemoteLoginIds.clear();
+    clearDeferredExternalAuth({ revokeSession: true });
     senderSeq += 1;
     logicalClock += 1;
     const now = Date.now();
@@ -551,6 +678,7 @@ export function createRefreshCoordinator(options = {}) {
     logoutGeneration += 1;
     refreshAbortedByRemoteLogin = false;
     activeRemoteLoginIds.clear();
+    clearDeferredExternalAuth({ revokeSession: true });
     senderSeq += 1;
     logicalClock += 1;
     const now = Date.now();
@@ -598,6 +726,7 @@ export function createRefreshCoordinator(options = {}) {
     if (!session?.accessToken) return;
     refreshGeneration += 1;
     refreshAbortedByRemoteLogin = false;
+    clearDeferredExternalAuth({ revokeSession: true });
     senderSeq += 1;
     logicalClock += 1;
     const now = Date.now();
@@ -716,6 +845,9 @@ export function createRefreshCoordinator(options = {}) {
       return await execute();
     } finally {
       loginInProgress -= 1;
+      if (loginInProgress === 0 && !broadcastSent) {
+        flushDeferredExternalAuth();
+      }
     }
   }
 
@@ -906,6 +1038,8 @@ export function createRefreshCoordinator(options = {}) {
   }
 
   function dispose() {
+    disposed = true;
+    clearDeferredExternalAuth();
     abortActiveRefresh();
     activeRemoteLoginIds.clear();
     if (channel) {

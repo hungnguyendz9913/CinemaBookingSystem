@@ -1067,7 +1067,315 @@ describe("createRefreshCoordinator (single-flight + Web Locks + BroadcastChannel
     tabA.dispose();
     tabB.dispose();
   });
+
+  it("defers an earlier SESSION_AUTHENTICATED delivered while a later lock-holding login is pending so the later login wins even within the same millisecond", async () => {
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+    const { queue, QueuedBroadcastChannel, flushQueue, fakeLocks } =
+      createQueuedCrossTabHarness();
+
+    const customerSession = {
+      accessToken: "jwt-customer-a",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa1111-1111-4111-8111-111111111111",
+        email: "customer@cinema.local",
+        fullName: "Nguyễn Khách Hàng",
+        role: ROLES.CUSTOMER,
+        cinemaClusterId: null,
+      },
+    };
+    const adminSession = {
+      accessToken: "jwt-admin-b",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa4444-4444-4444-8444-444444444444",
+        email: "admin@cinema.local",
+        fullName: "Phạm Quản Trị",
+        role: ROLES.ADMIN,
+        cinemaClusterId: null,
+      },
+    };
+
+    const tabAExternalAuth = vi.fn();
+    const tabBExternalAuth = vi.fn();
+    const tabA = createRefreshCoordinator({
+      locks: fakeLocks,
+      BroadcastChannelImpl: QueuedBroadcastChannel,
+      onExternalAuthenticated: tabAExternalAuth,
+    });
+    const tabB = createRefreshCoordinator({
+      locks: fakeLocks,
+      BroadcastChannelImpl: QueuedBroadcastChannel,
+      onExternalAuthenticated: tabBExternalAuth,
+    });
+
+    try {
+      // Advance Tab A's logical clock ahead of Tab B first to also prove clock monotonicity.
+      await tabA.refreshOnce({
+        staleAccessToken: "jwt-0",
+        refreshFn: async () => ({ ...customerSession, accessToken: "jwt-prev-a" }),
+      });
+      queue.length = 0;
+
+      /** @type {(value: any) => void} */
+      let resolveLoginA = () => {};
+      /** @type {(value: any) => void} */
+      let resolveLoginB = () => {};
+      let loginBStarted = false;
+
+      const loginAPromise = tabA.coordinateLogin(
+        () =>
+          new Promise((resolve) => {
+            resolveLoginA = resolve;
+          }),
+        () => true,
+      );
+      const tabBOnAuthenticated = vi.fn(() => true);
+      const loginBPromise = tabB.coordinateLogin(
+        () => {
+          loginBStarted = true;
+          return new Promise((resolve) => {
+            resolveLoginB = resolve;
+          });
+        },
+        tabBOnAuthenticated,
+      );
+
+      // 1. Let Tab A acquire the Web Lock, then complete Customer login (queuing SESSION_AUTHENTICATED) and release lock.
+      await Promise.resolve();
+      resolveLoginA(customerSession);
+      await loginAPromise;
+      await Promise.resolve();
+      expect(loginBStarted).toBe(true);
+      expect(queue.some((item) => item.data.type === "SESSION_AUTHENTICATED")).toBe(true);
+
+      // 2. Deliver Tab A's queued broadcast to Tab B WHILE Tab B's Admin login is still pending.
+      flushQueue();
+      expect(tabBExternalAuth).not.toHaveBeenCalled();
+
+      // 3. Tab B's Admin login resolves within the exact same millisecond -> MUST apply and broadcast Admin.
+      resolveLoginB(adminSession);
+      await loginBPromise;
+      expect(tabBOnAuthenticated).toHaveBeenCalledWith(adminSession);
+
+      // 4. Deliver Tab B's queued Admin broadcast to Tab A -> Tab A MUST adopt Admin.
+      flushQueue();
+      expect(tabAExternalAuth).toHaveBeenCalledTimes(1);
+      expect(tabAExternalAuth).toHaveBeenCalledWith(adminSession);
+      expect(tabBExternalAuth).not.toHaveBeenCalled();
+    } finally {
+      tabA.dispose();
+      tabB.dispose();
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("flushes a deferred earlier SESSION_AUTHENTICATED if a later login fails, but discards it on logout or dispose", async () => {
+    const { queue, QueuedBroadcastChannel, flushQueue, fakeLocks } =
+      createQueuedCrossTabHarness();
+
+    const customerSession = {
+      accessToken: "jwt-customer-a",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa1111-1111-4111-8111-111111111111",
+        email: "customer@cinema.local",
+        fullName: "Nguyễn Khách Hàng",
+        role: ROLES.CUSTOMER,
+        cinemaClusterId: null,
+      },
+    };
+    const adminSession = {
+      accessToken: "jwt-admin-b",
+      expiresInSeconds: 900,
+      user: {
+        id: "aaaa4444-4444-4444-8444-444444444444",
+        email: "admin@cinema.local",
+        fullName: "Phạm Quản Trị",
+        role: ROLES.ADMIN,
+        cinemaClusterId: null,
+      },
+    };
+
+    // Case 1: Later login fails (401) -> Tab B adopts Tab A's deferred Customer session.
+    const tabBExternalAuth = vi.fn();
+    const tabA = createRefreshCoordinator({
+      locks: fakeLocks,
+      BroadcastChannelImpl: QueuedBroadcastChannel,
+    });
+    const tabB = createRefreshCoordinator({
+      locks: fakeLocks,
+      BroadcastChannelImpl: QueuedBroadcastChannel,
+      onExternalAuthenticated: tabBExternalAuth,
+    });
+
+    /** @type {(value: any) => void} */
+    let resolveLoginA = () => {};
+    /** @type {(err: any) => void} */
+    let rejectLoginB = () => {};
+    const loginAPromise = tabA.coordinateLogin(
+      () =>
+        new Promise((resolve) => {
+          resolveLoginA = resolve;
+        }),
+      () => true,
+    );
+    const loginBPromise = tabB.coordinateLogin(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectLoginB = reject;
+        }),
+      () => true,
+    );
+
+    await Promise.resolve();
+    resolveLoginA(customerSession);
+    await loginAPromise;
+    await Promise.resolve();
+
+    // Deliver A's Customer broadcast while B's login is still pending -> deferred.
+    flushQueue();
+    expect(tabBExternalAuth).not.toHaveBeenCalled();
+
+    // B's login rejects -> deferred Customer session is flushed to Tab B.
+    rejectLoginB({ status: 401, code: "AUTH_INVALID_CREDENTIALS" });
+    await expect(loginBPromise).rejects.toMatchObject({
+      code: "AUTH_INVALID_CREDENTIALS",
+    });
+    expect(tabBExternalAuth).toHaveBeenCalledTimes(1);
+    expect(tabBExternalAuth).toHaveBeenCalledWith(customerSession);
+
+    // Case 2: Remote logout arrives while B's login is pending -> discards BOTH B's login AND A's deferred auth.
+    tabBExternalAuth.mockClear();
+    queue.length = 0;
+
+    /** @type {(value: any) => void} */
+    let resolveLoginA2 = () => {};
+    /** @type {(value: any) => void} */
+    let resolveLoginB2 = () => {};
+    const loginA2 = tabA.coordinateLogin(
+      () =>
+        new Promise((resolve) => {
+          resolveLoginA2 = resolve;
+        }),
+      () => true,
+    );
+    const tabBOnAuth2 = vi.fn(() => true);
+    const loginB2 = tabB.coordinateLogin(
+      () =>
+        new Promise((resolve) => {
+          resolveLoginB2 = resolve;
+        }),
+      tabBOnAuth2,
+    );
+
+    await Promise.resolve();
+    resolveLoginA2({ ...customerSession, accessToken: "jwt-customer-a2" });
+    await loginA2;
+    await Promise.resolve();
+
+    // Deliver A's Customer broadcast while B holds lock -> deferred.
+    flushQueue();
+    expect(tabBExternalAuth).not.toHaveBeenCalled();
+
+    // Tab A starts logout (queues LOGOUT_STARTED & waits on Web Lock behind Tab B).
+    const logoutAPromise = tabA.coordinateLogout(async () => {});
+    flushQueue();
+
+    // Tab B's Admin login resolves after LOGOUT_STARTED arrived -> MUST be discarded & deferred auth MUST NOT flush.
+    resolveLoginB2(adminSession);
+    await loginB2;
+    await logoutAPromise;
+    tabA.broadcastCleared("logout");
+    flushQueue();
+
+    expect(tabBOnAuth2).not.toHaveBeenCalled();
+    expect(tabBExternalAuth).not.toHaveBeenCalled();
+
+    // Case 3: dispose() while login is pending clears deferred auth so it is never flushed after unmount.
+    const tabCExternalAuth = vi.fn();
+    const tabC = createRefreshCoordinator({
+      locks: fakeLocks,
+      BroadcastChannelImpl: QueuedBroadcastChannel,
+      onExternalAuthenticated: tabCExternalAuth,
+    });
+    queue.length = 0;
+
+    /** @type {(value: any) => void} */
+    let resolveLoginA3 = () => {};
+    /** @type {(err: any) => void} */
+    let rejectLoginC = () => {};
+    const loginA3 = tabA.coordinateLogin(
+      () =>
+        new Promise((resolve) => {
+          resolveLoginA3 = resolve;
+        }),
+      () => true,
+    );
+    const loginC = tabC.coordinateLogin(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectLoginC = reject;
+        }),
+      () => true,
+    );
+
+    await Promise.resolve();
+    resolveLoginA3({ ...customerSession, accessToken: "jwt-customer-a3" });
+    await loginA3;
+    await Promise.resolve();
+
+    flushQueue();
+    tabC.dispose();
+    rejectLoginC({ status: 401, code: "AUTH_INVALID_CREDENTIALS" });
+    await expect(loginC).rejects.toMatchObject({
+      code: "AUTH_INVALID_CREDENTIALS",
+    });
+    expect(tabCExternalAuth).not.toHaveBeenCalled();
+
+    tabA.dispose();
+    tabB.dispose();
+  });
 });
+
+function createQueuedCrossTabHarness() {
+  /** @type {Array<{ from: any, data: any }>} */
+  const queue = [];
+  /** @type {Set<any>} */
+  const channels = new Set();
+  class QueuedBroadcastChannel {
+    constructor() {
+      this.onmessage = null;
+      channels.add(this);
+    }
+    postMessage(data) {
+      queue.push({ from: this, data });
+    }
+    close() {
+      channels.delete(this);
+    }
+  }
+  function flushQueue() {
+    while (queue.length > 0) {
+      const next = queue.shift();
+      if (!next) break;
+      for (const ch of channels) {
+        if (ch !== next.from && ch.onmessage) {
+          ch.onmessage({ data: next.data });
+        }
+      }
+    }
+  }
+  let lockChain = Promise.resolve();
+  const fakeLocks = {
+    request(_name, callback) {
+      const run = lockChain.then(() => callback());
+      lockChain = run.catch(() => {});
+      return run;
+    },
+  };
+  return { queue, QueuedBroadcastChannel, flushQueue, fakeLocks };
+}
 
 describe("open-redirect validator, role permissions & verification fragment parser", () => {
   it("sanitizes safe internal paths and rejects external/protocol/loop URLs", () => {

@@ -1613,6 +1613,557 @@ describe("AuthSessionProvider — logout coordination, stale refresh discarding,
       });
     }
   });
+
+  function setupQueuedCrossTabEnv() {
+    const originalBroadcastChannel = globalThis.BroadcastChannel;
+    const originalLocks = navigator.locks;
+
+    /** @type {Array<{ from: any, data: any }>} */
+    const queue = [];
+    /** @type {Set<any>} */
+    const channels = new Set();
+    class QueuedBroadcastChannel {
+      constructor() {
+        this.onmessage = null;
+        channels.add(this);
+      }
+      postMessage(data) {
+        queue.push({ from: this, data });
+      }
+      close() {
+        channels.delete(this);
+      }
+    }
+    function flushBroadcastQueue() {
+      while (queue.length > 0) {
+        const next = queue.shift();
+        if (!next) break;
+        for (const ch of channels) {
+          if (ch !== next.from && ch.onmessage) {
+            ch.onmessage({ data: next.data });
+          }
+        }
+      }
+    }
+
+    let lockChain = Promise.resolve();
+    const fakeLocks = {
+      request(_name, callback) {
+        const run = lockChain.then(() => callback({ name: _name }));
+        lockChain = run.catch(() => {});
+        return run;
+      },
+    };
+
+    globalThis.BroadcastChannel = /** @type {any} */ (QueuedBroadcastChannel);
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: fakeLocks,
+    });
+
+    return {
+      queue,
+      flushBroadcastQueue,
+      restore() {
+        globalThis.BroadcastChannel = originalBroadcastChannel;
+        Object.defineProperty(navigator, "locks", {
+          configurable: true,
+          value: originalLocks,
+        });
+      },
+    };
+  }
+
+  it("keeps the later lock-holding login in both tabs and clears private caches when an earlier login broadcast arrives asynchronously mid-request", async () => {
+    const localSetSpy = vi.spyOn(Storage.prototype, "setItem");
+    const env = setupQueuedCrossTabEnv();
+
+    try {
+      /** @type {any} */
+      let tabAAuth = null;
+      /** @type {any} */
+      let tabBAuth = null;
+
+      function TabProbe({ prefix, onCapture }) {
+        const auth = useAuthSession();
+        onCapture(auth);
+        const { data } = useQuery({
+          queryKey: ["private", "bookings"],
+          queryFn: async () => "NEVER_FETCHED",
+          enabled: false,
+        });
+        return (
+          <div>
+            <span data-testid={`${prefix}-status`}>{auth.status}</span>
+            <span data-testid={`${prefix}-email`}>{auth.user?.email ?? "none"}</span>
+            <span data-testid={`${prefix}-token`}>{auth.accessToken ?? "none"}</span>
+            <span data-testid={`${prefix}-cache`}>{data ?? "CLEARED"}</span>
+          </div>
+        );
+      }
+
+      const tabAQueryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const tabBQueryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      tabAQueryClient.setQueryData(["private", "bookings"], "STAFF_A_INITIAL");
+      tabBQueryClient.setQueryData(["private", "bookings"], "STAFF_B_INITIAL");
+
+      /** @type {(v: any) => void} */
+      let resolveLoginA = () => {};
+      /** @type {(v: any) => void} */
+      let resolveLoginB = () => {};
+      const loginAMock = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveLoginA = resolve;
+          }),
+      );
+      const loginBMock = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveLoginB = resolve;
+          }),
+      );
+
+      const baseApi = {
+        login: vi.fn(),
+        register: vi.fn(),
+        resendVerification: vi.fn(),
+        verifyEmail: vi.fn(),
+        refresh: vi.fn(),
+        logout: vi.fn(),
+        requestAuthorized: vi.fn(),
+      };
+
+      render(
+        <>
+          <QueryClientProvider client={tabAQueryClient}>
+            <AuthSessionProvider
+              initialState={authedState(DEMO_USERS.staff)}
+              authApi={{ ...baseApi, login: loginAMock }}
+              skipBootstrap
+            >
+              <TabProbe
+                prefix="queued-a"
+                onCapture={(auth) => {
+                  tabAAuth = auth;
+                }}
+              />
+            </AuthSessionProvider>
+          </QueryClientProvider>
+          <QueryClientProvider client={tabBQueryClient}>
+            <AuthSessionProvider
+              initialState={authedState(DEMO_USERS.staff)}
+              authApi={{ ...baseApi, login: loginBMock }}
+              skipBootstrap
+            >
+              <TabProbe
+                prefix="queued-b"
+                onCapture={(auth) => {
+                  tabBAuth = auth;
+                }}
+              />
+            </AuthSessionProvider>
+          </QueryClientProvider>
+        </>,
+      );
+
+      // 1. Tab A acquires the Web Lock for Customer login; Tab B queues Admin login behind Tab A.
+      let loginAPromise;
+      let loginBPromise;
+      await act(async () => {
+        loginAPromise = tabAAuth.login({
+          email: DEMO_USERS.customer.email,
+          password: "DemoPassword123!",
+        });
+        loginBPromise = tabBAuth.login({
+          email: DEMO_USERS.admin.email,
+          password: "DemoPassword123!",
+        });
+        await Promise.resolve();
+      });
+      expect(loginAMock).toHaveBeenCalledTimes(1);
+      expect(loginBMock).not.toHaveBeenCalled();
+
+      // 2. Tab A completes Customer login, queues SESSION_AUTHENTICATED (undelivered), and releases lock.
+      //    Tab B acquires the lock and starts its Admin HTTP request (still pending).
+      await act(async () => {
+        resolveLoginA({
+          accessToken: "jwt-queued-customer",
+          expiresInSeconds: 900,
+          user: DEMO_USERS.customer,
+        });
+        await loginAPromise;
+        await Promise.resolve();
+      });
+
+      expect(loginBMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("queued-a-email")).toHaveTextContent(
+        DEMO_USERS.customer.email,
+      );
+      expect(tabAQueryClient.getQueryData(["private", "bookings"])).toBeUndefined();
+
+      // Seed Customer's private query cache in Tab A before Admin broadcast arrives.
+      act(() => {
+        tabAQueryClient.setQueryData(
+          ["private", "bookings"],
+          "CUSTOMER_A_PRIVATE_BOOKINGS",
+        );
+      });
+      expect(
+        env.queue.some((item) => item.data.type === "SESSION_AUTHENTICATED"),
+      ).toBe(true);
+
+      // 3. Deliver Tab A's queued Customer authentication broadcast to Tab B WHILE B's Admin request is pending.
+      await act(async () => {
+        env.flushBroadcastQueue();
+      });
+
+      // 4. Tab B's Admin login resolves -> MUST remain Admin in Tab B AND broadcast Admin to Tab A.
+      await act(async () => {
+        resolveLoginB({
+          accessToken: "jwt-queued-admin",
+          expiresInSeconds: 900,
+          user: DEMO_USERS.admin,
+        });
+        await loginBPromise;
+        env.flushBroadcastQueue();
+      });
+
+      expect(screen.getByTestId("queued-b-status")).toHaveTextContent("authenticated");
+      expect(screen.getByTestId("queued-b-email")).toHaveTextContent(
+        DEMO_USERS.admin.email,
+      );
+      expect(screen.getByTestId("queued-b-token")).toHaveTextContent(
+        "jwt-queued-admin",
+      );
+      expect(screen.getByTestId("queued-a-status")).toHaveTextContent("authenticated");
+      expect(screen.getByTestId("queued-a-email")).toHaveTextContent(
+        DEMO_USERS.admin.email,
+      );
+      expect(screen.getByTestId("queued-a-token")).toHaveTextContent(
+        "jwt-queued-admin",
+      );
+      expect(tabAQueryClient.getQueryData(["private", "bookings"])).toBeUndefined();
+      expect(tabBQueryClient.getQueryData(["private", "bookings"])).toBeUndefined();
+      expect(screen.getByTestId("queued-a-cache")).toHaveTextContent("CLEARED");
+      expect(screen.getByTestId("queued-b-cache")).toHaveTextContent("CLEARED");
+      expect(localSetSpy).not.toHaveBeenCalled();
+    } finally {
+      localSetSpy.mockRestore();
+      env.restore();
+    }
+  });
+
+  it("preserves logout invalidation for an executing login even after an earlier queued login broadcast arrives", async () => {
+    const env = setupQueuedCrossTabEnv();
+
+    try {
+      /** @type {any} */
+      let tabAAuth = null;
+      /** @type {any} */
+      let tabBAuth = null;
+
+      function TabProbe({ prefix, onCapture }) {
+        const auth = useAuthSession();
+        onCapture(auth);
+        return (
+          <div>
+            <span data-testid={`${prefix}-status`}>{auth.status}</span>
+            <span data-testid={`${prefix}-email`}>{auth.user?.email ?? "none"}</span>
+            <span data-testid={`${prefix}-token`}>{auth.accessToken ?? "none"}</span>
+          </div>
+        );
+      }
+
+      const tabAQueryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const tabBQueryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      tabAQueryClient.setQueryData(["private", "bookings"], "CUSTOMER_A_PRIVATE");
+      tabBQueryClient.setQueryData(["private", "bookings"], "STAFF_B_PRIVATE");
+
+      /** @type {(v: any) => void} */
+      let resolveLoginA = () => {};
+      /** @type {(v: any) => void} */
+      let resolveLoginB = () => {};
+      const loginAMock = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveLoginA = resolve;
+          }),
+      );
+      const loginBMock = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveLoginB = resolve;
+          }),
+      );
+      const logoutMock = vi.fn().mockResolvedValue(undefined);
+
+      const baseApi = {
+        login: vi.fn(),
+        register: vi.fn(),
+        resendVerification: vi.fn(),
+        verifyEmail: vi.fn(),
+        refresh: vi.fn(),
+        logout: logoutMock,
+        requestAuthorized: vi.fn(),
+      };
+
+      const guestState = {
+        status: /** @type {const} */ ("unauthenticated"),
+        accessToken: null,
+        expiresAt: null,
+        user: null,
+        lastReason: null,
+        refreshBlocked: false,
+      };
+
+      render(
+        <>
+          <QueryClientProvider client={tabAQueryClient}>
+            <AuthSessionProvider
+              initialState={guestState}
+              authApi={{ ...baseApi, login: loginAMock }}
+              skipBootstrap
+            >
+              <TabProbe
+                prefix="logout-race-a"
+                onCapture={(auth) => {
+                  tabAAuth = auth;
+                }}
+              />
+            </AuthSessionProvider>
+          </QueryClientProvider>
+          <QueryClientProvider client={tabBQueryClient}>
+            <AuthSessionProvider
+              initialState={guestState}
+              authApi={{ ...baseApi, login: loginBMock }}
+              skipBootstrap
+            >
+              <TabProbe
+                prefix="logout-race-b"
+                onCapture={(auth) => {
+                  tabBAuth = auth;
+                }}
+              />
+            </AuthSessionProvider>
+          </QueryClientProvider>
+        </>,
+      );
+
+      // 1. Tab A completes Customer login; Tab B acquires lock and starts Admin login.
+      let loginAPromise;
+      let loginBPromise;
+      await act(async () => {
+        loginAPromise = tabAAuth.login({
+          email: DEMO_USERS.customer.email,
+          password: "DemoPassword123!",
+        });
+        loginBPromise = tabBAuth.login({
+          email: DEMO_USERS.admin.email,
+          password: "DemoPassword123!",
+        });
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        resolveLoginA({
+          accessToken: "jwt-logout-race-a",
+          expiresInSeconds: 900,
+          user: DEMO_USERS.customer,
+        });
+        await loginAPromise;
+        await Promise.resolve();
+      });
+      expect(loginBMock).toHaveBeenCalledTimes(1);
+
+      // 2. Deliver A's queued authentication message, then trigger logout in Tab B while Admin login is still pending.
+      let logoutPromise;
+      await act(async () => {
+        env.flushBroadcastQueue();
+        logoutPromise = tabBAuth.logout();
+        env.flushBroadcastQueue();
+      });
+
+      // 3. Admin login resolves late -> MUST NOT apply or broadcast Admin; logout finishes and clears both tabs.
+      await act(async () => {
+        resolveLoginB({
+          accessToken: "jwt-logout-race-admin",
+          expiresInSeconds: 900,
+          user: DEMO_USERS.admin,
+        });
+        await Promise.all([loginBPromise, logoutPromise]);
+        env.flushBroadcastQueue();
+      });
+
+      expect(logoutMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("logout-race-a-status")).toHaveTextContent(
+        "unauthenticated",
+      );
+      expect(screen.getByTestId("logout-race-a-email")).toHaveTextContent("none");
+      expect(screen.getByTestId("logout-race-b-status")).toHaveTextContent(
+        "unauthenticated",
+      );
+      expect(screen.getByTestId("logout-race-b-email")).toHaveTextContent("none");
+      expect(tabAQueryClient.getQueryData(["private", "bookings"])).toBeUndefined();
+      expect(tabBQueryClient.getQueryData(["private", "bookings"])).toBeUndefined();
+    } finally {
+      env.restore();
+    }
+  });
+
+  it("adopts an earlier queued login and clears stale private cache if the later lock-holding login fails", async () => {
+    const env = setupQueuedCrossTabEnv();
+
+    try {
+      /** @type {any} */
+      let tabAAuth = null;
+      /** @type {any} */
+      let tabBAuth = null;
+
+      function TabProbe({ prefix, onCapture }) {
+        const auth = useAuthSession();
+        onCapture(auth);
+        return (
+          <div>
+            <span data-testid={`${prefix}-email`}>{auth.user?.email ?? "none"}</span>
+            <span data-testid={`${prefix}-token`}>{auth.accessToken ?? "none"}</span>
+          </div>
+        );
+      }
+
+      const tabAQueryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const tabBQueryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      tabBQueryClient.setQueryData(["private", "bookings"], "STAFF_B_STALE_PRIVATE");
+
+      /** @type {(v: any) => void} */
+      let resolveLoginA = () => {};
+      /** @type {(err: any) => void} */
+      let rejectLoginB = () => {};
+      const loginAMock = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveLoginA = resolve;
+          }),
+      );
+      const loginBMock = vi.fn(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectLoginB = reject;
+          }),
+      );
+
+      const baseApi = {
+        login: vi.fn(),
+        register: vi.fn(),
+        resendVerification: vi.fn(),
+        verifyEmail: vi.fn(),
+        refresh: vi.fn(),
+        logout: vi.fn(),
+        requestAuthorized: vi.fn(),
+      };
+
+      render(
+        <>
+          <QueryClientProvider client={tabAQueryClient}>
+            <AuthSessionProvider
+              initialState={authedState(DEMO_USERS.staff)}
+              authApi={{ ...baseApi, login: loginAMock }}
+              skipBootstrap
+            >
+              <TabProbe
+                prefix="fail-queued-a"
+                onCapture={(auth) => {
+                  tabAAuth = auth;
+                }}
+              />
+            </AuthSessionProvider>
+          </QueryClientProvider>
+          <QueryClientProvider client={tabBQueryClient}>
+            <AuthSessionProvider
+              initialState={authedState(DEMO_USERS.staff)}
+              authApi={{ ...baseApi, login: loginBMock }}
+              skipBootstrap
+            >
+              <TabProbe
+                prefix="fail-queued-b"
+                onCapture={(auth) => {
+                  tabBAuth = auth;
+                }}
+              />
+            </AuthSessionProvider>
+          </QueryClientProvider>
+        </>,
+      );
+
+      let loginAPromise;
+      let loginBPromise;
+      await act(async () => {
+        loginAPromise = tabAAuth.login({
+          email: DEMO_USERS.customer.email,
+          password: "DemoPassword123!",
+        });
+        loginBPromise = tabBAuth.login({
+          email: DEMO_USERS.admin.email,
+          password: "WrongPassword!",
+        });
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        resolveLoginA({
+          accessToken: "jwt-fail-fallback-customer",
+          expiresInSeconds: 900,
+          user: DEMO_USERS.customer,
+        });
+        await loginAPromise;
+        await Promise.resolve();
+      });
+      expect(loginBMock).toHaveBeenCalledTimes(1);
+
+      // Deliver Tab A's queued Customer broadcast while Tab B's invalid Admin login is pending.
+      await act(async () => {
+        env.flushBroadcastQueue();
+      });
+
+      // Tab B's Admin login fails -> Tab B MUST reject with 401 AND converge to Customer A, clearing Staff cache.
+      await act(async () => {
+        rejectLoginB({
+          status: 401,
+          code: "AUTH_INVALID_CREDENTIALS",
+          message: "Invalid credentials",
+        });
+        await expect(loginBPromise).rejects.toMatchObject({
+          code: "AUTH_INVALID_CREDENTIALS",
+        });
+        env.flushBroadcastQueue();
+      });
+
+      expect(screen.getByTestId("fail-queued-a-email")).toHaveTextContent(
+        DEMO_USERS.customer.email,
+      );
+      expect(screen.getByTestId("fail-queued-b-email")).toHaveTextContent(
+        DEMO_USERS.customer.email,
+      );
+      expect(screen.getByTestId("fail-queued-b-token")).toHaveTextContent(
+        "jwt-fail-fallback-customer",
+      );
+      expect(tabBQueryClient.getQueryData(["private", "bookings"])).toBeUndefined();
+    } finally {
+      env.restore();
+    }
+  });
 });
 
 const showtimeApi = "/operations/showtimes";
