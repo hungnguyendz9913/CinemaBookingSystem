@@ -98,6 +98,23 @@ describe("payment initiation hook", () => {
     expect(result.current.hasKey).toBe(true);
   });
 
+  it("clears the rejected key when another payment is in progress and generates a new key after remount", async () => {
+    send
+      .mockRejectedValueOnce({ status: 409, code: "PAYMENT_IN_PROGRESS" })
+      .mockResolvedValueOnce({ id: "attempt-2", bookingId });
+    const payment = mount();
+    await act(payment.result.current.submit);
+    expect(navigate).toHaveBeenCalledWith("/checkout/" + bookingId + "/result");
+    expect(sessionStorage.getItem(storageKey)).toBeNull();
+    expect(payment.result.current.hasKey).toBe(false);
+    const firstKey = send.mock.calls[0][1].idempotencyKey;
+    payment.unmount();
+    const retry = mount();
+    expect(retry.result.current.hasKey).toBe(false);
+    await act(retry.result.current.submit);
+    expect(send.mock.calls[1][1].idempotencyKey).not.toBe(firstKey);
+  });
+
   it("does not send while offline", async () => {
     onlineManager.setOnline(false);
     const { result } = mount();

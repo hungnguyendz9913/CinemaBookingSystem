@@ -125,6 +125,8 @@ export function usePaymentInitiation(actorKey, bookingId) {
           return;
         }
         if (code === "PAYMENT_IN_PROGRESS") {
+          saveKey(scope, null);
+          setKey(null);
           setNotice("Đang xác minh lần thanh toán hiện có.");
           await navigate(checkout + "/result");
           return;
