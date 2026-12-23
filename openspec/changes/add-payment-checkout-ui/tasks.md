@@ -113,3 +113,18 @@ Local verification:
   - Reviewed Chrome screenshots at 360, 768 and 1280 px. The result heading retains programmatic focus without an outline. Tabbing to the film link shows the keyboard focus outline. Chrome verified the queued recipient, disabled QR action and visible film link against the confirmed fixture.
   - Ran `pnpm --filter ./e2e exec playwright test --config <temporary Chrome config> seat-reservation.spec.js --timeout 120000` against local Compose. Both journeys passed (2/2), including the visual width checks, real simulated initiation, and the confirmed result fixture. The earlier concurrent run reached HTTP 202 but timed out while loading the Guest result.
   - Ran `pnpm --filter @cinema-booking-system/web exec vitest run --maxWorkers=2` after the browser checks. All 416 tests passed. The earlier concurrent run timed out on the existing concession pagination test. Web lint and typecheck, Playwright typecheck, the Docker Web build, and strict OpenSpec validation passed.
+
+## 9. PR #74 review regressions
+
+- [x] 9.1 RED — Verify that a Payment lookup retry or an unusable acknowledgement consumes a delivery round under DEC-10 (System Architecture §5.4, API Design §7.2).
+  - Ran `pnpm --filter @cinema-booking-system/core exec vitest run tests/integration/payment-attempts.test.js -t "bounds delivery rounds" --testTimeout=20000 --hookTimeout=20000` against disposable PostgreSQL 17. Both cases failed before the second I/O call because the persisted counter was still 1.
+- [x] 9.2 GREEN — Reserve each delivery round before I/O, preserve lookup-before-replay and stop after the sixth round.
+  - Both cases passed, with one submission, five lookups and the five DEC-10 delays before terminal failure.
+- [x] 9.3 REFACTOR — Rerun Core payment integration, including lease fencing and cutoff.
+  - Ran `pnpm --filter @cinema-booking-system/core exec vitest run tests/integration/payment-attempts.test.js tests/integration/payment-events.test.js tests/integration/compensation-dispatch.test.js --testTimeout=20000 --hookTimeout=20000` against disposable PostgreSQL 17. All 54 passed.
+- [x] 9.4 RED — Verify that a BKG-07 `409 PAYMENT_IN_PROGRESS` discards the rejected web intent.
+  - Ran `pnpm --filter @cinema-booking-system/web exec vitest run tests/unit/payment-initiation.test.js -t "clears the rejected key"`. The persisted key remained present after the redirect.
+- [x] 9.5 GREEN — Clear the rejected key before navigation and verify that a later explicit attempt uses a fresh key.
+  - The regression passed, including the storage and in-memory cleanup, remount and fresh-key submission assertions.
+- [x] 9.6 REFACTOR — Rerun payment hook and checkout component regressions.
+  - `pnpm --filter @cinema-booking-system/web exec vitest run tests/unit/payment-initiation.test.js tests/component/shells-and-guards.test.jsx --maxWorkers=1 --testTimeout=15000` passed 123/123. Core and Web typecheck and lint passed. On fresh Compose with the cached Playwright image and current test files, `node node_modules/@playwright/test/cli.js test tests/seat-reservation.spec.js --timeout 120000` passed 4/4.
