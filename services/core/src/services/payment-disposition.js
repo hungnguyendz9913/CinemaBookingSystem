@@ -5,7 +5,7 @@ import { releaseExpiredReservations, showtimeSummaries } from "../repositories/s
 import { reviewEligibility, selectedSeats } from "./checkout-eligibility.js";
 
 /** @typedef {import("knex").Knex.Transaction} Tx */
-/** @typedef {(tx: Tx, input: { booking: {id: string, showtime_id: string}, selectionIds: string[], requestId: string }) => Promise<void>} WriteTicketIntent */
+/** @typedef {(tx: Tx, input: { booking: { id: string, showtime_id: string, booking_code?: string, contact_email?: string | null, user_id?: string | null }, selectionIds: string[], requestId: string }) => Promise<void>} WriteTicketIntent */
 
 export class PaymentConfirmationUnavailable extends AppError {
   constructor() {

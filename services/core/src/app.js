@@ -21,8 +21,10 @@ import { createPaymentEventRouter } from "./routes/payment-events.js";
 import { createPublicDiscoveryRouter } from "./routes/public-discovery.js";
 import { createPublicShareRouter } from "./routes/public-share.js";
 import { createShowtimeRouter } from "./routes/showtimes.js";
+import { createNotificationClient } from "./services/notification-client.js";
 import { createPaymentClient } from "./services/payment-client.js";
 import { reconcilePaymentEvent } from "./services/payment-reconciliation.js";
+import { createTicketIntentWriter } from "./services/ticket-issuance.js";
 
 /**
  * Assemble the Core Express 5 application with security perimeter, OpenAPI docs, and middleware pipeline.
@@ -33,13 +35,18 @@ import { reconcilePaymentEvent } from "./services/payment-reconciliation.js";
  *   extraRoutes?: (app: import("express").Express) => void,
  *   resolveSeatPrices?: import("./routes/showtimes.js").ResolveSeatPrices,
  *   paymentClient?: import("./services/payment-client.js").PaymentClient,
+ *   notificationClient?: import("./services/notification-client.js").NotificationClient,
  *   applyPaymentResult?: import("./routes/payment-events.js").ApplyPaymentResult,
  *   paymentEventClock?: () => Date,
  *   writeTicketIntent?: import("./services/payment-disposition.js").WriteTicketIntent,
  * }} deps
  */
-export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, paymentClient, applyPaymentResult, paymentEventClock, writeTicketIntent }) {
+export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, paymentClient, notificationClient, applyPaymentResult, paymentEventClock, writeTicketIntent }) {
   const app = express();
+  const ticketIntentWriter =
+    writeTicketIntent === undefined
+      ? createTicketIntentWriter({ config })
+      : writeTicketIntent;
   const allowedOrigins = new Set(config.CORS_ALLOWED_ORIGINS);
   const rateLimiters = createCoreRateLimiters(config);
   const openApiDocument = buildCoreOpenApiDocument();
@@ -105,7 +112,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
       hmacKey: config.PAYMENT_WEBHOOK_HMAC_SECRET,
       bodyLimit: config.JSON_BODY_LIMIT,
       clock: paymentEventClock,
-      applyPaymentResult: applyPaymentResult ?? ((tx, event, id) => reconcilePaymentEvent(tx, event, id, writeTicketIntent)),
+      applyPaymentResult: applyPaymentResult ?? ((tx, event, id) => reconcilePaymentEvent(tx, event, id, ticketIntentWriter)),
     }));
   }
   app.use(express.json({ limit: config.JSON_BODY_LIMIT }));
@@ -125,7 +132,12 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
   app.use(createAdminCatalogRouter({ db, config }));
   const authenticate = createAuthenticate({ config, userAuthRepository: createUserAuthRepository(db) });
   const payment = paymentClient ?? (config.PAYMENT_SERVICE_URL && config.PAYMENT_S2S_API_KEY ? createPaymentClient(config) : undefined);
-  app.use(createShowtimeRouter({ db, config, rateLimiters, authenticate, resolveSeatPrices, payment, writeTicketIntent }));
+  const notification =
+    notificationClient ??
+    (config.NOTIFICATION_SERVICE_URL && config.NOTIFICATION_S2S_API_KEY
+      ? createNotificationClient(config)
+      : undefined);
+  app.use(createShowtimeRouter({ db, config, logger, rateLimiters, authenticate, resolveSeatPrices, payment, notificationClient: notification, writeTicketIntent: ticketIntentWriter }));
 
   if (typeof extraRoutes === "function") {
     extraRoutes(app);

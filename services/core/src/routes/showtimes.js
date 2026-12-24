@@ -121,12 +121,14 @@ function requireOperator(req) {
  * regularPriceVnd: number, vipPriceVnd: number, couplePriceVnd: number
  * } | null}>} ResolveSeatPrices
  * @param {{db: import("knex").Knex, config: ReturnType<import("../config/env.js").parseEnv>,
+ * logger?: import("pino").Logger,
  * rateLimiters: ReturnType<import("../middlewares/rate-limit.js").createCoreRateLimiters>,
  * authenticate: import("express").RequestHandler, resolveSeatPrices?: ResolveSeatPrices,
  * payment?: import("../services/payment-client.js").PaymentClient,
+ * notificationClient?: import("../services/notification-client.js").NotificationClient,
  * writeTicketIntent?: import("../services/payment-disposition.js").WriteTicketIntent}} deps
  */
-export function createShowtimeRouter({ db, config, rateLimiters, authenticate, resolveSeatPrices, payment, writeTicketIntent }) {
+export function createShowtimeRouter({ db, config, logger, rateLimiters, authenticate, resolveSeatPrices, payment, notificationClient, writeTicketIntent }) {
   const router = Router();
   const repository = createShowtimeRepository(db);
   const originCheck = createOriginCheck(config.CORS_ALLOWED_ORIGINS);
@@ -197,7 +199,18 @@ export function createShowtimeRouter({ db, config, rateLimiters, authenticate, r
         : action === "patch"
           ? checkoutPatchSchema.parse(req.body)
           : undefined;
-    res.json(await checkout(db, { id, actor: res.locals.checkoutActor, query, input, key }));
+    res.json(
+      await checkout(db, {
+        id,
+        actor: res.locals.checkoutActor,
+        query,
+        input,
+        key,
+        notificationClient: action === "read" ? notificationClient : undefined,
+        requestId: String(res.getHeader("X-Request-Id") ?? ""),
+        logger,
+      }),
+    );
   };
   router.get(bookingPath, ...bookingGuard, handleBooking("read"));
   router.get(bookingPath + "/concession-options", ...bookingGuard, handleBooking("options"));
