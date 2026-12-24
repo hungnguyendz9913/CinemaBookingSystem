@@ -1,7 +1,7 @@
 import { AdminGenresPage } from "../../pages/admin/genres-page.jsx";
 import { AdminMovieEditorPage } from "../../pages/admin/movie-editor-page.jsx";
 import { AdminMoviesPage } from "../../pages/admin/movies-page.jsx";
-import { WorkspacePlaceholderPage } from "../../pages/workspace-placeholder-page.jsx";
+import { AdminUsersPage } from "../../pages/admin/users-page.jsx";
 
 export function AdminGenresRoute() {
   return <AdminGenresPage />;
@@ -20,11 +20,5 @@ export function AdminMovieEditRoute() {
 }
 
 export function AdminUsersRoute() {
-  return (
-    <WorkspacePlaceholderPage
-      screenId="SCR-ADM-13"
-      title="Quản lý người dùng và vai trò"
-      description="Mời Nhân viên/Quản lý và quản lý phân quyền theo cụm rạp."
-    />
-  );
+  return <AdminUsersPage />;
 }

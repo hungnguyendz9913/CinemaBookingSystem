@@ -311,6 +311,20 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
           },
         },
         {
+          path: "users/new",
+          lazy: async () => {
+            const mod = await import("../pages/admin/user-editor-page.jsx");
+            return { Component: mod.AdminUserEditorPage };
+          },
+        },
+        {
+          path: "users/:userId",
+          lazy: async () => {
+            const mod = await import("../pages/admin/user-editor-page.jsx");
+            return { Component: mod.AdminUserEditorPage };
+          },
+        },
+        {
           path: "users",
           lazy: async () => {
             const mod = await import("./chunks/admin-routes.jsx");
