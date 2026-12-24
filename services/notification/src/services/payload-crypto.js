@@ -101,14 +101,38 @@ export function decryptPayloadFromBytes(rawBytes, keySpec, aad) {
 }
 
 /**
+ * Recursively sort plain object keys for deterministic canonical JSON serialization.
+ * Preserves array order and primitive values.
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+function canonicalizeValue(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalizeValue(item));
+  }
+  if (value && typeof value === "object") {
+    /** @type {Record<string, unknown>} */
+    const sorted = {};
+    for (const key of Object.keys(value).sort()) {
+      sorted[key] = canonicalizeValue(
+        /** @type {Record<string, unknown>} */ (value)[key],
+      );
+    }
+    return sorted;
+  }
+  return value;
+}
+
+/**
  * Compute deterministic canonical SHA-256 hex digest for notification_inbox_events deduplication.
+ * Preserves exact #20 email_verification digest parity while supporting all multi-template payloads.
  * @param {{
  *   deliveryId: string,
  *   templateType: string,
  *   recipientEmail: string,
  *   userId?: string | null,
  *   sendBefore: string,
- *   data: { fullName: string, verificationUrl: string, expiresInHours: number }
+ *   data: Record<string, unknown>
  * }} body
  * @returns {string}
  */
@@ -119,11 +143,7 @@ export function computePayloadDigest(body) {
     recipientEmail: body.recipientEmail.trim().toLowerCase(),
     userId: body.userId ?? null,
     sendBefore: new Date(body.sendBefore).toISOString(),
-    data: {
-      expiresInHours: body.data.expiresInHours,
-      fullName: body.data.fullName,
-      verificationUrl: body.data.verificationUrl,
-    },
+    data: canonicalizeValue(body.data),
   });
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }

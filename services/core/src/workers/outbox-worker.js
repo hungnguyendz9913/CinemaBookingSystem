@@ -51,6 +51,33 @@ function classifyHttpStatus(status) {
 }
 
 /**
+ * Assemble an S2S-06 notification job body from decrypted outbox secret data.
+ * Supports generalized multi-template `{ recipientEmail, data }` secrets as well as
+ * legacy #20 `email_verification` `{ recipientEmail, fullName, verificationUrl }` rows.
+ * @param {{ operation_id: string, payload: Record<string, any> }} row
+ * @param {Record<string, any>} secret
+ */
+export function buildNotificationJobBody(row, secret) {
+  const data =
+    secret && typeof secret.data === "object" && secret.data !== null
+      ? secret.data
+      : {
+          fullName: secret.fullName,
+          verificationUrl: secret.verificationUrl,
+          expiresInHours: row.payload.expiresInHours,
+        };
+
+  return {
+    deliveryId: row.operation_id,
+    templateType: row.payload.templateType,
+    recipientEmail: secret.recipientEmail,
+    userId: row.payload.userId ?? null,
+    sendBefore: row.payload.sendBefore,
+    data,
+  };
+}
+
+/**
  * Create the durable Core → Notification outbox relay worker (AD-04, DEC-10, SEC-07, SEC-08).
  * @param {{
  *   db: import("knex").Knex,
@@ -122,18 +149,7 @@ export function createOutboxWorker({
       return { processed: true, outcome: "failed_terminal", id: row.id };
     }
 
-    const body = {
-      deliveryId: row.operation_id,
-      templateType: row.payload.templateType,
-      recipientEmail: secret.recipientEmail,
-      userId: row.payload.userId ?? null,
-      sendBefore: row.payload.sendBefore,
-      data: {
-        fullName: secret.fullName,
-        verificationUrl: secret.verificationUrl,
-        expiresInHours: row.payload.expiresInHours,
-      },
-    };
+    const body = buildNotificationJobBody(row, secret);
 
     let responseStatus = null;
     let retryAfterHeader = null;

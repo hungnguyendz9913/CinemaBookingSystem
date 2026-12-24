@@ -7,6 +7,7 @@ import {
   toYaml,
   writeNotificationOpenApiFile,
 } from "../../src/openapi/generate.js";
+import * as smtpWorkerModule from "../../src/workers/smtp-worker.js";
 import {
   classifySmtpError,
   createSmtpMailer,
@@ -39,6 +40,44 @@ describe("Notification SMTP error helpers, transport builder & OpenAPI generator
     expect(summary).not.toContain("token=abc");
     expect(summary).not.toMatch(/[\r\n]/);
     expect(summary.length).toBeLessThanOrEqual(500);
+  });
+
+  it("redacts opaque tkt_* QR tokens and Bearer secrets in sanitizeSmtpErrorSummary (SEC-09)", () => {
+    const summary = sanitizeSmtpErrorSummary({
+      responseCode: 451,
+      message:
+        "Deferred message carrying tkt_AbCdEf0123456789_-XYZ and Bearer eyJhbGciOiJFZERTQSJ9.abc.def for guest@example.test",
+    });
+    expect(summary).toContain("SMTP 451");
+    expect(summary).not.toContain("tkt_AbCdEf0123456789_-XYZ");
+    expect(summary).not.toContain("eyJhbGciOiJFZERTQSJ9");
+    expect(summary).not.toContain("guest@example.test");
+    expect(summary).toContain("[token]");
+  });
+
+  it("computes DEC-10 failed ticket replay_expires_at as min(dbNow + 24h, sendBefore) and null once expired", () => {
+    const dbNow = new Date("2026-12-25T10:00:00.000Z");
+    const farShowtime = new Date("2026-12-28T10:00:00.000Z");
+    const nearShowtime = new Date("2026-12-25T16:00:00.000Z");
+    const pastShowtime = new Date("2026-12-25T09:59:59.000Z");
+
+    const capped24h = smtpWorkerModule.computeTicketReplayExpiresAt({
+      dbNow,
+      sendBefore: farShowtime,
+    });
+    expect(capped24h?.toISOString()).toBe("2026-12-26T10:00:00.000Z");
+
+    const cappedShowtime = smtpWorkerModule.computeTicketReplayExpiresAt({
+      dbNow,
+      sendBefore: nearShowtime,
+    });
+    expect(cappedShowtime?.toISOString()).toBe(nearShowtime.toISOString());
+
+    const expired = smtpWorkerModule.computeTicketReplayExpiresAt({
+      dbNow,
+      sendBefore: pastShowtime,
+    });
+    expect(expired).toBeNull();
   });
 
   it("creates a nodemailer SMTP transport with configured auth and 15s timeouts", () => {

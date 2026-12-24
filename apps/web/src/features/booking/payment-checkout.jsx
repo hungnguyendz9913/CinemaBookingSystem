@@ -21,6 +21,10 @@ import { Badge } from "../../components/ui/badge.jsx";
 import { Card } from "../../components/ui/card.jsx";
 import { cn } from "../../lib/cn.js";
 import { useAuthSession } from "../auth/auth-context.jsx";
+import {
+  TicketDeliveryStatus,
+  TicketEmailFailureAlert,
+} from "../tickets/ticket-delivery-status.jsx";
 import { usePaymentInitiation } from "./use-payment-initiation.js";
 
 const subscribeOnline = onlineManager.subscribe.bind(onlineManager);
@@ -189,13 +193,6 @@ function LockedPayment({ booking, actorKey, receivedAt, recheck }) {
   );
 }
 
-const emailStatusLabels = {
-  not_queued: "Chưa xếp hàng gửi",
-  queued: "Đã xếp hàng gửi",
-  submitted: "Máy chủ email đã tiếp nhận",
-  failed: "Gửi email thất bại",
-  unknown: "Chưa xác minh được",
-};
 const actionLink =
   "inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border)] px-4 py-2 text-center font-semibold";
 const confirmedAction =
@@ -230,9 +227,17 @@ function BookingResult({ loaded, hasBookingDetailRoute }) {
     attempt?.confirmation === "pending" ||
     loaded.checkIncomplete;
   const compensations = booking.compensations ?? [];
+  const ticketEmail = booking.tickets?.emailStatus ?? null;
+  const ticketsAvailable = booking.tickets?.available === true;
+  const emailPending =
+    confirmed &&
+    (ticketEmail === "not_queued" ||
+      ticketEmail === "queued" ||
+      ticketEmail === "unknown");
   const needsCheck =
     pending ||
-    compensations.some((/** @type {any} */ item) => item.status === "required");
+    compensations.some((/** @type {any} */ item) => item.status === "required") ||
+    emailPending;
   const delayUntil = loaded.retryAfterSeconds
     ? loaded.fetchedAt + loaded.retryAfterSeconds * 1000
     : 0;
@@ -285,18 +290,10 @@ function BookingResult({ loaded, hasBookingDetailRoute }) {
     paymentStatus = "Đang xác minh đặt chỗ";
   else if (attempt?.status === "failed") paymentStatus = "Thất bại";
   else if (attempt?.status === "succeeded") paymentStatus = "Thành công";
-  const ticketEmail = /** @type {keyof typeof emailStatusLabels} */ (
-    booking.tickets?.emailStatus
-  );
-  const ticketsAvailable = booking.tickets?.available === true;
   const ticketDestination =
     ticketsAvailable && hasBookingDetailRoute
       ? "/bookings/" + encodeURIComponent(booking.id)
       : null;
-  const emailLabel =
-    ticketEmail === "queued" && booking.contact?.email
-      ? emailStatusLabels.queued + " tới " + booking.contact.email
-      : emailStatusLabels[ticketEmail];
   const title = confirmed ? "Đặt vé thành công" : "Kết quả đặt vé";
   const seatsLink =
     "/showtimes/" + encodeURIComponent(booking.showtime.id) + "/seats";
@@ -352,25 +349,17 @@ function BookingResult({ loaded, hasBookingDetailRoute }) {
           value={paymentStatus}
           successIcon={paymentStatus === "Thành công" ? Banknote : undefined}
         />
-        {confirmed && (
-          <>
-            <ResultLine
-              label="Vé điện tử QR"
-              divider
-              value={
-                ticketsAvailable
-                  ? ticketDestination
-                    ? "Đã phát hành (xem mã QR chi tiết tại trang Vé điện tử)"
-                    : "Đã phát hành"
-                  : "Chưa có vé điện tử"
-              }
-            />
-            {ticketEmail && (
-              <ResultLine label="Email xác nhận" value={emailLabel} />
-            )}
-          </>
-        )}
+        <TicketDeliveryStatus
+          confirmed={confirmed}
+          tickets={booking.tickets}
+          recipientEmail={booking.contact?.email}
+          hasDetailLink={Boolean(ticketDestination)}
+          inlineRowsOnly
+        />
       </dl>
+      {confirmed && ticketsAvailable && ticketEmail === "failed" && (
+        <TicketEmailFailureAlert />
+      )}
       {compensations.length > 0 && (
         <ul className="space-y-2" aria-label="Hoàn tiền">
           {compensations.map((/** @type {any} */ item) => (

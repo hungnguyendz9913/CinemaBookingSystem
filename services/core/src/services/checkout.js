@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { S2S_CONTRACTS } from "@cinema-booking-system/shared/contracts";
 import { checkoutContactSchema } from "@cinema-booking-system/shared/schemas";
 import { AppError } from "../errors/app-error.js";
 import { notFoundError } from "../errors/auth-errors.js";
@@ -8,6 +9,7 @@ import { showtimeSummaries } from "../repositories/showtime-repository.js";
 import { createPricingService } from "./pricing-service.js";
 import { requireGuestGrant } from "./guest-checkout.js";
 import { reviewEligibility, selectedSeats } from "./checkout-eligibility.js";
+import { resolveTicketEmailStatus } from "./notification-client.js";
 import { sha256Hex } from "./payload-crypto.js";
 import { bookingCompensations, latestPaymentAttempt, paymentAttemptSummary } from "./payment-attempts.js";
 
@@ -183,8 +185,99 @@ async function save(trx, view, selectionIds, priceTableId) {
 
 export { reviewEligibility };
 
-export async function checkout(db, { id, actor, input, key, query }) {
-  return db.transaction(
+/**
+ * Read issued ticket count and latest ticket_e_tickets outbox metadata inside the BKG-04 read transaction.
+ * @param {import("knex").Knex.Transaction} trx
+ * @param {string} bookingId
+ * @param {string} bookingStatus
+ */
+async function readTicketProjection(trx, bookingId, bookingStatus) {
+  const ticketRow = await trx("tickets")
+    .where({ booking_id: bookingId })
+    .count("* as count")
+    .first();
+  const ticketCount = Number(ticketRow?.count ?? 0);
+  const ticketOutbox =
+    bookingStatus === "confirmed" ||
+    bookingStatus === "cancelled" ||
+    ticketCount > 0
+      ? await trx("core_outbox_events")
+          .where({
+            aggregate_id: bookingId,
+            target_service: "notification",
+            event_type: S2S_CONTRACTS.TICKET_E_TICKETS_EVENT_TYPE,
+          })
+          .orderBy("created_at", "desc")
+          .first("operation_id", "status")
+      : null;
+
+  return {
+    bookingStatus,
+    ticketCount,
+    deliveryId: ticketOutbox?.operation_id ?? null,
+    outboxStatus: ticketOutbox?.status ?? null,
+  };
+}
+
+/**
+ * Execute at most one bounded post-commit S2S-07 status query when the ticket-email outbox row is delivered.
+ * @param {{ bookingStatus: string, ticketCount: number, deliveryId: string | null, outboxStatus: string | null }} projection
+ * @param {{ notificationClient?: import("./notification-client.js").NotificationClient, requestId?: string, logger?: import("pino").Logger }} options
+ */
+async function resolvePostCommitTicketSummary(
+  projection,
+  { notificationClient, requestId, logger },
+) {
+  /** @type {import("./notification-client.js").NotificationStatusResult | null} */
+  let peerResult = null;
+  if (notificationClient && projection.deliveryId) {
+    try {
+      peerResult = await notificationClient.lookupDeliveryStatus(
+        projection.deliveryId,
+        requestId || randomUUID(),
+      );
+    } catch {
+      peerResult = { kind: "error", code: "lookup_exception" };
+    }
+    if (peerResult.kind === "error") {
+      logger?.warn(
+        { deliveryId: projection.deliveryId, code: peerResult.code },
+        "Post-commit S2S-07 delivery status lookup failed; degrading emailStatus to unknown",
+      );
+    }
+  }
+  return {
+    available: projection.ticketCount > 0,
+    count: projection.ticketCount,
+    emailStatus: resolveTicketEmailStatus({
+      bookingStatus: projection.bookingStatus,
+      outboxStatus: projection.outboxStatus,
+      peerResult,
+    }),
+  };
+}
+
+/**
+ * @param {import("knex").Knex} db
+ * @param {{
+ *   id: string,
+ *   actor: { userId?: string, guestHash?: string },
+ *   input?: any,
+ *   key?: string,
+ *   query?: any,
+ *   notificationClient?: import("./notification-client.js").NotificationClient,
+ *   requestId?: string,
+ *   logger?: import("pino").Logger,
+ * }} params
+ */
+export async function checkout(
+  db,
+  { id, actor, input, key, query, notificationClient, requestId, logger },
+) {
+  /** @type {{ bookingStatus: string, ticketCount: number, deliveryId: string | null, outboxStatus: string | null } | null} */
+  let ticketProjection = null;
+
+  const result = await db.transaction(
     async (trx) => {
       const owner = actor.userId
         ? { user_id: actor.userId }
@@ -269,6 +362,7 @@ export async function checkout(db, { id, actor, input, key, query }) {
       if (b.is_locked && !confirmation) reject("CHECKOUT_LOCKED");
       if (confirmation) {
         const { latest, unresolved } = await latestPaymentAttempt(trx, id);
+        ticketProjection = await readTicketProjection(trx, id, b.status);
         return {
           ...confirmation.result,
           ...current,
@@ -277,6 +371,15 @@ export async function checkout(db, { id, actor, input, key, query }) {
           latestAttempt: latest ? paymentAttemptSummary(latest, b) : null,
           canStartNewAttempt: eligible && !unresolved,
           compensations: await bookingCompensations(trx, id),
+          tickets: {
+            available: ticketProjection.ticketCount > 0,
+            count: ticketProjection.ticketCount,
+            emailStatus: resolveTicketEmailStatus({
+              bookingStatus: b.status,
+              outboxStatus: ticketProjection.outboxStatus,
+              peerResult: null,
+            }),
+          },
           reviewStatus: eligible ? "locked" : "ineligible",
         };
       }
@@ -330,4 +433,24 @@ export async function checkout(db, { id, actor, input, key, query }) {
     },
     input ? {} : { isolationLevel: "repeatable read", readOnly: true },
   );
+
+  // Execute S2S-07 lookup strictly post-commit outside any DB transaction/lock (Architecture §4.3, DEC-10).
+  if (
+    !input &&
+    !query &&
+    ticketProjection &&
+    ticketProjection.outboxStatus === "delivered" &&
+    ticketProjection.deliveryId &&
+    (ticketProjection.bookingStatus === "confirmed" ||
+      ticketProjection.bookingStatus === "cancelled" ||
+      ticketProjection.ticketCount > 0)
+  ) {
+    result.tickets = await resolvePostCommitTicketSummary(ticketProjection, {
+      notificationClient,
+      requestId,
+      logger,
+    });
+  }
+
+  return result;
 }
