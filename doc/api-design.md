@@ -2385,7 +2385,7 @@ are illustrative test values.
 #### BKG-09 — `POST /booking-lookup`
 
 ```json
-{"bookingCode":"18dfb28ec45e4be091e19e649b871bbb1"}
+{"bookingCode":"18dfb28ec45e4be091e19e649b871bb1"}
 ```
 
 `200` returns the public projection.
@@ -2436,7 +2436,7 @@ Use the owner bearer, `X-Booking-Access`, or a live checkout grant matching
 the confirmed Guest path booking. `200` example for a confirmed Couple booking.
 
 ```json
-{"bookingId":"00000000-0000-4000-8000-000000000006","bookingCode":"18dfb28ec45e4be091e19e649b871bbb1","status":"confirmed","movieTitle":"River","cinemaName":"Riverside","roomName":"Room 1","scheduledStart":"2026-12-26T12:00:00Z","format":"2d","durationMinutes":131,"maskedName":"N*** V***","maskedEmail":"a***@example.test","seats":[{"seatLabels":["C5","C6"],"seatType":"couple","amountVnd":200000}],"concessions":[{"name":"Popcorn combo","quantity":1,"unitPriceVnd":65000}],"totalVnd":265000,"tickets":[{"ticketId":"00000000-0000-4000-8000-000000000016","seatLabels":["C5","C6"],"seatType":"couple","status":"valid","qrPayload":"<issued ticket QR>"}],"emailStatus":"submitted","cancellation":{"eligible":true,"reason":null},"refundStatus":"none"}
+{"bookingId":"00000000-0000-4000-8000-000000000006","bookingCode":"18dfb28ec45e4be091e19e649b871bb1","status":"confirmed","movieTitle":"River","cinemaName":"Riverside","roomName":"Room 1","scheduledStart":"2026-12-26T12:00:00Z","format":"2d","durationMinutes":131,"maskedName":"N*** V***","maskedEmail":"a***@example.test","seats":[{"seatLabels":["C5","C6"],"seatType":"couple","amountVnd":200000}],"concessions":[{"name":"Popcorn combo","quantity":1,"unitPriceVnd":65000}],"totalVnd":265000,"tickets":[{"ticketId":"00000000-0000-4000-8000-000000000016","seatLabels":["C5","C6"],"seatType":"couple","status":"valid","qrPayload":"<issued ticket QR>"}],"emailStatus":"submitted","cancellation":{"eligible":true,"reason":null},"refundStatus":"none"}
 ```
 
 Wrong-booking or expired proof returns `404 RESOURCE_NOT_FOUND`. A
@@ -2445,7 +2445,7 @@ and no `qrPayload`. The same booking after whole cancellation, while the
 265000 VND refund is outstanding:
 
 ```json
-{"bookingId":"00000000-0000-4000-8000-000000000006","bookingCode":"18dfb28ec45e4be091e19e649b871bbb1","status":"cancelled","movieTitle":"River","cinemaName":"Riverside","roomName":"Room 1","scheduledStart":"2026-12-26T12:00:00Z","format":"2d","durationMinutes":131,"maskedName":"N*** V***","maskedEmail":"a***@example.test","seats":[{"seatLabels":["C5","C6"],"seatType":"couple","amountVnd":200000}],"concessions":[{"name":"Popcorn combo","quantity":1,"unitPriceVnd":65000}],"totalVnd":265000,"tickets":[{"ticketId":"00000000-0000-4000-8000-000000000016","seatLabels":["C5","C6"],"seatType":"couple","status":"cancelled"}],"emailStatus":"submitted","cancellation":{"eligible":false,"reason":"BOOKING_NOT_CONFIRMED"},"refundStatus":"required"}
+{"bookingId":"00000000-0000-4000-8000-000000000006","bookingCode":"18dfb28ec45e4be091e19e649b871bb1","status":"cancelled","movieTitle":"River","cinemaName":"Riverside","roomName":"Room 1","scheduledStart":"2026-12-26T12:00:00Z","format":"2d","durationMinutes":131,"maskedName":"N*** V***","maskedEmail":"a***@example.test","seats":[{"seatLabels":["C5","C6"],"seatType":"couple","amountVnd":200000}],"concessions":[{"name":"Popcorn combo","quantity":1,"unitPriceVnd":65000}],"totalVnd":265000,"tickets":[{"ticketId":"00000000-0000-4000-8000-000000000016","seatLabels":["C5","C6"],"seatType":"couple","status":"cancelled"}],"emailStatus":"submitted","cancellation":{"eligible":false,"reason":"BOOKING_NOT_CONFIRMED"},"refundStatus":"required"}
 ```
 
 #### BKG-13 — `POST /bookings/{bookingId}/cancel`

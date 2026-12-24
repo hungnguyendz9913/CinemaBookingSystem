@@ -16,6 +16,7 @@ import { createAdminCinemaClusterRouter } from "./routes/admin-cinema-clusters.j
 import { createAdminPricingRouter } from "./routes/admin-pricing.js";
 import { createAdminScreeningRoomRouter } from "./routes/admin-screening-rooms.js";
 import { createAuthRouter } from "./routes/auth.js";
+import { createBookingLookupRouter } from "./routes/booking-lookup.js";
 import { createHealthRouter } from "./routes/health.js";
 import { createPaymentEventRouter } from "./routes/payment-events.js";
 import { createPublicDiscoveryRouter } from "./routes/public-discovery.js";
@@ -100,6 +101,10 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
     }),
   );
   app.use(cookieParser());
+  app.use(["/api/v1/booking-lookup", "/api/v1/bookings/:bookingId/detail"], (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
   app.use("/api/v1/bookings/:bookingId/payment-attempts", (_req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     next();
@@ -137,6 +142,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
     (config.NOTIFICATION_SERVICE_URL && config.NOTIFICATION_S2S_API_KEY
       ? createNotificationClient(config)
       : undefined);
+  app.use(createBookingLookupRouter({ db, config, rateLimiters, authenticate, notificationClient: notification, logger }));
   app.use(createShowtimeRouter({ db, config, logger, rateLimiters, authenticate, resolveSeatPrices, payment, notificationClient: notification, writeTicketIntent: ticketIntentWriter }));
 
   if (typeof extraRoutes === "function") {

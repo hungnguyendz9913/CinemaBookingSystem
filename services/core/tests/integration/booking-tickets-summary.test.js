@@ -15,7 +15,8 @@ import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/config/env.js";
 import { createLogger } from "../../src/config/logger.js";
 import { signAccessToken } from "../../src/services/access-token.js";
-import { sha256Hex } from "../../src/services/payload-crypto.js";
+import { decryptOutboxSecret, hmacSha256Hex, parseEncryptionKey, sha256Hex } from "../../src/services/payload-crypto.js";
+import { createOutboxWorker } from "../../src/workers/outbox-worker.js";
 
 const schema = "core_bkg04_tkt_" + randomUUID().replaceAll("-", "");
 const db = knex({ ...createKnexConfig(), searchPath: [schema, "public"] });
@@ -525,5 +526,339 @@ describe("Core BKG-04 TicketSummary projection and post-commit S2S-07 lookup", (
         emailStatus: expectedEmailStatus,
       });
     }
+  });
+});
+
+describe("Core BKG-09 public booking lookup", () => {
+  const path = "/api/v1/booking-lookup";
+  const makeClient = () => request(createApp({ db, config, logger }));
+
+  it("returns only the public summary for a trimmed existing hyphenless code", async () => {
+    const fixture = await createBookingFixture({ guest: true });
+    const code = fixture.bookingId.replaceAll("-", "");
+    await db("bookings").where({ id: fixture.bookingId }).update({ booking_code: code });
+    const showtime = await db("showtimes").where({ id: fixture.showtimeId }).first();
+    const res = await makeClient().post(path).send({ bookingCode: ` ${code} ` }).expect(200);
+
+    expect(res.body).toEqual({
+      movieTitle: "Biển Đêm",
+      cinemaName: "Riverside Cinema",
+      scheduledStart: showtime.scheduled_start.toISOString(),
+      status: "pending",
+    });
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
+  it.each([
+    {}, { bookingCode: " " }, { bookingCode: "/'" },
+    { bookingCode: "A".repeat(33) }, { bookingCode: 123 },
+    { bookingCode: "FIND-ME", email: "extra@example.test" },
+  ])("rejects malformed lookup input %#", async (input) => {
+    const res = await makeClient().post(path).send(input).expect(422);
+    expect(res.body.code).toBe("VALIDATION_ERROR");
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
+  it("returns a safe not-found error for an unknown code", async () => {
+    const code = "CBS-UNKNOWN";
+    const res = await makeClient().post(path).send({ bookingCode: code }).expect(404);
+    expect(res.body.code).toBe("RESOURCE_NOT_FOUND");
+    expect(JSON.stringify(res.body).includes(code)).toBe(false);
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
+  it("limits lookup requests from one IP and returns Retry-After", async () => {
+    const client = request(createApp({ db, logger, config: { ...config, RATE_LIMIT_BOOKING_LOOKUP_IP_MAX: 2 } }));
+    for (const bookingCode of ["UNKNOWN-1", "UNKNOWN-2"]) {
+      await client.post(path).send({ bookingCode }).expect(404);
+    }
+    const res = await client.post(path).send({ bookingCode: "UNKNOWN-3" }).expect(429);
+    expect(res.body.code).toBe("RATE_LIMIT_EXCEEDED");
+    expect(Number(res.headers["retry-after"])).toBeGreaterThan(0);
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+});
+
+describe("Core BKG-10 booking lookup OTP issuance", () => {
+  const path = "/api/v1/booking-lookup/challenges";
+  const table = "booking_lookup_challenges";
+  const makeClient = (overrides = {}) => request(createApp({ db, logger, config: { ...config, ...overrides } }));
+
+  it("migrates on clean and populated Core schemas", async () => {
+    const fixture = await createBookingFixture();
+    expect(await db.schema.hasTable(table)).toBe(true);
+    await db.migrate.down();
+    try {
+      expect(await db.schema.hasTable(table)).toBe(false);
+      await db.migrate.latest();
+      expect(await db.schema.hasTable(table)).toBe(true);
+      expect(await db("bookings").where({ id: fixture.bookingId }).first("id")).toBeTruthy();
+    } finally {
+      await db.migrate.latest();
+    }
+  });
+
+  it("atomically enqueues encrypted OTP for the recorded recipient and reuses identity on transport retry", async () => {
+    const fixture = await createBookingFixture();
+    const res = await makeClient().post(path).send({ bookingCode: fixture.bookingCode }).expect(202);
+    expect(Object.keys(res.body).sort()).toEqual(["challengeId", "expiresAt", "resendAvailableAt"]);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    const challenge = await db(table).where({ id: res.body.challengeId }).first();
+    const row = await db("core_outbox_events").where({ aggregate_id: fixture.bookingId, target_service: "notification" }).first();
+    expect(challenge.booking_id).toBe(fixture.bookingId);
+    expect(row.payload.sendBefore).toBe(res.body.expiresAt);
+    expect(+new Date(res.body.expiresAt) - +new Date(res.body.resendAvailableAt)).toBe(540_000);
+    const secret = decryptOutboxSecret(row.payload.encrypted, parseEncryptionKey(config.OUTBOX_ENCRYPTION_KEY), `${row.event_type}:${row.operation_id}`);
+    expect(secret.recipientEmail).toBe("b@example.test");
+    expect(secret.data.challengeId).toBe(challenge.id);
+    expect(secret.data.otp).toMatch(/^[0-9]{6}$/);
+    expect(challenge.otp_digest).not.toBe(secret.data.otp);
+
+    await db("core_outbox_events").where({ target_service: "notification" }).whereNot({ id: row.id })
+      .update({ next_retry_at: db.raw("clock_timestamp() + interval '1 day'") });
+    const fetchImpl = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }));
+    const worker = createOutboxWorker({ db, config, logger, fetchImpl });
+    expect((await worker.processNext()).outcome).toBe("retrying");
+    await db("core_outbox_events").where({ id: row.id }).update({ next_retry_at: new Date(0) });
+    expect((await worker.processNext()).outcome).toBe("delivered");
+    for (const [, init] of fetchImpl.mock.calls) {
+      expect(JSON.parse(init.body)).toMatchObject({ deliveryId: row.operation_id, sendBefore: res.body.expiresAt });
+    }
+  });
+
+  it("rejects missing contact and additional recipient fields without queuing email", async () => {
+    const fixture = await createBookingFixture();
+    await db("bookings").where({ id: fixture.bookingId }).update({ contact_email: null });
+    const client = makeClient();
+    await client.post(path).send({ bookingCode: fixture.bookingCode, recipientEmail: "other@example.test" }).expect(422);
+    await client.post(path).send({ bookingCode: fixture.bookingCode }).expect(404);
+    expect(await db(table).where({ booking_id: fixture.bookingId })).toHaveLength(0);
+  });
+
+  it("serializes concurrent resends and accepts replacement after 60 seconds up to five sends per hour", async () => {
+    const fixture = await createBookingFixture();
+    const client = makeClient();
+    const issue = () => client.post(path).send({ bookingCode: fixture.bookingCode });
+    const results = await Promise.all([issue(), issue()]);
+    expect(results.map((res) => res.status).sort()).toEqual([202, 429]);
+    expect(Number(results.find((res) => res.status === 429).headers["retry-after"])).toBeGreaterThan(0);
+    for (let replacement = 0; replacement < 4; replacement += 1) {
+      await db(table).where({ booking_id: fixture.bookingId }).update({ created_at: db.raw("created_at - interval '60 seconds'") });
+      await issue().expect(202);
+    }
+    await db(table).where({ booking_id: fixture.bookingId }).update({ created_at: db.raw("created_at - interval '60 seconds'") });
+    await issue().expect(429);
+    const rows = await db(table).where({ booking_id: fixture.bookingId });
+    expect(rows).toHaveLength(5);
+    expect(rows.filter((row) => row.revoked_at === null)).toHaveLength(1);
+    const jobs = await db("core_outbox_events").where({ aggregate_id: fixture.bookingId, target_service: "notification" });
+    expect(new Set(jobs.map((row) => row.operation_id)).size).toBe(5);
+  });
+
+  it("enforces the separate OTP request IP limit", async () => {
+    const client = makeClient({ RATE_LIMIT_BOOKING_OTP_SEND_IP_MAX: 1 });
+    await client.post(path).send({ bookingCode: "UNKNOWN-1" }).expect(404);
+    const limited = await client.post(path).send({ bookingCode: "UNKNOWN-2" }).expect(429);
+    expect(Number(limited.headers["retry-after"])).toBeGreaterThan(0);
+  });
+
+  it("rolls back the challenge when its outbox insert fails", async () => {
+    const fixture = await createBookingFixture();
+    await db.raw(`alter table core_outbox_events add constraint reject_lookup_test check (aggregate_id <> '${fixture.bookingId}'::uuid) not valid`);
+    try {
+      await makeClient().post(path).send({ bookingCode: fixture.bookingCode }).expect(500);
+      expect(await db(table).where({ booking_id: fixture.bookingId })).toHaveLength(0);
+      expect(await db("core_outbox_events").where({ aggregate_id: fixture.bookingId })).toHaveLength(0);
+    } finally {
+      await db.raw("alter table core_outbox_events drop constraint reject_lookup_test");
+    }
+  });
+});
+
+describe("Core BKG-11 booking lookup OTP redemption", () => {
+  const path = "/api/v1/booking-lookup/challenges";
+  const table = "booking_lookup_challenges";
+  const makeClient = (overrides = {}) => request(createApp({ db, logger, config: { ...config, ...overrides } }));
+
+  async function issue(client, bookingCode) {
+    const issued = await client.post(path).send({ bookingCode }).expect(202);
+    const challengeId = issued.body.challengeId;
+    await db(table).where({ id: challengeId }).update({
+      otp_digest: hmacSha256Hex(config.RATE_LIMIT_HMAC_KEY, `booking-lookup-otp:${challengeId}:012345`),
+    });
+    return { challengeId, otp: "012345" };
+  }
+
+  it("consumes OTP once under concurrency and returns a ten-minute booking grant", async () => {
+    const client = makeClient();
+    const fixture = await createBookingFixture();
+    const proof = await issue(client, fixture.bookingCode);
+    const verify = () => client.post(`${path}/verify`).send(proof);
+    const results = await Promise.all([verify(), verify()]);
+    expect(results.map((res) => res.status).sort()).toEqual([200, 422]);
+    const { body, headers } = results.find((res) => res.status === 200);
+    expect(Object.keys(body).sort()).toEqual(["bookingAccessToken", "bookingId", "expiresAt"]);
+    expect(headers["cache-control"]).toBe("no-store");
+    expect(body.bookingId).toBe(fixture.bookingId);
+    const row = await db(table).where({ id: proof.challengeId }).first();
+    expect(row.grant_hash).toBe(sha256Hex(body.bookingAccessToken));
+    expect(+new Date(body.expiresAt) - +row.used_at).toBe(600_000);
+    await db(table).where({ id: row.id }).update({ created_at: db.raw("created_at - interval '60 seconds'") });
+    await issue(client, fixture.bookingCode);
+    const original = await db(table).where({ id: row.id }).first();
+    expect(original.grant_expires_at).toEqual(row.grant_expires_at);
+  });
+
+  it("uses one safe failure for unknown, malformed, expired and replaced proof", async () => {
+    const client = makeClient();
+    const fixture = await createBookingFixture();
+    const proof = await issue(client, fixture.bookingCode);
+    await db(table).where({ id: proof.challengeId }).update({ otp_expires_at: db.raw("clock_timestamp()") });
+    const expired = await client.post(`${path}/verify`).send(proof).expect(422);
+    await db(table).where({ id: proof.challengeId }).update({ created_at: db.raw("created_at - interval '60 seconds'") });
+    const replacement = await issue(client, fixture.bookingCode);
+    const failures = await Promise.all([
+      client.post(`${path}/verify`).send(proof).expect(422),
+      client.post(`${path}/verify`).send({ ...replacement, otp: "111111" }).expect(422),
+      client.post(`${path}/verify`).send({ ...replacement, otp: 12345 }).expect(422),
+      client.post(`${path}/verify`).send({ ...replacement, challengeId: randomUUID() }).expect(422),
+    ]);
+    for (const { body } of [expired, ...failures]) {
+      expect(body.code).toBe("VALIDATION_ERROR");
+      expect(body.message).toBe(expired.body.message);
+      expect(body.details).toBeUndefined();
+    }
+  });
+
+  it("counts five failed attempts durably across replacement and reopens the budget after ten minutes", async () => {
+    const client = makeClient();
+    const fixture = await createBookingFixture();
+    const proof = await issue(client, fixture.bookingCode);
+    for (let i = 0; i < 3; i += 1) {
+      await client.post(`${path}/verify`).send({ ...proof, otp: "111111" }).expect(422);
+    }
+    await db(table).where({ id: proof.challengeId }).update({ created_at: db.raw("created_at - interval '60 seconds'") });
+    const replacement = await issue(client, fixture.bookingCode);
+    for (let i = 0; i < 2; i += 1) {
+      await client.post(`${path}/verify`).send({ ...replacement, otp: "111111" }).expect(422);
+    }
+    const limited = await client.post(`${path}/verify`).send(replacement).expect(429);
+    expect(Number(limited.headers["retry-after"])).toBeGreaterThan(0);
+    await db(table).where({ booking_id: fixture.bookingId }).update({ failed_attempts_at: [new Date(0)] });
+    await client.post(`${path}/verify`).send(replacement).expect(200);
+  });
+
+  it("applies the verification IP budget to unknown challenge IDs", async () => {
+    const client = makeClient({ RATE_LIMIT_BOOKING_OTP_VERIFY_IP_MAX: 1 });
+    const proof = { challengeId: randomUUID(), otp: "012345" };
+    await client.post(`${path}/verify`).send(proof).expect(422);
+    await client.post(`${path}/verify`).send(proof).expect(429);
+  });
+});
+
+describe("Core BKG-12 protected booking detail", () => {
+  const makeClient = () => request(createApp({ db, config, logger }));
+  const detail = (id) => `/api/v1/bookings/${id}/detail`;
+
+  async function otpHeaders(client, bookingCode) {
+    const issued = await client.post("/api/v1/booking-lookup/challenges").send({ bookingCode }).expect(202);
+    const row = await db("core_outbox_events").where({ event_type: "booking_lookup_otp.requested" }).orderBy("created_at", "desc").first();
+    const secret = decryptOutboxSecret(row.payload.encrypted, parseEncryptionKey(config.OUTBOX_ENCRYPTION_KEY), `${row.event_type}:${row.operation_id}`);
+    const verified = await client.post("/api/v1/booking-lookup/challenges/verify").send(secret.data).expect(200);
+    expect(verified.body.bookingId).toBe(row.aggregate_id);
+    expect(issued.body.challengeId).toBe(secret.data.challengeId);
+    return { "X-Booking-Access": verified.body.bookingAccessToken };
+  }
+
+  it("projects retained details and one Couple QR to the Customer owner", async () => {
+    const client = makeClient();
+    const fixture = await createBookingFixture();
+    await confirmBooking(client, fixture);
+    const res = await client.get(detail(fixture.bookingId)).set(fixture.headers).expect(200);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.body).toMatchObject({
+      bookingId: fixture.bookingId, bookingCode: fixture.bookingCode, status: "confirmed",
+      movieTitle: "Biển Đêm", format: "2d", durationMinutes: 100, totalVnd: 290000,
+      refundStatus: "none", emailStatus: "queued", cancellation: { eligible: true, reason: null },
+      seats: expect.arrayContaining([{ seatLabels: ["H1", "H2"], seatType: "couple", amountVnd: 200000 }]),
+    });
+    expect(res.body.maskedName).toMatch(/\*/);
+    expect(res.body.maskedEmail).toMatch(/\*/);
+    expect(JSON.stringify(res.body)).not.toContain("Trần Thị B");
+    expect(JSON.stringify(res.body)).not.toContain('"contact_email"');
+    expect(res.body.tickets).toHaveLength(2);
+    expect(res.body.tickets.filter((ticket) => ticket.seatType === "couple")).toEqual([
+      expect.objectContaining({ status: "valid", seatLabels: ["H1", "H2"], qrPayload: expect.any(String) }),
+    ]);
+  });
+
+  it("accepts a matching OTP grant and checkout cookie, and rejects failed explicit credentials without fallback", async () => {
+    const client = makeClient();
+    const first = await createBookingFixture({ guest: true });
+    const second = await createBookingFixture({ guest: true });
+    await client.get(detail(first.bookingId)).set(first.headers).expect(404);
+    await confirmBooking(client, first);
+    await confirmBooking(client, second);
+    const proof = await otpHeaders(client, first.bookingCode);
+    await client.get(detail(first.bookingId)).set(proof).expect(200);
+    await client.get(detail(first.bookingId)).set(first.headers).expect(200);
+    await client.get(detail(second.bookingId)).set(second.headers).set(proof).expect(404);
+    await client.get(detail(first.bookingId)).set(first.headers).set("Authorization", "Bearer invalid").expect(401);
+    await client.get(detail(first.bookingId)).set(proof).set("Authorization", "Bearer invalid").expect(400);
+    await db("booking_lookup_challenges").where({ booking_id: first.bookingId })
+      .update({ used_at: new Date(Date.now() - 120_000), grant_expires_at: new Date(Date.now() - 60_000) });
+    await client.get(detail(first.bookingId)).set(first.headers).set(proof).expect(404);
+    await db("guest_checkout_grants").where({ booking_id: first.bookingId }).update({ expires_at: new Date(0) });
+    await client.get(detail(first.bookingId)).set(first.headers).expect(404);
+    await client.get(detail(randomUUID())).expect(404);
+  });
+
+  it("rejects a signed-in non-owner or an operational role", async () => {
+    const client = makeClient();
+    const fixture = await createBookingFixture({ guest: true });
+    const customer = await signAccessToken({ config, user });
+    await client.get(detail(fixture.bookingId)).set("Authorization", `Bearer ${customer}`).expect(404);
+    await db("roles").insert({ code: "admin", name: "Admin" }).onConflict("code").ignore();
+    const admin = { ...user, id: randomUUID(), email: "lookup-admin@example.test", role_code: "admin", password_hash: "fixture-hash" };
+    await db("users").insert(admin);
+    const staff = await signAccessToken({ config, user: admin });
+    await client.get(detail(fixture.bookingId)).set("Authorization", `Bearer ${staff}`).expect(403);
+  });
+
+  it("hides checked-in and cancelled QR while preserving ticket IDs and verified refund state", async () => {
+    const client = makeClient();
+    const fixture = await createBookingFixture();
+    await confirmBooking(client, fixture);
+    const ticket = await db("tickets").where({ booking_id: fixture.bookingId }).first("id");
+    await db("tickets").where({ id: ticket.id }).update({ status: "checked_in" });
+    const checked = await client.get(detail(fixture.bookingId)).set(fixture.headers).expect(200);
+    expect(checked.body.cancellation).toEqual({ eligible: false, reason: "TICKET_CHECKED_IN" });
+    expect(checked.body.tickets.find((item) => item.ticketId === ticket.id)).not.toHaveProperty("qrPayload");
+    await db("bookings").where({ id: fixture.bookingId }).update({
+      status: "cancelled", cancelled_at: new Date(), cancellation_source: "booking_code", refund_status: "required",
+    });
+    await db("tickets").where({ booking_id: fixture.bookingId }).update({ status: "cancelled", cancelled_at: new Date() });
+    const cancelled = await client.get(detail(fixture.bookingId)).set(fixture.headers).expect(200);
+    expect(cancelled.body).toMatchObject({ status: "cancelled", refundStatus: "required", cancellation: { eligible: false, reason: "BOOKING_NOT_CONFIRMED" } });
+    expect(cancelled.body.tickets.every((item) => !Object.hasOwn(item, "qrPayload"))).toBe(true);
+    expect(cancelled.body.tickets.map((item) => item.ticketId)).toContain(ticket.id);
+    await db("bookings").where({ id: fixture.bookingId }).update({ refund_status: "completed" });
+    const refunded = await client.get(detail(fixture.bookingId)).set(fixture.headers).expect(200);
+    expect(refunded.body.refundStatus).toBe("completed");
+  });
+
+  it("reports absent contact as null and permits booking access preflight on the allowed origin", async () => {
+    const client = makeClient();
+    const fixture = await createBookingFixture();
+    await db("bookings").where({ id: fixture.bookingId }).update({ contact_name: null, contact_email: null });
+    const response = await client.get(detail(fixture.bookingId)).set(fixture.headers).expect(200);
+    expect(response.body).toMatchObject({ maskedName: null, maskedEmail: null });
+    const preflight = await client.options(detail(fixture.bookingId)).set({
+      Origin: config.APP_ORIGIN,
+      "Access-Control-Request-Method": "GET",
+      "Access-Control-Request-Headers": "X-Booking-Access",
+    }).expect(204);
+    expect(preflight.headers["access-control-allow-headers"].toLowerCase()).toContain("x-booking-access");
   });
 });
