@@ -547,6 +547,66 @@ describe("Payment checkout route entry", () => {
     expect(screen.getByText("Lần thanh toán gần nhất")).toBeVisible();
     expect(screen.getByText(/đang chờ hoàn tất/)).toBeVisible();
   });
+
+  it("verified result shows issued ticket count, BOOKING-05 failure reassurance, bounded queued recheck, and zero QR codes", async () => {
+    const queuedBooking = {
+      ...lockedBooking(),
+      status: "confirmed",
+      canStartNewAttempt: false,
+      seatLabels: ["A1", "J1", "J2"],
+      latestAttempt: { id: "attempt-1", status: "succeeded", confirmation: "accepted" },
+      tickets: { available: true, count: 2, emailStatus: "queued" },
+    };
+    const submittedBooking = {
+      ...queuedBooking,
+      tickets: { available: true, count: 2, emailStatus: "submitted" },
+    };
+    let currentBooking = queuedBooking;
+    const requestAuthorized = vi.fn(async (path) => {
+      if (path === bookingPath) {
+        return currentBooking;
+      }
+      return queuedBooking.latestAttempt;
+    });
+
+    const view = renderApp({
+      initialEntries: [base + "/result"],
+      authApi: { requestAuthorized },
+    });
+
+    expect(await screen.findByText(/2 vé điện tử/i)).toBeVisible();
+    expect(screen.getByText("Đã xếp hàng gửi tới an@example.test")).toBeVisible();
+    // Never render a QR image on SCR-BKG-05
+    expect(screen.queryByRole("img", { name: /mã qr/i })).toBeNull();
+    // Offers read-only recheck while confirmed email is queued
+    currentBooking = submittedBooking;
+    const recheckBtn = screen.getByRole("button", { name: "Kiểm tra lại" });
+    await userEvent.click(recheckBtn);
+    expect(await screen.findByText("Máy chủ email đã tiếp nhận")).toBeVisible();
+    view.unmount();
+
+    // Failed email renders BOOKING-05 reassurance without resend/export
+    const failedBooking = {
+      ...queuedBooking,
+      tickets: { available: true, count: 2, emailStatus: "failed" },
+    };
+    renderApp({
+      initialEntries: [base + "/result"],
+      authApi: {
+        requestAuthorized: vi.fn(async (path) =>
+          path === bookingPath ? failedBooking : failedBooking.latestAttempt,
+        ),
+      },
+    });
+    expect(await screen.findByText("Gửi email thất bại")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /vé điện tử.*vẫn hợp lệ/i,
+    );
+    expect(
+      screen.queryByRole("button", { name: /gửi lại|tải xuống|xuất/i }),
+    ).toBeNull();
+    expect(screen.queryByRole("img", { name: /mã qr/i })).toBeNull();
+  });
 });
 
 describe("PublicShell — Guest vs Customer navigation and mobile 360px drawer", () => {
