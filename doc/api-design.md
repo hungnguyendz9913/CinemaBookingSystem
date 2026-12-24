@@ -4,7 +4,7 @@
 
 ## 1. Scope and sources
 
-This document covers the 24 screens listed in issue #22. Core owns the browser API.
+This document covers the 24 screens listed in issue #22 and the approved user administration and Staff/Manager activation flows from [issue #39](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/39). Core owns the browser API.
 Payment owns payment attempts, provider evidence and compensation execution.
 Notification owns email submission. The browser reaches Payment outcomes and
 ticket status through Core. Services communicate through authenticated interfaces
@@ -16,7 +16,7 @@ and [Notification OpenAPI](https://github.com/hungnguyendz9913/CinemaBookingSyst
 from [PR #25](https://github.com/hungnguyendz9913/CinemaBookingSystem/pull/25)
 at commit `887735d`. Customer email change is a profile capability in
 `SCR-ACC-01` under `BR-111`. Password change, password recovery, Google sign-in,
-administrative account provisioning, booking-code/OTP lookup, cancellation, check-in,
+booking-code/OTP lookup, cancellation, check-in,
 reports and the LLM assistant are separate contracts. This document includes the
 interfaces that the scoped screens use to enter or recover from those adjacent
 flows. Configuration of providers and implementation belong to their respective work.
@@ -113,7 +113,7 @@ request headers and route-specific errors for each operation.
 | Public | Discovery and public seat snapshot use allowlisted DTOs. Exclude archived catalog and venues, drafts, personal information and hold ownership. |
 | Customer | Send `Authorization: Bearer <access-token>`. Resolve profile and history from the session. Check booking ownership server-side on every booking read and command. |
 | Guest | Use the checkout cookie in §6. An opaque booking ID identifies a resource and Core checks its grant. Lookup by code and its OTP grant follow `BR-102` and `BR-103`. |
-| Admin | Require the Admin role for administrative catalog, venue, layout and pricing routes. |
+| Admin | Require the Admin role for administrative catalog, venue, layout, pricing and user-management routes. |
 | Operations | Require Staff, Manager or Admin for showtime reads. Restrict Staff/Manager to the assigned cluster and Staff to the audience-selection view. Only Manager and Admin may obtain scheduling options or write showtimes. |
 | Services and provider | Authenticate caller, audience and operation scope before processing or deduplicating messages. VNPAY uses the provider signature. See §7. |
 
@@ -181,6 +181,9 @@ the boundary described in §9. [Screen specification](screen-specification.md#9-
 | `SCR-ADM-10` | `UC-18`, `FR-13`, `BR-18–20/81–84` | `ADM-01/17/18/19/20`, `OPS-01` for preview |
 | `SCR-ADM-11` | `UC-18`, `FR-13`, `BR-21/22/106` | `ADM-21` |
 | `SCR-ADM-12` | `UC-18`, `FR-13`, `BR-24/84/108` | `ADM-22/23/24` |
+| `SCR-ADM-13` | `UC-21`, `FR-16`, `BR-100/101` | `ADM-25/26` |
+| `SCR-ADM-14` | `UC-21`, `FR-16`, `BR-100/101/106` | `ADM-01/03`, `ADM-26/27/28/29` |
+| `SCR-AUTH-03` | `UC-07/21`, `FR-10/16`, `BR-98/100/101` | Inherited `verifyEmailAndSetPassword`, extended in §4.3 |
 | `SCR-OPS-01` | `UC-19/22`, `FR-14/17`, `BR-43–45/51–60` | `OPS-01` |
 | `SCR-OPS-02` | `UC-19`, `FR-14`, `BR-57–59/106/107` | `OPS-02/03/04/05` |
 | `SCR-OPS-03` | `UC-19/22`, `FR-14/17`, `BR-54–60/72` | `OPS-03/06` |
@@ -289,6 +292,10 @@ addresses. Prior booking snapshots and a linked Google subject retain their
 existing identity. Mailbox links carry proof in the URL fragment and redeem it
 by POST after clearing the fragment. [BR-99 and BR-111](business-rules.md#12-password-and-email-changes) ·
 [Checkout and account UI](screen-specification.md#scr-acc-01---customer-profile)
+
+### 4.3 Operational activation
+
+Keep inherited `verifyEmailAndSetPassword` on `POST /auth/verify-email`. Request remains `{token: string, password: string}` and successful `200` remains `{message: string}`. Use SCR-AUTH-03 at the configured SPA origin with `/verify-email#token=<proof>`. Clear the fragment into memory before submitting. No activation on page load. Use the #20 8–72 UTF-8 byte password constraints and identity checks. A valid operational proof must match its pending, unlocked Staff/Manager account. Read role and scope from Core under lock. Unknown, expired, used, revoked or ineligible proof uses the inherited `400 AUTH_VERIFICATION_INVALID`. Password validation retains `422` without consuming proof. Use the existing IP limit and `429` response. Activation never issues session credentials. Keep public registration and resend on the Customer path.
 
 ## 5. Core administration and operations
 
@@ -481,6 +488,58 @@ duration without a turnover buffer. Later duration edits preserve existing
 intervals. [UC-19](use-cases.md#uc-19--manage-showtimes-and-their-lifecycle) ·
 [Showtime state and boundaries](state-models.md#8-showtime-lifecycle) ·
 [Cinema scope](actor-analysis.md#cinema-level-access-restrictions)
+
+### 5.5 User administration
+
+Paths are relative to `/api/v1`. Use the common contract in api-design.md §2 for identifiers, errors, pagination, PATCH semantics and idempotency. Every operation requires an authenticated Admin with a live session and returns `Cache-Control: no-store`. Admin access spans all Cinema Clusters. Filters narrow results, and never grant scope. Guests receive `401`. Other authenticated roles receive `403 AUTH_FORBIDDEN`. Apply authorization before account lookup, writes or replay. For private responses and logs follow SEC-08.
+
+~~~text
+UserRole = enum(customer, staff, manager, admin)
+StaffRole = enum(staff, manager)
+UserStatus = enum(pending, active, locked)
+InvitationSummary = {status: enum(pending, expired), expiresAt: Instant}
+AdminUser = {id: Id, fullName: string, email: string, role: UserRole,
+             cinemaClusterId: Nullable<Id>, status: UserStatus,
+             emailVerified: boolean, invitation: Nullable<InvitationSummary>}
+InviteUser = {fullName: string, email: string, role: StaffRole, cinemaClusterId: Id}
+AdminUserPatch = {fullName?: string, role?: UserRole,
+                  cinemaClusterId?: Nullable<Id>, isLocked?: boolean}
+~~~
+
+| ID | Method and path | Request | Success |
+| --- | --- | --- | --- |
+| `ADM-25` | `GET /admin/users` | Page, optional `q: string`, `role: UserRole`, `cinemaClusterId: Id`, `status: UserStatus` | `200 Page<AdminUser>` |
+| `ADM-26` | `GET /admin/users/{userId}` | Path ID | `200 AdminUser` |
+| `ADM-27` | `POST /admin/users/invitations` | Key and `InviteUser` | `201 AdminUser` with pending invitation |
+| `ADM-28` | `POST /admin/users/{userId}/invitations/resend` | Key and empty JSON object | `202 AdminUser` with replacement invitation accepted for delivery |
+| `ADM-29` | `PATCH /admin/users/{userId}` | Key and `AdminUserPatch` | `200 AdminUser` reflecting the committed account |
+
+**Reads and examples.** Combine filters with AND. The trimmed 1–100 character `q` is a case-insensitive substring of `fullName` or normalized `email`. Sort by lowercased `fullName`, then ID ascending. A valid cluster filter with no accounts returns an empty page, and may retrieve accounts still assigned to archived clusters. Example query `?q=linh&role=staff&status=pending&page=1&pageSize=20`. In the following examples, `userId` and `clusterId` represent fixture UUIDs.
+
+~~~json
+{"items":[{"id":"userId","fullName":"Nguyễn An","email":"an@example.test","role":"staff","cinemaClusterId":"clusterId","status":"pending","emailVerified":false,"invitation":{"status":"pending","expiresAt":"2026-12-25T10:00:00Z"}}],"page":1,"pageSize":20,"totalItems":1}
+~~~
+
+Detail returns the same object as an item from the list. Derive status with priority `locked`, then `active` for verified email, then `pending` for unverified email. For the invitation summary, use the current unused, unrevoked operational proof for an unlocked pending Staff/Manager. At `now >= expiresAt`, use `expired` if retained under the established proof cleanup policy. Return `null` if there is no such record. An Admin can resend for a pending account even if proof cleanup has removed an expired record. The summary conveys proof lifetime and has no SMTP delivery state.
+
+**Writes and examples.** Invitation request `{"fullName":"Nguyễn An","email":"an@example.test","role":"staff","cinemaClusterId":"clusterId"}` returns the example list item with `201`. Resend `{}` returns that account with a fresh expiry and `202`. Role/cluster edit `{"role":"manager","cinemaClusterId":"clusterId"}` returns the committed Manager account with `200`. For each write send JSON and an `Idempotency-Key` under §2.1. Use `Location: /api/v1/admin/users/{userId}` on creation.
+
+- Reuse #20 name and email validation, including a trimmed full name of 2–150 characters without control characters and normalized, valid email of up to 255 characters. Reject extra fields and empty PATCH bodies. Edit allowlist is full name, role, cluster and lock flag. Reject changes to email, credentials and verification flags.
+- Validate the final role/cluster tuple after merging with the stored record. Staff and Manager require one cluster. Customer and Admin require explicit `null` to clear a previously assigned cluster when moving to either role. New operational role or cluster assignments require an active cluster. Existing assignments to an archived cluster retain their scope under BR-106. Reject an operational role for a verified account without a local password, consistent with database-design.md §2.2.
+- Account edit guards. Existing activated accounts may change between the four approved roles when credential and cluster checks pass. Pending Staff/Managers may change between those two roles. Other pending accounts keep their current role and provisioning flow. Reject changing your own role, cluster or lock state and reject a security edit that would remove the last verified, unlocked Admin. A name-only edit, or a write that leaves security fields equal to their current values, does not revoke sessions. An effective role, cluster or lock toggle increments session version and revokes all refresh families.
+- Pending-account transitions. For an unlocked pending Staff/Manager, a role or cluster change commits with a replacement under BR-101. The replacement uses the same issuance budget as invite and resend. If that budget is exhausted, return `429` before altering the assignment. A lock revokes unused operational proofs and suppresses pending unsent deliveries. Unlocking allows an explicit resend. Reject reassignment while locked or bundled with a lock toggle on a pending operational account. For a retained assignment in a cluster archived after issuance, resend and activation continue under BR-106.
+
+| HTTP result | Trigger |
+| --- | --- |
+| `400 BAD_REQUEST` | Malformed JSON or incorrect content type under the common perimeter |
+| `401`, `403` | Inherited #20 access-token/session errors or `AUTH_FORBIDDEN` |
+| `404 RESOURCE_NOT_FOUND` | Valid target user ID with no record, on detail, resend or edit |
+| `409 CONFLICT` | Duplicate normalized address, account ineligible for resend, invalid stored-state transition, self security edit, or attempted removal of the final eligible Admin |
+| `409 OPERATION_PENDING`, `409 IDEMPOTENCY_CONFLICT` | Same scoped key still running, or same key with a different canonical input under §2.1 |
+| `413` | Request exceeds the common perimeter body limit |
+| `422 VALIDATION_ERROR` | Invalid param, field, query, key, role/cluster tuple, missing/inactive cluster for a new assignment or required local credential absent. Use safe field details. |
+| `429 RATE_LIMIT_EXCEEDED` | Issuance cooldown, rolling budget or IP limit with `Retry-After` |
+| `500` | Sanitized error. Client refetches or retries with the same key if outcome is uncertain. |
 
 ## 6. Core reservation, checkout and booking result
 
@@ -763,6 +822,19 @@ CredentialChangeNotice = {change: "email_changed", changedAt: Instant}
 | `email_change_confirmation` | Core → Notification through `S2S-06` | Create distinct deliveries for the current and proposed mailbox. Set `sendBefore` to proof expiry and validate the confirmation link's configured origin. |
 | `credential_change_notice` | Core → Notification through `S2S-06` | Send one notice to each address after the committed change. The notice contains no credential proof and expires after 24 hours. |
 
+#### Operational invitation delivery
+
+Use existing S2S-06 with the additive `operational_invitation` template and Core outbox event `operational_invitation.requested`. Existing §7.2 notification envelope and S2S authentication apply. The new variant requires a non-null `userId` and the following strict payload.
+
+~~~text
+OperationalInvitationData = {fullName: string, activationUrl: string, expiresInHours: 24}
+OperationalInvitationJob = {deliveryId: Id, templateType: "operational_invitation",
+                            recipientEmail: string, userId: Id, sendBefore: Instant,
+                            data: OperationalInvitationData}
+~~~
+
+Allow only the configured origin, `/verify-email`, a nonempty `#token=` proof and no query string or URL user information. Match `sendBefore` to the Core proof expiry. Preserve existing validation, error envelope, `202 {deliveryId,status:"queued"}`, scopes and caller authentication. Apply Notification's existing malformed/invalid input responses, `401` invalid credentials, `403` scope mismatch and `409` conflicting payload digest under the same delivery ID. Intake deduplicates by sender service and delivery ID. Retry with original IDs and fresh transport credentials. SMTP retries reuse the same proof and delivery ID. Preserve expiry, retry and encrypted payload cleanup under Architecture §5.4 and DEC-10. S2S-07, where available, needs no invitation-specific response fields. Queue acceptance means the delivery was durably enqueued. A message already in transit may arrive after supersession, and its old proof remains unusable.
+
 #### Result ordering, replay and signatures
 
 For `S2S-05`, `operationId` identifies the initiation for an attempt
@@ -840,13 +912,13 @@ Count each method/path pair once even when several screens or roles reuse it.
 | --- | ---: |
 | Core browser API — Discovery | 5 |
 | Core browser API — Customer account | 5 |
-| Core browser API — Admin | 24 |
+| Core browser API — Admin | 29 |
 | Core browser API — Showtime operations | 6 |
 | Core browser API — Reservations, checkout and result | 8 |
-| **Core browser API subtotal** | **48** |
+| **Core browser API subtotal** | **53** |
 | Private HTTP — Payment (4), Core (1), Notification (2) | 7 |
 | External HTTP inbound — Payment VNPAY IPN | 1 |
-| **HTTP inventory total** | **56** |
+| **HTTP inventory total** | **61** |
 
 The Core seat feed adds one WebSocket interface. The inherited Notification job
 intake is counted once because this contract extends it. The six reused #20
@@ -881,7 +953,7 @@ a verified failure and a verified but unusable capture. [Architecture verificati
 | Seat revisions | §6.3 resolves `SR-04`. [State Models §4](state-models.md#4-showtime-seat-lifecycle) still lists the choice as open. |
 | Seat transitions | Follow State Models. `SS-03` confirms seats and `SS-04` releases them. The Couple-seat paragraph in [Architecture §6.4](system-architecture.md#64-seat-synchronization-and-isolated-seat--couple-seat-concurrency) reverses those labels. |
 | Pricing and Guest access | §5.3 uses `DB-REV-01` despite its pending label in [Database Design §7](database-design.md#7-open-database-decisions-for-joint-team-review-proposed--pending-team-review). The HTTP cookie is `guest_checkout`. Database Design §2.5 calls it `guest_checkout_token`. |
-| #20 compatibility | Compare the merged OpenAPI against §2 error codes and §7 notifications. The pinned PR #25 intake supports only `email_verification`. Three additional templates and scoped job lookup are required. |
+| #20 compatibility | Compare the merged OpenAPI against §2 error codes and §7 notifications. The pinned PR #25 intake supports only `email_verification`. Four additional templates, including the issue #39 invitation, and scoped job lookup are described in §7. |
 | External checks | Verify VNPAY Sandbox callbacks and the role and responsive variants in [issue #22](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/22). The UI baseline here is the repository's screen specifications and prototype records. |
 
 
@@ -1561,6 +1633,20 @@ Cache-Control: no-store
 
 {"id":"00000000-0000-4000-8000-000000000009","name":"Popcorn","description":null,"unitPriceVnd":50000,"status":"archived"}
 ```
+
+#### ADM-25–29 — User accounts
+
+Examples use the Admin bearer token and the fixture UUIDs from §5.5. Write
+requests include `Content-Type: application/json` and a fresh
+`Idempotency-Key` for each intent. Retry the same key after an uncertain result.
+
+| ID | Example request | Example response |
+| --- | --- | --- |
+| ADM-25 | `GET /admin/users?q=nguy%E1%BB%85n&role=staff&status=pending` | `200 Page<AdminUser>` with filtered counts and match order from §5.5. |
+| ADM-26 | `GET /admin/users/{userId}` | `200 AdminUser` with the account and any pending invitation metadata. |
+| ADM-27 | `POST /admin/users/invitations` with `{"fullName":"Nguyễn An","email":"an@example.test","role":"staff","cinemaClusterId":"clusterId"}` | `201 AdminUser` with `Location` pointing to ADM-26. |
+| ADM-28 | `POST /admin/users/{userId}/invitations/resend` with `{}` | `202 AdminUser` with the new invitation deadline, or `429` and `Retry-After` during the cooldown. |
+| ADM-29 | `PATCH /admin/users/{userId}` with `{"role":"manager","cinemaClusterId":"clusterId"}` | `200 AdminUser` with the new role and replacement deadline if the user has a pending invitation. |
 
 ### 11.4 Showtime operations
 
