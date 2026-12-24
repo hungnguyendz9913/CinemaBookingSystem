@@ -280,6 +280,36 @@ test.describe("Electronic Ticket Issuance & QR Email Delivery E2E (FR-08, UC-13)
       expect(booking.tickets.filter((ticket) => Boolean(ticket.qrPayload))).toHaveLength(2);
       const replay = await request.post("/api/v1/booking-lookup/challenges/verify", { data: proof });
       expect(replay.status()).toBe(422);
+
+      await test.step("Cancel the whole Guest booking using the current OTP grant", async () => {
+        const headers = { "X-Booking-Access": grant.bookingAccessToken };
+        const cancelPath = `/api/v1/bookings/${grant.bookingId}/cancel`;
+        const intent = {
+          headers: { ...headers, "Idempotency-Key": randomUUID() },
+          data: { confirm: true },
+        };
+        const cancelled = await request.post(cancelPath, intent);
+        expect(cancelled.status()).toBe(200);
+        const cancellation = await cancelled.json();
+        expect(cancellation).toMatchObject({ bookingId: grant.bookingId, status: "cancelled", refundStatus: "required" });
+        const repeated = await request.post(cancelPath, intent);
+        expect(repeated.status()).toBe(200);
+        const recovered = await repeated.json();
+        expect(recovered).toMatchObject({ bookingId: grant.bookingId, status: "cancelled", cancelledAt: cancellation.cancelledAt });
+        expect(["required", "completed"]).toContain(recovered.refundStatus);
+        const after = await request.get(`/api/v1/bookings/${grant.bookingId}/detail`, { headers });
+        expect(after.status()).toBe(200);
+        const detailAfter = await after.json();
+        expect(detailAfter.status).toBe("cancelled");
+        expect(detailAfter.tickets.map((ticket) => ticket.ticketId).sort())
+          .toEqual(booking.tickets.map((ticket) => ticket.ticketId).sort());
+        expect(detailAfter.tickets.every((ticket) => ticket.status === "cancelled" && !Object.hasOwn(ticket, "qrPayload"))).toBe(true);
+        const inventory = await request.get(`/api/v1/showtimes/${fixture.showtimeId}/seats`);
+        expect(inventory.status()).toBe(200);
+        const { units } = await inventory.json();
+        expect(units).toHaveLength(2);
+        expect(units.every((unit) => unit.status === "available")).toBe(true);
+      });
     });
   });
 });
