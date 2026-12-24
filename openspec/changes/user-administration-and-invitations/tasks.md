@@ -67,6 +67,8 @@ For every RED step, record the test names, exact commands and observed assertion
 - [x] 7.5 GREEN. Integrate the approved invitation variant into #43's schema, validation, renderer and generalized Core relay. Verify invitation and ticket intake, delivery and existing status reads.
   - Core's relay unit suite passed with ticket, verification, credential notice and both invitation outbox formats. All 20 Notification integration tests passed on isolated PostgreSQL 17, including invitation deduplication, SMTP, scoped status lookup and electronic ticket delivery.
 - [ ] 7.6 REFACTOR. Regenerate both OpenAPI documents and run the Core, Notification and browser regressions on the integrated branch.
+  - `pnpm test` passed all 1,165 tests, including the Web component suites. Lint, typecheck, build, Web bundle checks and dependency audit passed. Both regenerated OpenAPI documents passed `pnpm -r --if-present run check:openapi`. Payment's existing missing `4xx` documentation warning remained.
+  - The Core seed idempotency test failed when another fixture left a third cluster in the test database. The assertion now targets the fixed demo clusters by name and ID. On disposable PostgreSQL 17 with temporary in-memory storage, `pnpm --filter @cinema-booking-system/core exec vitest run tests/integration --hookTimeout=60000 --testTimeout=60000` passed all 297 tests. The Notification and Payment integration suites passed all 20 and 44 tests respectively.
 
 ## Docker Desktop verification
 
