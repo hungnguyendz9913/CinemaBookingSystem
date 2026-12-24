@@ -176,4 +176,18 @@ describe("Core API perimeter integration", () => {
 
     expect(blocked.headers["access-control-allow-origin"]).toBeUndefined();
   });
+
+  it("Unknown routes return 404 RESOURCE_NOT_FOUND with sanitized ErrorEnvelope", async () => {
+    const res = await request(app)
+      .get("/api/v1/nonexistent-endpoint")
+      .set("X-Request-Id", "req-not-found-404");
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({
+      code: "RESOURCE_NOT_FOUND",
+      message: expect.any(String),
+      requestId: "req-not-found-404",
+    });
+    expect(JSON.stringify(res.body)).not.toMatch(/stack|SELECT|nonexistent-endpoint/i);
+  });
 });

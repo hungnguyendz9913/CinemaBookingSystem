@@ -22,6 +22,7 @@ import {
   cinemaClusterParamsSchema,
   cinemaClusterPatchSchema,
   cinemaClusterSchema,
+  cinemaOptionSchema,
   comboCreateSchema,
   comboDtoSchema,
   comboIdParamSchema,
@@ -30,18 +31,28 @@ import {
   createMovieCreateRequestSchema,
   createMoviePatchRequestSchema,
   dayTypeSchema,
+  discoveryMovieSchema,
   errorEnvelopeSchema,
   genreCreateRequestSchema,
   genrePatchRequestSchema,
   genreSchema,
   healthResponseSchema,
   loginRequestSchema,
+  movieDetailSchema,
   pageSchema,
+  paymentAttemptRequestSchema,
+  paymentAttemptSchema,
+  simulatedPaymentEventSchema,
   priceTableDtoSchema,
   priceTableIdParamSchema,
   priceTablePageResponseSchema,
   priceTablePatchSchema,
   priceTableWriteSchema,
+  publicCinemaClustersQuerySchema,
+  publicMovieIdParamSchema,
+  publicMoviesQuerySchema,
+  publicShowtimesQuerySchema,
+  publicSuggestionsQuerySchema,
   registerRequestSchema,
   resendVerificationRequestSchema,
   screeningFormatSchema,
@@ -51,6 +62,8 @@ import {
   screeningRoomParamsSchema,
   screeningRoomPatchSchema,
   screeningRoomSchema,
+  showtimeCardSchema,
+  suggestionSchema,
   timeSlotSchema,
   verifyEmailRequestSchema,
   publishSeatMapSchema,
@@ -208,6 +221,53 @@ export function buildCoreOpenApiDocument() {
     registry,
     "AdminMoviePage",
     pageSchema(adminMovieSchema),
+  );
+  const CinemaOption = registerSharedSchema(
+    registry,
+    "CinemaOption",
+    cinemaOptionSchema,
+  );
+  const CinemaOptionPage = registerSharedSchema(
+    registry,
+    "CinemaOptionPage",
+    pageSchema(CinemaOption),
+  );
+  const DiscoveryMovie = registerSharedSchema(
+    registry,
+    "DiscoveryMovie",
+    discoveryMovieSchema,
+  );
+  const DiscoveryMoviePage = registerSharedSchema(
+    registry,
+    "DiscoveryMoviePage",
+    pageSchema(DiscoveryMovie),
+  );
+  const MovieDetail = registerSharedSchema(
+    registry,
+    "MovieDetail",
+    movieDetailSchema,
+  );
+  const ShowtimeCard = registerSharedSchema(
+    registry,
+    "ShowtimeCard",
+    showtimeCardSchema,
+  );
+  const ShowtimeCardPage = registerSharedSchema(
+    registry,
+    "ShowtimeCardPage",
+    pageSchema(ShowtimeCard),
+  );
+  const Suggestion = registerSharedSchema(
+    registry,
+    "Suggestion",
+    suggestionSchema,
+  );
+  const SuggestionsResponse = registerSharedSchema(
+    registry,
+    "SuggestionsResponse",
+    z.strictObject({
+      items: z.array(Suggestion),
+    }),
   );
 
   const originHeadersSchema = z.object({
@@ -1006,6 +1066,227 @@ export function buildCoreOpenApiDocument() {
     },
   });
 
+  const noStoreHeaders = z.object({
+    "Cache-Control": z.literal("no-store"),
+  });
+
+  const examplePublicShowtime = {
+    id: "00000000-0000-4000-8000-000000000005",
+    movieId: "00000000-0000-4000-8000-000000000001",
+    movieTitle: "River",
+    cinema: {
+      id: "00000000-0000-4000-8000-000000000002",
+      name: "Riverside",
+    },
+    roomName: "Room 1",
+    scheduledStart: "2026-12-20T12:00:00Z",
+    format: "2d",
+    bookable: true,
+  };
+
+  const exampleDiscoveryMovie = {
+    id: "00000000-0000-4000-8000-000000000001",
+    title: "River",
+    posterUrl: null,
+    genres: [
+      {
+        id: "00000000-0000-4000-8000-000000000003",
+        name: "Drama",
+      },
+    ],
+    upcomingShowtimes: [examplePublicShowtime],
+  };
+
+  const exampleSuggestion = {
+    kind: "movie",
+    id: "00000000-0000-4000-8000-000000000001",
+    movieId: "00000000-0000-4000-8000-000000000001",
+    label: "River",
+    showtime: null,
+  };
+
+  const exampleCinemaOption = {
+    id: "00000000-0000-4000-8000-000000000002",
+    name: "Riverside",
+  };
+
+  const exampleMovieDetail = {
+    id: "00000000-0000-4000-8000-000000000001",
+    title: "River",
+    posterUrl: null,
+    genres: [
+      {
+        id: "00000000-0000-4000-8000-000000000003",
+        name: "Drama",
+      },
+    ],
+    description: "A return to the river",
+    durationMinutes: 105,
+  };
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/movies",
+    tags: ["Public Discovery"],
+    security: [],
+    operationId: "listPublicMovies",
+    summary: "List public movies with optional showtime filters (PUB-01)",
+    description:
+      "Public movie catalog discovery excluding draft and archived movies. Single-showtime combined filtering (cinemaClusterId, date, format, timeSlot; defaults to today onwards in Asia/Ho_Chi_Minh when date is omitted), Vietnamese accent-insensitive search (q), and sorting (nextShowtime or title). Caps upcomingShowtimes at 3 per movie.",
+    request: {
+      query: publicMoviesQuerySchema,
+    },
+    responses: {
+      200: {
+        description: "Paginated public discovery movies.",
+        headers: noStoreHeaders,
+        content: {
+          "application/json": {
+            schema: DiscoveryMoviePage,
+            example: {
+              items: [exampleDiscoveryMovie],
+              page: 1,
+              pageSize: 20,
+              totalItems: 1,
+            },
+          },
+        },
+      },
+      422: jsonError("Unsupported query filter, invalid date, invalid sort value, or out-of-range pagination."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/movies/suggestions",
+    tags: ["Public Discovery"],
+    security: [],
+    operationId: "listPublicMovieSuggestions",
+    summary: "Autocomplete matching movies and upcoming showtimes (PUB-02)",
+    description:
+      "Returns matching active movies first (constraining filtered showtime checks to today onwards in Asia/Ho_Chi_Minh when date is omitted) followed by upcoming on_sale showtimes within the requested limit (1-10, default 8) and optional showtime filters.",
+    request: {
+      query: publicSuggestionsQuerySchema,
+    },
+    responses: {
+      200: {
+        description: "Ordered autocomplete suggestions.",
+        headers: noStoreHeaders,
+        content: {
+          "application/json": {
+            schema: SuggestionsResponse,
+            example: {
+              items: [exampleSuggestion],
+            },
+          },
+        },
+      },
+      422: jsonError("Missing or invalid query (q requires 2-100 trimmed characters), invalid limit (1-10), or unsupported filter."),
+      429: jsonError("Suggestions or global IP rate limit exceeded (RATE_LIMIT_EXCEEDED with Retry-After)."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/cinema-clusters",
+    tags: ["Public Discovery"],
+    security: [],
+    operationId: "listPublicCinemaClusters",
+    summary: "List active cinema clusters for public filters (PUB-03)",
+    description:
+      "Returns paginated active cinema clusters sorted by name ASC, id ASC with optional wildcard-safe name search (q).",
+    request: {
+      query: publicCinemaClustersQuerySchema,
+    },
+    responses: {
+      200: {
+        description: "Paginated active cinema cluster filter options.",
+        headers: noStoreHeaders,
+        content: {
+          "application/json": {
+            schema: CinemaOptionPage,
+            example: {
+              items: [exampleCinemaOption],
+              page: 1,
+              pageSize: 20,
+              totalItems: 1,
+            },
+          },
+        },
+      },
+      422: jsonError("Unsupported query parameter or out-of-range pagination (pageSize max 100)."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/movies/{movieId}",
+    tags: ["Public Discovery"],
+    security: [],
+    operationId: "getPublicMovieById",
+    summary: "Get public movie details (PUB-04)",
+    description:
+      "Returns active movie details (excluding private catalog flags). Archived or nonexistent movies return 404 RESOURCE_NOT_FOUND.",
+    request: {
+      params: publicMovieIdParamSchema,
+    },
+    responses: {
+      200: {
+        description: "Public movie detail.",
+        headers: noStoreHeaders,
+        content: {
+          "application/json": {
+            schema: MovieDetail,
+            example: exampleMovieDetail,
+          },
+        },
+      },
+      404: jsonError("Movie not found or archived (RESOURCE_NOT_FOUND)."),
+      422: jsonError("Malformed movieId UUID path parameter."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/showtimes",
+    tags: ["Public Discovery"],
+    security: [],
+    operationId: "listPublicShowtimes",
+    summary: "List and filter publicly visible showtimes (PUB-05)",
+    description:
+      "Returns paginated publicly visible showtimes sorted by scheduledStart ASC, id ASC (defaulting to today onwards in Asia/Ho_Chi_Minh when date is omitted). Excludes draft showtimes and archived movies, rooms, or clusters while computing bookable = (status = 'on_sale' AND clock_timestamp() < scheduled_start).",
+    request: {
+      query: publicShowtimesQuerySchema,
+    },
+    responses: {
+      200: {
+        description: "Paginated publicly visible showtimes.",
+        headers: noStoreHeaders,
+        content: {
+          "application/json": {
+            schema: ShowtimeCardPage,
+            example: {
+              items: [examplePublicShowtime],
+              page: 1,
+              pageSize: 20,
+              totalItems: 1,
+            },
+          },
+        },
+      },
+      422: jsonError("Invalid movieId/cinemaClusterId, date, format, timeSlot, unsupported query parameter, or out-of-range pagination."),
+      429: jsonError("Global IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
   const PriceTableWrite = registerSharedSchema(
     registry,
     "PriceTableWrite",
@@ -1543,6 +1824,275 @@ export function buildCoreOpenApiDocument() {
       429: jsonError("Request rate limit or active-hold cap exceeded."),
     },
   });
+  const quantity = z.object({ comboId: z.uuid(), quantity: z.int().min(0).max(2147483647) });
+  const normalizedPhone = z
+    .string()
+    .regex(/^\+?[0-9]{7,15}$/)
+    .min(7)
+    .max(16)
+    .nullable()
+    .openapi({
+      description:
+        "Normalized contact phone (7–15 digits with an optional leading +) or null.",
+    });
+  const inputPhone = z
+    .string()
+    .max(30)
+    .regex(/^\s*[ ()-]*(?:\+[ ()-]*)?(?:[0-9][ ()-]*){7,15}\s*$/)
+    .nullable()
+    .openapi({
+      description:
+        "Optional contact phone (max 30 raw characters). Trimmed with spaces, parentheses, and hyphens removed; requires 7–15 digits with an optional leading +. Use null to clear; blank strings are rejected.",
+    });
+  const contact = z.object({
+    fullName: z.string().min(1).max(150),
+    email: z.email().max(255),
+    phone: normalizedPhone,
+  });
+  const patchContact = z.strictObject({
+    fullName: z.string().min(1).max(150).regex(/\S/),
+    email: z.email().max(255),
+    phone: inputPhone.optional(),
+  });
+  const mode = z.enum(["simulated", "vnpay_sandbox"]);
+  const instant = z.iso.datetime();
+  const compensation = z.enum(["none", "required", "completed"]);
+  const bookingSchema = registerSharedSchema(
+    registry,
+    "Booking",
+    z.object({
+      id: z.uuid(),
+      bookingVersion: z.string(),
+      status: z.enum(["pending", "confirmed", "expired", "cancelled"]),
+      showtime: seatSnapshot.shape.showtime,
+      serverTime: instant,
+      holdExpiresAt: instant,
+      heldUnitIds: z.array(z.uuid()),
+      seatLabels: z.array(z.string()),
+      checkoutLocked: z.boolean(),
+      contact: contact.nullable(),
+      concessions: z.array(quantity),
+      reviewStatus: z.enum([
+        "ready",
+        "contact_required",
+        "pricing_unavailable",
+        "pricing_conflict",
+        "combo_unavailable",
+        "locked",
+        "ineligible",
+      ]),
+      quote: z
+        .object({
+          reviewVersion: z.string(),
+          seats: z.array(
+            z.object({ unitId: z.uuid(), seatLabels: z.array(z.string()), unitPriceVnd: z.int() }),
+          ),
+          concessions: z.array(quantity.extend({ name: z.string(), unitPriceVnd: z.int() })),
+          seatSubtotalVnd: z.int(),
+          concessionSubtotalVnd: z.int(),
+          totalVnd: z.int(),
+        })
+        .nullable(),
+      unavailableComboIds: z.array(z.uuid()),
+      allowedPaymentModes: z.array(mode),
+      latestAttempt: z
+        .object({
+          id: z.uuid(),
+          mode,
+          status: z.enum(["pending", "succeeded", "failed"]),
+          amountVnd: z.int(),
+          amountCollectedVnd: z.int().nullable(),
+          confirmation: z.enum(["pending", "accepted", "unusable", "not_applicable"]),
+          compensation,
+        })
+        .nullable(),
+      canStartNewAttempt: z.boolean(),
+      compensations: z.array(
+        z.object({
+          attemptId: z.uuid(),
+          kind: z.enum(["refund", "reversal"]),
+          amountVnd: z.int(),
+          status: z.enum(["required", "completed"]),
+          completedAt: instant.nullable(),
+        }),
+      ),
+      tickets: z.object({
+        available: z.boolean(),
+        count: z.int(),
+        emailStatus: z.enum(["not_queued", "queued", "submitted", "failed", "unknown"]),
+      }),
+    }),
+  );
+  const comboOptions = pageSchema(
+    z.object({ id: z.uuid(), name: z.string(), description: z.string().nullable(), unitPriceVnd: z.int() }),
+  );
+  const params = z.object({ bookingId: z.uuid() });
+  const version = z.string().min(1);
+  const patch = z.strictObject({
+    expectedVersion: version,
+    contact: patchContact.optional(),
+    concessions: z.array(quantity.strict()).optional(),
+  }).openapi({ anyOf: [{required:["contact"]},{required:["concessions"]}] });
+  const basePath = "/api/v1/bookings/{bookingId}";
+  const bookingResponses = (schema) => ({
+    200: {
+      description: "Authorized current resource",
+      headers: { "Cache-Control": checkoutHeaders["Cache-Control"] },
+      content: { "application/json": { schema } },
+    },
+    400: jsonError("Invalid JSON, content type or idempotency key."),
+    401: jsonError("Missing or expired credentials."),
+    403: jsonError("Disallowed role or origin."),
+    404: jsonError("Booking not found or outside authorized scope."),
+    409: jsonError(
+      "Ineligible hold, stale version, unavailable combo or pricing, locked checkout, changed quote or conflicting replay.",
+    ),
+    413: jsonError("Request payload exceeds configured limit."),
+    422: jsonError("Invalid fields, duplicate combos or amount overflow."),
+    429: {
+      ...jsonError("IP rate limit exceeded."),
+      headers: { "Retry-After": { description: "Seconds until retry when known.", schema: { type: /** @type {const} */ ("integer") } } },
+    },
+    500: jsonError("Unexpected server error."),
+  });
+  const secured = { tags: ["Checkout"], security: [{ [bearerAuth.name]: [] }, { [guestCheckout.name]: [] }] };
+  registry.registerPath({
+    ...secured,
+    method: "get",
+    path: basePath + "/concession-options",
+    operationId: "listConcessionOptions",
+    summary: "List active combos by name (BKG-03)",
+    request: {
+      params,
+      query: z.object({
+        page: z.int().positive().default(1),
+        pageSize: z.int().min(1).max(100).default(20),
+        q: z.string().min(1).max(100).optional(),
+      }),
+    },
+    responses: bookingResponses(comboOptions),
+  });
+  registry.registerPath({
+    ...secured,
+    method: "get",
+    path: basePath,
+    operationId: "getBooking",
+    summary: "Read the authoritative booking (BKG-04)",
+    description: "An unpriceable stored selection returns a null quote and its current booking version. Remove or replace invalid concessions before confirmation. Overflow on writes returns 422.",
+    request: { params },
+    responses: bookingResponses(bookingSchema),
+  });
+  registry.registerPath({
+    ...secured,
+    method: "patch",
+    path: basePath + "/checkout",
+    operationId: "updateCheckout",
+    summary: "Edit and reprice checkout (BKG-05)",
+    description:
+      "Supply contact or concessions or both. Unique combo IDs replace the selection. Zero removes a combo. Guest writes require an allowed Origin.",
+    request: { params, body: requiredShowtimeBody(patch) },
+    responses: bookingResponses(bookingSchema),
+  });
+  registry.registerPath({
+    ...secured,
+    method: "post",
+    path: basePath + "/checkout-confirmation",
+    operationId: "confirmCheckout",
+    summary: "Lock the current review atomically (BKG-06)",
+    request: {
+      params,
+      headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }),
+      body: requiredShowtimeBody(z.strictObject({ expectedVersion: version, reviewVersion: version })),
+    },
+    responses: bookingResponses(bookingSchema),
+  });
+  const attempt = registerSharedSchema(registry, "PaymentAttempt", paymentAttemptSchema);
+  const attemptExample = {
+    id: "00000000-0000-4000-8000-000000000011",
+    bookingId: "00000000-0000-4000-8000-000000000006",
+    mode: "simulated",
+    status: "pending",
+    amountVnd: 90000,
+    amountCollectedVnd: null,
+    confirmation: "pending",
+    compensation: "none",
+    expiresAt: "2026-12-20T11:10:00Z",
+    redirectUrl: null,
+    canStartNewAttempt: false,
+  };
+  const attemptResponse = (description, example) => ({
+    description, headers: checkoutHeaders, content: { "application/json": { schema: attempt, example } },
+  });
+  const attemptErrors = {
+    400: jsonError("Malformed request or idempotency key."),
+    401: jsonError("Missing or expired Customer credentials or Guest grant."),
+    403: jsonError("Disallowed role or Origin."),
+    404: jsonError("Booking or attempt not found in the authorized scope."),
+    413: jsonError("Request payload exceeds configured limit."),
+    422: jsonError("Invalid path or request body fields."),
+    429: bookingResponses(attempt)[429],
+    500: jsonError("Unexpected server error."),
+  };
+  registry.registerPath({
+    ...secured,
+    method: "post",
+    path: basePath + "/payment-attempts",
+    operationId: "initiateBookingPaymentAttempt",
+    summary: "Accept simulated payment initiation (BKG-07)",
+    request: {
+      params,
+      headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }),
+      body: requiredShowtimeBody(paymentAttemptRequestSchema),
+    },
+    responses: {
+      ...attemptErrors,
+      202: attemptResponse("Durably accepted attempt.", attemptExample),
+      409: jsonError("CONFLICT, HOLD_EXPIRED, SHOWTIME_CLOSED, PAYMENT_IN_PROGRESS, PAYMENT_MODE_UNAVAILABLE or IDEMPOTENCY_CONFLICT."),
+    },
+  });
+  registry.registerPath({
+    ...secured,
+    method: "get",
+    path: basePath + "/payment-attempts/{attemptId}",
+    operationId: "readBookingPaymentAttempt",
+    summary: "Read the last verified payment attempt (BKG-08)",
+    request: { params: params.extend({ attemptId: z.uuid() }) },
+    responses: {
+      ...attemptErrors,
+      200: attemptResponse("Authorized current attempt.", { ...attemptExample, status: "succeeded", amountCollectedVnd: 90000 }),
+    },
+  });
+  const paymentBearer = registry.registerComponent("securitySchemes", "PaymentServiceBearer", {
+    type: "http", scheme: "bearer", bearerFormat: "JWT",
+    description: "Payment service Ed25519 JWT for audience core-service with payment-events:write scope.",
+  });
+  const paymentEventKey = registry.registerComponent("securitySchemes", "PaymentEventApiKey", {
+    type: "apiKey", in: "header", name: "X-API-Key",
+  });
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/internal/payment-events",
+    operationId: "receivePaymentResult",
+    tags: ["Payment events"],
+    summary: "Receive an authenticated Payment attempt result (S2S-05)",
+    description: "Supports the simulated payment_attempt_result slice of API Design §7.2. Compensation result handling is owned by T-042-04. The signature covers the original JSON bytes and the timestamp and event ID headers.",
+    security: [{ [paymentBearer.name]: [], [paymentEventKey.name]: [] }],
+    request: {
+      headers: z.object({
+        "X-Request-Id": z.string().min(1), "X-Event-Id": z.uuid(),
+        "X-Timestamp": z.string().regex(/^\d{1,12}$/), "X-Signature": z.string().regex(/^sha256=[a-f0-9]{64}$/),
+      }),
+      body: requiredShowtimeBody(simulatedPaymentEventSchema),
+    },
+    responses: {
+      204: { description: "Durably processed result or identical authenticated replay.", headers: checkoutHeaders },
+      401: jsonError("Invalid service credentials, scope, signature or timestamp."),
+      409: jsonError("Body digest conflict, inconsistent association or contradictory evidence."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Invalid payment event fields or header/body event ID mismatch."),
+      503: jsonError("Payment confirmation is temporarily unavailable. Retry the original event."),
+    },
+  });
   const generator = new OpenApiGeneratorV31(registry.definitions);
   const document = generator.generateDocument({
     openapi: "3.1.0",
@@ -1567,6 +2117,7 @@ export function buildCoreOpenApiDocument() {
       },
     ],
     tags: [
+      { name: "Payment events", description: "Internal Payment-to-Core event delivery." },
       {
         name: "Operations",
         description: "Service health and readiness endpoints.",
@@ -1582,6 +2133,10 @@ export function buildCoreOpenApiDocument() {
       {
         name: "Authentication",
         description: "Customer registration, email verification, credential sign-in, single-use refresh rotation, and logout.",
+      },
+      {
+        name: "Public Discovery",
+        description: "Public movie discovery, autocomplete suggestions, active cinema cluster options, movie details, and showtime availability (PUB-01 through PUB-05).",
       },
       {
         name: "Cinema configuration",

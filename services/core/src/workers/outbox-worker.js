@@ -1,4 +1,4 @@
-import { S2S_CONTRACTS } from "@cinema-booking-system/shared/contracts";
+import { NOTIFICATION_TEMPLATE_TYPES, S2S_CONTRACTS } from "@cinema-booking-system/shared/contracts";
 import { createOutboxRepository } from "../repositories/outbox-repository.js";
 import {
   decryptOutboxSecret,
@@ -48,6 +48,35 @@ function classifyHttpStatus(status) {
   if (status >= 200 && status < 300) return "delivered";
   if (status === 408 || status === 429 || status >= 500) return "retryable";
   return "terminal";
+}
+
+/**
+ * Assemble an S2S-06 notification job body from decrypted outbox secret data.
+ * Supports generalized multi-template `{ recipientEmail, data }` secrets as well as
+ * legacy verification and invitation rows with a top-level proof URL.
+ * @param {{ operation_id: string, payload: Record<string, any> }} row
+ * @param {Record<string, any>} secret
+ */
+export function buildNotificationJobBody(row, secret) {
+  const data =
+    secret && typeof secret.data === "object" && secret.data !== null
+      ? secret.data
+      : {
+          fullName: secret.fullName,
+          ...(row.payload.templateType === NOTIFICATION_TEMPLATE_TYPES.OPERATIONAL_INVITATION
+            ? { activationUrl: secret.verificationUrl }
+            : { verificationUrl: secret.verificationUrl }),
+          expiresInHours: row.payload.expiresInHours,
+        };
+
+  return {
+    deliveryId: row.operation_id,
+    templateType: row.payload.templateType,
+    recipientEmail: secret.recipientEmail,
+    userId: row.payload.userId ?? null,
+    sendBefore: row.payload.sendBefore,
+    data,
+  };
 }
 
 /**
@@ -122,19 +151,7 @@ export function createOutboxWorker({
       return { processed: true, outcome: "failed_terminal", id: row.id };
     }
 
-    const body = {
-      deliveryId: row.operation_id,
-      templateType: row.payload.templateType,
-      recipientEmail: secret.recipientEmail,
-      userId: row.payload.userId ?? null,
-      sendBefore: row.payload.sendBefore,
-      data: {
-        fullName: secret.fullName,
-        ...(row.payload.templateType === "operational_invitation"
-          ? { activationUrl: secret.verificationUrl } : { verificationUrl: secret.verificationUrl }),
-        expiresInHours: row.payload.expiresInHours,
-      },
-    };
+    const body = buildNotificationJobBody(row, secret);
 
     let responseStatus = null;
     let retryAfterHeader = null;

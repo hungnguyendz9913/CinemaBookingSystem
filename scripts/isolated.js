@@ -78,6 +78,7 @@ function runCli() {
   const token = () => randomBytes(16).toString("hex");
   const secret32 = () => randomBytes(32).toString("hex");
   const s2sApiKey = secret32();
+  const paymentApiKey = secret32();
   const { publicKey: s2sPublicKey, privateKey: s2sPrivateKey } =
     generateKeyPairSync("ed25519");
   const project = "cinema-test-" + token();
@@ -111,10 +112,12 @@ function runCli() {
       .toString("base64"),
     NOTIFICATION_S2S_API_KEY: s2sApiKey,
     CORE_S2S_API_KEY_HASH: createHash("sha256").update(s2sApiKey).digest("hex"),
+    PAYMENT_S2S_API_KEY: paymentApiKey,
+    CORE_PAYMENT_API_KEY_HASH: createHash("sha256").update(paymentApiKey).digest("hex"),
     EMAIL_FROM: "no-reply@cinema.local",
     CLOUDINARY_CLOUD_NAME: "cinema-test",
     VITE_CLOUDINARY_CLOUD_NAME: "cinema-test",
-    // Multiple Playwright suites sign in as shared demo accounts in a single 15m window.
+    // Multiple Playwright suites sign in as shared demo accounts and drive high UI traffic from one IP in a single run.
     ...(mode === "e2e"
       ? {
           RATE_LIMIT_GLOBAL_MAX: "1000",

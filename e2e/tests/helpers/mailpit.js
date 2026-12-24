@@ -73,3 +73,91 @@ export async function waitForVerificationEmail({
     `Timed out after ${timeoutMs}ms waiting for verification email to ${targetEmail} in Mailpit (${mailpitBase})`,
   );
 }
+
+/**
+ * Poll Mailpit API until an electronic ticket email addressed to `recipientEmail` arrives,
+ * returning its HTML/text content and fetched inline/attached PNG QR parts.
+ * @param {{
+ *   recipientEmail: string,
+ *   timeoutMs?: number,
+ *   pollIntervalMs?: number,
+ * }} options
+ */
+export async function waitForTicketEmail({
+  recipientEmail,
+  timeoutMs = 35_000,
+  pollIntervalMs = 500,
+}) {
+  const mailpitBase = getMailpitUrl();
+  const targetEmail = recipientEmail.trim().toLowerCase();
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const listRes = await fetch(`${mailpitBase}/api/v1/messages`);
+    if (listRes.ok) {
+      const data = await listRes.json();
+      const messages = Array.isArray(data?.messages) ? data.messages : [];
+      const matches = messages.filter(
+        (msg) =>
+          Array.isArray(msg.To) &&
+          msg.To.some(
+            (rcpt) =>
+              typeof rcpt?.Address === "string" &&
+              rcpt.Address.trim().toLowerCase() === targetEmail,
+          ),
+      );
+
+      if (matches.length > 0 && matches[0]?.ID) {
+        const detailRes = await fetch(
+          `${mailpitBase}/api/v1/message/${encodeURIComponent(matches[0].ID)}`,
+        );
+        if (detailRes.ok) {
+          const detail = await detailRes.json();
+          const inlineParts = Array.isArray(detail.Inline) ? detail.Inline : [];
+          const attachmentParts = Array.isArray(detail.Attachments)
+            ? detail.Attachments
+            : [];
+          const allParts = [...inlineParts, ...attachmentParts];
+          const pngParts = [];
+          for (const part of allParts) {
+            if (
+              typeof part?.ContentType === "string" &&
+              part.ContentType.toLowerCase().includes("image/png") &&
+              part.PartID
+            ) {
+              const partRes = await fetch(
+                `${mailpitBase}/api/v1/message/${encodeURIComponent(matches[0].ID)}/part/${encodeURIComponent(part.PartID)}`,
+              );
+              if (partRes.ok) {
+                const bytes = Buffer.from(await partRes.arrayBuffer());
+                pngParts.push({
+                  partId: part.PartID,
+                  contentId: part.ContentID ?? "",
+                  contentType: part.ContentType,
+                  bytes,
+                });
+              }
+            }
+          }
+
+          return {
+            messageId: matches[0].ID,
+            totalMatchingMessages: matches.length,
+            subject: detail.Subject ?? "",
+            text: typeof detail.Text === "string" ? detail.Text : "",
+            html: typeof detail.HTML === "string" ? detail.HTML : "",
+            inlineParts,
+            attachmentParts,
+            pngParts,
+          };
+        }
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+  }
+
+  throw new Error(
+    `Timed out after ${timeoutMs}ms waiting for ticket email to ${targetEmail} in Mailpit (${mailpitBase})`,
+  );
+}

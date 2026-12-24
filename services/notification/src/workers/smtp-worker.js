@@ -1,13 +1,18 @@
 import nodemailer from "nodemailer";
-import { createNotificationRepository } from "../repositories/notification-repository.js";
+import {
+  computeTicketReplayExpiresAt,
+  createNotificationRepository,
+} from "../repositories/notification-repository.js";
 import {
   buildJobMessageId,
-  renderEmailVerificationTemplate,
+  renderNotificationTemplate,
 } from "../services/email-template.js";
 import {
   decryptPayloadFromBytes,
   parseEncryptionKey,
 } from "../services/payload-crypto.js";
+
+export { computeTicketReplayExpiresAt };
 
 export const SMTP_RETRY_DELAYS_SECONDS = Object.freeze([30, 120, 300]);
 
@@ -87,6 +92,9 @@ export function sanitizeSmtpErrorSummary(err) {
   const redacted = rawMessage
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
     .replace(/https?:\/\/\S+/gi, "[url]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [token]")
+    .replace(/\btkt_[A-Za-z0-9_-]+/g, "[token]")
+    .replace(/\b[0-9a-fA-F]{48,}\b/g, "[secret]")
     .replace(/[\r\n\t]+/g, " ")
     .trim();
 
@@ -162,6 +170,9 @@ export function createSmtpWorker({
   let stopping = false;
 
   async function processNext() {
+    if (typeof repo.scrubExpiredReplayPayloads === "function") {
+      await repo.scrubExpiredReplayPayloads();
+    }
     const claimed = await repo.claimNextDueJob({ leaseSeconds, maxAttempts });
     if (claimed.kind === "empty") {
       return { processed: false, outcome: "idle" };
@@ -182,12 +193,9 @@ export function createSmtpWorker({
     let rendered;
     try {
       payload = decryptPayloadFromBytes(job.payload_ciphertext, keySpec, aad);
-      const invitation = job.template_type === "operational_invitation";
-      rendered = renderEmailVerificationTemplate({
-        invitation,
-        fullName: payload.data.fullName,
-        verificationUrl: invitation ? payload.data.activationUrl : payload.data.verificationUrl,
-        expiresInHours: payload.data.expiresInHours,
+      rendered = await renderNotificationTemplate({
+        templateType: job.template_type,
+        data: payload.data,
         appOrigin: config.APP_ORIGIN,
       });
     } catch (err) {
@@ -199,20 +207,27 @@ export function createSmtpWorker({
         errorSummary: sanitizeSmtpErrorSummary(err),
         nextStatus: "failed_terminal",
         scrubCiphertext: true,
+        forceScrub: true,
       });
       return { processed: true, outcome: "failed_terminal", id: job.id };
     }
 
     try {
+      /** @type {Record<string, any>} */
+      const mailOptions = {
+        from: config.EMAIL_FROM,
+        to: payload.recipientEmail,
+        subject: rendered.subject,
+        text: rendered.text,
+        html: rendered.html,
+        messageId,
+      };
+      if (Array.isArray(rendered.attachments) && rendered.attachments.length > 0) {
+        mailOptions.attachments = rendered.attachments;
+      }
+
       const info = await withTimeout(
-        activeMailer.sendMail({
-          from: config.EMAIL_FROM,
-          to: payload.recipientEmail,
-          subject: rendered.subject,
-          text: rendered.text,
-          html: rendered.html,
-          messageId,
-        }),
+        activeMailer.sendMail(mailOptions),
         timeoutMs,
       );
 

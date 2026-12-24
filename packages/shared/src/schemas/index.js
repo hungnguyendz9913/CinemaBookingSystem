@@ -1,9 +1,6 @@
 import { z } from "zod";
-import {
-  ERROR_CODES,
-  NOTIFICATION_TEMPLATE_TYPES,
-  ROLE_LIST,
-} from "../contracts/index.js";
+import { ERROR_CODES, ROLE_LIST } from "../contracts/index.js";
+import { emailSchema, instantSchema } from "./primitives.js";
 import {
   hasControlCharacters,
   validateLoginPasswordBytes,
@@ -73,7 +70,7 @@ export const screeningRoomPageSchema = cinemaClusterPageSchema.extend({
   items: z.array(screeningRoomSchema),
 });
 
-export const emailSchema = z.string().trim().toLowerCase().email().max(255);
+export { emailSchema };
 
 export const fullNameSchema = z
   .string()
@@ -169,50 +166,58 @@ export const healthResponseSchema = z.object({
   status: z.enum(["ok", "degraded"]),
   service: z.string().min(1),
   db: z.enum(["up", "down"]),
-  timestamp: z.iso.datetime({ offset: true }),
+  timestamp: instantSchema,
 });
 
-export const notificationTemplateTypeSchema = z.enum(
-  NOTIFICATION_TEMPLATE_TYPES,
-);
-
-export const emailVerificationJobDataSchema = z.strictObject({
-  fullName: z.string().min(1).max(150),
-  verificationUrl: z.url(),
-  expiresInHours: z.number().int().positive().max(168),
-});
-
-const notificationJobEnvelope = z.strictObject({
-  deliveryId: z.uuid(),
-  recipientEmail: emailSchema,
-  userId: z.uuid().nullable().optional(),
-  sendBefore: z.iso.datetime({ offset: true }),
-});
-
-export const createNotificationJobRequestSchema = z.discriminatedUnion("templateType", [
-  notificationJobEnvelope.extend({
-    templateType: z.literal(NOTIFICATION_TEMPLATE_TYPES.EMAIL_VERIFICATION),
-    data: emailVerificationJobDataSchema,
-  }),
-  notificationJobEnvelope.extend({
-    templateType: z.literal(NOTIFICATION_TEMPLATE_TYPES.OPERATIONAL_INVITATION),
-    userId: z.uuid(),
-    data: z.strictObject({
-      fullName: z.string().min(1).max(150),
-      activationUrl: z.url(),
-      expiresInHours: z.literal(24),
-    }),
-  }),
-]);
-
-export const createNotificationJobResponseSchema = z.object({
-  deliveryId: z.uuid(),
-  status: z.literal("queued"),
-});
+export {
+  notificationTemplateTypeSchema,
+  notificationJobStatusSchema,
+  emailVerificationJobDataSchema,
+  operationalInvitationJobDataSchema,
+  ticketEmailItemSchema,
+  ticketEmailJobDataSchema,
+  emailChangeConfirmationJobDataSchema,
+  credentialChangeNoticeJobDataSchema,
+  createNotificationJobRequestSchema,
+  createNotificationJobResponseSchema,
+  notificationJobStatusParamsSchema,
+  notificationJobStatusResponseSchema,
+} from "./notification.js";
 
 export { publishSeatMapSchema, seatMapLayoutSchema, seatMapIdempotencyKeySchema } from "./seat-map.js";
 export * from "./catalog.js";
+export * from "./discovery.js";
 export * from "./pricing.js";
+export * from "./payment.js";
+export * from "./share.js";
+
+export const checkoutContactSchema = z.strictObject({
+  fullName: z.string().trim().min(1).max(150),
+  email: emailSchema,
+  phone: z
+    .string()
+    .max(30)
+    .transform((value) => value.trim().replace(/[ ()-]/g, ""))
+    .pipe(z.string().regex(/^\+?[0-9]{7,15}$/))
+    .nullable()
+    .default(null),
+});
+export const checkoutPatchSchema = z
+  .strictObject({
+    expectedVersion: z.string().min(1),
+    contact: checkoutContactSchema.optional(),
+    concessions: z
+      .array(z.strictObject({ comboId: z.uuid().toLowerCase(), quantity: z.int().min(0).max(2147483647) }))
+      .optional(),
+  })
+  .refine((input) => input.contact !== undefined || input.concessions !== undefined)
+  .refine(
+    ({ concessions = [] }) => new Set(concessions.map((item) => item.comboId)).size === concessions.length,
+  );
+export const checkoutConfirmationSchema = z.strictObject({
+  expectedVersion: z.string().min(1),
+  reviewVersion: z.string().min(1),
+});
 
 export const adminUserStatusSchema = z.enum(["pending", "active", "locked"]);
 export const adminUserListQuerySchema = cinemaClusterListQuerySchema.extend({

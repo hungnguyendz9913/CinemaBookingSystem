@@ -16,6 +16,7 @@
  *   user: AuthUser | null,
  *   lastReason: string | null,
  *   refreshBlocked: boolean,
+ *   preserveReturnTo?: boolean,
  * }} AuthState
  */
 
@@ -128,6 +129,7 @@ export function authReducer(state, action) {
         user: null,
         lastReason: "logout_failed",
         refreshBlocked: true,
+        ...(action.payload?.preserveReturnTo ? { preserveReturnTo: true } : {}),
       };
     }
 

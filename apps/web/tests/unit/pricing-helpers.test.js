@@ -1,3 +1,9 @@
+import { pendingCreates } from "../../src/features/pricing/pending-create.js";
+import {
+  planPatch,
+  pendingPatch,
+  confirmsPatch,
+} from "../../src/features/pricing/editor-consistency.js";
 import { describe, expect, it, vi } from "vitest";
 import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
 import { ApiError } from "../../src/features/auth/api.js";
@@ -534,5 +540,133 @@ describe("apps/web pricing & combo helper functions", () => {
       scannedCount: 200,
       totalItems: 350,
     });
+  });
+});
+
+describe("Pricing consistency (#57)", () => {
+  it("R1 treats criteria as one atomic field", () => {
+    const a = { criteria: { format: "2d", dayType: null }, active: true };
+    const b = { criteria: { format: "3d", dayType: null }, active: true };
+    expect(planPatch(a, b, { ...a, active: false })).toEqual({
+      criteria: b.criteria,
+    });
+    expect(
+      planPatch(a, b, { criteria: { format: "2d", dayType: "weekday" } }),
+    ).toBeNull();
+  });
+  it("R6 refuses a stale completion after reconciliation and a subsequent edit", () => {
+    const key = "test:patch:late";
+    const first = pendingPatch(key);
+    const second = pendingPatch(key);
+    try {
+      first.save({ name: "Earlier" });
+      expect(confirmsPatch(second.read(), { name: "Old" })).toBe(false);
+      second.save(null);
+      second.save({ name: "Later" });
+      first.save(null);
+      expect(second.read()).toEqual({ name: "Later" });
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+});
+
+describe("Pending create migration (#57)", () => {
+  const a = { name: "First", description: "", unitPriceVnd: "70000" },
+    b = { ...a, name: "Second" };
+  const store = (key) =>
+    pendingCreates(
+      key,
+      comboFormSchema,
+      parseComboFormToPayload,
+      matchesSubmittedCombo,
+    );
+  it.each(["first", "second"])(
+    "R6 deduplicates across stores and retires only the %s attempt",
+    (which) => {
+      const key = "pending-" + which;
+      sessionStorage.setItem(
+        key,
+        JSON.stringify([a, { ...b, name: " second " }]),
+      );
+      localStorage.setItem(key, JSON.stringify([b]));
+      const attempts = store(key);
+      expect(attempts.find(parseComboFormToPayload(a))).toBeTruthy();
+      attempts.remove(parseComboFormToPayload(which === "first" ? a : b));
+      expect(JSON.parse(localStorage.getItem(key))).toEqual([
+        which === "first" ? b : a,
+      ]);
+      expect(sessionStorage.getItem(key)).toBeNull();
+      localStorage.removeItem(key);
+    },
+  );
+  it("R6 reads the legacy form even when the newer store is malformed", () => {
+    const key = "pending-corrupt";
+    sessionStorage.setItem(key, JSON.stringify(a));
+    localStorage.setItem(key, "{");
+    expect(store(key).latest()).toEqual(parseComboFormToPayload(a));
+    sessionStorage.removeItem(key);
+    localStorage.removeItem(key);
+  });
+  it("R6 retains the legacy copy if persisting the combined list fails", () => {
+    const key = "pending-quota";
+    sessionStorage.setItem(key, JSON.stringify(a));
+    localStorage.setItem(key, JSON.stringify([b]));
+    const spy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("Quota");
+      });
+    try {
+      store(key).add({ ...a, name: "Third" });
+      expect(sessionStorage.getItem(key)).not.toBeNull();
+      expect(store(key).find(parseComboFormToPayload(a))).toBeTruthy();
+      expect(store(key).find(parseComboFormToPayload(b))).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    }
+  });
+  it("R6 keeps removed attempts retired when localStorage writes fail", () => {
+    const key = "pending-remove-quota";
+    sessionStorage.setItem(key, JSON.stringify(a));
+    localStorage.setItem(key, JSON.stringify([b]));
+    const setSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("Quota");
+      });
+    const removeSpy = vi
+      .spyOn(Storage.prototype, "removeItem")
+      .mockImplementation(() => {
+        throw new Error("Blocked");
+      });
+    try {
+      const attempts = store(key);
+      attempts.remove(parseComboFormToPayload(a));
+      expect(attempts.find(parseComboFormToPayload(a))).toBeNull();
+      expect(attempts.find(parseComboFormToPayload(b))).toBeTruthy();
+      attempts.remove(parseComboFormToPayload(b));
+      expect(attempts.find(parseComboFormToPayload(b))).toBeNull();
+      expect(attempts.latest()).toBeNull();
+    } finally {
+      setSpy.mockRestore();
+      removeSpy.mockRestore();
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    }
+  });
+  it("R6 ignores malformed pendingPatch entries instead of blocking saves", () => {
+    const key = "test:patch:malformed";
+    try {
+      localStorage.setItem(key, "{}");
+      const attempt = pendingPatch(key);
+      expect(attempt.read()).toBeNull();
+      expect(attempt.save({ name: "Fresh" })).toBe(true);
+      expect(attempt.read()).toEqual({ name: "Fresh" });
+    } finally {
+      localStorage.removeItem(key);
+    }
   });
 });

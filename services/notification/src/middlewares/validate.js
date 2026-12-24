@@ -22,18 +22,37 @@ export function requireJsonContentType(req, _res, next) {
 }
 
 /**
+ * Validate a request property (`body` or `params`) against a Zod schema, forwarding ZodError (422).
+ * @param {"body" | "params"} part
+ * @param {import("zod").ZodTypeAny} schema
+ * @returns {import("express").RequestHandler}
+ */
+function validateRequestPart(part, schema) {
+  return function validatePartMiddleware(req, _res, next) {
+    const parsed = schema.safeParse(req[part]);
+    if (!parsed.success) {
+      next(parsed.error);
+      return;
+    }
+    req[part] = /** @type {any} */ (parsed.data);
+    next();
+  };
+}
+
+/**
  * Validate req.body against a Zod schema, forwarding ZodError (mapped to 422 VALIDATION_ERROR).
  * @param {import("zod").ZodTypeAny} schema
  * @returns {import("express").RequestHandler}
  */
 export function validateBody(schema) {
-  return function validateBodyMiddleware(req, _res, next) {
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
-      next(parsed.error);
-      return;
-    }
-    req.body = parsed.data;
-    next();
-  };
+  return validateRequestPart("body", schema);
+}
+
+/**
+ * Validate req.params against a Zod schema, forwarding ZodError (mapped to 422 VALIDATION_ERROR).
+ * @param {import("zod").ZodTypeAny} schema
+ * @returns {import("express").RequestHandler}
+ */
+export function validateParams(schema) {
+  return validateRequestPart("params", schema);
 }

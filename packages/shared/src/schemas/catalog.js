@@ -4,11 +4,11 @@ import {
   hasControlCharacters,
   normalizeGenreName,
 } from "../formatters/index.js";
+import { createListQuerySchema } from "./query-helpers.js";
 
 const INT32_MAX = 2_147_483_647;
 const MAX_POSTER_URL_LENGTH = 500;
 const VERSION_SEGMENT_PATTERN = /^v\d+$/;
-const INT_STRING_PATTERN = /^-?\d+$/;
 
 export const catalogStatusSchema = z.enum(CATALOG_STATUS_LIST);
 
@@ -100,50 +100,6 @@ export function createPosterUrlSchema(cloudName) {
     (value) => isValidCloudinaryPosterUrl(value, cloudName),
     { message: "Invalid Cloudinary poster URL" },
   );
-}
-
-/**
- * Strictly parse integer query params from strings or numbers without accepting booleans/floats.
- * @param {number} defaultValue
- * @param {number} [maxValue]
- */
-function createIntQuerySchema(defaultValue, maxValue) {
-  let intSchema = z.number().int().min(1);
-  if (typeof maxValue === "number") {
-    intSchema = intSchema.max(maxValue);
-  }
-
-  return z.preprocess((raw) => {
-    if (raw === undefined) {
-      return defaultValue;
-    }
-    if (typeof raw === "number") {
-      return raw;
-    }
-    if (typeof raw === "string") {
-      const trimmed = raw.trim();
-      if (!INT_STRING_PATTERN.test(trimmed)) {
-        return Number.NaN;
-      }
-      return Number(trimmed);
-    }
-    return raw;
-  }, intSchema);
-}
-
-const searchQuerySchema = z.string().trim().min(1).max(100);
-
-/**
- * Create a strict paginated list query schema sharing `page`, `pageSize`, and `q` rules.
- * @param {Record<string, import("zod").ZodTypeAny>} [extraShape]
- */
-function createListQuerySchema(extraShape = {}) {
-  return z.strictObject({
-    page: createIntQuerySchema(1),
-    pageSize: createIntQuerySchema(20, 100),
-    q: searchQuerySchema.optional(),
-    ...extraShape,
-  });
 }
 
 /**

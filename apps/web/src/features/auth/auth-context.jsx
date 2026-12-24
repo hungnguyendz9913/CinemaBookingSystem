@@ -4,12 +4,17 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
 } from "react";
 import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
 import { defaultAuthApi } from "./api.js";
+import {
+  registerRouterBridge,
+  unregisterRouterBridge,
+} from "./router-bridge.js";
 import {
   AUTH_ACTIONS,
   authReducer,
@@ -48,10 +53,22 @@ export function AuthSessionProvider({
   const stateRef = useRef(state);
   const accessTokenRef = useRef(initialState.accessToken);
   const activeUserRef = useRef(initialState.user ?? null);
+  // Tracks all session boundaries (including cross-tab logins) to invalidate stale refreshes/requests.
   const sessionGenerationRef = useRef(0);
+  // Tracks only operations that truly supersede an executing login (logout, revocation/clear, or a newer local login).
+  const loginInvalidationGenerationRef = useRef(0);
+  const bridgeIdRef = useRef(Symbol("auth-router-bridge"));
+  /** @type {import("react").MutableRefObject<Set<() => void>>} */
+  const authReadyWaitersRef = useRef(new Set());
   useEffect(() => {
     stateRef.current = state;
     activeUserRef.current = state.user ?? null;
+    if (state.status !== "idle" && state.status !== "checking") {
+      for (const resolve of authReadyWaitersRef.current) {
+        resolve();
+      }
+      authReadyWaitersRef.current.clear();
+    }
   }, [state]);
 
   const dispatchState = useCallback(
@@ -67,26 +84,45 @@ export function AuthSessionProvider({
   const applyAuthenticatedSession = useCallback(
     /**
      * @param {any} session
-     * @param {{ expectedGeneration?: number }} [options]
+     * @param {{
+     *   expectedGeneration?: number,
+     *   expectedLoginGeneration?: number,
+     *   forceBumpGeneration?: boolean,
+     * }} [options]
      */
     (session, options = {}) => {
-      const { expectedGeneration } = options;
+      const {
+        expectedGeneration,
+        expectedLoginGeneration,
+        forceBumpGeneration = false,
+      } = options;
       if (
         expectedGeneration !== undefined &&
         expectedGeneration !== sessionGenerationRef.current
       ) {
         return false;
       }
+      if (
+        expectedLoginGeneration !== undefined &&
+        expectedLoginGeneration !== loginInvalidationGenerationRef.current
+      ) {
+        return false;
+      }
       if (!session?.accessToken) {
         return false;
       }
+      const prevUser = activeUserRef.current;
       const nextUser = session.user ?? null;
+      const identityChanged = hasAuthIdentityChanged(prevUser, nextUser);
+      const newlyAuthenticated = !prevUser && Boolean(nextUser);
       // Protected queries may start as their route mounts. Make the new
       // credential available before dispatch and before cache observers run.
       accessTokenRef.current = session.accessToken;
-      if (hasAuthIdentityChanged(activeUserRef.current, nextUser)) {
-        sessionGenerationRef.current += 1;
+      if (identityChanged) {
         queryClient.clear();
+      }
+      if (identityChanged || newlyAuthenticated || forceBumpGeneration) {
+        sessionGenerationRef.current += 1;
       }
       dispatchState({ type: AUTH_ACTIONS.AUTHENTICATED, payload: session });
       return true;
@@ -95,9 +131,10 @@ export function AuthSessionProvider({
   );
 
   const clearPrivateState = useCallback(
-    (reason, { bumpGeneration = true } = {}) => {
+    (reason, { bumpGeneration = true, preserveReturnTo = false } = {}) => {
       if (bumpGeneration) {
         sessionGenerationRef.current += 1;
+        loginInvalidationGenerationRef.current += 1;
       }
       activeUserRef.current = null;
       accessTokenRef.current = null;
@@ -107,7 +144,10 @@ export function AuthSessionProvider({
       } else if (reason === "logout") {
         dispatchState({ type: AUTH_ACTIONS.LOGGED_OUT });
       } else if (reason === "logout_failed") {
-        dispatchState({ type: AUTH_ACTIONS.LOGOUT_FAILED });
+        dispatchState({
+          type: AUTH_ACTIONS.LOGOUT_FAILED,
+          payload: { preserveReturnTo },
+        });
       } else {
         dispatchState({
           type: AUTH_ACTIONS.UNAUTHENTICATED,
@@ -119,14 +159,25 @@ export function AuthSessionProvider({
   );
 
   const coordinatorRef = useRef(null);
+  const refreshSessionRef = useRef(
+    /** @type {(() => Promise<any>) | null} */ (null),
+  );
   const getCoordinator = useCallback(() => {
     if (coordinatorRef.current === null) {
       coordinatorRef.current = createRefreshCoordinator({
         onExternalSession: (session) => {
           applyAuthenticatedSession(session);
         },
+        onExternalAuthenticated: (session) => {
+          applyAuthenticatedSession(session, { forceBumpGeneration: true });
+        },
         onExternalCleared: (reason) => {
           clearPrivateState(reason);
+        },
+        onExternalLoginFailed: () => {
+          if (stateRef.current.status === "checking") {
+            void refreshSessionRef.current?.();
+          }
         },
       });
     }
@@ -184,6 +235,10 @@ export function AuthSessionProvider({
     }
   }, [applyAuthenticatedSession, authApi, clearPrivateState, dispatchState, getCoordinator]);
 
+  useEffect(() => {
+    refreshSessionRef.current = refreshSession;
+  }, [refreshSession]);
+
   // Guard against React 19 StrictMode double-effect on initial mount so only one /refresh runs.
   const bootstrapStartedRef = useRef(false);
   useEffect(() => {
@@ -197,34 +252,86 @@ export function AuthSessionProvider({
 
   const login = useCallback(
     async ({ email, password }) => {
-      const loginGeneration = ++sessionGenerationRef.current;
-      const session = await authApi.login({ email, password });
-      if (loginGeneration !== sessionGenerationRef.current) {
-        return session;
-      }
-      applyAuthenticatedSession(session, {
-        expectedGeneration: loginGeneration,
-      });
-      getCoordinator().broadcastSession(session);
-      return session;
+      sessionGenerationRef.current += 1;
+      /** @type {number | undefined} */
+      let activeLoginGeneration;
+      return getCoordinator().coordinateLogin(
+        () => {
+          sessionGenerationRef.current += 1;
+          activeLoginGeneration = ++loginInvalidationGenerationRef.current;
+          return authApi.login({ email, password });
+        },
+        (session) => {
+          if (
+            activeLoginGeneration === undefined ||
+            activeLoginGeneration !== loginInvalidationGenerationRef.current
+          ) {
+            return false;
+          }
+          return applyAuthenticatedSession(session, {
+            expectedLoginGeneration: activeLoginGeneration,
+            forceBumpGeneration: true,
+          });
+        },
+      );
     },
     [applyAuthenticatedSession, authApi, getCoordinator],
   );
 
-  const logout = useCallback(async () => {
-    sessionGenerationRef.current += 1;
-    try {
-      await getCoordinator().coordinateLogout(() => authApi.logout());
-      getCoordinator().broadcastCleared("logout");
-      clearPrivateState("logout", { bumpGeneration: false });
-    } catch (err) {
-      // Fail-closed locally (wipe RAM + cache + block silent refresh), notify sibling tabs,
-      // and propagate server-side failure explicitly instead of reporting a successful logout.
-      getCoordinator().broadcastCleared("logout_failed");
-      clearPrivateState("logout_failed", { bumpGeneration: false });
-      throw err;
-    }
-  }, [authApi, clearPrivateState, getCoordinator]);
+  const logout = useCallback(
+    /** @param {{ reason?: string, preserveReturnTo?: boolean }} [options] */
+    async (options = {}) => {
+      const reason =
+        typeof options?.reason === "string" && options.reason
+          ? options.reason
+          : "logout";
+      const preserveReturnTo = Boolean(options?.preserveReturnTo);
+      sessionGenerationRef.current += 1;
+      loginInvalidationGenerationRef.current += 1;
+      try {
+        await getCoordinator().coordinateLogout(() => authApi.logout());
+        getCoordinator().broadcastCleared(reason);
+        clearPrivateState(reason, { bumpGeneration: false });
+      } catch (err) {
+        // Fail-closed locally (wipe RAM + cache + block silent refresh), notify sibling tabs,
+        // and propagate server-side failure explicitly instead of reporting a successful logout.
+        getCoordinator().broadcastCleared("logout_failed");
+        clearPrivateState("logout_failed", {
+          bumpGeneration: false,
+          preserveReturnTo,
+        });
+        throw err;
+      }
+    },
+    [authApi, clearPrivateState, getCoordinator],
+  );
+
+  const clearOnUnauthorizedError = useCallback(
+    (err) => {
+      if (err?.status !== 401) {
+        return;
+      }
+      const code = err?.code;
+      if (
+        code === ERROR_CODES.AUTH_SESSION_REVOKED ||
+        code === ERROR_CODES.AUTH_UNAUTHORIZED ||
+        code === ERROR_CODES.AUTH_TOKEN_REUSED ||
+        code === ERROR_CODES.AUTH_TOKEN_EXPIRED ||
+        !code
+      ) {
+        const reason =
+          typeof code === "string" && code ? code.toLowerCase() : "unauthorized";
+        if (
+          code === ERROR_CODES.AUTH_SESSION_REVOKED ||
+          code === ERROR_CODES.AUTH_TOKEN_REUSED
+        ) {
+          getCoordinator().broadcastCleared(reason);
+        }
+        clearPrivateState(reason);
+      }
+    },
+    [clearPrivateState, getCoordinator],
+  );
 
   const authorizedRequest = useCallback(
     async (path, options = {}) => {
@@ -242,34 +349,83 @@ export function AuthSessionProvider({
             renewed?.accessToken &&
             requestGeneration === sessionGenerationRef.current
           ) {
-            return authApi.requestAuthorized(path, options, renewed.accessToken);
+            try {
+              return await authApi.requestAuthorized(
+                path,
+                options,
+                renewed.accessToken,
+              );
+            } catch (retryErr) {
+              if (requestGeneration !== sessionGenerationRef.current) {
+                throw retryErr;
+              }
+              clearOnUnauthorizedError(retryErr);
+              throw retryErr;
+            }
           }
           throw err;
         }
-        if (
-          err?.status === 401 &&
-          (err?.code === ERROR_CODES.AUTH_SESSION_REVOKED ||
-            err?.code === ERROR_CODES.AUTH_UNAUTHORIZED ||
-            err?.code === ERROR_CODES.AUTH_TOKEN_REUSED)
-        ) {
-          const reason = err.code.toLowerCase();
-          if (
-            err.code === ERROR_CODES.AUTH_SESSION_REVOKED ||
-            err.code === ERROR_CODES.AUTH_TOKEN_REUSED
-          ) {
-            getCoordinator().broadcastCleared(reason);
-          }
-          clearPrivateState(reason);
-        }
+        clearOnUnauthorizedError(err);
         throw err;
       }
     },
-    [authApi, clearPrivateState, getCoordinator, refreshSession],
+    [authApi, clearOnUnauthorizedError, refreshSession],
   );
 
   const clearLastReason = useCallback(() => {
     dispatchState({ type: AUTH_ACTIONS.CLEAR_REASON });
   }, [dispatchState]);
+
+  const authorizedRequestRef = useRef(authorizedRequest);
+  const authApiRef = useRef(authApi);
+  useLayoutEffect(() => {
+    authorizedRequestRef.current = authorizedRequest;
+    authApiRef.current = authApi;
+  }, [authorizedRequest, authApi]);
+
+  useLayoutEffect(() => {
+    const id = bridgeIdRef.current;
+    registerRouterBridge({
+      id,
+      queryClient,
+      getAuth: () => ({
+        status: stateRef.current.status,
+        user: stateRef.current.user,
+        isChecking:
+          stateRef.current.status === "idle" ||
+          stateRef.current.status === "checking",
+        authorizedRequest: authorizedRequestRef.current,
+        authApi: authApiRef.current,
+      }),
+      waitUntilAuthReady: (signal) => {
+        if (
+          stateRef.current.status !== "idle" &&
+          stateRef.current.status !== "checking"
+        ) {
+          return Promise.resolve();
+        }
+        return new Promise((resolve, reject) => {
+          if (signal?.aborted) {
+            reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+            return;
+          }
+          function onReady() {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+          }
+          function onAbort() {
+            authReadyWaitersRef.current.delete(onReady);
+            reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+          }
+          authReadyWaitersRef.current.add(onReady);
+          signal?.addEventListener("abort", onAbort, { once: true });
+        });
+      },
+    });
+    return () => {
+      unregisterRouterBridge(id);
+    };
+  }, [queryClient]);
 
   const value = useMemo(
     () => ({

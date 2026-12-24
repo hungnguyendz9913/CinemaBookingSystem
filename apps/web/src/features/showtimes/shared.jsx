@@ -1,7 +1,6 @@
 import { Link } from "react-router";
-import { Alert } from "../../components/ui/alert.jsx";
+import { ApiErrorFeedback } from "../../components/ui/api-error-feedback.jsx";
 import { Badge } from "../../components/ui/badge.jsx";
-import { Button } from "../../components/ui/button.jsx";
 import { cn } from "../../lib/cn.js";
 import { statuses } from "./data.js";
 
@@ -52,21 +51,13 @@ export function ShowLink({
 export function LoadingOrError({ query, target }) {
   if (query.isPending) return <p role="status">Đang tải {target}…</p>;
   if (!query.isError) return null;
+  const isNotFound = query.error?.status === 404;
   return (
-    <Alert variant="error">
-      <p>
-        {query.error?.status === 404
-          ? "Không tìm thấy " + target + "."
-          : "Không thể tải " + target + "."}
-      </p>
-      <Button
-        className="mt-2"
-        size="compact"
-        variant="outline"
-        onClick={() => void query.refetch()}
-      >
-        Thử lại
-      </Button>
-    </Alert>
+    <ApiErrorFeedback
+      compact
+      error={query.error}
+      title={isNotFound ? `Không tìm thấy ${target}.` : undefined}
+      onRetry={() => void query.refetch()}
+    />
   );
 }

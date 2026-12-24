@@ -569,7 +569,7 @@ flowchart LR
 ```
 
 - **Primary interactive path (CSR — `React SPA`):** All discovery, live seat maps (`EXT-01` WebSocket + REST fallback), checkout (`SCR-BKG-01`–`08`), LLM assistant drawer (`EXT-03`), customer account pages, and Staff/Manager/Admin operations run in the client-side React SPA using React Router 8 Data Router (`loader`/`action`, route `lazy()` splitting) and TanStack Query 5 against Core JSON APIs.
-- **Public sharing path (SSR — `Core` public renderer):** When a `Guest` (shared-link recipient) or `Social Platform Crawler` (Facebook, Zalo) opens a public sharing URL (movie/showtime share link), `Core` queries only published public movie/showtime catalog fields from `Core DB`, filters through a strict public DTO allowlist, HTML-escapes all untrusted strings (`SEC-04`), and renders lightweight HTML containing Open Graph tags (`og:title`, `og:description`, `og:image`, canonical URL) plus a deep link into the corresponding CSR discovery/booking route on the `React SPA`.
+- **Public sharing path (SSR — `Core` public renderer):** When a `Guest` (shared-link recipient) or `Social Platform Crawler` (Facebook, Zalo) opens a public sharing URL (`/share/movies/:id` or `/share/showtimes/:id`), `Core` queries only published public movie/showtime catalog fields from `Core DB`, filters through a strict public DTO allowlist, HTML-escapes all untrusted strings (`SEC-04`), and renders lightweight HTML containing Open Graph tags (`og:title`, `og:description`, `og:image`, `og:url`, canonical URL) plus a deep link into the corresponding CSR discovery/booking route (`/movies/:id` or `/showtimes/:id/seats`) on the `React SPA`.
 
 | Aspect | Main Application (`CSR` — `React SPA`) | Public Sharing Page (`SSR` — `Core`) |
 | --- | --- | --- |
@@ -2423,8 +2423,7 @@ service-to-service traffic remains REST/JSON. No authenticated personal/booking
 data is embedded in share HTML or public caches. Do not replace the main SPA
 with Next.js or React Router framework mode.
 
-No measurements have been collected; these are acceptance targets and a proposed
-measurement plan, not performance claims.
+Measured Cold/Warm Playwright (`N = 5`) and Desktop Lighthouse results for both movie (`/movies/:id` vs. `/share/movies/:id`) and showtime (`/showtimes/:id/seats` vs. `/share/showtimes/:id`) page types are recorded in [doc/csr-ssr-evaluation.md](csr-ssr-evaluation.md) (reproducible via `scripts/benchmark-csr-ssr.js` and `scripts/benchmark-lighthouse.js`).
 
 ### 10.3 Architecture-level testing strategy (`QA-01`–`QA-07`)
 
@@ -2524,7 +2523,7 @@ remaining specifications, deployment checks, and policy decisions.
 
 ### `AD-09`: CSR for Primary SPA with SSR Scoped Strictly to Public Sharing Pages
 - **Context:** `ARC-01` requires a React CSR SPA (`React Router 8` Data Router) and explicitly forbids Next.js / React Router framework mode for the main app, while requiring SSR link previews (`Facebook`/`Zalo` crawlers) and measured CSR vs. SSR comparison data (`§10.2`).
-- **Decision:** Keep the entire booking/auth/ops/admin product in the `Vite` React CSR SPA (`apps/web`), and serve lightweight SSR HTML pages (`/share/:id` with escaped public movie/showtime DTOs and Open Graph tags) directly from `Core` (`§3.3`).
+- **Decision:** Keep the entire booking/auth/ops/admin product in the `Vite` React CSR SPA (`apps/web`), and serve lightweight SSR HTML pages (`/share/movies/:id` and `/share/showtimes/:id` with escaped public movie/showtime DTOs, canonical URLs, and Open Graph tags) directly from `Core` (`§3.3`).
 - **Alternatives Considered:** Migrating to Next.js or React Router SSR framework mode. Rejected by `ARC-01`.
 - **Consequences / Trade-offs:** Satisfies crawler Open Graph previews and provides an apples-to-apples CSR/SSR benchmark surface (`§10.2`) using only the public DTO allowlist for cacheable sharing pages.
 

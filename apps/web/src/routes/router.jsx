@@ -3,7 +3,9 @@ import { ROLES } from "@cinema-booking-system/shared/contracts";
 import { PublicShell } from "../components/shells/public-shell.jsx";
 import { HomePage } from "../pages/home-page.jsx";
 import {
-  SystemErrorBoundary,
+  ForbiddenRoute,
+  OperationalErrorBoundary,
+  PublicErrorBoundary,
   SystemFeedbackPage,
 } from "../pages/system-feedback-page.jsx";
 import { WorkspacePlaceholderPage } from "../pages/workspace-placeholder-page.jsx";
@@ -16,23 +18,24 @@ import {
 /**
  * Create React Router v8 Data Router route tree with lazy route chunk splitting
  * per system-architecture.md §7.3 & sitemap.md §4.
- * @param {{ extraRoutes?: import("react-router").RouteObject[] }} [options]
+ * Register SCR-BKG-07 through bookingDetailRoute when its authorized loader and view are available.
+ * @param {{ extraRoutes?: import("react-router").RouteObject[], bookingDetailRoute?: import("react-router").NonIndexRouteObject }} [options]
  * @returns {import("react-router").RouteObject[]}
  */
-export function createAppRoutes({ extraRoutes = [] } = {}) {
+export function createAppRoutes({ extraRoutes = [], bookingDetailRoute } = {}) {
   return [
     {
       path: "/",
       Component: PublicShell,
-      ErrorBoundary: SystemErrorBoundary,
+      ErrorBoundary: PublicErrorBoundary,
       HydrateFallback: RouteLoadingFallback,
       children: [
         { index: true, Component: HomePage },
         {
-          path: "showtimes/:showtimeId/seats",
+          path: "movies/:movieId",
           lazy: async () => {
-            const { SeatSelectionRoute } = await import("../features/booking/seat-selection.jsx");
-            return { Component: SeatSelectionRoute };
+            const mod = await import("../pages/movie-detail-page.jsx");
+            return { Component: mod.MovieDetailPage };
           },
         },
         {
@@ -98,15 +101,67 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
             },
           ],
         },
-        {
-          path: "forbidden",
-          element: <SystemFeedbackPage mode="forbidden" />,
-        },
         ...extraRoutes,
         {
           path: "*",
           element: <SystemFeedbackPage mode="not_found" />,
         },
+      ],
+    },
+    {
+      lazy: async () => ({
+        Component: (await import("../components/shells/checkout-shell.jsx"))
+          .CheckoutShell,
+      }),
+      ErrorBoundary: PublicErrorBoundary,
+      HydrateFallback: RouteLoadingFallback,
+      children: [
+        {
+          path: "/showtimes/:showtimeId/seats",
+          lazy: async () => {
+            const { SeatSelectionRoute } = await import(
+              "../features/booking/seat-selection.jsx"
+            );
+            return { Component: SeatSelectionRoute };
+          },
+        },
+        ...["concessions", "review"].map((step) => ({
+          path: "/checkout/:bookingId/" + step,
+          lazy: async () => {
+            const [{ CheckoutRoute }, routeHandlers] = await Promise.all([
+              import("../features/booking/checkout.jsx"),
+              import("../features/booking/checkout-route.js"),
+            ]);
+            return {
+              Component: CheckoutRoute,
+              loader: routeHandlers.checkoutLoader,
+              action: routeHandlers.checkoutAction,
+              shouldRevalidate: routeHandlers.checkoutShouldRevalidate,
+            };
+          },
+        })),
+        ...["payment", "result"].map((step) => ({
+          path: "/checkout/:bookingId/" + step,
+          lazy: async () => {
+            const [{ PaymentCheckout }, route] = await Promise.all([
+              import("../features/booking/payment-checkout.jsx"),
+              import("../features/booking/payment-checkout-route.js"),
+            ]);
+            return {
+              Component: function CheckoutPaymentScreen() {
+                return (
+                  <PaymentCheckout
+                    hasBookingDetailRoute={Boolean(bookingDetailRoute)}
+                  />
+                );
+              },
+              loader: route.loadPaymentCheckout,
+            };
+          },
+        })),
+        ...(bookingDetailRoute
+          ? [{ ...bookingDetailRoute, path: "/bookings/:bookingId" }]
+          : []),
       ],
     },
     {
@@ -126,7 +181,7 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
           },
         };
       },
-      ErrorBoundary: SystemErrorBoundary,
+      ErrorBoundary: OperationalErrorBoundary,
       HydrateFallback: RouteLoadingFallback,
       children: [
         {
@@ -198,6 +253,10 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
             },
           ],
         },
+        {
+          path: "*",
+          element: <SystemFeedbackPage mode="not_found" />,
+        },
       ],
     },
     {
@@ -215,7 +274,7 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
           },
         };
       },
-      ErrorBoundary: SystemErrorBoundary,
+      ErrorBoundary: OperationalErrorBoundary,
       HydrateFallback: RouteLoadingFallback,
       children: [
         {
@@ -331,11 +390,21 @@ export function createAppRoutes({ extraRoutes = [] } = {}) {
             return { Component: mod.AdminUsersRoute };
           },
         },
+        {
+          path: "*",
+          element: <SystemFeedbackPage mode="not_found" />,
+        },
       ],
+    },
+    {
+      path: "/forbidden",
+      Component: ForbiddenRoute,
+      ErrorBoundary: PublicErrorBoundary,
     },
   ];
 }
 
-export function createWebRouter() {
-  return createBrowserRouter(createAppRoutes());
+/** @param {Parameters<typeof createAppRoutes>[0]} [options] */
+export function createWebRouter(options) {
+  return createBrowserRouter(createAppRoutes(options));
 }

@@ -64,7 +64,8 @@ For every RED step, record the test names, exact commands and observed assertion
 - [ ] 7.3 REFACTOR. Rerun the Admin and authentication component suites and the Compose invitation journey.
 - [x] 7.4 RED. Compare S2S-06 payload acceptance on the pre-merge branches. Record the missing invitation variant on main and the missing ticket variant on the old issue branch.
   - A Node probe loaded both actual Zod schemas. `operational_invitation` passed only the old issue branch and `ticket_e_tickets` passed only main at `af88db8`.
-- [ ] 7.5 GREEN. Integrate the approved invitation variant into #43's schema, validation, renderer and generalized Core relay. Verify invitation and ticket intake, delivery and existing status reads.
+- [x] 7.5 GREEN. Integrate the approved invitation variant into #43's schema, validation, renderer and generalized Core relay. Verify invitation and ticket intake, delivery and existing status reads.
+  - Core's relay unit suite passed with ticket, verification, credential notice and both invitation outbox formats. All 20 Notification integration tests passed on isolated PostgreSQL 17, including invitation deduplication, SMTP, scoped status lookup and electronic ticket delivery.
 - [ ] 7.6 REFACTOR. Regenerate both OpenAPI documents and run the Core, Notification and browser regressions on the integrated branch.
 
 ## Docker Desktop verification

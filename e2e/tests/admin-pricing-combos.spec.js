@@ -90,7 +90,8 @@ test.describe("Admin Pricing & Concession Combo E2E (UC-01, UC-18, FR-13)", () =
         .getByRole("button", { name: /kiểm tra trạng thái trên máy chủ/i })
         .click();
       const match = page.getByRole("link", { name: /mở bản ghi đã tồn tại/i });
-      if (!savedId) throw new Error("Missing ID in the committed POST response");
+      if (!savedId)
+        throw new Error("Missing ID in the committed POST response");
       await expect(match).toHaveAttribute(
         "href",
         `/admin/${kind}/${savedId}/edit`,
@@ -123,8 +124,98 @@ test.describe("Admin Pricing & Concession Combo E2E (UC-01, UC-18, FR-13)", () =
       await expect(page.getByLabel(label)).toHaveValue(name);
       await expect(page.getByLabel(label)).not.toBeEditable();
       await expect(save).toBeDisabled();
+
+      // Simulate an older open tab alongside an unrelated, newer pending create.
+      const newer = name + " another";
+      const key = await page.evaluate(
+        ({ name, newer }) => {
+          const key = Object.keys(localStorage).find(
+            (item) =>
+              item.startsWith("pricing:pending-") &&
+              localStorage.getItem(item)?.includes(name),
+          );
+          if (!key) throw new Error("Missing unresolved create");
+          const [original] = JSON.parse(localStorage.getItem(key));
+          sessionStorage.setItem(key, JSON.stringify(original));
+          localStorage.setItem(
+            key,
+            JSON.stringify([{ ...original, name: newer }]),
+          );
+          return key;
+        },
+        { name, newer },
+      );
+      await page.reload();
+      await expect(page.getByLabel(label)).toHaveValue(newer);
+      await expect
+        .poll(() => page.evaluate((key) => sessionStorage.getItem(key), key))
+        .toBeNull();
+      await page.reload();
+      await page
+        .getByRole("button", { name: /tạo (bảng giá|combo) khác/i })
+        .click();
+      await page.getByLabel(label).fill(name);
+      await save.click();
+      await expect(
+        page.getByText(/chưa xác định được kết quả lưu/i),
+      ).toBeVisible();
+      expect(posts).toBe(2);
     });
   }
+
+  test("SCR-ADM-12 reconciles another tab's lost price PATCH without losing this tab's draft", async ({
+    page,
+    context,
+  }) => {
+    await signInViaUi(page, {
+      email: "admin@cinema.local",
+      password: DEMO_PASSWORD,
+    });
+    await expect(page).toHaveURL(/\/admin\/cinemas/);
+    await page.goto("/admin/combos/new");
+    const original = "Two tabs " + Date.now();
+    await page.getByLabel(/tên combo/i).fill(original);
+    await page.getByLabel(/đơn giá/i).fill("70000");
+    await page.getByRole("button", { name: /lưu combo/i }).click();
+    await expect(page).toHaveURL(/\/admin\/combos\/[^/]+\/edit$/);
+
+    const peer = await context.newPage();
+    await peer.goto(page.url());
+    const draft = peer.getByLabel(/tên combo/i);
+    await expect(draft).toHaveValue(original);
+    await draft.fill(original + " draft");
+    await page.route("**/api/v1/admin/concession-combos/*", async (route) => {
+      if (route.request().method() !== "PATCH") return route.continue();
+      const result = await route.fetch();
+      expect(result.status()).toBe(200);
+      expect(await result.json()).toMatchObject({ unitPriceVnd: 85000 });
+      await route.fulfill({
+        status: 500,
+        json: { code: "INTERNAL_ERROR", message: "Lost response" },
+      });
+    });
+    await page.getByLabel(/đơn giá/i).fill("85000");
+    await page.getByRole("button", { name: /lưu combo/i }).click();
+    await expect(page.getByText(/chưa xác định được kết quả lưu/i)).toBeVisible();
+
+    const writes = [];
+    peer.on("request", (request) => {
+      if (request.method() === "PATCH") writes.push(request.postDataJSON());
+    });
+    const save = peer.getByRole("button", { name: /lưu combo/i });
+    await save.click();
+    await peer.getByRole("button", { name: /kiểm tra trạng thái trên máy chủ/i }).click();
+    await expect(peer.getByText(/các thay đổi chưa lưu vẫn được giữ/i)).toBeVisible();
+    await expect(draft).toHaveValue(original + " draft");
+    await expect(peer.getByLabel(/đơn giá/i)).toHaveValue("85000");
+    expect(writes).toHaveLength(0);
+    await save.click();
+    await expect(peer.getByText(/đã cập nhật combo/i)).toBeVisible();
+    expect(writes).toEqual([{ name: original + " draft" }]);
+    await peer.reload();
+    await expect(draft).toHaveValue(original + " draft");
+    await expect(peer.getByLabel(/đơn giá/i)).toHaveValue("85000");
+  });
 
   test("SCR-ADM-12 keeps drafts across lost archive and restore responses until explicit save", async ({
     page,
@@ -175,6 +266,16 @@ test.describe("Admin Pricing & Concession Combo E2E (UC-01, UC-18, FR-13)", () =
           .getByRole("button", { name: /xác nhận lưu trữ/i })
           .click();
       await expect(save).toBeDisabled();
+      await page
+        .getByRole("button", { name: /kiểm tra danh sách trước khi gửi lại/i })
+        .click();
+      const discard = page.getByRole("dialog");
+      await expect(discard).toContainText(/thay đổi chưa lưu/i);
+      await discard
+        .getByRole("button", { name: /tiếp tục chỉnh sửa/i })
+        .click();
+      await expect(label).toHaveValue(draft);
+      await expect(description).toHaveValue("Một bắp và hai nước");
       await page
         .getByRole("button", { name: /kiểm tra trạng thái trên máy chủ/i })
         .click();
@@ -259,6 +360,21 @@ test.describe("Admin Pricing & Concession Combo E2E (UC-01, UC-18, FR-13)", () =
     await expect(
       page.getByText(/cảnh báo trùng tiêu chí cùng độ ưu tiên/i),
     ).toBeVisible();
+
+    // R2. The previous entry was created by a successful save.
+    const createdUrl = page.url();
+    await page.getByRole("link", { name: /xem bảng giá xung đột #1/i }).click();
+    const editorName = page.getByLabel(/tên bảng giá/i);
+    await expect(editorName).toHaveValue(priceAName);
+    await editorName.fill("Chưa lưu");
+    await expect(editorName).toHaveValue("Chưa lưu");
+    await page.goBack();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.getByRole("button", { name: /tiếp tục chỉnh sửa/i }).click();
+    await expect(page.getByLabel(/tên bảng giá/i)).toHaveValue("Chưa lưu");
+    await page.goBack();
+    await page.getByRole("button", { name: /rời khỏi trang/i }).click();
+    await expect(page).toHaveURL(createdUrl);
 
     // 5. Return to SCR-ADM-09, search & confirm conflict badge, then edit priority to resolve
     await page.getByRole("link", { name: /quay lại danh sách/i }).click();

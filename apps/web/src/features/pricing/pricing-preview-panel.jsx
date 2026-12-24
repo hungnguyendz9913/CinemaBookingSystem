@@ -32,7 +32,6 @@ const SHOWTIME_PAGE_SIZE = 50;
  * @param {{
  *   selectedShowtimeId?: string,
  *   onSelectShowtimeId?: (id: string) => void,
- *   knownTables?: ReadonlyArray<any>,
  *   returnSearch?: string,
  *   standalone?: boolean,
  *   idPrefix?: string,
@@ -41,7 +40,6 @@ const SHOWTIME_PAGE_SIZE = 50;
 export function PricingPreviewPanel({
   selectedShowtimeId: controlledShowtimeId,
   onSelectShowtimeId,
-  knownTables = [],
   returnSearch = "",
   standalone = false,
   idPrefix = "pricing-preview",
@@ -98,10 +96,11 @@ export function PricingPreviewPanel({
 
   const resolution = previewQuery.data?.resolution ?? null;
   const previewTables = previewQuery.data?.items ?? [];
-  const tablesById = new Map([
-    ...knownTables.map((t) => /** @type {[string, any]} */ ([t.id, t])),
-    ...previewTables.map((t) => /** @type {[string, any]} */ ([t.id, t])),
-  ]);
+  // Winners can fall outside this page. A filtered list has a different
+  // snapshot, so only the preview response may supply names and prices.
+  const tablesById = new Map(
+    previewTables.map((t) => /** @type {[string, any]} */ ([t.id, t])),
+  );
 
   const effectiveLoading = previewQuery.isFetching;
   const effectiveError = previewQuery.error;

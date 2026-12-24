@@ -5,6 +5,9 @@ import { parseEnv } from "./config/env.js";
 import { createLogger } from "./config/logger.js";
 import { createDb } from "./db/knex.js";
 import { createOutboxWorker } from "./workers/outbox-worker.js";
+import { createCompensationDispatcher, createPaymentWorker } from "./workers/payment-worker.js";
+import { createPaymentClient } from "./services/payment-client.js";
+import { createTicketIntentWriter } from "./services/ticket-issuance.js";
 import { startSeatExpiryWorker } from "./workers/seat-expiry-worker.js";
 import { attachSeatFeed } from "./services/seat-feed.js";
 
@@ -18,9 +21,16 @@ export function startServer(rawEnv = process.env) {
   const config = parseEnv(rawEnv);
   const logger = createLogger({ level: config.LOG_LEVEL });
   const db = createDb(config.CORE_DATABASE_URL);
-  const app = createApp({ config, db, logger });
+  const writeTicketIntent = createTicketIntentWriter({ config });
+  const app = createApp({ config, db, logger, writeTicketIntent });
   const outboxWorker = createOutboxWorker({ db, config, logger });
   outboxWorker.start();
+  const paymentClient = config.PAYMENT_SERVICE_URL && config.PAYMENT_S2S_API_KEY
+    ? createPaymentClient(config) : undefined;
+  const paymentWorker = paymentClient && createPaymentWorker({ db, logger, client: paymentClient, writeTicketIntent });
+  const compensationDispatcher = paymentClient && createCompensationDispatcher({ db, logger, client: paymentClient });
+  paymentWorker?.start();
+  compensationDispatcher?.start();
   const stopSeatExpiryWorker = startSeatExpiryWorker({ db, logger });
 
   const server = app.listen(config.PORT, () => {
@@ -39,6 +49,8 @@ export function startServer(rawEnv = process.env) {
     }
     server.close(async () => {
       await stopSeatExpiryWorker();
+      await paymentWorker?.stop();
+      await compensationDispatcher?.stop();
       await db.destroy();
       process.exit(0);
     });

@@ -198,7 +198,7 @@ describe("Core Admin Users API integration (ADM-25, ADM-26)", () => {
     );
     expect(job.event_type).toBe("operational_invitation.requested");
     return new URLSearchParams(
-      new URL(secret.verificationUrl).hash.slice(1),
+      new URL(secret.data.activationUrl).hash.slice(1),
     ).get("token");
   }
 

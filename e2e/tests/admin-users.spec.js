@@ -38,10 +38,13 @@ test("UC-21 Administrator invites, resends and locks an operational account", as
   await expect(cooldown).toContainText(/Thử lại sau \d+ giây/);
   const seconds = Number((await cooldown.innerText()).match(/\d+/)?.[0]);
   await new Promise((resolve) => setTimeout(resolve, (seconds + 1) * 1000));
+  const name = page.getByLabel("Họ và tên");
+  await name.fill("Nguyễn Nhân Viên Chưa Lưu");
   await page.getByRole("button", { name: "Gửi lại lời mời" }).click();
   await expect(
     page.getByText("Yêu cầu gửi lại lời mời đã được tiếp nhận."),
   ).toBeVisible();
+  await expect(name).toHaveValue("Nguyễn Nhân Viên Chưa Lưu");
   const replacement = await waitForVerificationEmail({
     recipientEmail: email,
     excludeMessageId: first.messageId,

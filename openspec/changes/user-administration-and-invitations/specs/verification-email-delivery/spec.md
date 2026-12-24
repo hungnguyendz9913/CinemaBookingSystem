@@ -17,3 +17,8 @@ Under BR-100/101, SEC-07/08 and DEC-10, Core SHALL submit `operational_invitatio
 #### Scenario: Template validates its link and protects data
 - **WHEN** Notification receives a valid invitation or receives one with an untrusted link or invalid template data
 - **THEN** a valid template escapes display text and contains the configured fragment link, invalid data is rejected, and proof and contact fields stay out of delivery logs and status responses
+
+#### Scenario: Invitation support coexists with issued-ticket and account notifications
+
+- **WHEN** Core submits an approved S2S-06 invitation, ticket, verification, email-change confirmation or credential notice to Notification
+- **THEN** Notification validates and renders the matching template and exposes the existing sender-scoped delivery status under S2S-07

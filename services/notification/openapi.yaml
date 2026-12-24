@@ -25,7 +25,7 @@ components:
       type: "http"
       scheme: "bearer"
       bearerFormat: "JWT"
-      description: "Short-lived Ed25519 service JWT (iss: core-service, aud: notification-service, scope: notification:write, exp - iat <= 60s)."
+      description: "Short-lived Ed25519 service JWT (iss: core-service, aud: notification-service, scope: notification:write for S2S-06 or notification:read for S2S-07, exp - iat <= 60s)."
   schemas:
     HealthResponse:
       type: "object"
@@ -75,6 +75,7 @@ components:
             - "IDEMPOTENCY_CONFLICT"
             - "OPERATION_PENDING"
             - "BOOKING_VERSION_CONFLICT"
+            - "QUOTE_CHANGED"
             - "CHECKOUT_LOCKED"
             - "HOLD_EXPIRED"
             - "INVALID_SEAT_SELECTION"
@@ -204,6 +205,179 @@ components:
             - "templateType"
             - "data"
           additionalProperties: false
+        - type: "object"
+          properties:
+            deliveryId:
+              type: "string"
+              format: "uuid"
+            recipientEmail:
+              type: "string"
+              maxLength: 255
+              format: "email"
+            userId:
+              type:
+                - "string"
+                - "null"
+              format: "uuid"
+            sendBefore:
+              type: "string"
+              format: "date-time"
+            templateType:
+              type: "string"
+              enum:
+                - "ticket_e_tickets"
+            data:
+              type: "object"
+              properties:
+                bookingId:
+                  type: "string"
+                  format: "uuid"
+                bookingCode:
+                  type: "string"
+                  minLength: 1
+                  maxLength: 32
+                movieTitle:
+                  type: "string"
+                  minLength: 1
+                  maxLength: 255
+                cinemaName:
+                  type: "string"
+                  minLength: 1
+                  maxLength: 150
+                roomName:
+                  type: "string"
+                  minLength: 1
+                  maxLength: 100
+                scheduledStart:
+                  type: "string"
+                  format: "date-time"
+                tickets:
+                  type: "array"
+                  items:
+                    type: "object"
+                    properties:
+                      ticketId:
+                        type: "string"
+                        format: "uuid"
+                      seatLabels:
+                        type: "array"
+                        items:
+                          type: "string"
+                          minLength: 1
+                          maxLength: 30
+                        minItems: 1
+                        maxItems: 2
+                      qrPayload:
+                        type: "string"
+                        minLength: 1
+                        maxLength: 128
+                    required:
+                      - "ticketId"
+                      - "seatLabels"
+                      - "qrPayload"
+                    additionalProperties: false
+                  minItems: 1
+              required:
+                - "bookingId"
+                - "bookingCode"
+                - "movieTitle"
+                - "cinemaName"
+                - "roomName"
+                - "scheduledStart"
+                - "tickets"
+              additionalProperties: false
+          required:
+            - "deliveryId"
+            - "recipientEmail"
+            - "sendBefore"
+            - "templateType"
+            - "data"
+          additionalProperties: false
+        - type: "object"
+          properties:
+            deliveryId:
+              type: "string"
+              format: "uuid"
+            recipientEmail:
+              type: "string"
+              maxLength: 255
+              format: "email"
+            userId:
+              type:
+                - "string"
+                - "null"
+              format: "uuid"
+            sendBefore:
+              type: "string"
+              format: "date-time"
+            templateType:
+              type: "string"
+              enum:
+                - "email_change_confirmation"
+            data:
+              type: "object"
+              properties:
+                confirmationUrl:
+                  type: "string"
+                  format: "uri"
+                mailbox:
+                  type: "string"
+                  enum:
+                    - "current"
+                    - "proposed"
+              required:
+                - "confirmationUrl"
+                - "mailbox"
+              additionalProperties: false
+          required:
+            - "deliveryId"
+            - "recipientEmail"
+            - "sendBefore"
+            - "templateType"
+            - "data"
+          additionalProperties: false
+        - type: "object"
+          properties:
+            deliveryId:
+              type: "string"
+              format: "uuid"
+            recipientEmail:
+              type: "string"
+              maxLength: 255
+              format: "email"
+            userId:
+              type:
+                - "string"
+                - "null"
+              format: "uuid"
+            sendBefore:
+              type: "string"
+              format: "date-time"
+            templateType:
+              type: "string"
+              enum:
+                - "credential_change_notice"
+            data:
+              type: "object"
+              properties:
+                change:
+                  type: "string"
+                  enum:
+                    - "email_changed"
+                changedAt:
+                  type: "string"
+                  format: "date-time"
+              required:
+                - "change"
+                - "changedAt"
+              additionalProperties: false
+          required:
+            - "deliveryId"
+            - "recipientEmail"
+            - "sendBefore"
+            - "templateType"
+            - "data"
+          additionalProperties: false
     CreateNotificationJobResponse:
       type: "object"
       properties:
@@ -217,6 +391,30 @@ components:
       required:
         - "deliveryId"
         - "status"
+    NotificationJobStatusResponse:
+      type: "object"
+      properties:
+        deliveryId:
+          type: "string"
+          format: "uuid"
+        status:
+          type: "string"
+          enum:
+            - "queued"
+            - "processing"
+            - "retrying"
+            - "sent"
+            - "failed_terminal"
+        sentAt:
+          type:
+            - "string"
+            - "null"
+          format: "date-time"
+      required:
+        - "deliveryId"
+        - "status"
+        - "sentAt"
+      additionalProperties: false
   parameters: {}
 paths:
   "/health":
@@ -251,8 +449,8 @@ paths:
       operationId: "enqueueNotificationJob"
       tags:
         - "Internal Notifications"
-      summary: "Enqueue an idempotent S2S verification or invitation email job"
-      description: "Authenticated internal endpoint for Core Service to enqueue an encrypted email delivery job deduplicated by (sender_service, delivery_id)."
+      summary: "Enqueue an idempotent S2S multi-template email job (S2S-06)"
+      description: "Authenticated internal endpoint for Core Service to enqueue an encrypted email delivery job (email_verification, ticket_e_tickets, email_change_confirmation, credential_change_notice) deduplicated by (sender_service, delivery_id)."
       security:
         - ApiKeyAuth: []
           ServiceBearerAuth: []
@@ -309,7 +507,74 @@ paths:
               schema:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         422:
-          description: "Request body failed schema or activation link validation."
+          description: "Request body failed schema or template link validation."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/internal/notifications/jobs/{deliveryId}":
+    get:
+      operationId: "getNotificationJobStatus"
+      tags:
+        - "Internal Notifications"
+      summary: "Query caller-scoped notification delivery status (S2S-07)"
+      description: "Authenticated internal endpoint requiring notification:read scope. Returns non-sensitive allowlisted delivery status for jobs created by the authenticated sender service and 404 outside that scope."
+      security:
+        - ApiKeyAuth: []
+          ServiceBearerAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "deliveryId"
+          in: "path"
+        - schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
+          required: true
+          name: "X-Request-Id"
+          in: "header"
+      responses:
+        200:
+          description: "Caller-scoped non-sensitive notification delivery status."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/NotificationJobStatusResponse"
+        400:
+          description: "Missing X-Request-Id header or malformed request."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid, expired, wrong-audience, or invalid-signature S2S credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Valid service token missing required notification:read scope."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Delivery job does not exist or belongs to another sender service."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Malformed deliveryId path parameter."
           content:
             "application/json":
               schema:

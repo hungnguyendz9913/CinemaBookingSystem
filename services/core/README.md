@@ -16,7 +16,10 @@ Primary public backend service for authentication, session lifecycle, RBAC/singl
   - `authorize(...roles)` — Role allowlist guard (`403 AUTH_FORBIDDEN`).
   - `scopeToCinema` / `getScopedClusterFilter` / `assertClusterAccess` — Server-derived cluster isolation for `staff`/`manager` returning `404 RESOURCE_NOT_FOUND` on foreign clusters (`BR-92`).
 - **Transactional Outbox Relay (`src/workers/outbox-worker.js`):**
-  - Claims `core_outbox_events` with `FOR UPDATE SKIP LOCKED` + `60s` lease, decrypts AES-256-GCM payload, signs `Ed25519` S2S JWT (`exp <= 60s`) + `X-API-Key`, retries up to `6` attempts within proof `expires_at`, and scrubs sensitive payload on terminal outcomes.
+  - Claims `core_outbox_events` with `FOR UPDATE SKIP LOCKED` + `60s` lease, decrypts AES-256-GCM payload, signs `Ed25519` S2S JWT (`exp <= 60s`) + `X-API-Key`, retries up to `6` attempts within `sendBefore` (`DEC-10`), relays approved notification templates (`email_verification`, `ticket_e_tickets`, `email_change_confirmation`, `credential_change_notice`), and scrubs sensitive payload on terminal outcomes.
+- **Electronic Ticket Issuance & Post-Commit `S2S-07` Projection (`src/services/ticket-issuance.js`, `src/services/notification-client.js`, `src/services/checkout.js`, `FR-08`, `BR-46`, `DEC-07`, `DEC-10`):**
+  - Atomically issues one `valid` ticket with a unique opaque `tkt_<base64url>` QR token per active `SeatSelection` (1 QR per Couple pair) inside booking confirmation and inserts one encrypted `ticket_e_tickets.requested` outbox row in the same transaction.
+  - `BKG-04` (`GET /api/v1/bookings/:bookingId`) projects authoritative `tickets: { available, count, emailStatus }` without exposing QR payloads or booking codes, executing at most one post-commit `S2S-07` (`GET /api/v1/internal/notifications/jobs/:deliveryId`, `notification:read` scope, `5s` timeout) when the outbox row is `delivered` and degrading errors safely to `emailStatus: "unknown"`.
 - **Admin Movie Catalog API (`/api/v1/admin/*`, `ADM-11`–`ADM-16`, `BR-105`–`BR-107`):**
   - `GET /api/v1/admin/genres` — Admin-only paginated genre list (`name ASC, id ASC`) with escaped case-insensitive `q` filter and `Cache-Control: no-store`.
   - `POST /api/v1/admin/genres` — Admin-only genre creation preserving trimmed display casing while enforcing case-insensitive uniqueness (`uq_genres_lower_name`, `409 CONFLICT`).
@@ -28,7 +31,13 @@ Primary public backend service for authentication, session lifecycle, RBAC/singl
   - `GET/POST/GET/:id/PATCH/:id /api/v1/admin/price-tables` — Admin-only ticket price-table configuration with `DB-REV-01` applicability criteria, integer VND seat prices (`regular`/`vip`/`couple` per pair), equal-priority conflict warnings (`conflictingTableIds`), and server-authoritative `previewShowtimeId` resolution (`resolved`/`no_match`/`ambiguous`) over all active tables.
   - `GET/POST/GET/:id/PATCH/:id /api/v1/admin/concession-combos` — Admin-only concession combo catalog supporting create, edit, archive, and restore without hard deletion while preserving historical locked/confirmed booking snapshots.
   - Reusable `pricing-engine.js` & `quoteBookingPricing()` for downstream booking/checkout pricing (`#41`).
-- **Database Tables (`core_db`):** `roles`, `cinema_clusters`, `users`, `account_tokens`, `refresh_tokens`, `core_outbox_events`, `screening_rooms`, `seat_maps`, `seat_map_versions`, `seats`, `seat_map_publication_replays`, `genres`, `movies`, `movie_genres` (`ON DELETE RESTRICT` on both FKs), `showtimes` (`excl_showtimes_room_overlap` + `ON DELETE RESTRICT`), `price_tables`, `holiday_dates`, `concession_combos`.
+- **Public Movie & Showtime Discovery API (`/api/v1/movies*`, `/api/v1/cinema-clusters`, `/api/v1/showtimes`, `PUB-01`–`PUB-05`, `BR-56`, `BR-99`, `BR-106`, `M-01`–`M-08`):**
+  - `GET /api/v1/movies` — Public unauthenticated movie listing excluding archived/draft rows, with accented/unaccented Vietnamese search (`q` via normalized `search_text` + GIN FTS/trigram), single-showing combined showtime filters (`cinemaClusterId`, `date`, `format`, `timeSlot` including `Asia/Ho_Chi_Minh` `late` split window), `sort` (`nextShowtime` default or `title`), up to 3 `upcomingShowtimes` per movie, and `Cache-Control: no-store`.
+  - `GET /api/v1/movies/suggestions` — Public autocomplete (`q` `2–100` trimmed chars, `limit` `1–10` default `8`, active showtime filters) returning prioritized `movie` items before upcoming `on_sale` `showtime` items, guarded by dedicated `suggestionsIpLimiter` (`RATE_LIMIT_SUGGESTIONS_MAX`, `429 RATE_LIMIT_EXCEEDED` + `Retry-After`).
+  - `GET /api/v1/cinema-clusters` — Public active cinema cluster options (`{ id, name }` allowlist only) sorted by `name ASC, id ASC` with `%`/`_`-escaped `q` filtering.
+  - `GET /api/v1/movies/:movieId` — Public active movie detail (`MovieDetail` allowlist without `status`/`isActive`, `404 RESOURCE_NOT_FOUND` for archived or nonexistent records).
+  - `GET /api/v1/showtimes` — Publicly visible showtimes sorted `scheduledStart ASC, id ASC`, excluding `draft` and archived movies/rooms/clusters while computing `bookable = (status = 'on_sale' AND clock_timestamp() < scheduled_start)` in PostgreSQL (`AD-02`).
+- **Database Tables (`core_db`):** `roles`, `cinema_clusters`, `users`, `account_tokens`, `refresh_tokens`, `core_outbox_events`, `core_inbox_events`, `screening_rooms`, `seat_maps`, `seat_map_versions`, `seats`, `seat_map_publication_replays`, `genres`, `movies`, `movie_genres` (`ON DELETE RESTRICT` on both FKs), `showtimes` (`excl_showtimes_room_overlap` + `ON DELETE RESTRICT`), `showtime_seats`, `seat_reservations`, `seat_reservation_items`, `seat_selections`, `seat_selection_items`, `bookings`, `booking_payments`, `booking_payment_replays`, `payment_result_conflicts`, `checkout_confirmations`, `concession_selections`, `tickets` (`uq_tickets_qr`, `uq_tickets_selection`), `price_tables`, `holiday_dates`, `concession_combos`.
 - **OpenAPI 3.1 Contract & Docs:** Serves `/openapi.json` and Swagger UI at `/docs`, validated against `openapi.yaml` via Redocly CLI (`check:openapi`).
 
 ## Environment Variables
@@ -48,6 +57,7 @@ Validated fail-fast on startup in `src/config/env.js`:
 | `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ACCESS_TTL_SECONDS`, `JWT_ACCESS_SECRET` | HS256 access token signing configuration (`>= 32` byte secret) |
 | `REFRESH_TOKEN_PEPPER` | Distinct `>= 32` byte HMAC pepper for `refresh_tokens.token_hash` |
 | `RATE_LIMIT_HMAC_KEY` | Distinct `>= 32` byte HMAC key for email rate-limit buckets |
+| `RATE_LIMIT_SUGGESTIONS_MAX` | Per-IP 60s autocomplete rate-limit ceiling for `PUB-02` (default `30`) |
 | `OUTBOX_ENCRYPTION_KEY` | Distinct 256-bit hex AES-GCM key (`<keyId>:<64-hex>`) for `core_outbox_events` |
 | `S2S_ED25519_KEY_ID`, `S2S_ED25519_PRIVATE_KEY` | Core S2S Ed25519 signing identity |
 | `NOTIFICATION_SERVICE_URL`, `NOTIFICATION_S2S_API_KEY` | Internal Notification service base URL and shared API key |

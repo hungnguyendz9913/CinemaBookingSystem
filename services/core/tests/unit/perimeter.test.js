@@ -1,10 +1,19 @@
 import { createPrivateKey, generateKeyPairSync } from "node:crypto";
 import { PassThrough } from "node:stream";
+import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
+import express from "express";
+import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { parseEnv } from "../../src/config/env.js";
 import { createLogger } from "../../src/config/logger.js";
+import { errorHandler } from "../../src/middlewares/error-handler.js";
+import { createCoreRateLimiters } from "../../src/middlewares/rate-limit.js";
 import * as validateModule from "../../src/middlewares/validate.js";
+import {
+  buildCatalogSearchParams,
+  escapeLikePattern,
+} from "../../src/services/catalog-search.js";
 
 const { privateKey } = generateKeyPairSync("ed25519");
 const VALID_ED25519_PRIVATE_KEY = privateKey
@@ -251,6 +260,7 @@ describe("Core perimeter config validation & pino redaction", () => {
           headers: {
             authorization: "Bearer top-secret-jwt",
             "x-api-key": "top-secret-api-key",
+            "x-signature": "signed-payment-event-proof",
             cookie: "refresh_token=raw-cookie-value",
           },
         },
@@ -273,6 +283,7 @@ describe("Core perimeter config validation & pino redaction", () => {
     const output = chunks.join("");
     expect(output).not.toContain("top-secret-jwt");
     expect(output).not.toContain("top-secret-api-key");
+    expect(output).not.toContain("signed-payment-event-proof");
     expect(output).not.toContain("raw-cookie-value");
     expect(output).not.toContain("rawProofToken");
     expect(output).not.toContain("alice@example.com");
@@ -281,5 +292,81 @@ describe("Core perimeter config validation & pino redaction", () => {
     expect(output).not.toContain("topLevelToken");
     expect(output).not.toContain("TopLevelPassword!");
     expect(output).toContain("[Redacted]");
+  });
+
+  it("parses RATE_LIMIT_SUGGESTIONS_MAX with default 30 and rejects invalid or >30 production overrides (M-04)", () => {
+    const defaultCfg = parseEnv(makeValidCoreEnv());
+    expect(/** @type {any} */ (defaultCfg).RATE_LIMIT_SUGGESTIONS_MAX).toBe(30);
+
+    const testOverrideCfg = parseEnv(
+      makeValidCoreEnv({ RATE_LIMIT_SUGGESTIONS_MAX: "5" }),
+    );
+    expect(
+      /** @type {any} */ (testOverrideCfg).RATE_LIMIT_SUGGESTIONS_MAX,
+    ).toBe(5);
+
+    expect(() =>
+      parseEnv(makeValidCoreEnv({ RATE_LIMIT_SUGGESTIONS_MAX: "0" })),
+    ).toThrow(/RATE_LIMIT_SUGGESTIONS_MAX/);
+    expect(() =>
+      parseEnv(makeValidCoreEnv({ RATE_LIMIT_SUGGESTIONS_MAX: "abc" })),
+    ).toThrow(/RATE_LIMIT_SUGGESTIONS_MAX/);
+
+    expect(() =>
+      parseEnv(
+        makeValidCoreEnv({
+          NODE_ENV: "production",
+          COOKIE_SECURE: "true",
+          DEMO_SEED_ENABLED: "false",
+          RATE_LIMIT_SUGGESTIONS_MAX: "31",
+        }),
+      ),
+    ).toThrow(/RATE_LIMIT_SUGGESTIONS_MAX/);
+  });
+
+  it("createCoreRateLimiters exposes suggestionsIpLimiter emitting 429 RATE_LIMIT_EXCEEDED with Retry-After (M-04)", async () => {
+    const cfg = parseEnv(
+      makeValidCoreEnv({ RATE_LIMIT_SUGGESTIONS_MAX: "2" }),
+    );
+    const limiters = createCoreRateLimiters(cfg);
+    expect(typeof /** @type {any} */ (limiters).suggestionsIpLimiter).toBe(
+      "function",
+    );
+
+    const app = express();
+    app.use((req, _res, next) => {
+      /** @type {any} */ (req).requestId = "req-rate-limit-test";
+      next();
+    });
+    app.get(
+      "/api/v1/movies/suggestions",
+      /** @type {any} */ (limiters).suggestionsIpLimiter,
+      (_req, res) => {
+        res.status(200).json({ items: [] });
+      },
+    );
+    app.use(errorHandler);
+
+    await request(app).get("/api/v1/movies/suggestions").expect(200);
+    await request(app).get("/api/v1/movies/suggestions").expect(200);
+    const blocked = await request(app)
+      .get("/api/v1/movies/suggestions")
+      .expect(429);
+
+    expect(blocked.body.code).toBe(ERROR_CODES.RATE_LIMIT_EXCEEDED);
+    expect(Number(blocked.headers["retry-after"])).toBeGreaterThanOrEqual(1);
+  });
+
+  it("catalog-search helper exports escapeLikePattern and buildCatalogSearchParams for shared reuse", () => {
+    expect(escapeLikePattern("100%_a\\b")).toBe("100\\%\\_a\\\\b");
+    expect(buildCatalogSearchParams("   ")).toBeUndefined();
+
+    const params = buildCatalogSearchParams("  Đào Phở  ");
+    expect(params).toMatchObject({
+      rawTrimmed: "Đào Phở",
+      normalizedQuery: "dao pho",
+      tsQueryText: "dao:* & pho:*",
+      hasWildcardChars: false,
+    });
   });
 });

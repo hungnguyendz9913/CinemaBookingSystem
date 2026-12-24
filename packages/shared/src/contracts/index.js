@@ -59,6 +59,60 @@ export const CATALOG_STATUS_LIST = Object.freeze([
   CATALOG_STATUSES.ARCHIVED,
 ]);
 
+export const SHOWTIME_STATUSES = Object.freeze({
+  DRAFT: "draft",
+  ON_SALE: "on_sale",
+  STARTED: "started",
+  COMPLETED: "completed",
+});
+
+/** @type {readonly ["draft", "on_sale", "started", "completed"]} */
+export const SHOWTIME_STATUS_LIST = Object.freeze([
+  SHOWTIME_STATUSES.DRAFT,
+  SHOWTIME_STATUSES.ON_SALE,
+  SHOWTIME_STATUSES.STARTED,
+  SHOWTIME_STATUSES.COMPLETED,
+]);
+
+export const SHOWTIME_FORMATS = Object.freeze({
+  TWO_D: "2d",
+  THREE_D: "3d",
+  IMAX: "imax",
+});
+
+/** @type {readonly ["2d", "3d", "imax"]} */
+export const SHOWTIME_FORMAT_LIST = Object.freeze([
+  SHOWTIME_FORMATS.TWO_D,
+  SHOWTIME_FORMATS.THREE_D,
+  SHOWTIME_FORMATS.IMAX,
+]);
+
+export const TIME_SLOTS = Object.freeze({
+  MORNING: "morning",
+  AFTERNOON: "afternoon",
+  EVENING: "evening",
+  LATE: "late",
+});
+
+/** @type {readonly ["morning", "afternoon", "evening", "late"]} */
+export const TIME_SLOT_LIST = Object.freeze([
+  TIME_SLOTS.MORNING,
+  TIME_SLOTS.AFTERNOON,
+  TIME_SLOTS.EVENING,
+  TIME_SLOTS.LATE,
+]);
+
+export const DISCOVERY_SORT_OPTIONS = Object.freeze({
+  NEXT_SHOWTIME: "nextShowtime",
+  TITLE: "title",
+});
+
+/** @type {readonly ["nextShowtime", "title"]} */
+export const DISCOVERY_SORT_OPTION_LIST = Object.freeze([
+  DISCOVERY_SORT_OPTIONS.NEXT_SHOWTIME,
+  DISCOVERY_SORT_OPTIONS.TITLE,
+]);
+
 export const ERROR_CODES = Object.freeze({
   BAD_REQUEST: "BAD_REQUEST",
   VALIDATION_ERROR: "VALIDATION_ERROR",
@@ -78,6 +132,7 @@ export const ERROR_CODES = Object.freeze({
   IDEMPOTENCY_CONFLICT: "IDEMPOTENCY_CONFLICT",
   OPERATION_PENDING: "OPERATION_PENDING",
   BOOKING_VERSION_CONFLICT: "BOOKING_VERSION_CONFLICT",
+  QUOTE_CHANGED: "QUOTE_CHANGED",
   CHECKOUT_LOCKED: "CHECKOUT_LOCKED",
   HOLD_EXPIRED: "HOLD_EXPIRED",
   INVALID_SEAT_SELECTION: "INVALID_SEAT_SELECTION",
@@ -125,21 +180,6 @@ export const DAY_TYPE_LIST = Object.freeze([
   DAY_TYPES.HOLIDAY,
 ]);
 
-export const TIME_SLOTS = Object.freeze({
-  MORNING: "morning",
-  AFTERNOON: "afternoon",
-  EVENING: "evening",
-  LATE: "late",
-});
-
-/** @type {readonly ["morning", "afternoon", "evening", "late"]} */
-export const TIME_SLOT_LIST = Object.freeze([
-  TIME_SLOTS.MORNING,
-  TIME_SLOTS.AFTERNOON,
-  TIME_SLOTS.EVENING,
-  TIME_SLOTS.LATE,
-]);
-
 export const SEAT_TYPES = Object.freeze({
   REGULAR: "regular",
   VIP: "vip",
@@ -182,11 +222,23 @@ export const NOTIFICATION_TEMPLATE_TYPE_LIST = Object.freeze(
 
 export const S2S_CONTRACTS = Object.freeze({
   CORE_SERVICE_ISSUER: "core-service",
+  CORE_SERVICE_AUDIENCE: "core-service",
+  PAYMENT_SERVICE_ISSUER: "payment-service",
+  PAYMENT_EVENTS_WRITE_SCOPE: "payment-events:write",
   NOTIFICATION_SERVICE_AUDIENCE: "notification-service",
+  NOTIFICATION_READ_SCOPE: "notification:read",
   NOTIFICATION_WRITE_SCOPE: "notification:write",
+  PAYMENT_SERVICE_AUDIENCE: "payment-service",
+  PAYMENT_READ_SCOPE: "payment:read",
+  PAYMENT_WRITE_SCOPE: "payment:write",
   MAX_JWT_TTL_SECONDS: 60,
   EMAIL_VERIFICATION_EVENT_TYPE: "email_verification.requested",
   OPERATIONAL_INVITATION_EVENT_TYPE: "operational_invitation.requested",
+  TICKET_E_TICKETS_EVENT_TYPE: "ticket_e_tickets.requested",
+  EMAIL_CHANGE_CONFIRMATION_EVENT_TYPE:
+    "email_change_confirmation.requested",
+  CREDENTIAL_CHANGE_NOTICE_EVENT_TYPE:
+    "credential_change_notice.requested",
 });
 
 /**

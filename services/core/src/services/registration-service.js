@@ -159,29 +159,25 @@ export function createRegistrationService({ db, config, repository }) {
     });
 
     const sendBefore = expiresAt.toISOString();
+    const data = {
+      fullName: user.full_name,
+      ...(invitation ? { activationUrl: verificationUrl } : { verificationUrl }),
+      expiresInHours: VERIFICATION_TTL_HOURS,
+    };
     const payloadDigest = computeCanonicalPayloadDigest({
       deliveryId: operationId,
       templateType,
       recipientEmail: user.email,
       userId: user.id,
       sendBefore,
-      data: {
-        fullName: user.full_name,
-        ...(invitation ? { activationUrl: verificationUrl } : { verificationUrl }),
-        expiresInHours: VERIFICATION_TTL_HOURS,
-      },
+      data,
     });
 
     const aad = `${eventType}:${operationId}`;
-    const encrypted = encryptOutboxSecret(
-      {
-        recipientEmail: user.email,
-        fullName: user.full_name,
-        verificationUrl,
-      },
-      outboxKeySpec,
-      aad,
-    );
+    const secret = invitation
+      ? { recipientEmail: user.email, data }
+      : { recipientEmail: user.email, fullName: user.full_name, verificationUrl };
+    const encrypted = encryptOutboxSecret(secret, outboxKeySpec, aad);
 
     await repo.insertOutboxEvent(trx, {
       operationId,

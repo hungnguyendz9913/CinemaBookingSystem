@@ -1,4 +1,4 @@
-import { Film, LogOut, Menu, X } from "lucide-react";
+import { Clapperboard, Film, LogOut, Menu, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { ROLES } from "@cinema-booking-system/shared/contracts";
@@ -13,16 +13,19 @@ function navLinkClasses({ isActive }) {
     "inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-sm font-semibold transition-colors",
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]",
     isActive
-      ? "bg-[var(--muted)] text-[var(--primary)] underline decoration-2 underline-offset-4"
+      ? "bg-[var(--error-bg)] text-[var(--primary)]"
       : "text-[var(--foreground)] hover:bg-[var(--muted)]",
   );
 }
 
 /**
  * Responsive customer/public navigation shell (`360` / `768` / `1280 px`) per sitemap.md §2 & design-system.md §6.
- * @param {{ children?: import("react").ReactNode }} [props]
+ * @param {{ children?: import("react").ReactNode, checkoutLayout?: boolean }} [props]
  */
-export function PublicShell({ children = undefined } = {}) {
+export function PublicShell({
+  children = undefined,
+  checkoutLayout = false,
+} = {}) {
   const { user, isAuthenticated, lastReason, logout } = useAuthSession();
   const navigate = useNavigate();
   const location = useLocation();
@@ -107,15 +110,31 @@ export function PublicShell({ children = undefined } = {}) {
       </a>
 
       <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--card)]">
-        <div className="mx-auto flex min-h-16 w-full max-w-[1200px] items-center justify-between gap-4 px-4 md:px-6 xl:px-8">
+        <div
+          className={cn(
+            "mx-auto flex w-full items-center justify-between gap-4 px-4 md:px-6",
+            checkoutLayout
+              ? "min-h-[72px] max-w-[1136px] xl:px-0"
+              : "min-h-16 xl:px-10 2xl:px-12",
+          )}
+        >
           <Link
             to="/"
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg text-lg font-bold tracking-tight text-[var(--foreground)]"
+            className={cn(
+              "inline-flex min-h-11 items-center gap-2 rounded-lg font-bold tracking-tight text-[var(--foreground)]",
+              checkoutLayout ? "text-xl" : "text-lg",
+            )}
           >
-            <Film
-              aria-hidden="true"
-              className="h-6 w-6 text-[var(--primary)]"
-            />
+            {checkoutLayout ? (
+              <span className="inline-flex size-9 items-center justify-center bg-[var(--primary)] text-[var(--primary-foreground)]">
+                <Clapperboard aria-hidden="true" size={18} />
+              </span>
+            ) : (
+              <Film
+                aria-hidden="true"
+                className="h-6 w-6 text-[var(--primary)]"
+              />
+            )}
             <span>Cinema Booking</span>
           </Link>
 
@@ -128,7 +147,19 @@ export function PublicShell({ children = undefined } = {}) {
                 key={item.to}
                 to={item.to}
                 end={item.end}
-                className={navLinkClasses}
+                className={
+                  checkoutLayout
+                    ? ({ isActive }) =>
+                        cn(
+                          navLinkClasses({
+                            isActive: isActive || item.to === "/",
+                          }),
+                          "rounded-none px-4",
+                          item.to === "/sign-in" &&
+                            "min-w-31 justify-center border border-[var(--border)]",
+                        )
+                    : navLinkClasses
+                }
               >
                 {item.label}
               </NavLink>
@@ -241,7 +272,7 @@ export function PublicShell({ children = undefined } = {}) {
       <main
         id="main-content"
         tabIndex={-1}
-        className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-6 md:px-6 xl:px-8"
+        className="w-full flex-1 px-4 py-6 md:px-6 xl:px-10 2xl:px-12"
       >
         {lastReason === "logout_failed" && location.pathname !== "/sign-in" && (
           <Alert
@@ -271,14 +302,16 @@ export function PublicShell({ children = undefined } = {}) {
         {children ?? <Outlet />}
       </main>
 
-      <footer className="border-t border-[var(--border-subtle)] bg-[var(--card)] py-6 text-sm text-[var(--muted-foreground)]">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-2 px-4 sm:flex-row sm:items-center sm:justify-between md:px-6 xl:px-8">
-          <p className="font-medium text-[var(--foreground)]">
-            Cinema Booking — Hệ thống đặt vé xem phim
-          </p>
-          <p>Múi giờ hiển thị: Asia/Ho_Chi_Minh · Đơn vị: VND</p>
-        </div>
-      </footer>
+      {!checkoutLayout && (
+        <footer className="border-t border-[var(--border-subtle)] bg-[var(--card)] py-6 text-sm text-[var(--muted-foreground)]">
+          <div className="mx-auto flex w-full flex-col gap-2 px-4 sm:flex-row sm:items-center sm:justify-between md:px-6 xl:px-10 2xl:px-12">
+            <p className="font-medium text-[var(--foreground)]">
+              Cinema Booking — Hệ thống đặt vé xem phim
+            </p>
+            <p>Múi giờ hiển thị: Asia/Ho_Chi_Minh · Đơn vị: VND</p>
+          </div>
+        </footer>
+      )}
     </div>
   );
 }

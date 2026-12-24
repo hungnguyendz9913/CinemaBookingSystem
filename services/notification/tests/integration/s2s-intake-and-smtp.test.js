@@ -143,6 +143,12 @@ describe("Notification S2S intake, inbox deduplication, SMTP worker & OpenAPI in
     expect(sent[0].subject).toContain("Lời mời");
     expect(sent[0].html).toContain("&lt;Nguyễn&gt;");
     expect((await db("notification_jobs").first()).payload_ciphertext).toBeNull();
+    const status = await request(app).get(`/api/v1/internal/notifications/jobs/${payload.deliveryId}`)
+      .set("X-API-Key", TEST_RAW_API_KEY)
+      .set("Authorization", `Bearer ${await mintS2sJwt({ scope: S2S_CONTRACTS.NOTIFICATION_READ_SCOPE })}`)
+      .set("X-Request-Id", "ops-invite-status");
+    expect(status.status).toBe(200);
+    expect(status.body).toEqual({ deliveryId: payload.deliveryId, status: "sent", sentAt: expect.any(String) });
   });
 
   it("Valid S2S delivery is queued with encrypted ciphertext and idempotent across retries", async () => {

@@ -352,6 +352,51 @@ describe("pricing-service unit tests", () => {
     }
     expect(concessionComboRepository.findCombosByIds).not.toHaveBeenCalled();
   });
+
+  it("R4 runs ADM-17 snapshot reads sequentially without overlapping queries on one transaction", async () => {
+    const table = makePriceRow({ id: TABLE_1, priority: 10 });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const track = (value) => async () => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return value;
+    };
+    const txOptions = [];
+    const priceTableRepository = {
+      transaction(work, opts) {
+        txOptions.push(opts);
+        return work(this);
+      },
+      listPriceTables: vi.fn(track({ rows: [table], totalItems: 1 })),
+      listAllActivePriceTables: vi.fn(track([table])),
+      listActiveHolidayDates: vi.fn(track([])),
+      findShowtimeForPricing: vi.fn(
+        track({
+          id: SHOWTIME_1,
+          cinema_cluster_id: CLUSTER_Q1,
+          format: "2d",
+          scheduled_start: "2026-12-20T12:00:00Z",
+        }),
+      ),
+      cinemaClusterExists: vi.fn(),
+      createPriceTable: vi.fn(),
+      findPriceTableById: vi.fn(),
+      updatePriceTable: vi.fn(),
+    };
+
+    const service = createPricingService({ priceTableRepository });
+    await service.listPriceTables({
+      page: 1,
+      pageSize: 20,
+      previewShowtimeId: SHOWTIME_1,
+    });
+
+    expect(maxInFlight).toBe(1);
+    expect(txOptions).toEqual([{ snapshot: true }]);
+  });
 });
 
 describe("concession-combo-service unit tests", () => {

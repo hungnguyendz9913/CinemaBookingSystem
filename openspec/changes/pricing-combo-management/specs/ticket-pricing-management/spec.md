@@ -89,3 +89,41 @@ Per `FR-13`, `UC-18`, `SCR-ADM-09`, `SCR-ADM-10`, `OPERATIONS-01`–`04`, `COMMO
 - **WHEN** a mutation is pending or the result remains unknown
 - **THEN** the submitted values remain visible but cannot be edited until a definitive response or successful reconciliation
 - **AND** starting a separate create unlocks a blank form without changing any unresolved submission
+
+### Requirement: Consistent Admin price table edits
+Per `FR-13`, `UC-18`, `BR-81`–`BR-83`, `DB-REV-01`, `COMMON-08`–`10`, `COMMON-13`, `OPERATIONS-01`–`04`, `doc/api-design.md §§2, 5.3`, and `doc/database-design.md §5.1`, `SCR-ADM-09`/`10` SHALL preserve unrelated edits, guard unresolved writes and dirty exits, and retain filters on page recovery, while Core SHALL serialize overlapping `ADM-18`/`20` writes and evaluate `ADM-17` in one snapshot.
+
+#### Scenario: Concurrent edits and unresolved writes (#57)
+- **WHEN** another Admin changes an unrelated field while the editor is dirty
+- **THEN** the editor submits only intended changes after checking fresh details
+- **AND** a competing change to the same field requires review before resubmission
+- **WHEN** the editor reopens with a pending write in the same browser profile
+- **THEN** missing or mismatched evidence keeps the action locked and a late response cannot retire a newer attempt
+
+#### Scenario: Navigation and pagination after editing (#57)
+- **WHEN** a dirty editor navigates back or forward to a previously saved entry
+- **THEN** the Admin can cancel navigation or explicitly discard the draft
+- **AND** opening the list for verification or following an uncertain create match also requires confirmation when dirty
+- **WHEN** another tab has a pending write and the current editor verifies its result
+- **THEN** the editor refreshes untouched fields and keeps unsaved local changes
+- **AND** later saves still detect conflicting edits against the original values
+- **WHEN** a filtered page no longer exists
+- **THEN** the list moves to the last valid page while retaining search and filters
+
+#### Scenario: Atomic criteria and consistent pricing reads (#57)
+- **WHEN** an Admin changes any criterion
+- **THEN** ADM-20 replaces the complete criteria object and unrelated edits omit it
+- **WHEN** overlapping writes run concurrently
+- **THEN** the later writer sees the conflict and a highest-priority tie remains ambiguous
+- **AND** ADM-17 reads prices and preview resolution from the same snapshot
+
+#### Scenario: Recover earlier tab attempts alongside browser-local creates (#57)
+- **WHEN** the same Admin has pending creates in both legacy tab storage and local storage for this resource
+- **THEN** the editor validates both sources, retains distinct attempts and blocks equivalent submissions after reopening
+- **AND** the editor removes the legacy copy only after the merged attempts are persisted
+- **AND** resolving one create leaves unrelated pending creates protected
+
+#### Scenario: Display a preview match outside the returned page (#57)
+- **WHEN** a resolved or ambiguous table ID is absent from the preview items but appears in the filtered list
+- **THEN** the preview links to the ID without displaying a name, priority or amount from that other response
+- **AND** matches returned in the preview page use their own data

@@ -237,6 +237,164 @@ describe("Core Admin Pricing & Concession Combo APIs (ADM-17..ADM-24)", () => {
     }
   });
 
+
+  describe("Pricing consistency (#57)", () => {
+    const payload = {
+      name: "Warning failure",
+      criteria: {
+        cinemaClusterId: null,
+        format: null,
+        dayType: null,
+        timeSlot: null,
+        validFrom: null,
+        validTo: null,
+      },
+      priority: 7,
+      regularPriceVnd: 90000,
+      vipPriceVnd: 120000,
+      couplePriceVnd: 170000,
+      active: true,
+    };
+    function pricing() {
+      return createPricingService({
+        priceTableRepository: createPriceTableRepository(db),
+      });
+    }
+
+    it.each(["create", "update"])(
+      "R3 observes the first overlapping write during concurrent %s",
+      async (kind) => {
+        const service = pricing();
+        const disabled =
+          kind === "update"
+            ? await service.createPriceTable({ ...payload, active: false })
+            : null;
+        const client = Object.getPrototypeOf(db.client);
+        const query = client.query;
+        let entered = 0;
+        const spy = vi
+          .spyOn(client, "query")
+          .mockImplementation(async function (connection, statement) {
+            const result = await query.call(this, connection, statement);
+            if (
+              /^select .*from "price_tables" where "is_active"/i.test(
+                /** @type {{sql:string}} */ (statement).sql,
+              ) &&
+              ++entered === 1
+            ) {
+              // Hold the first transaction open until its peer has read or is blocked by it.
+              const end = Date.now() + 3000;
+              while (entered === 1) {
+                const { rows } = await db.raw(
+                  "select 1 from pg_stat_activity where ? = any(pg_blocking_pids(pid))",
+                  [/** @type {{processID:number}} */ (connection).processID],
+                );
+                if (rows.length) break;
+                if (Date.now() > end)
+                  throw Error("Peer did not reach the concurrency barrier");
+              }
+            }
+            return result;
+          });
+        try {
+          const [a, b] = await Promise.all([
+            service.createPriceTable({ ...payload, name: "A" }),
+            disabled
+              ? service.updatePriceTable(disabled.id, { active: true })
+              : service.createPriceTable({ ...payload, name: "B" }),
+          ]);
+          expect(
+            [a.conflictingTableIds, b.conflictingTableIds].flat(),
+          ).toHaveLength(1);
+          const preview = await service.listPriceTables({
+            page: 1,
+            pageSize: 20,
+            previewShowtimeId: PREVIEW_SHOWTIME_SUNDAY_EVENING,
+          });
+          expect(preview.resolution.status).toBe("ambiguous");
+        } finally {
+          spy.mockRestore();
+        }
+      },
+    );
+
+    it("R4 keeps the preview and displayed amounts in one snapshot", async () => {
+      const service = pricing();
+      const table = await service.createPriceTable(payload);
+      const client = Object.getPrototypeOf(db.client);
+      const query = client.query;
+      // Hold the rules read until the page SELECT has completed and a peer has committed.
+      let releasePage;
+      const pageRead = new Promise((resolve) => { releasePage = resolve; });
+      let changed = false;
+      const spy = vi
+        .spyOn(client, "query")
+        .mockImplementation(async function (connection, statement) {
+          if (
+            !changed &&
+            /^select .*from "price_tables" where "is_active"/i.test(
+              /** @type {{sql:string}} */ (statement).sql,
+            )
+          ) {
+            await pageRead;
+            changed = true;
+            await db("price_tables")
+              .where({ id: table.id })
+              .update({ is_active: false, regular_price_vnd: 99000 });
+          }
+          const result = await query.call(this, connection, statement);
+          const sql = /** @type {{sql:string}} */ (statement).sql;
+          if (/^select .*from "price_tables" order by/i.test(sql)) releasePage();
+          return result;
+        });
+      try {
+        const result = await service.listPriceTables({
+          page: 1,
+          pageSize: 20,
+          previewShowtimeId: PREVIEW_SHOWTIME_SUNDAY_EVENING,
+        });
+        expect(changed).toBe(true);
+        expect(result.items[0].regularPriceVnd).toBe(90000);
+        expect(result.resolution.tableIds).toEqual([table.id]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("R4 executes ADM-17 snapshot reads sequentially without overlapping queries on one pg client", async () => {
+      await pricing().createPriceTable(payload);
+      const client = Object.getPrototypeOf(db.client);
+      const query = client.query;
+      const inFlightByConn = new Map();
+      let maxPerConnection = 0;
+      const spy = vi
+        .spyOn(client, "query")
+        .mockImplementation(async function (connection, statement) {
+          const next = (inFlightByConn.get(connection) ?? 0) + 1;
+          inFlightByConn.set(connection, next);
+          maxPerConnection = Math.max(maxPerConnection, next);
+          try {
+            return await query.call(this, connection, statement);
+          } finally {
+            inFlightByConn.set(
+              connection,
+              (inFlightByConn.get(connection) ?? 1) - 1,
+            );
+          }
+        });
+      try {
+        await pricing().listPriceTables({
+          page: 1,
+          pageSize: 20,
+          previewShowtimeId: PREVIEW_SHOWTIME_SUNDAY_EVENING,
+        });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(maxPerConnection).toBe(1);
+    });
+  });
+
   it("ADM-18/20 rolls back when the warning query fails and allows one clean retry", async () => {
     const payload = {
       name: "Warning failure",
@@ -375,6 +533,8 @@ describe("Core Admin Pricing & Concession Combo APIs (ADM-17..ADM-24)", () => {
       expect(bookingIndex).toBeGreaterThanOrEqual(0);
       expect(replays).toBeGreaterThan(bookingIndex);
       expect(applied.indexOf(migration)).toBeGreaterThan(replays);
+      await db.migrate.down({ name: "202612210001_checkout.js" });
+      expect(await db.schema.hasTable("concession_selections")).toBe(false);
       await db.migrate.down({ name: migration });
       expect(await db.schema.hasTable("price_tables")).toBe(false);
       expect(
@@ -384,6 +544,7 @@ describe("Core Admin Pricing & Concession Combo APIs (ADM-17..ADM-24)", () => {
         unit_price_vnd: 90000,
       });
       await db.migrate.latest();
+      expect(await db.schema.hasTable("concession_selections")).toBe(true);
       await expect(
         db("seat_selections")
           .where(selection)

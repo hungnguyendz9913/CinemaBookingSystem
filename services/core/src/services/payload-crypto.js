@@ -154,10 +154,10 @@ export function computeCanonicalPayloadDigest(jobRequest) {
     userId: jobRequest.userId ?? null,
     sendBefore: new Date(jobRequest.sendBefore).toISOString(),
     data: {
+      activationUrl: jobRequest.data.activationUrl,
       expiresInHours: jobRequest.data.expiresInHours,
       fullName: jobRequest.data.fullName,
       verificationUrl: jobRequest.data.verificationUrl,
-      activationUrl: jobRequest.data.activationUrl,
     },
   });
   return sha256Hex(canonical);

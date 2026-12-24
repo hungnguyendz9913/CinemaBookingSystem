@@ -67,9 +67,21 @@ Per `SEC-02`, `SEC-05`, `QAS-07`, `QAS-08`, `BR-101`, and `AUTH-07`–`AUTH-10`,
 - **WHEN** multiple browser requests or open tabs encounter `AUTH_TOKEN_EXPIRED` simultaneously
 - **THEN** the SPA coordinates refresh via a single shared request/cross-tab lock so only one `/api/v1/auth/refresh` call executes and queued callers retry with the renewed token without triggering reuse detection
 
+#### Scenario: Explicit cross-tab login supersedes older in-flight refreshes
+- **WHEN** one browser tab has an in-flight `/api/v1/auth/refresh` for Account A while a sibling tab completes an explicit `POST /api/v1/auth/login` for Account B
+- **THEN** the SPA coordinates login and refresh across tabs so the older in-flight refresh is aborted and any delayed refresh response, error, or broadcast cannot overwrite Account B's authenticated identity or shared refresh cookie, and private cached data is cleared whenever user, role, or cinema cluster changes
+
+#### Scenario: Serialized concurrent cross-tab logins converge on the last lock-holding login under asynchronous broadcasts
+- **WHEN** Tab A completes `POST /api/v1/auth/login` for Account A, queues `SESSION_AUTHENTICATED`, and releases the shared Web Lock, Tab B acquires the lock and starts `POST /api/v1/auth/login` for Account B, and Tab A's queued authentication broadcast arrives in Tab B while Tab B's login request is still pending
+- **THEN** Tab B's executing login is not invalidated by Account A's earlier completion broadcast, both tabs converge on Account B consistent with the browser's shared refresh cookie while clearing private cached data on identity or scope changes, logout still invalidates any in-flight login, and if Tab B's login fails Tab B synchronizes to Account A without using Web Storage
+
 ### Requirement: Logout revokes active session family and clears client private cache
 Per `UC-08`, `SEC-02`, `SEC-05`, and `AUTH-08`, `POST /api/v1/auth/logout` SHALL enforce the `Origin`/`Referer` allowlist (`403 AUTH_ORIGIN_FORBIDDEN`), revoke all active tokens in the cookie's `family_id` with `revoked_reason = 'logout'` when present, clear the `refresh_token` cookie (`Max-Age=0`), and return `204 No Content`. On logout or terminal revocation, the SPA SHALL wipe its in-memory access token and clear private cached data.
 
 #### Scenario: Trusted logout revokes session family and clears private cache
 - **WHEN** an authenticated caller triggers sign-out from the SPA shell or calls `POST /api/v1/auth/logout` with a trusted `Origin` and valid cookie
 - **THEN** Core revokes the `family_id`, clears `refresh_token`, returns `204 No Content`, the SPA clears RAM tokens and private query cache (`AUTH-08`), and reusing the old refresh cookie returns `401 AUTH_TOKEN_REUSED`
+
+#### Scenario: Explicit re-login after logout synchronizes across sibling tabs while rejecting delayed events
+- **WHEN** a tab logs out and broadcasts session termination to sibling tabs, and a subsequent explicit `POST /api/v1/auth/login` succeeds in that tab or another sibling tab
+- **THEN** sibling tabs remain protected against delayed events belonging to the terminated session while synchronizing cleanly to the newer explicit login session without using Web Storage
