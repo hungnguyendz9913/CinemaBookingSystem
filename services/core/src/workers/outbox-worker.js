@@ -130,7 +130,8 @@ export function createOutboxWorker({
       sendBefore: row.payload.sendBefore,
       data: {
         fullName: secret.fullName,
-        verificationUrl: secret.verificationUrl,
+        ...(row.payload.templateType === "operational_invitation"
+          ? { activationUrl: secret.verificationUrl } : { verificationUrl: secret.verificationUrl }),
         expiresInHours: row.payload.expiresInHours,
       },
     };

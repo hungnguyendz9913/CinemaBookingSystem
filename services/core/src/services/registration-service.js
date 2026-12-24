@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import bcrypt from "bcrypt";
 import {
   ERROR_CODES,
+  isClusterScopedRole,
   NOTIFICATION_TEMPLATE_TYPES,
   ROLES,
   S2S_CONTRACTS,
@@ -34,6 +35,18 @@ function invalidVerificationProofError() {
   });
 }
 
+/** @param {string} password @param {{email:string,full_name:string}} user */
+function assertPasswordDiffersFromIdentity(password, user) {
+  if (isPasswordEqualToIdentity(password, { email: user.email, fullName: user.full_name })) {
+    throw new AppError({
+      statusCode: 422,
+      code: ERROR_CODES.VALIDATION_ERROR,
+      message: "Request validation failed",
+      details: [{ field: "password", message: "Password must not match your email or full name" }],
+    });
+  }
+}
+
 function durableRateLimitError(retryAfterSeconds) {
   return new AppError({
     statusCode: 429,
@@ -49,6 +62,8 @@ function durableRateLimitError(retryAfterSeconds) {
  * Verify that an email verification proof and owning customer account remain redeemable.
  * @param {{
  *   roleCode: string,
+ *   tokenType: string,
+ *   locked: boolean,
  *   emailVerifiedAt: Date | string | null,
  *   consumedAt: Date | string | null,
  *   revokedAt: Date | string | null,
@@ -58,6 +73,8 @@ function durableRateLimitError(retryAfterSeconds) {
  */
 function isVerificationProofUsable({
   roleCode,
+  tokenType,
+  locked,
   emailVerifiedAt,
   consumedAt,
   revokedAt,
@@ -65,7 +82,7 @@ function isVerificationProofUsable({
   nowMs,
 }) {
   return (
-    roleCode === ROLES.CUSTOMER &&
+    (tokenType === "operational_invitation" ? isClusterScopedRole(roleCode) && !locked : roleCode === ROLES.CUSTOMER) &&
     emailVerifiedAt === null &&
     consumedAt === null &&
     revokedAt === null &&
@@ -92,10 +109,10 @@ export function createRegistrationService({ db, config, repository }) {
    * @param {import("knex").Knex.Transaction} trx
    * @param {string} userId
    */
-  async function assertDurableResendBudget(trx, userId) {
-    const stats = await repo.getRecentVerificationStats(trx, userId);
+  async function assertDurableResendBudget(trx, userId, invitation = false) {
+    const stats = await repo.getRecentVerificationStats(trx, userId, invitation ? "operational_invitation" : "email_verification");
     const nowMs = stats.dbNow.getTime();
-    const cooldownMs = config.RATE_LIMIT_EMAIL_COOLDOWN_SECONDS * 1000;
+    const cooldownMs = (invitation ? 60 : config.RATE_LIMIT_EMAIL_COOLDOWN_SECONDS) * 1000;
 
     if (stats.latestCreatedAt) {
       const elapsedMs = nowMs - stats.latestCreatedAt.getTime();
@@ -104,7 +121,7 @@ export function createRegistrationService({ db, config, repository }) {
       }
     }
 
-    if (stats.hourlyCount >= config.RATE_LIMIT_EMAIL_HOURLY_MAX && stats.oldestInHour) {
+    if (stats.hourlyCount >= (invitation ? 5 : config.RATE_LIMIT_EMAIL_HOURLY_MAX) && stats.oldestInHour) {
       const remainingMs = stats.oldestInHour.getTime() + 3600 * 1000 - nowMs;
       throw durableRateLimitError(Math.max(1, remainingMs / 1000));
     }
@@ -114,15 +131,17 @@ export function createRegistrationService({ db, config, repository }) {
    * Revoke prior unused proofs, supersede prior pending outbox jobs, issue a new 24h proof,
    * and persist an AES-256-GCM encrypted Core outbox job inside the active user-locked transaction.
    * @param {import("knex").Knex.Transaction} trx
-   * @param {{ user: any, requestId: string, supersedeExisting: boolean }} params
+   * @param {{ user: any, requestId: string, supersedeExisting: boolean, invitation?: boolean }} params
    */
   async function issueProofAndEnqueueOutbox(
     trx,
-    { user, requestId, supersedeExisting },
+    { user, requestId, supersedeExisting, invitation = false },
   ) {
+    const templateType = invitation ? NOTIFICATION_TEMPLATE_TYPES.OPERATIONAL_INVITATION : NOTIFICATION_TEMPLATE_TYPES.EMAIL_VERIFICATION;
+    const eventType = invitation ? S2S_CONTRACTS.OPERATIONAL_INVITATION_EVENT_TYPE : S2S_CONTRACTS.EMAIL_VERIFICATION_EVENT_TYPE;
     if (supersedeExisting) {
-      await repo.revokeUnusedVerificationTokens(trx, user.id);
-      await repo.supersedePendingVerificationOutbox(trx, user.id);
+      await repo.revokeUnusedVerificationTokens(trx, user.id, undefined, templateType);
+      await repo.supersedePendingVerificationOutbox(trx, user.id, eventType);
     }
 
     const dbNow = await repo.getDbNow(trx);
@@ -136,23 +155,24 @@ export function createRegistrationService({ db, config, repository }) {
       userId: user.id,
       tokenHash,
       expiresAt,
+      tokenType: templateType,
     });
 
     const sendBefore = expiresAt.toISOString();
     const payloadDigest = computeCanonicalPayloadDigest({
       deliveryId: operationId,
-      templateType: NOTIFICATION_TEMPLATE_TYPES.EMAIL_VERIFICATION,
+      templateType,
       recipientEmail: user.email,
       userId: user.id,
       sendBefore,
       data: {
         fullName: user.full_name,
-        verificationUrl,
+        ...(invitation ? { activationUrl: verificationUrl } : { verificationUrl }),
         expiresInHours: VERIFICATION_TTL_HOURS,
       },
     });
 
-    const aad = `${S2S_CONTRACTS.EMAIL_VERIFICATION_EVENT_TYPE}:${operationId}`;
+    const aad = `${eventType}:${operationId}`;
     const encrypted = encryptOutboxSecret(
       {
         recipientEmail: user.email,
@@ -166,12 +186,12 @@ export function createRegistrationService({ db, config, repository }) {
     await repo.insertOutboxEvent(trx, {
       operationId,
       targetService: "notification",
-      eventType: S2S_CONTRACTS.EMAIL_VERIFICATION_EVENT_TYPE,
+      eventType,
       aggregateId: user.id,
       requestId,
       payload: {
         version: 1,
-        templateType: NOTIFICATION_TEMPLATE_TYPES.EMAIL_VERIFICATION,
+        templateType,
         userId: user.id,
         sendBefore,
         expiresInHours: VERIFICATION_TTL_HOURS,
@@ -182,6 +202,16 @@ export function createRegistrationService({ db, config, repository }) {
   }
 
   return {
+    /** @param {import("knex").Knex.Transaction} trx @param {{user:any,requestId:string,replacement:boolean}} input */
+    async issueOperationalInvitation(trx, { user, requestId, replacement }) {
+      if (replacement) await assertDurableResendBudget(trx, user.id, true);
+      await issueProofAndEnqueueOutbox(trx, { user, requestId, supersedeExisting: replacement, invitation: true });
+    },
+    /** @param {import("knex").Knex.Transaction} trx @param {string} userId */
+    async revokeOperationalInvitation(trx, userId) {
+      await repo.revokeUnusedVerificationTokens(trx, userId, undefined, NOTIFICATION_TEMPLATE_TYPES.OPERATIONAL_INVITATION);
+      await repo.supersedePendingVerificationOutbox(trx, userId, S2S_CONTRACTS.OPERATIONAL_INVITATION_EVENT_TYPE);
+    },
     /**
      * Register a Guest as an unverified Customer or reissue proof for an existing unverified Customer.
      * Never overwrites existing full_name or discloses account existence.
@@ -259,6 +289,8 @@ export function createRegistrationService({ db, config, repository }) {
         !preview ||
         !isVerificationProofUsable({
           roleCode: preview.role_code,
+          tokenType: preview.token_type,
+          locked: preview.is_locked,
           emailVerifiedAt: preview.email_verified_at,
           consumedAt: preview.consumed_at,
           revokedAt: preview.revoked_at,
@@ -269,25 +301,7 @@ export function createRegistrationService({ db, config, repository }) {
         throw invalidVerificationProofError();
       }
 
-      // Reject passwords matching user's email or fullName BEFORE consuming the proof
-      if (
-        isPasswordEqualToIdentity(password, {
-          email: preview.email,
-          fullName: preview.full_name,
-        })
-      ) {
-        throw new AppError({
-          statusCode: 422,
-          code: ERROR_CODES.VALIDATION_ERROR,
-          message: "Request validation failed",
-          details: [
-            {
-              field: "password",
-              message: "Password must not match your email or full name",
-            },
-          ],
-        });
-      }
+      assertPasswordDiffersFromIdentity(password, preview);
 
       // Hash outside the DB row lock, then verify & commit atomically under FOR UPDATE locks
       const passwordHash = await bcrypt.hash(password, bcryptRounds);
@@ -305,6 +319,8 @@ export function createRegistrationService({ db, config, repository }) {
           !lockedToken ||
           !isVerificationProofUsable({
             roleCode: lockedUser.role_code,
+            tokenType: lockedToken.token_type,
+            locked: lockedUser.is_locked,
             emailVerifiedAt: lockedUser.email_verified_at,
             consumedAt: lockedToken.consumed_at,
             revokedAt: lockedToken.revoked_at,
@@ -315,10 +331,12 @@ export function createRegistrationService({ db, config, repository }) {
           throw invalidVerificationProofError();
         }
 
+        assertPasswordDiffersFromIdentity(password, lockedUser);
         await repo.consumeTokenAndActivateUser(trx, {
           tokenId: lockedToken.id,
           userId: lockedUser.id,
           passwordHash,
+          tokenType: lockedToken.token_type,
         });
       });
 

@@ -83,7 +83,7 @@ export function createRegistrationRepository(db) {
      * @param {import("knex").Knex.Transaction} trx
      * @param {string} userId
      */
-    async getRecentVerificationStats(trx, userId) {
+    async getRecentVerificationStats(trx, userId, tokenType = EMAIL_VERIFICATION_TOKEN_TYPE) {
       const result = await trx.raw(
         `
         SELECT
@@ -96,7 +96,7 @@ export function createRegistrationRepository(db) {
           AND token_type = ?
           AND created_at > clock_timestamp() - interval '1 hour'
         `,
-        [userId, EMAIL_VERIFICATION_TOKEN_TYPE],
+        [userId, tokenType],
       );
       const row = result.rows[0];
       return {
@@ -115,11 +115,11 @@ export function createRegistrationRepository(db) {
      * @param {string} userId
      * @param {string} [excludeTokenId]
      */
-    async revokeUnusedVerificationTokens(trx, userId, excludeTokenId) {
+    async revokeUnusedVerificationTokens(trx, userId, excludeTokenId, tokenType = EMAIL_VERIFICATION_TOKEN_TYPE) {
       const query = trx("account_tokens")
         .where({
           user_id: userId,
-          token_type: EMAIL_VERIFICATION_TOKEN_TYPE,
+          token_type: tokenType,
         })
         .whereNull("consumed_at")
         .whereNull("revoked_at");
@@ -138,13 +138,14 @@ export function createRegistrationRepository(db) {
      * Uses existing enum status='failed_terminal' + last_error='superseded' per design.md §5.
      * @param {import("knex").Knex.Transaction} trx
      * @param {string} userId
+     * @param {string} [eventType]
      */
-    async supersedePendingVerificationOutbox(trx, userId) {
+    async supersedePendingVerificationOutbox(trx, userId, eventType = S2S_CONTRACTS.EMAIL_VERIFICATION_EVENT_TYPE) {
       const pendingRows = await trx("core_outbox_events")
         .where({
           aggregate_id: userId,
           target_service: "notification",
-          event_type: S2S_CONTRACTS.EMAIL_VERIFICATION_EVENT_TYPE,
+          event_type: eventType,
           status: "pending",
         })
         .select("id", "payload")
@@ -166,15 +167,16 @@ export function createRegistrationRepository(db) {
     /**
      * Insert a new email verification proof digest row.
      * @param {import("knex").Knex.Transaction} trx
-     * @param {{ userId: string, tokenHash: string, expiresAt: Date }} input
+     * @param {{ userId: string, tokenHash: string, expiresAt: Date, tokenType?: string }} input
      */
-    async insertVerificationToken(trx, { userId, tokenHash, expiresAt }) {
+    async insertVerificationToken(trx, { userId, tokenHash, expiresAt, tokenType = EMAIL_VERIFICATION_TOKEN_TYPE }) {
       const [inserted] = await trx("account_tokens")
         .insert({
           user_id: userId,
-          token_type: EMAIL_VERIFICATION_TOKEN_TYPE,
+          token_type: tokenType,
           token_hash: tokenHash,
           expires_at: expiresAt,
+          created_at: trx.raw("clock_timestamp()"),
         })
         .returning("*");
       return inserted;
@@ -220,6 +222,7 @@ export function createRegistrationRepository(db) {
         SELECT
           t.id AS token_id,
           t.user_id,
+          t.token_type,
           t.expires_at,
           t.consumed_at,
           t.revoked_at,
@@ -227,14 +230,15 @@ export function createRegistrationRepository(db) {
           u.full_name,
           u.role_code,
           u.email_verified_at,
+          u.is_locked,
           clock_timestamp() AS db_now
         FROM account_tokens t
         INNER JOIN users u ON u.id = t.user_id
         WHERE t.token_hash = ?
-          AND t.token_type = ?
+          AND t.token_type IN ('email_verification', 'operational_invitation')
         LIMIT 1
         `,
-        [tokenHash, EMAIL_VERIFICATION_TOKEN_TYPE],
+        [tokenHash],
       );
       return result.rows[0] ?? null;
     },
@@ -246,7 +250,7 @@ export function createRegistrationRepository(db) {
      */
     async findTokenByIdForUpdate(trx, tokenId) {
       const row = await trx("account_tokens")
-        .where({ id: tokenId, token_type: EMAIL_VERIFICATION_TOKEN_TYPE })
+        .where({ id: tokenId }).whereIn("token_type", [EMAIL_VERIFICATION_TOKEN_TYPE, "operational_invitation"])
         .forUpdate()
         .first();
       return row ?? null;
@@ -255,16 +259,16 @@ export function createRegistrationRepository(db) {
     /**
      * Atomically consume the verification proof, store bcrypt password hash, and mark email verified.
      * @param {import("knex").Knex.Transaction} trx
-     * @param {{ tokenId: string, userId: string, passwordHash: string }} input
+     * @param {{ tokenId: string, userId: string, passwordHash: string, tokenType?: string }} input
      */
-    async consumeTokenAndActivateUser(trx, { tokenId, userId, passwordHash }) {
+    async consumeTokenAndActivateUser(trx, { tokenId, userId, passwordHash, tokenType = EMAIL_VERIFICATION_TOKEN_TYPE }) {
       await trx("account_tokens")
         .where({ id: tokenId })
         .update({
           consumed_at: trx.raw("clock_timestamp()"),
         });
 
-      await this.revokeUnusedVerificationTokens(trx, userId, tokenId);
+      await this.revokeUnusedVerificationTokens(trx, userId, tokenId, tokenType);
 
       await trx("users")
         .where({ id: userId })
@@ -274,7 +278,8 @@ export function createRegistrationRepository(db) {
           updated_at: trx.raw("clock_timestamp()"),
         });
 
-      await this.supersedePendingVerificationOutbox(trx, userId);
+      await this.supersedePendingVerificationOutbox(trx, userId, tokenType === "operational_invitation"
+        ? S2S_CONTRACTS.OPERATIONAL_INVITATION_EVENT_TYPE : S2S_CONTRACTS.EMAIL_VERIFICATION_EVENT_TYPE);
     },
   };
 }

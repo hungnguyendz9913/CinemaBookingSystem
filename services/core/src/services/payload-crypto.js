@@ -142,7 +142,7 @@ export function hmacSha256Hex(key, value) {
  *   recipientEmail: string,
  *   userId?: string | null,
  *   sendBefore: string,
- *   data: { fullName: string, verificationUrl: string, expiresInHours: number }
+ *   data: { fullName: string, verificationUrl?: string, activationUrl?: string, expiresInHours: number }
  * }} jobRequest
  * @returns {string}
  */
@@ -157,6 +157,7 @@ export function computeCanonicalPayloadDigest(jobRequest) {
       expiresInHours: jobRequest.data.expiresInHours,
       fullName: jobRequest.data.fullName,
       verificationUrl: jobRequest.data.verificationUrl,
+      activationUrl: jobRequest.data.activationUrl,
     },
   });
   return sha256Hex(canonical);

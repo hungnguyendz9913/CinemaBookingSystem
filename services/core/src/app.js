@@ -15,6 +15,7 @@ import { createAdminCatalogRouter } from "./routes/admin-catalog.js";
 import { createAdminCinemaClusterRouter } from "./routes/admin-cinema-clusters.js";
 import { createAdminPricingRouter } from "./routes/admin-pricing.js";
 import { createAdminScreeningRoomRouter } from "./routes/admin-screening-rooms.js";
+import { createAdminUsersRouter } from "./routes/admin-users.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createHealthRouter } from "./routes/health.js";
 import { createShowtimeRouter } from "./routes/showtimes.js";
@@ -44,6 +45,15 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices }
   app.use(
     pinoHttp({
       logger,
+      serializers: {
+        req(req) {
+          const path = req.url?.split("?")[0];
+          if (path === "/api/v1/admin/users" || path?.startsWith("/api/v1/admin/users/")) {
+            return { id: req.id, method: req.method, url: path };
+          }
+          return req;
+        },
+      },
       genReqId: (req) =>
         /** @type {any} */ (req).requestId ?? String(req.headers["x-request-id"] ?? ""),
     }),
@@ -79,6 +89,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices }
   app.use(createAuthRouter({ db, config, rateLimiters }));
   app.use("/api/v1/admin", createAdminScreeningRoomRouter({ db, config }));
   app.use("/api/v1/admin/cinema-clusters", createAdminCinemaClusterRouter({ db, config }));
+  app.use("/api/v1/admin/users", createAdminUsersRouter({ db, config, rateLimiters }));
   app.use(createAdminPricingRouter({ db, config }));
   app.use(createAdminCatalogRouter({ db, config }));
   const authenticate = createAuthenticate({ config, userAuthRepository: createUserAuthRepository(db) });
