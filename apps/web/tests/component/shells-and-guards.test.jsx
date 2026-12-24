@@ -2579,7 +2579,8 @@ describe("AuthSessionProvider — logout coordination, stale refresh discarding,
     }
   });
 
-  it("adopts an earlier queued login and clears stale private cache if the later lock-holding login fails", async () => {
+  it("adopts an earlier queued login after a completed logout and clears stale private cache if the later lock-holding login fails, while rejecting superseded logouts", async () => {
+    const localSetSpy = vi.spyOn(Storage.prototype, "setItem");
     const env = setupQueuedCrossTabEnv();
 
     try {
@@ -2593,6 +2594,7 @@ describe("AuthSessionProvider — logout coordination, stale refresh discarding,
         onCapture(auth);
         return (
           <div>
+            <span data-testid={`${prefix}-status`}>{auth.status}</span>
             <span data-testid={`${prefix}-email`}>{auth.user?.email ?? "none"}</span>
             <span data-testid={`${prefix}-token`}>{auth.accessToken ?? "none"}</span>
           </div>
@@ -2623,6 +2625,7 @@ describe("AuthSessionProvider — logout coordination, stale refresh discarding,
             rejectLoginB = reject;
           }),
       );
+      const logoutMock = vi.fn().mockResolvedValue(undefined);
 
       const baseApi = {
         login: vi.fn(),
@@ -2630,7 +2633,7 @@ describe("AuthSessionProvider — logout coordination, stale refresh discarding,
         resendVerification: vi.fn(),
         verifyEmail: vi.fn(),
         refresh: vi.fn(),
-        logout: vi.fn(),
+        logout: logoutMock,
         requestAuthorized: vi.fn(),
       };
 
@@ -2667,6 +2670,22 @@ describe("AuthSessionProvider — logout coordination, stale refresh discarding,
         </>,
       );
 
+      // 1. Finish logout in both tabs and deliver all logout/clear broadcasts so terminatedByClear is active.
+      await act(async () => {
+        await tabAAuth.logout();
+        await tabBAuth.logout();
+        env.flushBroadcastQueue();
+      });
+
+      expect(screen.getByTestId("fail-queued-a-status")).toHaveTextContent(
+        "unauthenticated",
+      );
+      expect(screen.getByTestId("fail-queued-b-status")).toHaveTextContent(
+        "unauthenticated",
+      );
+      expect(tabBQueryClient.getQueryData(["private", "bookings"])).toBeUndefined();
+
+      // 2. Post-logout concurrent logins: Tab A succeeds Customer login, Tab B queues failing Admin login behind Web Lock.
       let loginAPromise;
       let loginBPromise;
       await act(async () => {
@@ -2692,12 +2711,16 @@ describe("AuthSessionProvider — logout coordination, stale refresh discarding,
       });
       expect(loginBMock).toHaveBeenCalledTimes(1);
 
-      // Deliver Tab A's queued Customer broadcast while Tab B's invalid Admin login is pending.
+      // Deliver Tab A's queued Customer broadcast while Tab B's invalid Admin login is pending -> deferred.
       await act(async () => {
         env.flushBroadcastQueue();
       });
+      expect(screen.getByTestId("fail-queued-b-status")).toHaveTextContent(
+        "unauthenticated",
+      );
+      expect(screen.getByTestId("fail-queued-b-email")).toHaveTextContent("none");
 
-      // Tab B's Admin login fails -> Tab B MUST reject with 401 AND converge to Customer A, clearing Staff cache.
+      // Tab B's Admin login fails -> Tab B MUST reject with 401 AND adopt Tab A's newer Customer session.
       await act(async () => {
         rejectLoginB({
           status: 401,
@@ -2710,8 +2733,14 @@ describe("AuthSessionProvider — logout coordination, stale refresh discarding,
         env.flushBroadcastQueue();
       });
 
+      expect(screen.getByTestId("fail-queued-a-status")).toHaveTextContent(
+        /^authenticated$/,
+      );
       expect(screen.getByTestId("fail-queued-a-email")).toHaveTextContent(
         DEMO_USERS.customer.email,
+      );
+      expect(screen.getByTestId("fail-queued-b-status")).toHaveTextContent(
+        /^authenticated$/,
       );
       expect(screen.getByTestId("fail-queued-b-email")).toHaveTextContent(
         DEMO_USERS.customer.email,
@@ -2719,8 +2748,143 @@ describe("AuthSessionProvider — logout coordination, stale refresh discarding,
       expect(screen.getByTestId("fail-queued-b-token")).toHaveTextContent(
         "jwt-fail-fallback-customer",
       );
+
+      // 3. When tabs are authenticated with private cache, failed-login fallback still adopts the newer user and clears stale cache.
+      act(() => {
+        tabBQueryClient.setQueryData(
+          ["private", "bookings"],
+          "CUSTOMER_B_STALE_PRIVATE",
+        );
+      });
+
+      let loginAPromise2;
+      let loginBPromise2;
+      await act(async () => {
+        loginAPromise2 = tabAAuth.login({
+          email: DEMO_USERS.manager.email,
+          password: "DemoPassword123!",
+        });
+        loginBPromise2 = tabBAuth.login({
+          email: DEMO_USERS.admin.email,
+          password: "WrongPassword!",
+        });
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        resolveLoginA({
+          accessToken: "jwt-fail-fallback-manager",
+          expiresInSeconds: 900,
+          user: DEMO_USERS.manager,
+        });
+        await loginAPromise2;
+        await Promise.resolve();
+      });
+      expect(loginBMock).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        env.flushBroadcastQueue();
+      });
+
+      await act(async () => {
+        rejectLoginB({
+          status: 401,
+          code: "AUTH_INVALID_CREDENTIALS",
+          message: "Invalid credentials",
+        });
+        await expect(loginBPromise2).rejects.toMatchObject({
+          code: "AUTH_INVALID_CREDENTIALS",
+        });
+        env.flushBroadcastQueue();
+      });
+
+      expect(screen.getByTestId("fail-queued-a-email")).toHaveTextContent(
+        DEMO_USERS.manager.email,
+      );
+      expect(screen.getByTestId("fail-queued-b-email")).toHaveTextContent(
+        DEMO_USERS.manager.email,
+      );
+      expect(screen.getByTestId("fail-queued-b-token")).toHaveTextContent(
+        "jwt-fail-fallback-manager",
+      );
       expect(tabBQueryClient.getQueryData(["private", "bookings"])).toBeUndefined();
+
+      // 4. Subsequent logout superseding a deferred login before Tab B's login fails MUST keep both tabs signed out.
+      await act(async () => {
+        await tabAAuth.logout();
+        env.flushBroadcastQueue();
+      });
+      expect(screen.getByTestId("fail-queued-b-status")).toHaveTextContent(
+        "unauthenticated",
+      );
+
+      let loginAPromise3;
+      let loginBPromise3;
+      await act(async () => {
+        loginAPromise3 = tabAAuth.login({
+          email: DEMO_USERS.customer.email,
+          password: "DemoPassword123!",
+        });
+        loginBPromise3 = tabBAuth.login({
+          email: DEMO_USERS.admin.email,
+          password: "WrongPassword!",
+        });
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        resolveLoginA({
+          accessToken: "jwt-superseded-customer",
+          expiresInSeconds: 900,
+          user: DEMO_USERS.customer,
+        });
+        await loginAPromise3;
+        await Promise.resolve();
+      });
+      expect(loginBMock).toHaveBeenCalledTimes(3);
+
+      // Deliver A's Customer broadcast while B's login is pending -> deferred.
+      // Then start a subsequent logout in Tab A and deliver LOGOUT_STARTED before B fails.
+      let subsequentLogoutPromise;
+      await act(async () => {
+        env.flushBroadcastQueue();
+        subsequentLogoutPromise = tabAAuth.logout();
+        env.flushBroadcastQueue();
+      });
+
+      await act(async () => {
+        rejectLoginB({
+          status: 401,
+          code: "AUTH_INVALID_CREDENTIALS",
+          message: "Invalid credentials",
+        });
+        await expect(loginBPromise3).rejects.toMatchObject({
+          code: "AUTH_INVALID_CREDENTIALS",
+        });
+      });
+
+      // Immediately after B's login fails (before SESSION_CLEARED arrives), B MUST NOT adopt the superseded Customer session.
+      expect(screen.getByTestId("fail-queued-b-status")).toHaveTextContent(
+        "unauthenticated",
+      );
+      expect(screen.getByTestId("fail-queued-b-email")).toHaveTextContent("none");
+
+      await act(async () => {
+        await subsequentLogoutPromise;
+        env.flushBroadcastQueue();
+      });
+
+      expect(screen.getByTestId("fail-queued-a-status")).toHaveTextContent(
+        "unauthenticated",
+      );
+      expect(screen.getByTestId("fail-queued-a-email")).toHaveTextContent("none");
+      expect(screen.getByTestId("fail-queued-b-status")).toHaveTextContent(
+        "unauthenticated",
+      );
+      expect(screen.getByTestId("fail-queued-b-email")).toHaveTextContent("none");
+      expect(localSetSpy).not.toHaveBeenCalled();
     } finally {
+      localSetSpy.mockRestore();
       env.restore();
     }
   });

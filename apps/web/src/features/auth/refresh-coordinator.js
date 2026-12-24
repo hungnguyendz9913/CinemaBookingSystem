@@ -349,36 +349,51 @@ export function createRefreshCoordinator(options = {}) {
     }
   }
 
+  /**
+   * Check whether an external `SESSION_AUTHENTICATED` event is eligible to apply
+   * (or be deferred while a local login is active) against active logout, revoked
+   * session IDs, clear boundaries, and prior explicit authentications.
+   * `terminatedByClear` is intentionally not checked so a causally newer explicit
+   * authentication can still succeed after a completed logout/clear.
+   *
+   * @param {BoundaryMarker} marker
+   * @param {string | null | undefined} sessionId
+   * @returns {boolean}
+   */
+  function canAcceptExternalAuth(marker, sessionId) {
+    if (logoutInProgress > 0) {
+      return false;
+    }
+    if (sessionId && revokedSessionIds.has(sessionId)) {
+      return false;
+    }
+    if (
+      isEventSupersededByMarker(marker, lastClearMarker, lastClearBySender, {
+        markerWinsEqualClock: true,
+      })
+    ) {
+      return false;
+    }
+    if (
+      isEventSupersededByMarker(
+        { ...marker, tieKey: sessionId ?? marker.senderId },
+        lastAuthMarker,
+        lastAuthBySender,
+        { markerWinsEqualClock: false },
+      )
+    ) {
+      return false;
+    }
+    return true;
+  }
+
   function flushDeferredExternalAuth() {
     if (disposed || loginInProgress > 0 || !deferredExternalAuth) {
       return;
     }
     const pending = deferredExternalAuth;
     deferredExternalAuth = null;
-    if (logoutInProgress > 0 || terminatedByClear) {
-      return;
-    }
-    if (
-      isEventSupersededByMarker(
-        pending.marker,
-        lastClearMarker,
-        lastClearBySender,
-        { markerWinsEqualClock: true },
-      )
-    ) {
-      return;
-    }
-    if (
-      isEventSupersededByMarker(
-        {
-          ...pending.marker,
-          tieKey: pending.sessionId ?? pending.marker.senderId,
-        },
-        lastAuthMarker,
-        lastAuthBySender,
-        { markerWinsEqualClock: false },
-      )
-    ) {
+    if (!canAcceptExternalAuth(pending.marker, pending.sessionId)) {
       return;
     }
     applyExternalAuthenticated(pending);
@@ -503,27 +518,7 @@ export function createRefreshCoordinator(options = {}) {
         if (typeof msg.loginId === "string") {
           activeRemoteLoginIds.delete(msg.loginId);
         }
-        if (logoutInProgress > 0) {
-          return;
-        }
-        if (
-          isEventSupersededByMarker(
-            msgMarker,
-            lastClearMarker,
-            lastClearBySender,
-            { markerWinsEqualClock: true },
-          )
-        ) {
-          return;
-        }
-        if (
-          isEventSupersededByMarker(
-            { ...msgMarker, tieKey: msgSessionId ?? msgSenderId },
-            lastAuthMarker,
-            lastAuthBySender,
-            { markerWinsEqualClock: false },
-          )
-        ) {
+        if (!canAcceptExternalAuth(msgMarker, msgSessionId)) {
           return;
         }
 

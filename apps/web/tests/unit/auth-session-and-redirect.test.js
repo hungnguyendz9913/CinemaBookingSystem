@@ -1170,7 +1170,7 @@ describe("createRefreshCoordinator (single-flight + Web Locks + BroadcastChannel
     }
   });
 
-  it("flushes a deferred earlier SESSION_AUTHENTICATED if a later login fails, but discards it on logout or dispose", async () => {
+  it("flushes a deferred earlier SESSION_AUTHENTICATED if a later login fails even after a completed logout, but discards it on subsequent logout or dispose", async () => {
     const { queue, QueuedBroadcastChannel, flushQueue, fakeLocks } =
       createQueuedCrossTabHarness();
 
@@ -1197,17 +1197,29 @@ describe("createRefreshCoordinator (single-flight + Web Locks + BroadcastChannel
       },
     };
 
-    // Case 1: Later login fails (401) -> Tab B adopts Tab A's deferred Customer session.
+    // Case 1: Completed logout in both tabs first -> later login fails (401) -> Tab B adopts Tab A's newer deferred Customer session.
+    const tabACleared = vi.fn();
+    const tabBCleared = vi.fn();
     const tabBExternalAuth = vi.fn();
     const tabA = createRefreshCoordinator({
       locks: fakeLocks,
       BroadcastChannelImpl: QueuedBroadcastChannel,
+      onExternalCleared: tabACleared,
     });
     const tabB = createRefreshCoordinator({
       locks: fakeLocks,
       BroadcastChannelImpl: QueuedBroadcastChannel,
       onExternalAuthenticated: tabBExternalAuth,
+      onExternalCleared: tabBCleared,
     });
+
+    await tabA.coordinateLogout(async () => {});
+    tabA.broadcastCleared("logout");
+    await tabB.coordinateLogout(async () => {});
+    tabB.broadcastCleared("logout");
+    flushQueue();
+    expect(tabACleared).toHaveBeenCalledWith("logout");
+    expect(tabBCleared).toHaveBeenCalledWith("logout");
 
     /** @type {(value: any) => void} */
     let resolveLoginA = () => {};
@@ -1237,7 +1249,7 @@ describe("createRefreshCoordinator (single-flight + Web Locks + BroadcastChannel
     flushQueue();
     expect(tabBExternalAuth).not.toHaveBeenCalled();
 
-    // B's login rejects -> deferred Customer session is flushed to Tab B.
+    // B's login rejects -> newer deferred Customer session is flushed to Tab B despite prior completed logout.
     rejectLoginB({ status: 401, code: "AUTH_INVALID_CREDENTIALS" });
     await expect(loginBPromise).rejects.toMatchObject({
       code: "AUTH_INVALID_CREDENTIALS",
@@ -1245,7 +1257,19 @@ describe("createRefreshCoordinator (single-flight + Web Locks + BroadcastChannel
     expect(tabBExternalAuth).toHaveBeenCalledTimes(1);
     expect(tabBExternalAuth).toHaveBeenCalledWith(customerSession);
 
-    // Case 2: Remote logout arrives while B's login is pending -> discards BOTH B's login AND A's deferred auth.
+    // Adopting the deferred login clears terminatedByClear so subsequent refresh works in Tab B.
+    const rotatedCustomerSession = {
+      ...customerSession,
+      accessToken: "jwt-customer-a-rotated",
+    };
+    await expect(
+      tabB.refreshOnce({
+        staleAccessToken: customerSession.accessToken,
+        refreshFn: async () => rotatedCustomerSession,
+      }),
+    ).resolves.toEqual(rotatedCustomerSession);
+
+    // Case 2a: Subsequent remote logout arrives while B's login is pending -> discards BOTH B's resolved login AND A's deferred auth.
     tabBExternalAuth.mockClear();
     queue.length = 0;
 
@@ -1290,6 +1314,96 @@ describe("createRefreshCoordinator (single-flight + Web Locks + BroadcastChannel
     flushQueue();
 
     expect(tabBOnAuth2).not.toHaveBeenCalled();
+    expect(tabBExternalAuth).not.toHaveBeenCalled();
+
+    // Case 2b: Subsequent remote logout arrives while B's login is pending and B's login FAILS -> deferred auth MUST stay rejected.
+    tabBExternalAuth.mockClear();
+    queue.length = 0;
+
+    /** @type {(value: any) => void} */
+    let resolveLoginA2b = () => {};
+    /** @type {(err: any) => void} */
+    let rejectLoginB2b = () => {};
+    const loginA2b = tabA.coordinateLogin(
+      () =>
+        new Promise((resolve) => {
+          resolveLoginA2b = resolve;
+        }),
+      () => true,
+    );
+    const loginB2b = tabB.coordinateLogin(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectLoginB2b = reject;
+        }),
+      () => true,
+    );
+
+    await Promise.resolve();
+    resolveLoginA2b({ ...customerSession, accessToken: "jwt-customer-a2b" });
+    await loginA2b;
+    await Promise.resolve();
+
+    // Deliver A's Customer broadcast while B holds lock -> deferred.
+    flushQueue();
+    expect(tabBExternalAuth).not.toHaveBeenCalled();
+
+    // Subsequent logout starts in Tab A and notifies Tab B before B's login fails.
+    const logoutA2bPromise = tabA.coordinateLogout(async () => {});
+    flushQueue();
+
+    rejectLoginB2b({ status: 401, code: "AUTH_INVALID_CREDENTIALS" });
+    await expect(loginB2b).rejects.toMatchObject({
+      code: "AUTH_INVALID_CREDENTIALS",
+    });
+    await logoutA2bPromise;
+    tabA.broadcastCleared("logout");
+    flushQueue();
+
+    expect(tabBExternalAuth).not.toHaveBeenCalled();
+
+    // Case 2c: Subsequent local logout in Tab B while B's login is pending and B's login FAILS -> deferred auth MUST stay rejected.
+    tabBExternalAuth.mockClear();
+    queue.length = 0;
+
+    /** @type {(value: any) => void} */
+    let resolveLoginA2c = () => {};
+    /** @type {(err: any) => void} */
+    let rejectLoginB2c = () => {};
+    const loginA2c = tabA.coordinateLogin(
+      () =>
+        new Promise((resolve) => {
+          resolveLoginA2c = resolve;
+        }),
+      () => true,
+    );
+    const loginB2c = tabB.coordinateLogin(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectLoginB2c = reject;
+        }),
+      () => true,
+    );
+
+    await Promise.resolve();
+    resolveLoginA2c({ ...customerSession, accessToken: "jwt-customer-a2c" });
+    await loginA2c;
+    await Promise.resolve();
+
+    flushQueue();
+    expect(tabBExternalAuth).not.toHaveBeenCalled();
+
+    const logoutB2cPromise = tabB.coordinateLogout(async () => {});
+    flushQueue();
+
+    rejectLoginB2c({ status: 401, code: "AUTH_INVALID_CREDENTIALS" });
+    await expect(loginB2c).rejects.toMatchObject({
+      code: "AUTH_INVALID_CREDENTIALS",
+    });
+    await logoutB2cPromise;
+    tabB.broadcastCleared("logout");
+    flushQueue();
+
     expect(tabBExternalAuth).not.toHaveBeenCalled();
 
     // Case 3: dispose() while login is pending clears deferred auth so it is never flushed after unmount.
