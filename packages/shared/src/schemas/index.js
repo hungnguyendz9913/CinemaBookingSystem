@@ -182,14 +182,28 @@ export const emailVerificationJobDataSchema = z.strictObject({
   expiresInHours: z.number().int().positive().max(168),
 });
 
-export const createNotificationJobRequestSchema = z.strictObject({
+const notificationJobEnvelope = z.strictObject({
   deliveryId: z.uuid(),
-  templateType: z.literal(NOTIFICATION_TEMPLATE_TYPES.EMAIL_VERIFICATION),
   recipientEmail: emailSchema,
   userId: z.uuid().nullable().optional(),
   sendBefore: z.iso.datetime({ offset: true }),
-  data: emailVerificationJobDataSchema,
 });
+
+export const createNotificationJobRequestSchema = z.discriminatedUnion("templateType", [
+  notificationJobEnvelope.extend({
+    templateType: z.literal(NOTIFICATION_TEMPLATE_TYPES.EMAIL_VERIFICATION),
+    data: emailVerificationJobDataSchema,
+  }),
+  notificationJobEnvelope.extend({
+    templateType: z.literal(NOTIFICATION_TEMPLATE_TYPES.OPERATIONAL_INVITATION),
+    userId: z.uuid(),
+    data: z.strictObject({
+      fullName: z.string().min(1).max(150),
+      activationUrl: z.url(),
+      expiresInHours: z.literal(24),
+    }),
+  }),
+]);
 
 export const createNotificationJobResponseSchema = z.object({
   deliveryId: z.uuid(),
@@ -199,3 +213,36 @@ export const createNotificationJobResponseSchema = z.object({
 export { publishSeatMapSchema, seatMapLayoutSchema, seatMapIdempotencyKeySchema } from "./seat-map.js";
 export * from "./catalog.js";
 export * from "./pricing.js";
+
+export const adminUserStatusSchema = z.enum(["pending", "active", "locked"]);
+export const adminUserListQuerySchema = cinemaClusterListQuerySchema.extend({
+  role: roleSchema.optional(),
+  cinemaClusterId: z.uuid().optional(),
+  status: adminUserStatusSchema.optional(),
+});
+export const adminUserParamsSchema = z.strictObject({ userId: z.uuid() });
+export const adminUserSchema = authUserDtoSchema.extend({
+  status: adminUserStatusSchema,
+  emailVerified: z.boolean(),
+  invitation: z.strictObject({
+    status: z.enum(["pending", "expired"]),
+    expiresAt: z.iso.datetime(),
+  }).nullable(),
+});
+
+export const adminUserInviteSchema = z.strictObject({
+  fullName: fullNameSchema,
+  email: emailSchema,
+  role: z.enum(["staff", "manager"]),
+  cinemaClusterId: z.uuid().transform((id) => id.toLowerCase()),
+});
+export const adminUserResendSchema = z.strictObject({});
+export const adminUserPatchSchema = z.strictObject({
+  fullName: fullNameSchema.optional(),
+  role: roleSchema.optional(),
+  cinemaClusterId: z.uuid().transform((id) => id.toLowerCase()).nullable().optional(),
+  isLocked: z.boolean().optional(),
+}).refine((value) => Object.keys(value).length > 0, "At least one field is required").meta({ minProperties: 1 });
+export const adminUserCommandHeadersSchema = z.object({
+  "Idempotency-Key": z.string().regex(/^[A-Za-z0-9_-]{16,128}$/),
+});

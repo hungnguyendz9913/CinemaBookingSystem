@@ -140,6 +140,7 @@ describe("packages/shared contracts", () => {
       NOTIFICATION_WRITE_SCOPE: "notification:write",
       MAX_JWT_TTL_SECONDS: 60,
       EMAIL_VERIFICATION_EVENT_TYPE: "email_verification.requested",
+      OPERATIONAL_INVITATION_EVENT_TYPE: "operational_invitation.requested",
     });
     expect(Object.isFrozen(S2S_CONTRACTS)).toBe(true);
   });
