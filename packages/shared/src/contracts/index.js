@@ -226,12 +226,18 @@ export const S2S_CONTRACTS = Object.freeze({
   PAYMENT_SERVICE_ISSUER: "payment-service",
   PAYMENT_EVENTS_WRITE_SCOPE: "payment-events:write",
   NOTIFICATION_SERVICE_AUDIENCE: "notification-service",
+  NOTIFICATION_READ_SCOPE: "notification:read",
   NOTIFICATION_WRITE_SCOPE: "notification:write",
   PAYMENT_SERVICE_AUDIENCE: "payment-service",
   PAYMENT_READ_SCOPE: "payment:read",
   PAYMENT_WRITE_SCOPE: "payment:write",
   MAX_JWT_TTL_SECONDS: 60,
   EMAIL_VERIFICATION_EVENT_TYPE: "email_verification.requested",
+  TICKET_E_TICKETS_EVENT_TYPE: "ticket_e_tickets.requested",
+  EMAIL_CHANGE_CONFIRMATION_EVENT_TYPE:
+    "email_change_confirmation.requested",
+  CREDENTIAL_CHANGE_NOTICE_EVENT_TYPE:
+    "credential_change_notice.requested",
 });
 
 /**

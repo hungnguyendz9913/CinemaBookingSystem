@@ -1,9 +1,6 @@
 import { z } from "zod";
-import {
-  ERROR_CODES,
-  NOTIFICATION_TEMPLATE_TYPES,
-  ROLE_LIST,
-} from "../contracts/index.js";
+import { ERROR_CODES, ROLE_LIST } from "../contracts/index.js";
+import { emailSchema, instantSchema } from "./primitives.js";
 import {
   hasControlCharacters,
   validateLoginPasswordBytes,
@@ -73,7 +70,7 @@ export const screeningRoomPageSchema = cinemaClusterPageSchema.extend({
   items: z.array(screeningRoomSchema),
 });
 
-export const emailSchema = z.string().trim().toLowerCase().email().max(255);
+export { emailSchema };
 
 export const fullNameSchema = z
   .string()
@@ -169,32 +166,22 @@ export const healthResponseSchema = z.object({
   status: z.enum(["ok", "degraded"]),
   service: z.string().min(1),
   db: z.enum(["up", "down"]),
-  timestamp: z.iso.datetime({ offset: true }),
+  timestamp: instantSchema,
 });
 
-export const notificationTemplateTypeSchema = z.enum(
-  NOTIFICATION_TEMPLATE_TYPES,
-);
-
-export const emailVerificationJobDataSchema = z.strictObject({
-  fullName: z.string().min(1).max(150),
-  verificationUrl: z.url(),
-  expiresInHours: z.number().int().positive().max(168),
-});
-
-export const createNotificationJobRequestSchema = z.strictObject({
-  deliveryId: z.uuid(),
-  templateType: z.literal(NOTIFICATION_TEMPLATE_TYPES.EMAIL_VERIFICATION),
-  recipientEmail: emailSchema,
-  userId: z.uuid().nullable().optional(),
-  sendBefore: z.iso.datetime({ offset: true }),
-  data: emailVerificationJobDataSchema,
-});
-
-export const createNotificationJobResponseSchema = z.object({
-  deliveryId: z.uuid(),
-  status: z.literal("queued"),
-});
+export {
+  notificationTemplateTypeSchema,
+  notificationJobStatusSchema,
+  emailVerificationJobDataSchema,
+  ticketEmailItemSchema,
+  ticketEmailJobDataSchema,
+  emailChangeConfirmationJobDataSchema,
+  credentialChangeNoticeJobDataSchema,
+  createNotificationJobRequestSchema,
+  createNotificationJobResponseSchema,
+  notificationJobStatusParamsSchema,
+  notificationJobStatusResponseSchema,
+} from "./notification.js";
 
 export { publishSeatMapSchema, seatMapLayoutSchema, seatMapIdempotencyKeySchema } from "./seat-map.js";
 export * from "./catalog.js";

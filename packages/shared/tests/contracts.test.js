@@ -138,6 +138,7 @@ describe("packages/shared contracts", () => {
       CORE_SERVICE_ISSUER: "core-service",
       CORE_SERVICE_AUDIENCE: "core-service",
       NOTIFICATION_SERVICE_AUDIENCE: "notification-service",
+      NOTIFICATION_READ_SCOPE: "notification:read",
       NOTIFICATION_WRITE_SCOPE: "notification:write",
       PAYMENT_SERVICE_AUDIENCE: "payment-service",
       PAYMENT_SERVICE_ISSUER: "payment-service",
@@ -146,6 +147,11 @@ describe("packages/shared contracts", () => {
       PAYMENT_EVENTS_WRITE_SCOPE: "payment-events:write",
       MAX_JWT_TTL_SECONDS: 60,
       EMAIL_VERIFICATION_EVENT_TYPE: "email_verification.requested",
+      TICKET_E_TICKETS_EVENT_TYPE: "ticket_e_tickets.requested",
+      EMAIL_CHANGE_CONFIRMATION_EVENT_TYPE:
+        "email_change_confirmation.requested",
+      CREDENTIAL_CHANGE_NOTICE_EVENT_TYPE:
+        "credential_change_notice.requested",
     });
     expect(Object.isFrozen(S2S_CONTRACTS)).toBe(true);
   });
