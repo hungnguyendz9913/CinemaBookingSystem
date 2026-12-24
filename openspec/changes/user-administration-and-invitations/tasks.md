@@ -55,6 +55,18 @@ For every RED step, record the test names, exact commands and observed assertion
   - Local `pnpm run lint`, `pnpm run typecheck`, `pnpm run build`, Web `check:bundle`, and Core and Notification OpenAPI generation and lint passed. Initial JS was 128.08 KB gzip with zero secret scan findings. `pnpm run audit:ci` found zero vulnerabilities. Core and Notification exceeded the 60% gate for all four metrics (line coverage 91.81% and 83.36%).
   - GitHub Actions has not run on this local change.
 
+## 7. Merge review corrections
+
+- [x] 7.1 RED. Reproduce the discarded SCR-ADM-14 role draft after ADM-28 succeeds with React Testing Library and record the assertion failure.
+  - `pnpm --filter @cinema-booking-system/web exec vitest run tests/component/admin-users.test.jsx -t "preserves an unsaved role change"` failed because Manager was no longer selected after resend succeeded.
+- [x] 7.2 GREEN. Preserve unsaved edits on resend while refreshing invitation metadata and rerun the regression.
+  - The Admin user and authentication component suites passed with the resend regression included.
+- [ ] 7.3 REFACTOR. Rerun the Admin and authentication component suites and the Compose invitation journey.
+- [x] 7.4 RED. Compare S2S-06 payload acceptance on the pre-merge branches. Record the missing invitation variant on main and the missing ticket variant on the old issue branch.
+  - A Node probe loaded both actual Zod schemas. `operational_invitation` passed only the old issue branch and `ticket_e_tickets` passed only main at `af88db8`.
+- [ ] 7.5 GREEN. Integrate the approved invitation variant into #43's schema, validation, renderer and generalized Core relay. Verify invitation and ticket intake, delivery and existing status reads.
+- [ ] 7.6 REFACTOR. Regenerate both OpenAPI documents and run the Core, Notification and browser regressions on the integrated branch.
+
 ## Docker Desktop verification
 
 - Docker Desktop Linux Engine 28.5.1 was available from WSL after launch. Cold starts timed out while initializing PostgreSQL on disk and installing Core's runtime dependencies. The retries kept the project's health probes and used a temporary local Compose override for PostgreSQL storage and startup timing.

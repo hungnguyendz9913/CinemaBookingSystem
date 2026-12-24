@@ -202,4 +202,25 @@ describe("Admin invitation and account editor", () => {
       screen.getByRole("button", { name: "Gửi lại lời mời" }),
     ).toBeInTheDocument();
   });
+  it("preserves an unsaved role change after resending a pending invitation", async () => {
+    const requestAuthorized = vi.fn(async (path) =>
+      path.startsWith("/admin/cinema-clusters")
+        ? {
+            items: [{ id: cluster, name: "Quận 1", status: "active" }],
+            totalItems: 1,
+          }
+        : account,
+    );
+    renderUsersRoute({
+      initialEntries: [`/admin/users/${id}`],
+      requestAuthorized,
+    });
+    const user = userEvent.setup();
+    const manager = await screen.findByRole("radio", { name: "Quản lý" });
+    await user.click(manager);
+    expect(manager).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Gửi lại lời mời" }));
+    await screen.findByText("Yêu cầu gửi lại lời mời đã được tiếp nhận.");
+    expect(manager).toBeChecked();
+  });
 });

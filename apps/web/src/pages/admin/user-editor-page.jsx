@@ -114,10 +114,20 @@ function AccountForm({ account, back }) {
           },
         });
       } else {
-        setFullName(user.fullName);
-        setRole(user.role);
-        setCluster(user.cinemaClusterId ?? "");
-        setLocked(user.status === "locked");
+        setFullName((value) =>
+          value === account.fullName ? user.fullName : value,
+        );
+        setRole((value) => (value === account.role ? user.role : value));
+        setCluster((value) =>
+          value === (account.cinemaClusterId ?? "")
+            ? (user.cinemaClusterId ?? "")
+            : value,
+        );
+        setLocked((value) =>
+          value === (account.status === "locked")
+            ? user.status === "locked"
+            : value,
+        );
         setConfirmed(false);
         setNotice("Yêu cầu gửi lại lời mời đã được tiếp nhận.");
       }

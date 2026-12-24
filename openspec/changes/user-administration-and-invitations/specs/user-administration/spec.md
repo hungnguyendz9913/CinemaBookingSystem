@@ -54,6 +54,11 @@ ADM-28 SHALL target an unlocked, pending Staff or Manager account. A successful 
 - **WHEN** a resend exceeds the 60-second cooldown, five sends per rolling hour, or applicable IP budget, or targets an account that is locked, activated or ineligible
 - **THEN** Core returns `429` with `Retry-After` for budget exhaustion or `409` for the ineligible account, with zero new proofs or deliveries
 
+#### Scenario: Resend preserves an unsaved account edit
+
+- **WHEN** an Admin resends an invitation while editing the pending account in SCR-ADM-14
+- **THEN** the editor refreshes the persisted invitation state and keeps unsaved account edits available to save separately
+
 #### Scenario: Resend retries do not send twice
 - **WHEN** an Admin retries an accepted resend with the original key
 - **THEN** Core returns the original acknowledgement with the original expiry, even during the cooldown
