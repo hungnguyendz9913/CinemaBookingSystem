@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { expectNoHorizontalOverflow } from "./helpers/auth-ui.js";
-import { waitForTicketEmail } from "./helpers/mailpit.js";
+import { getMailpitUrl, waitForTicketEmail } from "./helpers/mailpit.js";
 import { adminFixtureHeaders } from "./helpers/showtime-fixtures.js";
+
+// The OTP exchange includes credentials that must stay out of trace archives.
+test.use({ trace: "off" });
 
 /**
  * Provision an isolated cluster, pricing table, room with 1 Regular + 1 Couple pair,
@@ -236,5 +239,47 @@ test.describe("Electronic Ticket Issuance & QR Email Delivery E2E (FR-08, UC-13)
     for (const part of email.pngParts) {
       expect(part.bytes.subarray(0, 8)).toEqual(pngSignature);
     }
+
+    await test.step("Recover the confirmed booking from a separate session using email OTP", async () => {
+      const bookingCode = email.text.match(/Mã đặt vé:\s*([A-Za-z0-9-]+)/)?.[1];
+      expect(Boolean(bookingCode)).toBe(true);
+      const challenge = await request.post("/api/v1/booking-lookup/challenges", {
+        data: { bookingCode },
+      });
+      expect(challenge.status()).toBe(202);
+      const { challengeId } = await challenge.json();
+
+      let otp;
+      await expect.poll(async () => {
+        const mailbox = await fetch(`${getMailpitUrl()}/api/v1/messages`);
+        if (!mailbox.ok) return false;
+        const { messages } = await mailbox.json();
+        const matches = messages.filter((message) =>
+          message.Subject === "Mã xác minh tra cứu vé" &&
+          message.To?.some((recipient) => recipient.Address === buyerEmail),
+        );
+        if (matches.length === 0) return false;
+        expect(matches.length).toBe(1);
+        const message = await fetch(`${getMailpitUrl()}/api/v1/message/${encodeURIComponent(matches[0].ID)}`);
+        if (!message.ok) return false;
+        const { Text } = await message.json();
+        otp = Text?.match(/\b[0-9]{6}\b/)?.[0];
+        return Boolean(otp);
+      }, { timeout: 20_000 }).toBe(true);
+
+      const proof = { challengeId, otp };
+      const verified = await request.post("/api/v1/booking-lookup/challenges/verify", { data: proof });
+      expect(verified.status()).toBe(200);
+      const grant = await verified.json();
+      const detail = await request.get(`/api/v1/bookings/${grant.bookingId}/detail`, {
+        headers: { "X-Booking-Access": grant.bookingAccessToken },
+      });
+      expect(detail.status()).toBe(200);
+      const booking = await detail.json();
+      expect(booking.status).toBe("confirmed");
+      expect(booking.tickets.filter((ticket) => Boolean(ticket.qrPayload))).toHaveLength(2);
+      const replay = await request.post("/api/v1/booking-lookup/challenges/verify", { data: proof });
+      expect(replay.status()).toBe(422);
+    });
   });
 });
