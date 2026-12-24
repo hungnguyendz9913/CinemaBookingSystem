@@ -171,6 +171,7 @@ export const healthResponseSchema = z.object({
 
 export {
   notificationTemplateTypeSchema,
+  bookingLookupOtpJobDataSchema,
   notificationJobStatusSchema,
   emailVerificationJobDataSchema,
   ticketEmailItemSchema,

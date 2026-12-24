@@ -361,11 +361,23 @@ export function renderCredentialChangeNoticeTemplate(data) {
   return { subject, text, html, attachments: [] };
 }
 
-/**
- * Extensible template renderer registry for approved S2S-06 notification templates.
- * Future approved contracts (password_reset, operational_invitation, booking_lookup_otp)
- * plug directly into this map without modifying the intake or SMTP delivery pipeline.
- */
+/** @param {string} otp */
+function renderBookingLookupOtpTemplate(otp) {
+  const subject = "Mã xác minh tra cứu vé";
+  const instruction = "Nhập mã này tại trang Tra cứu vé. Mã hết hạn sau 10 phút kể từ lúc yêu cầu.";
+  return {
+    subject,
+    text: `${subject}: ${otp}\n\n${instruction}`,
+    html: wrapEmailLayout({
+      heading: subject,
+      contentHtml: `<p><strong>${escapeHtml(otp)}</strong></p><p>${instruction}</p>`,
+      footerHtml: "",
+    }),
+    attachments: [],
+  };
+}
+
+/** Extensible template renderer registry for approved S2S-06 notifications. */
 export const TEMPLATE_RENDERERS = Object.freeze({
   [NOTIFICATION_TEMPLATE_TYPES.EMAIL_VERIFICATION]: async ({
     data,
@@ -379,6 +391,8 @@ export const TEMPLATE_RENDERERS = Object.freeze({
     }),
   [NOTIFICATION_TEMPLATE_TYPES.TICKET_E_TICKETS]: async ({ data }) =>
     renderTicketETicketsTemplate(data),
+  [NOTIFICATION_TEMPLATE_TYPES.BOOKING_LOOKUP_OTP]: async ({ data }) =>
+    renderBookingLookupOtpTemplate(data.otp),
   [NOTIFICATION_TEMPLATE_TYPES.EMAIL_CHANGE_CONFIRMATION]: async ({
     data,
     appOrigin,
