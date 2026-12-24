@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { NOTIFICATION_TEMPLATE_TYPES } from "@cinema-booking-system/shared/contracts";
+import * as emailTemplate from "../../src/services/email-template.js";
 import {
   buildJobMessageId,
   escapeHtml,
@@ -105,5 +107,145 @@ describe("Notification HTML escaping & email_verification template unit tests", 
     );
     expect(id1).toBe("<notif-11111111-1111-4111-8111-111111111111@cinema.local>");
     expect(id1).toBe(id2);
+  });
+
+  it("renders ticket_e_tickets with inline CID PNG QR attachments, Couple 1-QR labeling, Asia/Ho_Chi_Minh time, XSS escaping, and plain-text fallback", async () => {
+    const rendered = await emailTemplate.renderNotificationTemplate({
+      templateType: NOTIFICATION_TEMPLATE_TYPES.TICKET_E_TICKETS,
+      appOrigin: APP_ORIGIN,
+      data: {
+        bookingId: "11111111-1111-4111-8111-111111111111",
+        bookingCode: 'BK-<script>alert("c")</script>',
+        movieTitle: 'Dòng Sông <img src=x onerror="xss"> & Đêm',
+        cinemaName: "Riverside <b>Cinema</b>",
+        roomName: "Phòng <1>",
+        scheduledStart: "2026-12-25T12:30:00.000Z",
+        tickets: [
+          {
+            ticketId: "22222222-2222-4222-8222-222222222222",
+            seatLabels: ["A5"],
+            qrPayload: "tkt_single_qr_payload_001",
+          },
+          {
+            ticketId: "33333333-3333-4333-8333-333333333333",
+            seatLabels: ["J1", "J2"],
+            qrPayload: "tkt_couple_qr_payload_002",
+          },
+        ],
+      },
+    });
+
+    expect(rendered.subject).not.toMatch(/[\r\n]/);
+    expect(rendered.attachments).toHaveLength(2);
+    for (const [idx, att] of rendered.attachments.entries()) {
+      expect(att.cid).toBe(`ticket-qr-${idx}@cinema.local`);
+      expect(att.contentType).toBe("image/png");
+      expect(att.contentDisposition).toBe("inline");
+      expect(Buffer.isBuffer(att.content)).toBe(true);
+      // PNG file header magic bytes: 89 50 4E 47 0D 0A 1A 0A
+      expect(att.content.subarray(0, 8)).toEqual(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      );
+      expect(rendered.html).toContain(`cid:${att.cid}`);
+    }
+
+    // Asia/Ho_Chi_Minh UTC+7: 2026-12-25T12:30:00Z -> 25/12/2026 19:30
+    expect(rendered.html).toContain("25/12/2026");
+    expect(rendered.html).toContain("19:30");
+    expect(rendered.text).toContain("25/12/2026");
+    expect(rendered.text).toContain("19:30");
+
+    // Couple 2-seat 1-QR labeling & human-readable ticket identifiers
+    expect(rendered.html).toContain("J1, J2");
+    expect(rendered.html).toMatch(/ghế đôi/i);
+    expect(rendered.html).toContain("22222222-2222-4222-8222-222222222222");
+    expect(rendered.html).toContain("33333333-3333-4333-8333-333333333333");
+    expect(rendered.text).toContain("A5");
+    expect(rendered.text).toContain("J1, J2");
+    expect(rendered.text).toContain("22222222-2222-4222-8222-222222222222");
+
+    // Strict XSS HTML escaping (SEC-04)
+    expect(rendered.html).not.toContain("<script>");
+    expect(rendered.html).not.toContain("<img src=x");
+    expect(rendered.html).not.toContain("<b>Cinema</b>");
+    expect(rendered.html).toContain("BK-&lt;script&gt;alert(&quot;c&quot;)&lt;/script&gt;");
+    expect(rendered.html).toContain("Dòng Sông &lt;img src=x onerror=&quot;xss&quot;&gt; &amp; Đêm");
+  });
+
+  it("renders email_change_confirmation for current and proposed mailboxes with origin validation and escaping", async () => {
+    const currentMail = await emailTemplate.renderNotificationTemplate({
+      templateType: NOTIFICATION_TEMPLATE_TYPES.EMAIL_CHANGE_CONFIRMATION,
+      appOrigin: APP_ORIGIN,
+      data: {
+        confirmationUrl:
+          "http://localhost:3000/account/email-change/confirm#curProof1",
+        mailbox: "current",
+      },
+    });
+    const proposedMail = await emailTemplate.renderNotificationTemplate({
+      templateType: NOTIFICATION_TEMPLATE_TYPES.EMAIL_CHANGE_CONFIRMATION,
+      appOrigin: APP_ORIGIN,
+      data: {
+        confirmationUrl:
+          "http://localhost:3000/account/email-change/confirm#newProof2",
+        mailbox: "proposed",
+      },
+    });
+
+    expect(currentMail.html).toContain("#curProof1");
+    expect(currentMail.text).toContain("#curProof1");
+    expect(currentMail.html).toMatch(/hiện tại/i);
+    expect(proposedMail.html).toContain("#newProof2");
+    expect(proposedMail.html).toMatch(/mới/i);
+    expect(currentMail.attachments ?? []).toHaveLength(0);
+
+    await expect(
+      emailTemplate.renderNotificationTemplate({
+        templateType: NOTIFICATION_TEMPLATE_TYPES.EMAIL_CHANGE_CONFIRMATION,
+        appOrigin: APP_ORIGIN,
+        data: {
+          confirmationUrl:
+            "https://evil.example/account/email-change/confirm#bad",
+          mailbox: "current",
+        },
+      }),
+    ).rejects.toThrow(/APP_ORIGIN/i);
+  });
+
+  it("renders credential_change_notice with localized Asia/Ho_Chi_Minh timestamp and zero credential proofs", async () => {
+    const notice = await emailTemplate.renderNotificationTemplate({
+      templateType: NOTIFICATION_TEMPLATE_TYPES.CREDENTIAL_CHANGE_NOTICE,
+      appOrigin: APP_ORIGIN,
+      data: {
+        change: "email_changed",
+        changedAt: "2026-12-25T14:05:00.000Z",
+      },
+    });
+
+    expect(notice.subject).toMatch(/thay đổi email|cập nhật email/i);
+    // 14:05 UTC -> 21:05 ICT
+    expect(notice.html).toContain("25/12/2026");
+    expect(notice.html).toContain("21:05");
+    expect(notice.text).toContain("25/12/2026");
+    expect(notice.text).toContain("21:05");
+    expect(notice.html).not.toContain("href=");
+    expect(notice.text).not.toContain("http://");
+    expect(notice.attachments ?? []).toHaveLength(0);
+  });
+
+  it("exposes extensible TEMPLATE_RENDERERS registry and rejects unapproved template types cleanly", async () => {
+    expect(Object.keys(emailTemplate.TEMPLATE_RENDERERS).sort()).toEqual([
+      "credential_change_notice",
+      "email_change_confirmation",
+      "email_verification",
+      "ticket_e_tickets",
+    ]);
+    await expect(
+      emailTemplate.renderNotificationTemplate({
+        templateType: "password_reset",
+        appOrigin: APP_ORIGIN,
+        data: {},
+      }),
+    ).rejects.toThrow(/unsupported notification template/i);
   });
 });

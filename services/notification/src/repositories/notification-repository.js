@@ -1,6 +1,29 @@
 import { timingSafeEqual } from "node:crypto";
-import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
+import {
+  ERROR_CODES,
+  NOTIFICATION_TEMPLATE_TYPES,
+} from "@cinema-booking-system/shared/contracts";
 import { AppError } from "../errors/app-error.js";
+
+const TICKET_REPLAY_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Compute DEC-10 bounded encrypted replay expiration for a failed ticket_e_tickets job:
+ * min(dbNow + 24h, sendBefore), or null if sendBefore <= dbNow (Architecture §5.4).
+ * @param {{ dbNow: Date, sendBefore: Date }} params
+ * @returns {Date | null}
+ */
+export function computeTicketReplayExpiresAt({ dbNow, sendBefore }) {
+  const nowMs = dbNow.getTime();
+  const sendBeforeMs = sendBefore.getTime();
+  if (!Number.isFinite(nowMs) || !Number.isFinite(sendBeforeMs)) {
+    return null;
+  }
+  if (sendBeforeMs <= nowMs) {
+    return null;
+  }
+  return new Date(Math.min(nowMs + TICKET_REPLAY_RETENTION_MS, sendBeforeMs));
+}
 
 /**
  * Compare two hex SHA-256 digests in constant time.
@@ -30,6 +53,7 @@ export function createNotificationRepository(db) {
      *   deliveryId: string,
      *   requestId: string,
      *   templateType: string,
+     *   bookingId?: string | null,
      *   userId: string | null,
      *   sendBefore: Date,
      *   payloadDigest: string,
@@ -41,6 +65,7 @@ export function createNotificationRepository(db) {
       deliveryId,
       requestId,
       templateType,
+      bookingId = null,
       userId,
       sendBefore,
       payloadDigest,
@@ -64,9 +89,10 @@ export function createNotificationRepository(db) {
         if (insertedInbox.length > 0) {
           await trx("notification_jobs").insert({
             delivery_id: deliveryId,
+            sender_service: senderService,
             request_id: requestId,
             template_type: templateType,
-            booking_id: null,
+            booking_id: bookingId ?? null,
             user_id: userId,
             payload_ciphertext: payloadCiphertext,
             send_before: sendBefore,
@@ -101,6 +127,20 @@ export function createNotificationRepository(db) {
           duplicate: true,
         };
       });
+    },
+
+    /**
+     * Query caller-scoped non-sensitive delivery status for S2S-07 (API Design §7.1, SEC-08).
+     * @param {{ senderService: string, deliveryId: string }} params
+     */
+    async findJobStatusByScope({ senderService, deliveryId }) {
+      const row = await db("notification_jobs")
+        .where({
+          sender_service: senderService,
+          delivery_id: deliveryId,
+        })
+        .first("delivery_id", "status", "sent_at");
+      return row ?? null;
     },
 
     /**
@@ -139,6 +179,7 @@ export function createNotificationRepository(db) {
             .update({
               status: "failed_terminal",
               payload_ciphertext: null,
+              replay_expires_at: null,
               locked_until: null,
               updated_at: trx.raw("clock_timestamp()"),
             });
@@ -150,11 +191,17 @@ export function createNotificationRepository(db) {
         }
 
         if (job.attempts >= maxAttempts) {
+          const replayExpiresAt =
+            job.template_type === NOTIFICATION_TEMPLATE_TYPES.TICKET_E_TICKETS &&
+            !job.manual_retry_used_at
+              ? computeTicketReplayExpiresAt({ dbNow, sendBefore })
+              : null;
           await trx("notification_jobs")
             .where({ id: job.id })
             .update({
               status: "failed_terminal",
-              payload_ciphertext: null,
+              payload_ciphertext: replayExpiresAt ? job.payload_ciphertext : null,
+              replay_expires_at: replayExpiresAt,
               locked_until: null,
               updated_at: trx.raw("clock_timestamp()"),
             });
@@ -192,6 +239,7 @@ export function createNotificationRepository(db) {
      *   nextStatus: "sent" | "retrying" | "failed_terminal",
      *   delaySeconds?: number,
      *   scrubCiphertext: boolean,
+     *   forceScrub?: boolean,
      * }} params
      */
     async recordAttemptAndCommitOutcome({
@@ -203,11 +251,12 @@ export function createNotificationRepository(db) {
       nextStatus,
       delaySeconds,
       scrubCiphertext,
+      forceScrub = false,
     }) {
       return db.transaction(async (trx) => {
         const lockedResult = await trx.raw(
           `
-          SELECT id, send_before, clock_timestamp() AS db_now
+          SELECT id, template_type, send_before, manual_retry_used_at, clock_timestamp() AS db_now
           FROM notification_jobs
           WHERE id = ?
             AND status = 'processing'
@@ -234,12 +283,12 @@ export function createNotificationRepository(db) {
 
         let resolvedStatus = nextStatus;
         let shouldScrub = scrubCiphertext;
+        const dbNow = new Date(locked.db_now);
+        const sendBefore = new Date(locked.send_before);
 
         // Guard send_before deadline right before scheduling a retry
         if (resolvedStatus === "retrying" && typeof delaySeconds === "number") {
-          const dbNowMs = new Date(locked.db_now).getTime();
-          const sendBeforeMs = new Date(locked.send_before).getTime();
-          if (dbNowMs + delaySeconds * 1000 >= sendBeforeMs) {
+          if (dbNow.getTime() + delaySeconds * 1000 >= sendBefore.getTime()) {
             resolvedStatus = "failed_terminal";
             shouldScrub = true;
           }
@@ -252,25 +301,62 @@ export function createNotificationRepository(db) {
           updated_at: trx.raw("clock_timestamp()"),
         };
 
-        if (shouldScrub) {
-          patch.payload_ciphertext = null;
-        }
-
         if (resolvedStatus === "sent") {
           patch.sent_at = trx.raw("clock_timestamp()");
-        } else if (
-          resolvedStatus === "retrying" &&
-          typeof delaySeconds === "number"
-        ) {
-          patch.next_retry_at = trx.raw(
-            "clock_timestamp() + make_interval(secs => ?)",
-            [delaySeconds],
-          );
+          patch.payload_ciphertext = null;
+          patch.replay_expires_at = null;
+        } else if (resolvedStatus === "failed_terminal") {
+          const canRetainTicketReplay =
+            !forceScrub &&
+            locked.template_type === NOTIFICATION_TEMPLATE_TYPES.TICKET_E_TICKETS &&
+            !locked.manual_retry_used_at;
+          const replayExpiresAt = canRetainTicketReplay
+            ? computeTicketReplayExpiresAt({ dbNow, sendBefore })
+            : null;
+          if (replayExpiresAt) {
+            patch.replay_expires_at = replayExpiresAt;
+          } else {
+            patch.payload_ciphertext = null;
+            patch.replay_expires_at = null;
+          }
+        } else {
+          if (shouldScrub) {
+            patch.payload_ciphertext = null;
+            patch.replay_expires_at = null;
+          }
+          if (
+            resolvedStatus === "retrying" &&
+            typeof delaySeconds === "number"
+          ) {
+            patch.next_retry_at = trx.raw(
+              "clock_timestamp() + make_interval(secs => ?)",
+              [delaySeconds],
+            );
+          }
         }
 
         await trx("notification_jobs").where({ id: job.id }).update(patch);
         return { committed: true, finalStatus: resolvedStatus };
       });
+    },
+
+    /**
+     * Scrub retained encrypted payloads for failed ticket_e_tickets jobs once
+     * DEC-10 replay_expires_at or send_before elapses (Architecture §5.4).
+     * @returns {Promise<number>}
+     */
+    async scrubExpiredReplayPayloads() {
+      return db("notification_jobs")
+        .where({ status: "failed_terminal" })
+        .whereNotNull("payload_ciphertext")
+        .whereRaw(
+          "(replay_expires_at IS NULL OR replay_expires_at <= clock_timestamp() OR send_before <= clock_timestamp())",
+        )
+        .update({
+          payload_ciphertext: null,
+          replay_expires_at: null,
+          updated_at: db.raw("clock_timestamp()"),
+        });
     },
   };
 }

@@ -16,5 +16,17 @@ export function createNotificationController({ notificationService }) {
       });
       res.status(result.statusCode).json(result.body);
     },
+
+    /**
+     * @param {import("express").Request & { requestId?: string, s2s?: { senderService: string } }} req
+     * @param {import("express").Response} res
+     */
+    async getJobStatus(req, res) {
+      const status = await notificationService.getJobStatus({
+        senderService: req.s2s?.senderService ?? "core-service",
+        deliveryId: String(req.params.deliveryId),
+      });
+      res.status(200).json(status);
+    },
   };
 }

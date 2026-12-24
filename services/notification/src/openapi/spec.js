@@ -9,6 +9,8 @@ import {
   createNotificationJobResponseSchema,
   errorEnvelopeSchema,
   healthResponseSchema,
+  notificationJobStatusParamsSchema,
+  notificationJobStatusResponseSchema,
 } from "@cinema-booking-system/shared/schemas";
 
 let zodExtended = false;
@@ -54,7 +56,7 @@ export function buildNotificationOpenApiDocument() {
       scheme: "bearer",
       bearerFormat: "JWT",
       description:
-        "Short-lived Ed25519 service JWT (iss: core-service, aud: notification-service, scope: notification:write, exp - iat <= 60s).",
+        "Short-lived Ed25519 service JWT (iss: core-service, aud: notification-service, scope: notification:write for S2S-06 or notification:read for S2S-07, exp - iat <= 60s).",
     },
   );
 
@@ -77,6 +79,11 @@ export function buildNotificationOpenApiDocument() {
     registry,
     "CreateNotificationJobResponse",
     createNotificationJobResponseSchema,
+  );
+  const NotificationJobStatusResponse = registerSharedSchema(
+    registry,
+    "NotificationJobStatusResponse",
+    notificationJobStatusResponseSchema,
   );
 
   const requestIdHeaderSchema = z.object({
@@ -119,9 +126,9 @@ export function buildNotificationOpenApiDocument() {
     path: "/api/v1/internal/notifications/jobs",
     operationId: "enqueueNotificationJob",
     tags: ["Internal Notifications"],
-    summary: "Enqueue an idempotent S2S verification email job",
+    summary: "Enqueue an idempotent S2S multi-template email job (S2S-06)",
     description:
-      "Authenticated internal endpoint for Core Service to enqueue an encrypted email delivery job deduplicated by (sender_service, delivery_id).",
+      "Authenticated internal endpoint for Core Service to enqueue an encrypted email delivery job (email_verification, ticket_e_tickets, email_change_confirmation, credential_change_notice) deduplicated by (sender_service, delivery_id).",
     security: [{ [apiKeyAuth.name]: [], [serviceBearerAuth.name]: [] }],
     request: {
       headers: requestIdHeaderSchema,
@@ -172,6 +179,65 @@ export function buildNotificationOpenApiDocument() {
       },
       422: {
         description: "Request body failed schema or verificationUrl origin validation.",
+        content: {
+          "application/json": { schema: ErrorEnvelope },
+        },
+      },
+      500: {
+        description: "Unexpected internal server error.",
+        content: {
+          "application/json": { schema: ErrorEnvelope },
+        },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/internal/notifications/jobs/{deliveryId}",
+    operationId: "getNotificationJobStatus",
+    tags: ["Internal Notifications"],
+    summary: "Query caller-scoped notification delivery status (S2S-07)",
+    description:
+      "Authenticated internal endpoint requiring notification:read scope. Returns non-sensitive allowlisted delivery status for jobs created by the authenticated sender service and 404 outside that scope.",
+    security: [{ [apiKeyAuth.name]: [], [serviceBearerAuth.name]: [] }],
+    request: {
+      headers: requestIdHeaderSchema,
+      params: notificationJobStatusParamsSchema,
+    },
+    responses: {
+      200: {
+        description: "Caller-scoped non-sensitive notification delivery status.",
+        content: {
+          "application/json": { schema: NotificationJobStatusResponse },
+        },
+      },
+      400: {
+        description: "Missing X-Request-Id header or malformed request.",
+        content: {
+          "application/json": { schema: ErrorEnvelope },
+        },
+      },
+      401: {
+        description: "Missing, invalid, expired, wrong-audience, or invalid-signature S2S credentials.",
+        content: {
+          "application/json": { schema: ErrorEnvelope },
+        },
+      },
+      403: {
+        description: "Valid service token missing required notification:read scope.",
+        content: {
+          "application/json": { schema: ErrorEnvelope },
+        },
+      },
+      404: {
+        description: "Delivery job does not exist or belongs to another sender service.",
+        content: {
+          "application/json": { schema: ErrorEnvelope },
+        },
+      },
+      422: {
+        description: "Malformed deliveryId path parameter.",
         content: {
           "application/json": { schema: ErrorEnvelope },
         },
