@@ -61,14 +61,16 @@ For every RED step, record the test names, exact commands and observed assertion
   - `pnpm --filter @cinema-booking-system/web exec vitest run tests/component/admin-users.test.jsx -t "preserves an unsaved role change"` failed because Manager was no longer selected after resend succeeded.
 - [x] 7.2 GREEN. Preserve unsaved edits on resend while refreshing invitation metadata and rerun the regression.
   - The Admin user and authentication component suites passed with the resend regression included.
-- [ ] 7.3 REFACTOR. Rerun the Admin and authentication component suites and the Compose invitation journey.
+- [x] 7.3 REFACTOR. Rerun the Admin and authentication component suites and the Compose invitation journey.
+  - The Web component suites passed in `pnpm test`. The focused `admin-users.spec.js` journey passed using host Chromium against the isolated Docker Desktop Compose stack. It verified the unsaved name survives resend and confirmed activation, Staff sign-in and session revocation after lock.
 - [x] 7.4 RED. Compare S2S-06 payload acceptance on the pre-merge branches. Record the missing invitation variant on main and the missing ticket variant on the old issue branch.
   - A Node probe loaded both actual Zod schemas. `operational_invitation` passed only the old issue branch and `ticket_e_tickets` passed only main at `af88db8`.
 - [x] 7.5 GREEN. Integrate the approved invitation variant into #43's schema, validation, renderer and generalized Core relay. Verify invitation and ticket intake, delivery and existing status reads.
   - Core's relay unit suite passed with ticket, verification, credential notice and both invitation outbox formats. All 20 Notification integration tests passed on isolated PostgreSQL 17, including invitation deduplication, SMTP, scoped status lookup and electronic ticket delivery.
-- [ ] 7.6 REFACTOR. Regenerate both OpenAPI documents and run the Core, Notification and browser regressions on the integrated branch.
+- [x] 7.6 REFACTOR. Regenerate both OpenAPI documents and run the Core, Notification and browser regressions on the integrated branch.
   - `pnpm test` passed all 1,165 tests, including the Web component suites. Lint, typecheck, build, Web bundle checks and dependency audit passed. Both regenerated OpenAPI documents passed `pnpm -r --if-present run check:openapi`. Payment's existing missing `4xx` documentation warning remained.
   - The Core seed idempotency test failed when another fixture left a third cluster in the test database. The assertion now targets the fixed demo clusters by name and ID. On disposable PostgreSQL 17 with temporary in-memory storage, `pnpm --filter @cinema-booking-system/core exec vitest run tests/integration --hookTimeout=60000 --testTimeout=60000` passed all 297 tests. The Notification and Payment integration suites passed all 20 and 44 tests respectively.
+  - `pnpm run test:e2e` passed all 38 Chromium journeys on Docker Desktop with the temporary Compose startup override and serialized build retry. A second run using host Chromium against the Compose services also passed all 38 journeys. Both covered Admin invitations, customer email verification and electronic ticket delivery.
 
 ## Docker Desktop verification
 
