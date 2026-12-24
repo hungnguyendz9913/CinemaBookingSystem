@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { bookingLookupOtpJobDataSchema } from "@cinema-booking-system/shared/schemas";
+import { bookingLookupOtpJobDataSchema, seatMapIdempotencyKeySchema } from "@cinema-booking-system/shared/schemas";
 import { ROLES } from "@cinema-booking-system/shared/contracts";
 import { AppError } from "../errors/app-error.js";
 import {
@@ -17,6 +17,7 @@ import {
   invalidBookingOtp,
 } from "../services/booking-otp.js";
 import { readAuthorizedBookingDetail } from "../services/booking-detail.js";
+import { cancelBooking } from "../services/booking-cancellation.js";
 import { guestCheckoutToken } from "../services/guest-checkout.js";
 
 export const bookingCodeInput = z.strictObject({
@@ -29,6 +30,19 @@ export const bookingCodeInput = z.strictObject({
 });
 export const bookingDetailParams = z.strictObject({ bookingId: z.uuid() });
 
+/** @param {import('express').Request & {auth?: {userId: string, role: string}}} req */
+function explicitBookingActor(req) {
+  if (req.get("Authorization") !== undefined) {
+    if (!req.auth) throw unauthorizedError();
+    if (req.auth.role !== ROLES.CUSTOMER) throw forbiddenError();
+    return { userId: req.auth.userId };
+  }
+  const grant = req.get("X-Booking-Access");
+  if (grant === undefined) return null;
+  if (!/^[A-Za-z0-9_-]{43}$/.test(grant)) throw notFoundError();
+  return { otpGrant: grant };
+}
+
 /** @param {{ db: import('knex').Knex, config: ReturnType<import('../config/env.js').parseEnv>, rateLimiters: ReturnType<import('../middlewares/rate-limit.js').createCoreRateLimiters>, authenticate: import('express').RequestHandler, notificationClient?: import('../services/notification-client.js').NotificationClient, logger: import('pino').Logger }} dependencies */
 export function createBookingLookupRouter({
   db,
@@ -40,6 +54,14 @@ export function createBookingLookupRouter({
 }) {
   const router = Router();
   const otp = createBookingOtpService({ db, config });
+  /** @type {import('express').RequestHandler} */
+  const authenticateExplicit = (req, res, next) => {
+    if (req.get("Authorization") === undefined) return next();
+    if (req.get("X-Booking-Access") !== undefined) {
+      throw new AppError({ statusCode: 400, code: "BAD_REQUEST", message: "Use one booking credential" });
+    }
+    return authenticate(req, res, next);
+  };
   router.post(
     "/api/v1/booking-lookup",
     rateLimiters.bookingLookupIpLimiter,
@@ -96,37 +118,11 @@ export function createBookingLookupRouter({
   );
   router.get(
     "/api/v1/bookings/:bookingId/detail",
-    (req, res, next) => {
-      if (req.get("Authorization") === undefined) return next();
-      if (req.get("X-Booking-Access") !== undefined) {
-        throw new AppError({
-          statusCode: 400,
-          code: "BAD_REQUEST",
-          message: "Use one booking credential",
-        });
-      }
-      return authenticate(req, res, next);
-    },
+    authenticateExplicit,
     async (req, res) => {
       const { bookingId } = bookingDetailParams.parse(req.params);
-      const { auth } =
-        /** @type {typeof req & { auth?: { userId: string, role: string } }} */ (
-          req
-        );
-      const grant = req.get("X-Booking-Access");
-      const checkout = guestCheckoutToken(req);
-      let actor;
-      if (req.get("Authorization") !== undefined) {
-        if (!auth) throw unauthorizedError();
-        if (auth.role !== ROLES.CUSTOMER) throw forbiddenError();
-        actor = { userId: auth.userId };
-      } else if (grant !== undefined) {
-        if (!/^[A-Za-z0-9_-]{43}$/.test(grant)) throw notFoundError();
-        actor = { otpGrant: grant };
-      } else {
-        if (!checkout) throw notFoundError();
-        actor = { checkoutGrant: checkout };
-      }
+      const actor = explicitBookingActor(req) ?? { checkoutGrant: guestCheckoutToken(req) };
+      if ("checkoutGrant" in actor && !actor.checkoutGrant) throw notFoundError();
       res.json(
         await readAuthorizedBookingDetail(db, bookingId, actor, {
           notificationClient,
@@ -134,6 +130,22 @@ export function createBookingLookupRouter({
           requestId: String(res.getHeader("X-Request-Id") ?? ""),
         }),
       );
+    },
+  );
+  router.post(
+    "/api/v1/bookings/:bookingId/cancel",
+    authenticateExplicit,
+    requireJsonContentType,
+    async (req, res) => {
+      const { bookingId } = bookingDetailParams.parse(req.params);
+      const key = seatMapIdempotencyKeySchema.safeParse(req.get("Idempotency-Key"));
+      if (!key.success) {
+        throw new AppError({ statusCode: 400, code: "BAD_REQUEST", message: "Invalid Idempotency-Key" });
+      }
+      const actor = explicitBookingActor(req);
+      if (!actor) throw notFoundError();
+      const requestId = String(res.getHeader("X-Request-Id") ?? "unknown");
+      res.json(await cancelBooking(db, { bookingId, actor, key: key.data, body: req.body, requestId }));
     },
   );
   return router;

@@ -12,10 +12,46 @@ import { errorHandler } from "../../src/middlewares/error-handler.js";
 import { createCoreRateLimiters } from "../../src/middlewares/rate-limit.js";
 import { bookingCodeInput } from "../../src/routes/booking-lookup.js";
 import * as validateModule from "../../src/middlewares/validate.js";
+import { cancelBookingInput } from "../../src/services/booking-cancellation.js";
 import {
   buildCatalogSearchParams,
   escapeLikePattern,
 } from "../../src/services/catalog-search.js";
+
+describe("Core BKG-13 cancellation perimeter", () => {
+  const path = "/api/v1/bookings/00000000-0000-4000-8000-000000000100/cancel";
+  const key = "cancel-key-demo-0001";
+  it.each([
+    ["missing key", {}, 400],
+    ["short key", { "Idempotency-Key": "short" }, 400],
+    ["oversized key", { "Idempotency-Key": "a".repeat(129) }, 400],
+    ["invalid key characters", { "Idempotency-Key": "invalid booking key" }, 400],
+    ["mixed credentials", { "Idempotency-Key": key, Authorization: "Bearer invalid", "X-Booking-Access": "x" }, 400],
+    ["bad bearer", { "Idempotency-Key": key, Authorization: "Bearer invalid" }, 401],
+    ["no booking authority", { "Idempotency-Key": key }, 404],
+    ["checkout cookie only", { "Idempotency-Key": key, Cookie: `guest_checkout=${"a".repeat(43)}` }, 404],
+  ])("rejects %s before using booking data", async (_scenario, headers, status) => {
+    const db = /** @type {any} */ (() => { throw new Error("Unexpected booking DB access"); });
+    const app = createApp({ db, config: parseEnv(makeValidCoreEnv()), logger: createLogger({ level: "silent" }) });
+    const res = await request(app).post(path).set(headers).send({ confirm: true }).expect(status);
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+});
+
+describe("Core BKG-13 cancellation confirmation", () => {
+  it.each([
+    { body: { confirm: true }, accepted: true },
+    { body: {}, accepted: false },
+    { body: { confirm: false }, accepted: false },
+    { body: { confirm: "true" }, accepted: false },
+    { body: { confirm: true, reason: "admin" }, accepted: false },
+    { body: { confirm: true, ticketIds: [] }, accepted: false },
+    { body: [true], accepted: false },
+    { body: null, accepted: false },
+  ])("validates $body with result $accepted", ({ body, accepted }) => {
+    expect(cancelBookingInput.safeParse(body).success).toBe(accepted);
+  });
+});
 
 const { privateKey } = generateKeyPairSync("ed25519");
 const VALID_ED25519_PRIVATE_KEY = privateKey

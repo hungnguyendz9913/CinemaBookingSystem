@@ -1,4 +1,5 @@
 import { notFoundError } from "../errors/auth-errors.js";
+import { requireBookingOtpGrant } from "./booking-otp.js";
 import {
   readTicketProjection,
   resolvePostCommitTicketSummary,
@@ -76,14 +77,7 @@ export async function readAuthorizedBookingDetail(
       if (actor.userId) {
         if (booking.user_id !== actor.userId) throw notFoundError();
       } else if (actor.otpGrant) {
-        const grant = await tx("booking_lookup_challenges")
-          .where({
-            booking_id: bookingId,
-            grant_hash: sha256Hex(actor.otpGrant),
-          })
-          .where("grant_expires_at", ">", tx.raw("clock_timestamp()"))
-          .first("id");
-        if (!grant) throw notFoundError();
+        await requireBookingOtpGrant(tx, bookingId, actor.otpGrant);
       } else {
         if (
           !actor.checkoutGrant ||

@@ -2814,6 +2814,35 @@ components:
           eligible: true
           reason: null
         refundStatus: "none"
+    BookingCancellation:
+      type: "object"
+      properties:
+        bookingId:
+          type: "string"
+          format: "uuid"
+        status:
+          type: "string"
+          enum:
+            - "cancelled"
+        cancelledAt:
+          type: "string"
+          format: "date-time"
+        refundStatus:
+          type: "string"
+          enum:
+            - "required"
+            - "completed"
+      required:
+        - "bookingId"
+        - "status"
+        - "cancelledAt"
+        - "refundStatus"
+      additionalProperties: false
+      example:
+        bookingId: "00000000-0000-4000-8000-000000000006"
+        status: "cancelled"
+        cancelledAt: "2026-12-26T10:04:00Z"
+        refundStatus: "required"
     PaymentAttempt:
       type: "object"
       properties:
@@ -6953,6 +6982,158 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         422:
           description: "Invalid booking ID."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/bookings/{bookingId}/cancel":
+    post:
+      operationId: "cancelBooking"
+      tags:
+        - "Booking lookup"
+      summary: "Cancel a whole booking (BKG-13)"
+      security:
+        - BearerAuth: []
+        - BookingAccess: []
+      description: "A current owner or booking-scoped OTP grant can cancel the whole booking. An authorized replay returns the original cancellation time and current refund status. Concurrent requests wait for the booking transaction."
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "bookingId"
+          in: "path"
+        - schema:
+            type: "string"
+            pattern: "^[A-Za-z0-9_-]{16,128}$"
+          required: true
+          name: "Idempotency-Key"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                confirm:
+                  type: "boolean"
+                  enum:
+                    - true
+              required:
+                - "confirm"
+              additionalProperties: false
+      responses:
+        200:
+          description: "Committed cancellation and current refund status."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/BookingCancellation"
+        400:
+          description: "Invalid Idempotency-Key, invalid JSON or Content-Type, or multiple explicit credentials."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Invalid account credentials."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Disallowed account role."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Booking missing or outside scope, or unusable booking grant."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "IDEMPOTENCY_CONFLICT for a changed request, SHOWTIME_CLOSED for the cutoff or sale closure, or CONFLICT for an ineligible booking, check-in or conflicting payment evidence."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request body exceeds the configured limit."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid booking ID or whole-booking confirmation."
           headers:
             Cache-Control:
               schema:

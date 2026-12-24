@@ -51,6 +51,15 @@ export function invalidBookingOtp() {
   });
 }
 
+/** @param {import('knex').Knex} db @param {string} bookingId @param {string} token */
+export async function requireBookingOtpGrant(db, bookingId, token) {
+  const grant = await db("booking_lookup_challenges")
+    .where({ booking_id: bookingId, grant_hash: sha256Hex(token) })
+    .where("grant_expires_at", ">", db.raw("clock_timestamp()"))
+    .first("id");
+  if (!grant) throw notFoundError();
+}
+
 /** @param {{ db: import('knex').Knex, config: ReturnType<import('../config/env.js').parseEnv> }} dependencies */
 export function createBookingOtpService({ db, config }) {
   /** @param {string} challengeId @param {string} otp */

@@ -17,6 +17,7 @@ import { createLogger } from "../../src/config/logger.js";
 import { signAccessToken } from "../../src/services/access-token.js";
 import { decryptOutboxSecret, hmacSha256Hex, parseEncryptionKey, sha256Hex } from "../../src/services/payload-crypto.js";
 import { createOutboxWorker } from "../../src/workers/outbox-worker.js";
+import { createCompensationDispatcher } from "../../src/workers/payment-worker.js";
 
 const schema = "core_bkg04_tkt_" + randomUUID().replaceAll("-", "");
 const db = knex({ ...createKnexConfig(), searchPath: [schema, "public"] });
@@ -323,6 +324,18 @@ async function confirmBooking(client, fixture) {
     amountCollectedVnd: 290000,
     evidenceSource: "simulated",
   };
+  await deliverPaymentEvent(client, event);
+
+  return db("core_outbox_events")
+    .where({
+      aggregate_id: fixture.bookingId,
+      target_service: "notification",
+      event_type: S2S_CONTRACTS.TICKET_E_TICKETS_EVENT_TYPE,
+    })
+    .first();
+}
+
+async function deliverPaymentEvent(client, event) {
   const now = Math.floor(Date.now() / 1000);
   const payload = JSON.stringify(event);
   const proof = createHmac("sha256", resultHmac)
@@ -348,14 +361,6 @@ async function confirmBooking(client, fixture) {
     .set("X-Signature", `sha256=${proof}`)
     .send(payload)
     .expect(204);
-
-  return db("core_outbox_events")
-    .where({
-      aggregate_id: fixture.bookingId,
-      target_service: "notification",
-      event_type: S2S_CONTRACTS.TICKET_E_TICKETS_EVENT_TYPE,
-    })
-    .first();
 }
 
 describe("Core BKG-04 TicketSummary projection and post-commit S2S-07 lookup", () => {
@@ -587,7 +592,7 @@ describe("Core BKG-10 booking lookup OTP issuance", () => {
   it("migrates on clean and populated Core schemas", async () => {
     const fixture = await createBookingFixture();
     expect(await db.schema.hasTable(table)).toBe(true);
-    await db.migrate.down();
+    await db.migrate.down({ name: "202612240002_create_booking_lookup_challenges.js" });
     try {
       expect(await db.schema.hasTable(table)).toBe(false);
       await db.migrate.latest();
@@ -860,5 +865,315 @@ describe("Core BKG-12 protected booking detail", () => {
       "Access-Control-Request-Headers": "X-Booking-Access",
     }).expect(204);
     expect(preflight.headers["access-control-allow-headers"].toLowerCase()).toContain("x-booking-access");
+  });
+});
+
+describe("Core BKG-13 whole-booking cancellation", () => {
+  const makeClient = () => request(createApp({ db, config, logger }));
+  const path = (id) => `/api/v1/bookings/${id}/cancel`;
+  /** @param {ReturnType<typeof makeClient>} client @param {string} id @param {Record<string, string>} headers @param {string} [key] @param {object} [body] */
+  const cancel = (client, id, headers, key = randomUUID(), body = { confirm: true }) =>
+    client.post(path(id)).set(headers).set("Idempotency-Key", key).send(body);
+  const readBooking = (id) => db("bookings").where({ id }).first();
+  const refundJobs = (id) => db("core_outbox_events").where({ event_type: "payment_compensation.required" })
+    .whereRaw("payload ->> 'bookingId' = ?", [id]);
+
+  async function confirmed(client, guest = false) {
+    const fixture = await createBookingFixture({ guest });
+    await confirmBooking(client, fixture);
+    return fixture;
+  }
+
+  async function guestProof(client, fixture) {
+    const issued = await client.post("/api/v1/booking-lookup/challenges").send({ bookingCode: fixture.bookingCode }).expect(202);
+    const row = await db("core_outbox_events").where({ aggregate_id: fixture.bookingId, event_type: "booking_lookup_otp.requested" }).orderBy("created_at", "desc").first();
+    const secret = decryptOutboxSecret(row.payload.encrypted, parseEncryptionKey(config.OUTBOX_ENCRYPTION_KEY), `${row.event_type}:${row.operation_id}`);
+    expect(secret.data.challengeId).toBe(issued.body.challengeId);
+    const verified = await client.post("/api/v1/booking-lookup/challenges/verify").send(secret.data).expect(200);
+    return { "X-Booking-Access": verified.body.bookingAccessToken };
+  }
+
+  async function lockedCheckIn(tx, fixture) {
+    await tx("showtimes").where({ id: fixture.showtimeId }).forUpdate().first();
+    const booking = await tx("bookings").where({ id: fixture.bookingId }).forUpdate().first();
+    const ticket = await tx("tickets").where({ booking_id: fixture.bookingId }).orderBy("id").forUpdate().first();
+    if (booking.status !== "confirmed" || ticket.status !== "valid") return false;
+    await tx("tickets").where({ id: ticket.id }).update({ status: "checked_in" });
+    return true;
+  }
+
+  const waitForBlockedSession = (blockerPid) => vi.waitFor(async () => {
+    const { rows } = await db.raw("select pid from pg_stat_activity where ? = any(pg_blocking_pids(pid))", [blockerPid]);
+    expect(rows).toHaveLength(1);
+    return rows[0].pid;
+  }, { timeout: 4000 });
+
+  const replayTable = "booking_cancellation_replays";
+
+  it("migrates a clean schema and upgrades an existing booking and its tickets without changing them", async () => {
+    expect(await db.schema.hasTable(replayTable)).toBe(true);
+    const client = makeClient();
+    const fixture = await confirmed(client);
+    const bookingBefore = await readBooking(fixture.bookingId);
+    const ticketsBefore = await db("tickets").where({ booking_id: fixture.bookingId }).orderBy("id");
+    await db.migrate.down({ name: "202612250001_create_booking_cancellation_replays.js" });
+    expect(await db.schema.hasTable(replayTable)).toBe(false);
+    await db.migrate.latest();
+    expect(await db(replayTable)).toEqual([]);
+    expect(await readBooking(fixture.bookingId)).toEqual(bookingBefore);
+    expect(await db("tickets").where({ booking_id: fixture.bookingId }).orderBy("id")).toEqual(ticketsBefore);
+  });
+
+  it("atomically cancels Customer tickets and Couple seats, preserves prices and queues one full refund", async () => {
+    const client = makeClient();
+    const fixture = await confirmed(client);
+    const comboId = randomUUID();
+    await db("concession_combos").insert({ id: comboId, name: "Current combo", unit_price_vnd: 12000 });
+    await db("concession_selections").insert({
+      booking_id: fixture.bookingId, concession_combo_id: comboId, combo_name_snapshot: "Booked combo",
+      quantity: 1, unit_price_vnd: 10000, subtotal_vnd: 10000,
+    });
+    await db("bookings").where({ id: fixture.bookingId }).update({ ticket_total_vnd: 280000, concession_total_vnd: 10000 });
+    await db("seat_selections").where({ booking_id: fixture.bookingId, seat_type: "regular" }).update({ unit_price_vnd: 80000 });
+    const original = await readBooking(fixture.bookingId);
+    const before = await db("showtimes").where({ id: fixture.showtimeId }).first("seat_version");
+    const previousTickets = await db("tickets").where({ booking_id: fixture.bookingId }).pluck("id");
+    const response = await cancel(client, fixture.bookingId, fixture.headers).expect(200);
+    expect(response.body).toEqual({ bookingId: fixture.bookingId, status: "cancelled", cancelledAt: expect.any(String), refundStatus: "required" });
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(await readBooking(fixture.bookingId)).toMatchObject({
+      cancellation_source: "customer_owner", cancelled_by_user_id: user.id, confirming_payment_id: original.confirming_payment_id,
+    });
+    const seats = await db("showtime_seats").where({ showtime_id: fixture.showtimeId });
+    expect(seats).toHaveLength(3);
+    expect(seats.every((seat) => seat.status === "available" && seat.confirmed_booking_id === null)).toBe(true);
+    const after = await db("showtimes").where({ id: fixture.showtimeId }).first("seat_version");
+    expect(BigInt(after.seat_version) - BigInt(before.seat_version)).toBe(1n);
+    const { body } = await client.get(`/api/v1/bookings/${fixture.bookingId}/detail`).set(fixture.headers).expect(200);
+    expect(body).toMatchObject({ totalVnd: 290000, concessions: [{ name: "Booked combo", quantity: 1, unitPriceVnd: 10000 }] });
+    expect(body.tickets.map((ticket) => ticket.ticketId).sort()).toEqual(previousTickets.sort());
+    expect(body.tickets.every((ticket) => ticket.status === "cancelled" && !Object.hasOwn(ticket, "qrPayload"))).toBe(true);
+    const [job, ...extraJobs] = await refundJobs(fixture.bookingId);
+    expect(extraJobs).toHaveLength(0);
+    const attempt = await db("booking_payments").where({ payment_id: original.confirming_payment_id }).first();
+    expect(attempt).toMatchObject({ compensation_status: "required", compensation_reason: "user_cancellation" });
+    expect(job.aggregate_id).toBe(attempt.id);
+    expect(job.payload).toEqual({
+      operationId: job.operation_id, paymentId: original.confirming_payment_id, bookingId: fixture.bookingId,
+      kind: "refund", reason: "user_cancellation", amountVnd: 290000,
+    });
+  });
+
+  it("checks the OTP scope and requires confirmation independently from checkout access", async () => {
+    const client = makeClient();
+    const fixture = await confirmed(client, true);
+    const proof = await guestProof(client, fixture);
+    await cancel(client, fixture.bookingId, fixture.headers).expect(404);
+    const other = await confirmed(client, true);
+    await cancel(client, other.bookingId, { ...other.headers, ...proof }).expect(404);
+    const bearer = await signAccessToken({ config, user });
+    await cancel(client, fixture.bookingId, { Authorization: `Bearer ${bearer}` }).expect(404);
+    await cancel(client, fixture.bookingId, { Authorization: `Bearer ${bearer}`, ...proof }).expect(400);
+    for (const body of [{}, { confirm: false }, { confirm: true, cancellationSource: "admin" }]) {
+      await cancel(client, fixture.bookingId, proof, randomUUID(), body).expect(422);
+    }
+    const row = await db("booking_lookup_challenges").where({ booking_id: fixture.bookingId }).first("id", "used_at", "grant_expires_at");
+    await db("booking_lookup_challenges").where({ id: row.id }).update({
+      used_at: new Date(Date.now() - 120_000), grant_expires_at: new Date(Date.now() - 60_000),
+    });
+    await cancel(client, fixture.bookingId, { ...fixture.headers, ...proof }).expect(404);
+    await db("booking_lookup_challenges").where({ id: row.id }).update({ used_at: row.used_at, grant_expires_at: row.grant_expires_at });
+    await cancel(client, fixture.bookingId, proof).expect(200);
+    expect(await readBooking(fixture.bookingId)).toMatchObject({ cancellation_source: "booking_code", cancelled_by_user_id: null });
+  });
+
+  it("rejects operational roles and prevents cancellation with inconsistent verified payment evidence", async () => {
+    const client = makeClient();
+    const fixture = await confirmed(client);
+    await db("roles").insert({ code: "admin", name: "Admin" }).onConflict("code").ignore();
+    const admin = { ...user, id: randomUUID(), email: "cancel-admin@example.test", role_code: "admin", password_hash: "fixture-hash" };
+    await db("users").insert(admin);
+    const bearer = await signAccessToken({ config, user: admin });
+    await cancel(client, fixture.bookingId, { Authorization: `Bearer ${bearer}` }).expect(403);
+    await db("booking_payments").where({ booking_id: fixture.bookingId }).update({ collected_amount_vnd: 1 });
+    const conflict = await cancel(client, fixture.bookingId, fixture.headers).expect(409);
+    expect(conflict.body.code).toBe("CONFLICT");
+    expect(await refundJobs(fixture.bookingId)).toHaveLength(0);
+  });
+
+  it("reads cutoff time after waiting for the showtime lock and rejects a closed showtime", async () => {
+    const client = makeClient();
+    const fixture = await confirmed(client);
+    await db("showtimes").where({ id: fixture.showtimeId }).update({
+      scheduled_start: db.raw("clock_timestamp() + interval '1 second'"),
+      scheduled_end: db.raw("clock_timestamp() + interval '101 minutes'"),
+    });
+    const blocker = await db.transaction();
+    let pending;
+    try {
+      await blocker("showtimes").where({ id: fixture.showtimeId }).forUpdate().first();
+      pending = cancel(client, fixture.bookingId, fixture.headers).then((res) => res);
+      await blocker.raw("select pg_sleep(1.05)");
+    } finally {
+      await blocker.commit();
+    }
+    const cutoff = await pending;
+    expect(cutoff.status).toBe(409);
+    expect(cutoff.body.code).toBe("SHOWTIME_CLOSED");
+    const other = await confirmed(client);
+    await db("showtimes").where({ id: other.showtimeId }).update({ status: "started" });
+    const closed = await cancel(client, other.bookingId, other.headers).expect(409);
+    expect(closed.body.code).toBe("SHOWTIME_CLOSED");
+    expect(await refundJobs(fixture.bookingId)).toHaveLength(0);
+  });
+
+  it("serializes both orderings with the check-in transaction", async () => {
+    const client = makeClient();
+    const first = await confirmed(client);
+    const checker = await db.transaction();
+    let pending;
+    try {
+      expect(await lockedCheckIn(checker, first)).toBe(true);
+      pending = cancel(client, first.bookingId, first.headers).then((res) => res);
+      await checker.raw("select pg_sleep(0.1)");
+    } finally {
+      await checker.commit();
+    }
+    const conflict = await pending;
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.code).toBe("CONFLICT");
+    expect(await readBooking(first.bookingId)).toMatchObject({ status: "confirmed" });
+    expect(await refundJobs(first.bookingId)).toHaveLength(0);
+
+    const second = await confirmed(client);
+    const paymentBlocker = await db.transaction();
+    let cancellation;
+    let checkIn;
+    try {
+      await paymentBlocker("booking_payments").where({ booking_id: second.bookingId }).forUpdate().first();
+      const { rows: [session] } = await paymentBlocker.raw("select pg_backend_pid() as pid");
+      cancellation = cancel(client, second.bookingId, second.headers).then((response) => response);
+      const cancellerPid = await waitForBlockedSession(session.pid);
+      checkIn = db.transaction((tx) => lockedCheckIn(tx, second));
+      await waitForBlockedSession(cancellerPid);
+    } finally {
+      await paymentBlocker.commit();
+    }
+    expect((await cancellation).status).toBe(200);
+    expect(await checkIn).toBe(false);
+  });
+
+  it("rolls back the booking, tickets, seats and payment when the outbox rejects the refund write", async () => {
+    const client = makeClient();
+    const fixture = await confirmed(client);
+    const before = await db("showtimes").where({ id: fixture.showtimeId }).first("seat_version");
+    await db.raw("alter table core_outbox_events add constraint reject_cancel_test check (event_type <> 'payment_compensation.required') not valid");
+    try {
+      await cancel(client, fixture.bookingId, fixture.headers).expect(500);
+      expect(await readBooking(fixture.bookingId)).toMatchObject({ status: "confirmed", refund_status: "none" });
+      expect(await db("tickets").where({ booking_id: fixture.bookingId }).pluck("status")).toEqual(["valid", "valid"]);
+      expect(await db("showtime_seats").where({ confirmed_booking_id: fixture.bookingId })).toHaveLength(3);
+      expect(await db("showtimes").where({ id: fixture.showtimeId }).first("seat_version")).toEqual(before);
+      expect(await db("booking_payments").where({ booking_id: fixture.bookingId }).first()).toMatchObject({ compensation_status: "none" });
+      expect(await refundJobs(fixture.bookingId)).toHaveLength(0);
+      expect(await db(replayTable).where({ booking_id: fixture.bookingId })).toHaveLength(0);
+    } finally {
+      await db.raw("alter table core_outbox_events drop constraint reject_cancel_test");
+    }
+  });
+
+  it("recovers a lost reply after cutoff, rejects a changed intent and reads the verified refund result", async () => {
+    const client = makeClient();
+    const fixture = await confirmed(client);
+    const key = `Cancel-${randomUUID()}`;
+    const first = await cancel(client, fixture.bookingId, fixture.headers, key).expect(200);
+    const changed = await cancel(client, fixture.bookingId, fixture.headers, key, { confirm: false }).expect(409);
+    expect(changed.body.code).toBe("IDEMPOTENCY_CONFLICT");
+    await cancel(client, fixture.bookingId, fixture.headers, key.toLowerCase(), { confirm: false }).expect(422);
+    await db("showtimes").where({ id: fixture.showtimeId }).update({ status: "started" });
+    const replay = await cancel(client, fixture.bookingId, fixture.headers, key).expect(200);
+    expect(replay.body).toEqual(first.body);
+
+    const [job] = await refundJobs(fixture.bookingId);
+    await db("core_outbox_events").where({ id: job.id }).update({ next_retry_at: new Date(0) });
+    const submitCompensation = vi.fn().mockResolvedValue({
+      kind: "found", value: { ...job.payload, status: "required", completedAt: null },
+    });
+    const dispatcher = createCompensationDispatcher({
+      db, logger, client: { submitCompensation, lookupCompensation: vi.fn() },
+    });
+    expect(await dispatcher.processNext()).toBe(true);
+    expect(submitCompensation).toHaveBeenCalledExactlyOnceWith(job.payload, job.request_id);
+    expect(await db("core_outbox_events").where({ id: job.id }).first()).toMatchObject({ status: "delivered" });
+    expect(await readBooking(fixture.bookingId)).toMatchObject({ refund_status: "required" });
+
+    const completedAt = new Date().toISOString();
+    await deliverPaymentEvent(client, {
+      type: "payment_compensation_result", eventId: randomUUID(), occurredAt: completedAt,
+      operationId: job.operation_id, paymentId: job.payload.paymentId, bookingId: fixture.bookingId,
+      kind: "refund", status: "completed", completedAt,
+    });
+    const renewed = await cancel(client, fixture.bookingId, fixture.headers, randomUUID()).expect(200);
+    const current = { ...first.body, refundStatus: "completed" };
+    expect(renewed.body).toEqual(current);
+    expect((await cancel(client, fixture.bookingId, fixture.headers, key).expect(200)).body).toEqual(current);
+    expect(await refundJobs(fixture.bookingId)).toHaveLength(1);
+  });
+
+  it("requires a live OTP for replay and accepts a renewal for the same code path", async () => {
+    const client = makeClient();
+    const fixture = await confirmed(client, true);
+    const initialProof = await guestProof(client, fixture);
+    const key = randomUUID();
+    const first = await cancel(client, fixture.bookingId, initialProof, key).expect(200);
+    const challenge = await db("booking_lookup_challenges").where({ booking_id: fixture.bookingId }).first("id");
+    await db("booking_lookup_challenges").where({ id: challenge.id }).update({
+      created_at: new Date(Date.now() - 180_000), used_at: new Date(Date.now() - 120_000),
+      grant_expires_at: new Date(Date.now() - 60_000),
+    });
+    await cancel(client, fixture.bookingId, initialProof, key).expect(404);
+    const renewedProof = await guestProof(client, fixture);
+    const replay = await cancel(client, fixture.bookingId, renewedProof, key).expect(200);
+    expect(replay.body).toEqual(first.body);
+    expect(await db(replayTable).where({ booking_id: fixture.bookingId })).toHaveLength(1);
+  });
+
+  it("scopes the same case-sensitive key by verified actor path and booking", async () => {
+    const client = makeClient();
+    const first = await confirmed(client);
+    const second = await confirmed(client);
+    const codeProof = await guestProof(client, first);
+    const key = randomUUID();
+    await cancel(client, first.bookingId, first.headers, key).expect(200);
+    await cancel(client, first.bookingId, codeProof, key, { confirm: false }).expect(422);
+    await cancel(client, first.bookingId, codeProof, key).expect(200);
+    await cancel(client, second.bookingId, second.headers, key, { confirm: false }).expect(422);
+    await cancel(client, second.bookingId, second.headers, key).expect(200);
+    expect(await db(replayTable).where({ booking_id: first.bookingId }).pluck("principal"))
+      .toEqual(expect.arrayContaining([`customer:${user.id}`, "booking_code"]));
+    expect(await db(replayTable).where({ booking_id: second.bookingId })).toHaveLength(1);
+  });
+
+  it("serializes duplicate and distinct keys with one refund obligation and one seat release", async () => {
+    const client = makeClient();
+    const fixture = await confirmed(client);
+    const before = await db("showtimes").where({ id: fixture.showtimeId }).first("seat_version");
+    const firstKey = randomUUID();
+    const blocker = await db.transaction();
+    let pending;
+    try {
+      await blocker("showtimes").where({ id: fixture.showtimeId }).forUpdate().first();
+      pending = Promise.all([firstKey, firstKey, randomUUID()].map((key) => cancel(client, fixture.bookingId, fixture.headers, key)));
+      await blocker.raw("select pg_sleep(0.1)");
+    } finally {
+      await blocker.commit();
+    }
+    const responses = await pending;
+    expect(responses.map((response) => response.status)).toEqual([200, 200, 200]);
+    expect(responses.every((response) => response.body.cancelledAt === responses[0].body.cancelledAt)).toBe(true);
+    expect(await refundJobs(fixture.bookingId)).toHaveLength(1);
+    expect(await db(replayTable).where({ booking_id: fixture.bookingId })).toHaveLength(2);
+    const after = await db("showtimes").where({ id: fixture.showtimeId }).first("seat_version");
+    expect(BigInt(after.seat_version) - BigInt(before.seat_version)).toBe(1n);
   });
 });

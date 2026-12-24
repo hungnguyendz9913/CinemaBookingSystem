@@ -73,6 +73,7 @@ import {
   showtimeWriteSchema,
 } from "../routes/showtimes.js";
 import { bookingCodeInput, bookingDetailParams } from "../routes/booking-lookup.js";
+import { cancelBookingInput } from "../services/booking-cancellation.js";
 
 let zodExtended = false;
 
@@ -2005,6 +2006,38 @@ export function buildCoreOpenApiDocument() {
       403: lookupError("Disallowed account role."),
       404: lookupError("Booking missing or outside scope."),
       422: lookupError("Invalid booking ID."),
+      429: lookupRateLimit,
+      500: lookupError("Unexpected server error."),
+    },
+  });
+  const cancellation = registerSharedSchema(registry, "BookingCancellation", z.strictObject({
+    bookingId: z.uuid(),
+    status: z.literal("cancelled"),
+    cancelledAt: z.iso.datetime(),
+    refundStatus: z.enum(["required", "completed"]),
+  }), { example: {
+    bookingId: "00000000-0000-4000-8000-000000000006", status: "cancelled",
+    cancelledAt: "2026-12-26T10:04:00Z", refundStatus: "required",
+  } });
+  registry.registerPath({
+    method: "post", path: basePath + "/cancel", operationId: "cancelBooking",
+    tags: lookupTag, summary: "Cancel a whole booking (BKG-13)",
+    security: [{ [bearerAuth.name]: [] }, { [bookingAccess.name]: [] }],
+    description: "A current owner or booking-scoped OTP grant can cancel the whole booking. An authorized replay returns the original cancellation time and current refund status. Concurrent requests wait for the booking transaction.",
+    request: {
+      params: bookingDetailParams,
+      headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }),
+      body: requiredShowtimeBody(cancelBookingInput),
+    },
+    responses: {
+      200: lookupResponse("Committed cancellation and current refund status.", cancellation),
+      400: lookupError("Invalid Idempotency-Key, invalid JSON or Content-Type, or multiple explicit credentials."),
+      401: lookupError("Invalid account credentials."),
+      403: lookupError("Disallowed account role."),
+      404: lookupError("Booking missing or outside scope, or unusable booking grant."),
+      409: lookupError("IDEMPOTENCY_CONFLICT for a changed request, SHOWTIME_CLOSED for the cutoff or sale closure, or CONFLICT for an ineligible booking, check-in or conflicting payment evidence."),
+      413: lookupError("Request body exceeds the configured limit."),
+      422: lookupError("Invalid booking ID or whole-booking confirmation."),
       429: lookupRateLimit,
       500: lookupError("Unexpected server error."),
     },

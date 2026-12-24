@@ -101,7 +101,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
     }),
   );
   app.use(cookieParser());
-  app.use(["/api/v1/booking-lookup", "/api/v1/bookings/:bookingId/detail"], (_req, res, next) => {
+  app.use(["/api/v1/booking-lookup", "/api/v1/bookings/:bookingId/detail", "/api/v1/bookings/:bookingId/cancel"], (_req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     next();
   });
