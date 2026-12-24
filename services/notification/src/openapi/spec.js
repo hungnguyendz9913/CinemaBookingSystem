@@ -119,7 +119,7 @@ export function buildNotificationOpenApiDocument() {
     path: "/api/v1/internal/notifications/jobs",
     operationId: "enqueueNotificationJob",
     tags: ["Internal Notifications"],
-    summary: "Enqueue an idempotent S2S verification email job",
+    summary: "Enqueue an idempotent S2S verification or invitation email job",
     description:
       "Authenticated internal endpoint for Core Service to enqueue an encrypted email delivery job deduplicated by (sender_service, delivery_id).",
     security: [{ [apiKeyAuth.name]: [], [serviceBearerAuth.name]: [] }],
@@ -171,7 +171,7 @@ export function buildNotificationOpenApiDocument() {
         },
       },
       422: {
-        description: "Request body failed schema or verificationUrl origin validation.",
+        description: "Request body failed schema or activation link validation.",
         content: {
           "application/json": { schema: ErrorEnvelope },
         },

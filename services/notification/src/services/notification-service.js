@@ -1,7 +1,7 @@
 import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
 import { AppError } from "../errors/app-error.js";
 import { createNotificationRepository } from "../repositories/notification-repository.js";
-import { validateVerificationUrl } from "./email-template.js";
+import { validateActivationUrl, validateVerificationUrl } from "./email-template.js";
 import {
   computePayloadDigest,
   encryptPayloadToBytes,
@@ -26,19 +26,14 @@ export function createNotificationService({ db, config, repository }) {
      * @param {{
      *   senderService: string,
      *   requestId: string,
-     *   body: {
-     *     deliveryId: string,
-     *     templateType: string,
-     *     recipientEmail: string,
-     *     userId?: string | null,
-     *     sendBefore: string,
-     *     data: { fullName: string, verificationUrl: string, expiresInHours: number }
-     *   }
+     *   body: import("zod").output<typeof import("@cinema-booking-system/shared/schemas").createNotificationJobRequestSchema>
      * }} params
      */
     async intakeJob({ senderService, requestId, body }) {
+      const invitation = body.templateType === "operational_invitation";
       try {
-        validateVerificationUrl(body.data.verificationUrl, config.APP_ORIGIN);
+        if (invitation) validateActivationUrl(body.data.activationUrl, config.APP_ORIGIN);
+        else validateVerificationUrl(body.data.verificationUrl, config.APP_ORIGIN);
       } catch (err) {
         throw new AppError({
           statusCode: 422,
@@ -46,7 +41,7 @@ export function createNotificationService({ db, config, repository }) {
           message: "Request validation failed",
           details: [
             {
-              field: "data.verificationUrl",
+              field: invitation ? "data.activationUrl" : "data.verificationUrl",
               message:
                 err instanceof Error
                   ? err.message

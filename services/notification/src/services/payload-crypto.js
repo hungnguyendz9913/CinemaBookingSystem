@@ -108,7 +108,7 @@ export function decryptPayloadFromBytes(rawBytes, keySpec, aad) {
  *   recipientEmail: string,
  *   userId?: string | null,
  *   sendBefore: string,
- *   data: { fullName: string, verificationUrl: string, expiresInHours: number }
+ *   data: { fullName: string, verificationUrl?: string, activationUrl?: string, expiresInHours: number }
  * }} body
  * @returns {string}
  */
@@ -123,6 +123,7 @@ export function computePayloadDigest(body) {
       expiresInHours: body.data.expiresInHours,
       fullName: body.data.fullName,
       verificationUrl: body.data.verificationUrl,
+      activationUrl: body.data.activationUrl,
     },
   });
   return createHash("sha256").update(canonical, "utf8").digest("hex");

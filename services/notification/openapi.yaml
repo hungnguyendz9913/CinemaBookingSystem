@@ -74,7 +74,16 @@ components:
             - "LAYOUT_VERSION_CONFLICT"
             - "IDEMPOTENCY_CONFLICT"
             - "OPERATION_PENDING"
+            - "BOOKING_VERSION_CONFLICT"
+            - "CHECKOUT_LOCKED"
+            - "HOLD_EXPIRED"
+            - "INVALID_SEAT_SELECTION"
+            - "SEAT_UNAVAILABLE"
+            - "SHOWTIME_CLOSED"
             - "CATALOG_IN_USE"
+            - "PRICE_TABLE_UNAVAILABLE"
+            - "PRICE_TABLE_CONFLICT"
+            - "COMBO_UNAVAILABLE"
             - "PAYLOAD_TOO_LARGE"
             - "RATE_LIMIT_EXCEEDED"
             - "INTERNAL_ERROR"
@@ -101,53 +110,100 @@ components:
         - "message"
         - "requestId"
     CreateNotificationJobRequest:
-      type: "object"
-      properties:
-        deliveryId:
-          type: "string"
-          format: "uuid"
-        templateType:
-          type: "string"
-          enum:
-            - "email_verification"
-        recipientEmail:
-          type: "string"
-          maxLength: 255
-          format: "email"
-        userId:
-          type:
-            - "string"
-            - "null"
-          format: "uuid"
-        sendBefore:
-          type: "string"
-          format: "date-time"
-        data:
-          type: "object"
+      oneOf:
+        - type: "object"
           properties:
-            fullName:
+            deliveryId:
               type: "string"
-              minLength: 1
-              maxLength: 150
-            verificationUrl:
+              format: "uuid"
+            recipientEmail:
               type: "string"
-              format: "uri"
-            expiresInHours:
-              type: "integer"
-              exclusiveMinimum: 0
-              maximum: 168
+              maxLength: 255
+              format: "email"
+            userId:
+              type:
+                - "string"
+                - "null"
+              format: "uuid"
+            sendBefore:
+              type: "string"
+              format: "date-time"
+            templateType:
+              type: "string"
+              enum:
+                - "email_verification"
+            data:
+              type: "object"
+              properties:
+                fullName:
+                  type: "string"
+                  minLength: 1
+                  maxLength: 150
+                verificationUrl:
+                  type: "string"
+                  format: "uri"
+                expiresInHours:
+                  type: "integer"
+                  exclusiveMinimum: 0
+                  maximum: 168
+              required:
+                - "fullName"
+                - "verificationUrl"
+                - "expiresInHours"
+              additionalProperties: false
           required:
-            - "fullName"
-            - "verificationUrl"
-            - "expiresInHours"
+            - "deliveryId"
+            - "recipientEmail"
+            - "sendBefore"
+            - "templateType"
+            - "data"
           additionalProperties: false
-      required:
-        - "deliveryId"
-        - "templateType"
-        - "recipientEmail"
-        - "sendBefore"
-        - "data"
-      additionalProperties: false
+        - type: "object"
+          properties:
+            deliveryId:
+              type: "string"
+              format: "uuid"
+            recipientEmail:
+              type: "string"
+              maxLength: 255
+              format: "email"
+            userId:
+              type: "string"
+              format: "uuid"
+            sendBefore:
+              type: "string"
+              format: "date-time"
+            templateType:
+              type: "string"
+              enum:
+                - "operational_invitation"
+            data:
+              type: "object"
+              properties:
+                fullName:
+                  type: "string"
+                  minLength: 1
+                  maxLength: 150
+                activationUrl:
+                  type: "string"
+                  format: "uri"
+                expiresInHours:
+                  type: "number"
+                  enum:
+                    - 24
+              required:
+                - "fullName"
+                - "activationUrl"
+                - "expiresInHours"
+              additionalProperties: false
+          required:
+            - "deliveryId"
+            - "recipientEmail"
+            - "userId"
+            - "sendBefore"
+            - "templateType"
+            - "data"
+          additionalProperties: false
     CreateNotificationJobResponse:
       type: "object"
       properties:
@@ -195,7 +251,7 @@ paths:
       operationId: "enqueueNotificationJob"
       tags:
         - "Internal Notifications"
-      summary: "Enqueue an idempotent S2S verification email job"
+      summary: "Enqueue an idempotent S2S verification or invitation email job"
       description: "Authenticated internal endpoint for Core Service to enqueue an encrypted email delivery job deduplicated by (sender_service, delivery_id)."
       security:
         - ApiKeyAuth: []
@@ -253,7 +309,7 @@ paths:
               schema:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         422:
-          description: "Request body failed schema or verificationUrl origin validation."
+          description: "Request body failed schema or activation link validation."
           content:
             "application/json":
               schema:

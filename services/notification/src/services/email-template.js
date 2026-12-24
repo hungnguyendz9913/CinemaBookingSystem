@@ -47,6 +47,16 @@ export function validateVerificationUrl(rawUrl, appOrigin) {
   return parsed.toString();
 }
 
+/** @param {string} rawUrl @param {string} appOrigin */
+export function validateActivationUrl(rawUrl, appOrigin) {
+  const safeUrl = validateVerificationUrl(rawUrl, appOrigin);
+  const url = new URL(safeUrl);
+  if (url.username || url.password || !/^#token=[A-Za-z0-9_-]+$/.test(url.hash)) {
+    throw new Error("activationUrl must contain a single non-empty token and no URL credentials");
+  }
+  return safeUrl;
+}
+
 /**
  * Build a deterministic RFC-5322 Message-ID preserved across SMTP retries for a logical job.
  * @param {string} deliveryId
@@ -68,6 +78,7 @@ export function buildJobMessageId(deliveryId, emailFrom) {
  *   verificationUrl: string,
  *   expiresInHours: number,
  *   appOrigin: string,
+ *   invitation?: boolean,
  * }} params
  */
 export function renderEmailVerificationTemplate({
@@ -75,21 +86,27 @@ export function renderEmailVerificationTemplate({
   verificationUrl,
   expiresInHours,
   appOrigin,
+  invitation = false,
 }) {
-  const safeUrl = validateVerificationUrl(verificationUrl, appOrigin);
+  const validateUrl = invitation ? validateActivationUrl : validateVerificationUrl;
+  const safeUrl = validateUrl(verificationUrl, appOrigin);
   const escapedName = escapeHtml(fullName);
   const escapedUrl = escapeHtml(safeUrl);
   const hours = Number(expiresInHours);
 
-  const subject = "Xác thực tài khoản Cinema Booking System";
+  const subject = invitation ? "Lời mời kích hoạt tài khoản Cinema Booking System" : "Xác thực tài khoản Cinema Booking System";
+  const intro = invitation
+    ? "Bạn được mời tham gia vận hành tại Cinema Booking System."
+    : "Cảm ơn bạn đã đăng ký tài khoản tại Cinema Booking System.";
+  const heading = invitation ? "Kích hoạt tài khoản nhân viên" : "Xác thực tài khoản của bạn";
   const text = [
     `Xin chào ${fullName},`,
     "",
-    "Cảm ơn bạn đã đăng ký tài khoản tại Cinema Booking System.",
+    intro,
     `Vui lòng mở liên kết sau trong vòng ${hours} giờ để xác thực email và thiết lập mật khẩu:`,
     safeUrl,
     "",
-    "Nếu bạn không yêu cầu đăng ký, hãy bỏ qua email này.",
+    invitation ? "Nếu bạn không nhận ra lời mời, hãy bỏ qua email này." : "Nếu bạn không yêu cầu đăng ký, hãy bỏ qua email này.",
   ].join("\n");
 
   const html = [
@@ -97,9 +114,9 @@ export function renderEmailVerificationTemplate({
     '<html lang="vi">',
     '<body style="font-family: Arial, sans-serif; color: #0F172A; background: #F8FAFC; padding: 24px;">',
     '  <div style="max-width: 560px; margin: 0 auto; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 24px;">',
-    `    <h1 style="font-size: 20px; margin: 0 0 12px; color: #0F172A;">Xác thực tài khoản của bạn</h1>`,
+    `    <h1 style="font-size: 20px; margin: 0 0 12px; color: #0F172A;">${heading}</h1>`,
     `    <p style="margin: 0 0 16px;">Xin chào <strong>${escapedName}</strong>,</p>`,
-    `    <p style="margin: 0 0 16px;">Cảm ơn bạn đã đăng ký tài khoản tại Cinema Booking System. Nhấn vào nút bên dưới để xác thực địa chỉ email và thiết lập mật khẩu. Liên kết có hiệu lực trong <strong>${hours} giờ</strong> và chỉ sử dụng một lần.</p>`,
+    `    <p style="margin: 0 0 16px;">${intro} Nhấn vào nút bên dưới để xác thực địa chỉ email và thiết lập mật khẩu. Liên kết có hiệu lực trong <strong>${hours} giờ</strong> và chỉ sử dụng một lần.</p>`,
     `    <p style="margin: 0 0 20px;"><a href="${escapedUrl}" style="display: inline-block; background: #B91C1C; color: #FFFFFF; text-decoration: none; padding: 12px 20px; border-radius: 6px; font-weight: 600;">Xác thực email &amp; đặt mật khẩu</a></p>`,
     `    <p style="margin: 0 0 8px; font-size: 13px; color: #475569;">Nếu nút không hoạt động, hãy sao chép và mở liên kết sau trên trình duyệt:</p>`,
     `    <p style="margin: 0 0 16px; font-size: 13px; word-break: break-all;"><a href="${escapedUrl}">${escapedUrl}</a></p>`,

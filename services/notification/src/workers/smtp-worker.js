@@ -182,9 +182,11 @@ export function createSmtpWorker({
     let rendered;
     try {
       payload = decryptPayloadFromBytes(job.payload_ciphertext, keySpec, aad);
+      const invitation = job.template_type === "operational_invitation";
       rendered = renderEmailVerificationTemplate({
+        invitation,
         fullName: payload.data.fullName,
-        verificationUrl: payload.data.verificationUrl,
+        verificationUrl: invitation ? payload.data.activationUrl : payload.data.verificationUrl,
         expiresInHours: payload.data.expiresInHours,
         appOrigin: config.APP_ORIGIN,
       });
