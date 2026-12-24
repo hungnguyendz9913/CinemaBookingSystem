@@ -1,0 +1,205 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ROLES } from "@cinema-booking-system/shared/contracts";
+import { AuthSessionProvider } from "../../src/features/auth/auth-context.jsx";
+import { createAppRoutes } from "../../src/routes/router.jsx";
+
+afterEach(() => sessionStorage.clear());
+
+const ADMIN_STATE = {
+  status: /** @type {const} */ ("authenticated"),
+  accessToken: "admin-jwt",
+  expiresAt: Date.now() + 900_000,
+  user: {
+    id: "aaaa4444-4444-4444-8444-444444444444",
+    email: "admin@cinema.local",
+    fullName: "Phạm Quản Trị",
+    role: ROLES.ADMIN,
+    cinemaClusterId: null,
+  },
+  lastReason: null,
+  refreshBlocked: false,
+};
+
+function renderUsersRoute({ initialEntries, requestAuthorized }) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const router = createMemoryRouter(createAppRoutes(), { initialEntries });
+  const mockApi = {
+    login: vi.fn(),
+    register: vi.fn(),
+    resendVerification: vi.fn(),
+    verifyEmail: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn().mockResolvedValue(undefined),
+    requestAuthorized,
+  };
+
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <AuthSessionProvider
+        initialState={ADMIN_STATE}
+        authApi={mockApi}
+        skipBootstrap={true}
+      >
+        <RouterProvider router={router} />
+      </AuthSessionProvider>
+    </QueryClientProvider>,
+  );
+
+  return { ...view, router, requestAuthorized };
+}
+
+describe("Admin user list", () => {
+  it("shows filtered account results and links to detail and invite", async () => {
+    const userId = "aaaa1111-1111-4111-8111-111111111111";
+    const requestAuthorized = vi.fn(async (path) =>
+      path.startsWith("/admin/users")
+        ? {
+            items: [
+              {
+                id: userId,
+                fullName: "Nguyễn Văn An",
+                email: "an@example.test",
+                role: "staff",
+                status: "pending",
+                cinemaClusterId: null,
+                emailVerified: false,
+                invitation: null,
+              },
+            ],
+            page: 1,
+            pageSize: 20,
+            totalItems: 1,
+          }
+        : { items: [], page: 1, pageSize: 100, totalItems: 0 },
+    );
+    renderUsersRoute({ initialEntries: ["/admin/users"], requestAuthorized });
+    expect(
+      await screen.findByRole("link", {
+        name: "Phân quyền / Sửa Nguyễn Văn An",
+      }),
+    ).toHaveAttribute("href", `/admin/users/${userId}`);
+    expect(screen.getByRole("link", { name: "Mời nhân viên" })).toHaveAttribute(
+      "href",
+      "/admin/users/new",
+    );
+  });
+
+  it("shows an empty state when no accounts match", async () => {
+    const requestAuthorized = vi
+      .fn()
+      .mockResolvedValue({ items: [], page: 1, pageSize: 20, totalItems: 0 });
+    renderUsersRoute({ initialEntries: ["/admin/users"], requestAuthorized });
+    expect(
+      await screen.findByText("Không tìm thấy người dùng."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows loading and lets Admin retry a failed account read", async () => {
+    let rejectRead = () => {};
+    let reads = 0;
+    const requestAuthorized = vi.fn(async (path) => {
+      if (!path.startsWith("/admin/users")) return { items: [], totalItems: 0 };
+      reads += 1;
+      if (reads === 1)
+        return new Promise((_resolve, reject) => {
+          rejectRead = () => reject(new Error("test read failure"));
+        });
+      return { items: [], page: 1, pageSize: 20, totalItems: 0 };
+    });
+    renderUsersRoute({ initialEntries: ["/admin/users"], requestAuthorized });
+    expect(await screen.findByText("Đang tải người dùng…")).toBeInTheDocument();
+    rejectRead();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Không tải được danh sách.",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Thử lại" }));
+    expect(
+      await screen.findByText("Không tìm thấy người dùng."),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("Admin invitation and account editor", () => {
+  const id = "aaaa1111-1111-4111-8111-111111111111";
+  const cluster = "cccc1111-1111-4111-8111-111111111111";
+  const account = {
+    id,
+    fullName: "Nguyễn Văn An",
+    email: "an@example.test",
+    role: "staff",
+    status: "pending",
+    cinemaClusterId: cluster,
+    emailVerified: false,
+    invitation: null,
+  };
+
+  it("invites with one active cluster and keeps the returned pending account", async () => {
+    const user = userEvent.setup();
+    const requestAuthorized = vi.fn(async (path) =>
+      path.startsWith("/admin/cinema-clusters")
+        ? {
+            items: [{ id: cluster, name: "Quận 1", status: "active" }],
+            totalItems: 1,
+          }
+        : account,
+    );
+    renderUsersRoute({
+      initialEntries: ["/admin/users/new"],
+      requestAuthorized,
+    });
+    await user.type(
+      await screen.findByLabelText("Họ và tên"),
+      account.fullName,
+    );
+    await user.type(screen.getByLabelText("Email"), account.email);
+    await screen.findByRole("option", { name: "Quận 1" });
+    await user.selectOptions(screen.getByLabelText("Cụm rạp"), cluster);
+    await user.click(screen.getByRole("button", { name: "Gửi lời mời" }));
+    expect(
+      await screen.findByText("Lời mời đã được tiếp nhận."),
+    ).toBeInTheDocument();
+    expect(requestAuthorized).toHaveBeenCalledWith(
+      "/admin/users/invitations",
+      expect.objectContaining({
+        method: "POST",
+        idempotencyKey: expect.any(String),
+        body: {
+          fullName: account.fullName,
+          email: account.email,
+          role: "staff",
+          cinemaClusterId: cluster,
+        },
+      }),
+      "admin-jwt",
+    );
+  });
+
+  it("shows role and session consequences while editing a pending account", async () => {
+    const requestAuthorized = vi.fn(async (path) =>
+      path.startsWith("/admin/cinema-clusters")
+        ? {
+            items: [{ id: cluster, name: "Quận 1", status: "active" }],
+            totalItems: 1,
+          }
+        : account,
+    );
+    renderUsersRoute({
+      initialEntries: [`/admin/users/${id}`],
+      requestAuthorized,
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("radio", { name: "Quản lý" }));
+    expect(
+      screen.getByText(/các phiên đăng nhập hiện tại sẽ kết thúc/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Gửi lại lời mời" }),
+    ).toBeInTheDocument();
+  });
+});

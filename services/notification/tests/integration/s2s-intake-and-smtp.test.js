@@ -117,6 +117,34 @@ describe("Notification S2S intake, inbox deduplication, SMTP worker & OpenAPI in
     await db.destroy();
   });
 
+  it("queues, deduplicates and renders an operational invitation", async () => {
+    const payload = buildValidJobPayload({
+      templateType: "operational_invitation",
+      data: { fullName: "<Nguyễn>", activationUrl: "http://localhost:3000/verify-email#token=ops-proof", expiresInHours: 24 },
+    });
+    const post = async (body) => request(app).post("/api/v1/internal/notifications/jobs")
+      .set("X-API-Key", TEST_RAW_API_KEY)
+      .set("Authorization", `Bearer ${await mintS2sJwt()}`)
+      .set("X-Request-Id", "ops-invite")
+      .send(body);
+    expect((await post(payload)).status).toBe(202);
+    expect((await post(payload)).body).toEqual({ deliveryId: payload.deliveryId, status: "queued" });
+    expect((await post({ ...payload, recipientEmail: "changed@example.test" })).status).toBe(409);
+    expect((await post({ ...payload, data: { ...payload.data, activationUrl: "http://localhost:3000/verify-email#token=different" } })).status).toBe(409);
+    expect((await post({ ...payload, data: { ...payload.data, activationUrl: "http://untrusted.test/verify-email#token=proof" } })).status).toBe(422);
+    expect(await db("notification_jobs")).toHaveLength(1);
+    const sent = [];
+    const worker = createSmtpWorker({
+      config, db, logger: createLogger({ level: "silent" }),
+      mailer: { async sendMail(mail) { sent.push(mail); return { messageId: "ops-invite" }; } },
+    });
+    await worker.processNext();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toContain("Lời mời");
+    expect(sent[0].html).toContain("&lt;Nguyễn&gt;");
+    expect((await db("notification_jobs").first()).payload_ciphertext).toBeNull();
+  });
+
   it("Valid S2S delivery is queued with encrypted ciphertext and idempotent across retries", async () => {
     const payload = buildValidJobPayload();
     const jwt1 = await mintS2sJwt();
