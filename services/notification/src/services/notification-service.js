@@ -6,6 +6,7 @@ import { AppError } from "../errors/app-error.js";
 import { createNotificationRepository } from "../repositories/notification-repository.js";
 import {
   validateEmailChangeConfirmationUrl,
+  validatePasswordResetUrl,
   validateVerificationUrl,
 } from "./email-template.js";
 import {
@@ -55,6 +56,26 @@ function validateTemplateSpecificPayload(body, appOrigin) {
             field: "data.confirmationUrl",
             message:
               err instanceof Error ? err.message : "Invalid confirmation URL",
+          },
+        ],
+      });
+    }
+    return;
+  }
+
+  if (body.templateType === NOTIFICATION_TEMPLATE_TYPES.PASSWORD_RESET) {
+    try {
+      validatePasswordResetUrl(body.data.resetUrl, appOrigin);
+    } catch (err) {
+      throw new AppError({
+        statusCode: 422,
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: "Request validation failed",
+        details: [
+          {
+            field: "data.resetUrl",
+            message:
+              err instanceof Error ? err.message : "Invalid password reset URL",
           },
         ],
       });

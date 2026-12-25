@@ -128,7 +128,7 @@ export function buildNotificationOpenApiDocument() {
     tags: ["Internal Notifications"],
     summary: "Enqueue an idempotent S2S multi-template email job (S2S-06)",
     description:
-      "Authenticated internal endpoint for Core Service to enqueue an encrypted email delivery job (email_verification, ticket_e_tickets, email_change_confirmation, credential_change_notice) deduplicated by (sender_service, delivery_id).",
+      "Authenticated internal endpoint for Core Service to enqueue an encrypted email delivery job (email_verification, password_reset, ticket_e_tickets, email_change_confirmation, credential_change_notice) deduplicated by (sender_service, delivery_id).",
     security: [{ [apiKeyAuth.name]: [], [serviceBearerAuth.name]: [] }],
     request: {
       headers: requestIdHeaderSchema,
@@ -178,7 +178,7 @@ export function buildNotificationOpenApiDocument() {
         },
       },
       422: {
-        description: "Request body failed schema or verificationUrl origin validation.",
+        description: "Request body failed schema or proof URL (verificationUrl, confirmationUrl, resetUrl) origin validation.",
         content: {
           "application/json": { schema: ErrorEnvelope },
         },
