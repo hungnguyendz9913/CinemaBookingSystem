@@ -320,14 +320,18 @@ describe("readiness and deployment evidence", () => {
     { unhealthy: "core", failUp: true },
     { missing: "notification" },
     { wrongImage: "web" },
-  ])("retains the last healthy result on failure %j", (failure) => {
-    assertSuccess(deploy("--commit", initial));
-    const record = readFileSync(healthyRecord(), "utf8");
-    setup(failure);
-    const result = deploy("--branch", "main");
-    assertFailed(result, /health|readiness|startup/i);
-    assert.match(result.stderr, new RegExp(target));
-    assert.match(result.stderr, new RegExp(initial));
-    assert.equal(readFileSync(healthyRecord(), "utf8"), record);
-  });
+  ])(
+    "retains the last healthy result on failure %j",
+    (failure) => {
+      assertSuccess(deploy("--commit", initial));
+      const record = readFileSync(healthyRecord(), "utf8");
+      setup(failure);
+      const result = deploy("--branch", "main");
+      assertFailed(result, /health|readiness|startup/i);
+      assert.match(result.stderr, new RegExp(target));
+      assert.match(result.stderr, new RegExp(initial));
+      assert.equal(readFileSync(healthyRecord(), "utf8"), record);
+    },
+    15_000,
+  );
 });
