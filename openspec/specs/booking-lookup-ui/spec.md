@@ -110,3 +110,11 @@ The web app SHALL present authoritative cancellation and simulated refund outcom
 - **WHEN** an authorized detail displays a cancelled booking with a verified `required` or `completed` refund state
 - **THEN** the separate refund panel shows a warning or success badge respectively, with explicit status text and the retained total under UI-04 and Design System §7.1
 - **AND** the status region announces updates, the text and amount stay readable at supported widths, and a booking with refund state `none` has no refund badge
+
+#### Scenario: Receive an unusable cancellation receipt
+- **WHEN** an apparent BKG-13 success references a different booking or fails the approved cancellation receipt schema
+- **THEN** SCR-BKG-07 leaves the receipt unverified and reads authorized detail through BKG-12 before treating cancellation or refund as confirmed by that attempt
+
+#### Scenario: Receive older detail after verified cancellation
+- **WHEN** the same authorized view already shows a verified cancellation and an earlier BKG-12 projection shows a confirmed booking or an older refund state
+- **THEN** SCR-BKG-07 keeps cancellation terminal, preserves the furthest verified refund state, and keeps previously invalidated ticket QR unusable
