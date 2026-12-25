@@ -275,7 +275,9 @@ test.describe("Electronic Ticket Issuance & QR Email Delivery E2E (FR-08, UC-13)
         const bookingCode = email.text.match(/Mã đặt vé:\s*([A-Za-z0-9-]+)/)?.[1];
         expect(Boolean(bookingCode)).toBe(true);
         await lookupPage.goto("/booking-lookup");
-        const codeField = lookupPage.getByLabel(/Mã đặt chỗ/);
+        const codeField = lookupPage.getByRole("textbox", { name: "Mã đặt chỗ", exact: true });
+        await expect(codeField).toHaveAttribute("required", "");
+        await expect(lookupPage.locator('label[for="booking-code"] [aria-hidden="true"]')).toHaveText("*");
         await codeField.fill(`CBS-missing-${randomUUID().slice(0, 8)}`);
         await lookupPage.getByRole("button", { name: "Tra cứu đặt chỗ" }).click();
         await expect(lookupPage.getByRole("alert")).toContainText("Không tìm thấy thông tin đặt chỗ phù hợp");
@@ -313,7 +315,11 @@ test.describe("Electronic Ticket Issuance & QR Email Delivery E2E (FR-08, UC-13)
 
         const proof = { challengeId, otp };
         const verificationResponse = lookupPage.waitForResponse((response) => response.url().endsWith("/api/v1/booking-lookup/challenges/verify"));
-        await lookupPage.getByLabel(/Mã xác minh \(OTP\)/).fill(otp);
+        const otpField = lookupPage.getByRole("textbox", { name: "Mã xác minh (OTP)", exact: true });
+        await expect(otpField).toHaveAttribute("required", "");
+        await expect(otpField).toBeFocused();
+        await expect(lookupPage.locator('label[for="booking-otp"] [aria-hidden="true"]')).toHaveText("*");
+        await otpField.fill(otp);
         await lookupPage.getByRole("button", { name: "Xác minh và xem vé" }).click();
         const verified = await verificationResponse;
         expect(verified.status()).toBe(200);
@@ -394,7 +400,14 @@ test.describe("Electronic Ticket Issuance & QR Email Delivery E2E (FR-08, UC-13)
           await expect(cancelAction).toBeHidden();
           await expect(lookupPage.getByRole("img", { name: /mã qr/i })).toHaveCount(0);
           if (refundMode) {
-            await expect(lookupPage.getByText(/Đang chờ xác minh hoàn tiền/)).toBeVisible();
+            const refundPanel = lookupPage.getByRole("status").filter({ hasText: "Trạng thái hoàn tiền giả lập" });
+            const refundAmount = new Intl.NumberFormat("vi-VN").format(booking.totalVnd);
+            for (const width of [360, 768, 1280]) {
+              await lookupPage.setViewportSize({ width, height: 800 });
+              await expect(refundPanel.getByText(/Đang chờ xác minh hoàn tiền/)).toBeVisible();
+              await expect(refundPanel).toContainText(refundAmount);
+              await expectNoHorizontalOverflow(lookupPage);
+            }
             await expect.poll(async () => (await refundTransportState()).heldResults).toBeGreaterThan(0);
             const pending = await request.get(detailPath, { headers });
             expect(pending.status()).toBe(200);
@@ -435,11 +448,13 @@ test.describe("Electronic Ticket Issuance & QR Email Delivery E2E (FR-08, UC-13)
           await lookupPage.getByRole("button", { name: "Làm mới trạng thái" }).click();
           await expect(lookupPage.getByRole("heading", { name: /Chi tiết đặt chỗ/ })).toBeVisible();
           await expect(lookupPage.getByText("Đã hủy", { exact: true }).first()).toBeVisible();
-          await expect(lookupPage.getByText(/Đã hoàn tiền giả lập/)).toBeVisible();
+          const refundPanel = lookupPage.getByRole("status").filter({ hasText: "Trạng thái hoàn tiền giả lập" });
           await expect(lookupPage.getByRole("img", { name: /mã qr/i })).toHaveCount(0);
           await expect(lookupPage.getByText(detailAfter.tickets[0].ticketId, { exact: false }).first()).toBeVisible();
           for (const width of [360, 768, 1280]) {
             await lookupPage.setViewportSize({ width, height: 800 });
+            await expect(refundPanel.getByText(/Đã hoàn tiền giả lập/)).toBeVisible();
+            await expect(refundPanel).toContainText(new Intl.NumberFormat("vi-VN").format(booking.totalVnd));
             await expectNoHorizontalOverflow(lookupPage);
           }
           await lookupPage.reload();
