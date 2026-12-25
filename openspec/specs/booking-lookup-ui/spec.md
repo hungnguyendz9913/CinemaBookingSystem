@@ -23,6 +23,11 @@ The web app SHALL implement `SCR-BKG-06` using `BKG-09`–`BKG-11` under API Des
 - **THEN** the screen honors approved challenge and resend deadlines, permits leading zeroes, displays safe verification feedback and opens detail only after successful current verification
 - **AND** a stale response from a different lookup or superseded challenge cannot restore prior access
 
+#### Scenario: Identify required booking-code and verification fields
+- **WHEN** the lookup field is shown or the email challenge opens the OTP field
+- **THEN** the visible label is associated with its required input and includes the standard visible required-field cue under UI-04 and Design System §9
+- **AND** the accessible name identifies the field, with required and invalid states exposed separately and booking-code help still associated with its input
+
 ### Requirement: Respect the authority selected for booking detail
 
 The web app SHALL guard `SCR-BKG-07` through Core `BKG-12` under API Design §6.6, DEC-05 and SEC-03/08.
@@ -100,3 +105,8 @@ The web app SHALL present authoritative cancellation and simulated refund outcom
 - **WHEN** an authorized refresh or replay reports `completed`, or a refund status check instead times out or stays unresolved
 - **THEN** the browser shows completed refund only when Core reports verified completion, and retains outstanding status or safe check-again feedback for an unresolved outcome
 - **AND** earlier requests cannot overwrite committed cancellation or restore invalidated tickets
+
+#### Scenario: Read the simulated refund badge
+- **WHEN** an authorized detail displays a cancelled booking with a verified `required` or `completed` refund state
+- **THEN** the separate refund panel shows a warning or success badge respectively, with explicit status text and the retained total under UI-04 and Design System §7.1
+- **AND** the status region announces updates, the text and amount stay readable at supported widths, and a booking with refund state `none` has no refund badge
