@@ -2,7 +2,7 @@ import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
 
 /**
  * Translate Zod / shared schema English validation messages into clear Vietnamese copy (ARC-07).
- * @param {"email" | "fullName" | "password" | "confirmPassword" | string} field
+ * @param {"email" | "fullName" | "password" | "confirmPassword" | "currentPassword" | "newPassword" | "confirmNewPassword" | string} field
  * @param {string | undefined} rawMessage
  * @returns {string}
  */
@@ -27,7 +27,21 @@ export function localizeFieldError(field, rawMessage) {
     return "Họ tên phải có tối thiểu 2 ký tự.";
   }
 
-  if (field === "password") {
+  if (field === "currentPassword") {
+    if (
+      msg.includes("required") ||
+      msg.includes("too_small") ||
+      msg.includes("expected string")
+    ) {
+      return "Vui lòng nhập mật khẩu hiện tại.";
+    }
+    return rawMessage;
+  }
+
+  if (field === "password" || field === "newPassword") {
+    if (msg.includes("different from current")) {
+      return "Mật khẩu mới phải khác mật khẩu hiện tại.";
+    }
     if (msg.includes("match email") || msg.includes("full name")) {
       return "Mật khẩu không được trùng với email hoặc họ tên của tài khoản.";
     }
@@ -43,7 +57,7 @@ export function localizeFieldError(field, rawMessage) {
     return rawMessage;
   }
 
-  if (field === "confirmPassword") {
+  if (field === "confirmPassword" || field === "confirmNewPassword") {
     return rawMessage;
   }
 
@@ -65,7 +79,7 @@ export function formatRateLimitMessage(retryAfterSeconds, actionLabel) {
 /**
  * Map Core auth API errors into safe Vietnamese UI alerts (SEC-08, ui-states.md AUTH-*).
  * @param {any} err
- * @param {"login" | "register" | "resend" | "verify"} context
+ * @param {"login" | "register" | "resend" | "verify" | "change_password" | "forgot_password" | "reset_password"} context
  */
 export function mapAuthApiError(err, context) {
   const code = err?.code;
@@ -77,13 +91,50 @@ export function mapAuthApiError(err, context) {
         ? "thử đăng nhập"
         : context === "verify"
           ? "thử xác thực"
-          : "gửi yêu cầu";
+          : context === "change_password"
+            ? "thử đổi mật khẩu"
+            : context === "forgot_password"
+              ? "gửi yêu cầu khôi phục mật khẩu"
+              : context === "reset_password"
+                ? "thử đặt lại mật khẩu"
+                : "gửi yêu cầu";
     return {
       variant: /** @type {"warning"} */ ("warning"),
       title: "Tạm thời giới hạn thao tác",
       message: formatRateLimitMessage(err?.retryAfterSeconds, actionLabel),
       retryAfterSeconds: err?.retryAfterSeconds ?? 60,
     };
+  }
+
+  if (context === "change_password") {
+    if (code === ERROR_CODES.AUTH_INVALID_CREDENTIALS || status === 401) {
+      if (
+        code === ERROR_CODES.AUTH_SESSION_REVOKED ||
+        code === ERROR_CODES.AUTH_UNAUTHORIZED ||
+        code === ERROR_CODES.AUTH_TOKEN_EXPIRED
+      ) {
+        return {
+          variant: /** @type {"error"} */ ("error"),
+          title: "Phiên đăng nhập đã kết thúc",
+          message:
+            "Phiên đăng nhập của bạn đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập lại.",
+        };
+      }
+      return {
+        variant: /** @type {"error"} */ ("error"),
+        title: "Mật khẩu hiện tại không đúng",
+        message:
+          "Mật khẩu hiện tại bạn nhập không chính xác. Vui lòng kiểm tra lại và thử lại.",
+      };
+    }
+    if (code === ERROR_CODES.AUTH_FORBIDDEN || status === 403) {
+      return {
+        variant: /** @type {"error"} */ ("error"),
+        title: "Không thể đổi mật khẩu cục bộ",
+        message:
+          "Tài khoản này đang đăng nhập bằng Google và hiện chưa có mật khẩu cục bộ để thay đổi.",
+      };
+    }
   }
 
   if (context === "login") {
@@ -112,6 +163,17 @@ export function mapAuthApiError(err, context) {
         title: "Liên kết xác thực không hợp lệ",
         message:
           "Liên kết xác thực không hợp lệ, đã được sử dụng, đã bị thay thế hoặc đã hết hạn.",
+      };
+    }
+  }
+
+  if (context === "reset_password") {
+    if (code === ERROR_CODES.AUTH_VERIFICATION_INVALID || status === 400) {
+      return {
+        variant: /** @type {"error"} */ ("error"),
+        title: "Liên kết đặt lại mật khẩu không hợp lệ",
+        message:
+          "Liên kết đặt lại mật khẩu không hợp lệ, đã được sử dụng, đã bị thay thế hoặc đã hết hạn.",
       };
     }
   }

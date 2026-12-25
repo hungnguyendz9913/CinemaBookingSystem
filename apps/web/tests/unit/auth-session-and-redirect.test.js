@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ROLES } from "@cinema-booking-system/shared/contracts";
+import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
 import {
   AUTH_ACTIONS,
   authReducer,
@@ -14,6 +14,10 @@ import {
   resolvePostLoginDestination,
   sanitizeReturnTo,
 } from "../../src/features/auth/redirect.js";
+import {
+  localizeFieldError,
+  mapAuthApiError,
+} from "../../src/features/auth/validation-messages.js";
 
 describe("authReducer (RAM-only session state)", () => {
   it("transitions idle -> checking -> authenticated with computed expiresAt", () => {
@@ -1558,5 +1562,131 @@ describe("open-redirect validator, role permissions & verification fragment pars
     expect(extractVerificationTokenFromHash("#token=")).toBeNull();
     expect(extractVerificationTokenFromHash("#")).toBeNull();
     expect(extractVerificationTokenFromHash("")).toBeNull();
+  });
+
+  it("localizes change-password validation errors and maps change_password API errors into Vietnamese", () => {
+    expect(
+      localizeFieldError(
+        "newPassword",
+        "New password must be different from current password",
+      ),
+    ).toMatch(/khác mật khẩu hiện tại/i);
+    expect(localizeFieldError("currentPassword", "Password is required")).toMatch(
+      /mật khẩu hiện tại/i,
+    );
+    expect(
+      localizeFieldError("newPassword", "Password must be at least 8 UTF-8 bytes"),
+    ).toMatch(/8 byte UTF-8/i);
+
+    const wrongCurrent = mapAuthApiError(
+      { status: 401, code: ERROR_CODES.AUTH_INVALID_CREDENTIALS },
+      "change_password",
+    );
+    expect(wrongCurrent.title).toMatch(/mật khẩu hiện tại/i);
+
+    const googleOnly = mapAuthApiError(
+      { status: 403, code: ERROR_CODES.AUTH_FORBIDDEN },
+      "change_password",
+    );
+    expect(googleOnly.message).toMatch(/Google|mật khẩu cục bộ/i);
+
+    const rateLimited = mapAuthApiError(
+      { status: 429, code: ERROR_CODES.RATE_LIMIT_EXCEEDED, retryAfterSeconds: 45 },
+      "change_password",
+    );
+    expect(rateLimited.variant).toBe("warning");
+    expect(rateLimited.message).toContain("45 giây");
+  });
+
+  it("treats password_changed as explicit cross-tab session termination without Web Storage", async () => {
+    const localSetSpy = vi.spyOn(Storage.prototype, "setItem");
+    /** @type {Set<(event: { data: any }) => void>} */
+    const bus = new Set();
+    class FakeChannel {
+      constructor() {
+        /** @type {((event: { data: any }) => void) | null} */
+        this.onmessage = null;
+        this._handler = (event) => {
+          this.onmessage?.(event);
+        };
+        bus.add(this._handler);
+      }
+      postMessage(data) {
+        for (const fn of bus) {
+          if (fn !== this._handler) {
+            fn({ data });
+          }
+        }
+      }
+      close() {
+        bus.delete(this._handler);
+      }
+    }
+
+    const onExternalCleared = vi.fn();
+    const tabA = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: /** @type {any} */ (FakeChannel),
+    });
+    const tabB = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: /** @type {any} */ (FakeChannel),
+      onExternalCleared,
+    });
+
+    await tabA.coordinateLogin(
+      async () => ({
+        accessToken: "jwt-a",
+        expiresInSeconds: 900,
+        user: {
+          id: "aaaa1111-1111-4111-8111-111111111111",
+          email: "customer@cinema.local",
+          fullName: "Nguyễn Khách Hàng",
+          role: ROLES.CUSTOMER,
+          cinemaClusterId: null,
+          hasLocalPassword: true,
+        },
+      }),
+      () => true,
+    );
+    // Simulate password_changed clear broadcast from a different session lineage or older startedAt
+    tabA.broadcastCleared("password_changed", {
+      sessionId: "prior-session-lineage",
+      startedAt: 1,
+    });
+
+    expect(onExternalCleared).toHaveBeenCalledWith("password_changed");
+    expect(localSetSpy).not.toHaveBeenCalled();
+    localSetSpy.mockRestore();
+    tabA.dispose();
+    tabB.dispose();
+  });
+
+  it("blocks /forgot-password and /reset-password in sanitizeReturnTo and maps forgot_password/reset_password errors into Vietnamese", () => {
+    expect(sanitizeReturnTo("/forgot-password")).toBeNull();
+    expect(sanitizeReturnTo("/reset-password")).toBeNull();
+    expect(sanitizeReturnTo("/reset-password#token=abc")).toBeNull();
+
+    const forgot429 = mapAuthApiError(
+      { status: 429, code: ERROR_CODES.RATE_LIMIT_EXCEEDED, retryAfterSeconds: 55 },
+      "forgot_password",
+    );
+    expect(forgot429.variant).toBe("warning");
+    expect(forgot429.message).toContain("55 giây");
+
+    const reset400 = mapAuthApiError(
+      { status: 400, code: ERROR_CODES.AUTH_VERIFICATION_INVALID },
+      "reset_password",
+    );
+    expect(reset400.variant).toBe("error");
+    expect(reset400.title).toMatch(/đặt lại mật khẩu/i);
+    expect(reset400.message).toMatch(/hết hạn|sử dụng|không hợp lệ/i);
+
+    const reset429 = mapAuthApiError(
+      { status: 429, code: ERROR_CODES.RATE_LIMIT_EXCEEDED, retryAfterSeconds: 40 },
+      "reset_password",
+    );
+    expect(reset429.variant).toBe("warning");
+    expect(reset429.message).toContain("40 giây");
   });
 });

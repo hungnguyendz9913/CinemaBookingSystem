@@ -192,6 +192,25 @@ export function createAuthApi(fetchImpl = globalThis.fetch) {
         method: "POST",
         fetchImpl,
       }),
+    changePassword: ({ currentPassword, newPassword }, accessToken) =>
+      requestJson("/auth/change-password", {
+        method: "POST",
+        body: { currentPassword, newPassword },
+        accessToken,
+        fetchImpl,
+      }),
+    forgotPassword: ({ email }) =>
+      requestJson("/auth/forgot-password", {
+        method: "POST",
+        body: { email },
+        fetchImpl,
+      }),
+    resetPassword: ({ token, newPassword }) =>
+      requestJson("/auth/reset-password", {
+        method: "POST",
+        body: { token, newPassword },
+        fetchImpl,
+      }),
     requestAuthorized: (path, options, accessToken) =>
       requestJson(path, { ...options, accessToken, fetchImpl }),
   };

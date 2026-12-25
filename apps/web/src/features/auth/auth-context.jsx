@@ -40,6 +40,17 @@ export function useAuthSession() {
 /**
  * Provides RAM-only JWT session state, single-flight/Web Locks refresh coordination,
  * and automatic TanStack Query private cache clearing on logout/revocation (SEC-01, SEC-02, AUTH-07..10).
+ * @param {{
+ *   children?: import("react").ReactNode,
+ *   initialState?: import("./auth-reducer.js").AuthState,
+ *   authApi?: Partial<typeof defaultAuthApi> & {
+ *     login: typeof defaultAuthApi.login,
+ *     refresh: typeof defaultAuthApi.refresh,
+ *     logout: typeof defaultAuthApi.logout,
+ *     requestAuthorized: typeof defaultAuthApi.requestAuthorized,
+ *   },
+ *   skipBootstrap?: boolean,
+ * }} props
  */
 export function AuthSessionProvider({
   children,
@@ -372,6 +383,17 @@ export function AuthSessionProvider({
     [authApi, clearOnUnauthorizedError, refreshSession],
   );
 
+  const completeCredentialChange = useCallback(
+    /** @param {"password_changed" | "password_reset"} [reason] */
+    (reason = "password_changed") => {
+      sessionGenerationRef.current += 1;
+      loginInvalidationGenerationRef.current += 1;
+      getCoordinator().broadcastCleared(reason);
+      clearPrivateState(reason, { bumpGeneration: false });
+    },
+    [clearPrivateState, getCoordinator],
+  );
+
   const clearLastReason = useCallback(() => {
     dispatchState({ type: AUTH_ACTIONS.CLEAR_REASON });
   }, [dispatchState]);
@@ -435,6 +457,7 @@ export function AuthSessionProvider({
       isChecking: state.status === "idle" || state.status === "checking",
       login,
       logout,
+      completeCredentialChange,
       refreshSession,
       setAuthenticatedSession,
       authorizedRequest,
@@ -445,6 +468,7 @@ export function AuthSessionProvider({
       authApi,
       login,
       logout,
+      completeCredentialChange,
       refreshSession,
       setAuthenticatedSession,
       authorizedRequest,

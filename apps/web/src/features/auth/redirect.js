@@ -4,6 +4,8 @@ const AUTH_LOOP_PATHS = new Set([
   "/sign-in",
   "/register",
   "/verify-email",
+  "/forgot-password",
+  "/reset-password",
   "/forbidden",
 ]);
 
