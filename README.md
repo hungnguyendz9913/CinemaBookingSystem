@@ -48,6 +48,9 @@ The infrastructure suite creates a disposable Compose project with its own
 credentials, network and volume. It checks database ownership, persistence,
 readiness and Mailpit connectivity. Local development data survives `down`.
 
+For manual updates to the existing Azure demo, see the
+[Azure deployment and recovery guide](doc/deployment-azure.md).
+
 #### Environment and service boundaries
 
 | Variable | Purpose |

@@ -155,5 +155,20 @@ export function createCoreRateLimiters(config) {
       limit: config.RATE_LIMIT_SUGGESTIONS_MAX,
       keyGenerator: ipKey,
     }),
+    bookingLookupIpLimiter: buildRateLimiter({
+      windowMs: 60_000,
+      limit: config.RATE_LIMIT_BOOKING_LOOKUP_IP_MAX,
+      keyGenerator: ipKey,
+    }),
+    bookingOtpSendIpLimiter: buildRateLimiter({
+      windowMs: 60 * 60_000,
+      limit: config.RATE_LIMIT_BOOKING_OTP_SEND_IP_MAX,
+      keyGenerator: ipKey,
+    }),
+    bookingOtpVerifyIpLimiter: buildRateLimiter({
+      windowMs: 15 * 60_000,
+      limit: config.RATE_LIMIT_BOOKING_OTP_VERIFY_IP_MAX,
+      keyGenerator: ipKey,
+    }),
   };
 }

@@ -39,6 +39,7 @@ import { formatEmailDeliveryLabel } from "./ticket-formatters.js";
  *   errorMessage?: string,
  *   onRetry?: () => void,
  *   lookupHref?: string,
+ *   stacked?: boolean,
  *   className?: string,
  * }} props
  */
@@ -50,6 +51,7 @@ export function ElectronicTicketSection({
   errorMessage = "Không thể tải thông tin vé điện tử. Vui lòng thử lại.",
   onRetry,
   lookupHref = "/booking-lookup",
+  stacked = false,
   className,
 }) {
   if (status === "loading") {
@@ -179,7 +181,7 @@ export function ElectronicTicketSection({
         <TicketEmailFailureAlert />
       )}
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className={cn("grid grid-cols-1 gap-4", !stacked && "md:grid-cols-2")}>
         {tickets.map((ticket, idx) => (
           <ElectronicTicketCard
             key={ticket.ticketId}

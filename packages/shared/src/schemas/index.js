@@ -191,8 +191,10 @@ export const healthResponseSchema = z.object({
 
 export {
   notificationTemplateTypeSchema,
+  bookingLookupOtpJobDataSchema,
   notificationJobStatusSchema,
   emailVerificationJobDataSchema,
+  operationalInvitationJobDataSchema,
   ticketEmailItemSchema,
   ticketEmailJobDataSchema,
   emailChangeConfirmationJobDataSchema,
@@ -237,4 +239,37 @@ export const checkoutPatchSchema = z
 export const checkoutConfirmationSchema = z.strictObject({
   expectedVersion: z.string().min(1),
   reviewVersion: z.string().min(1),
+});
+
+export const adminUserStatusSchema = z.enum(["pending", "active", "locked"]);
+export const adminUserListQuerySchema = cinemaClusterListQuerySchema.extend({
+  role: roleSchema.optional(),
+  cinemaClusterId: z.uuid().optional(),
+  status: adminUserStatusSchema.optional(),
+});
+export const adminUserParamsSchema = z.strictObject({ userId: z.uuid() });
+export const adminUserSchema = authUserDtoSchema.extend({
+  status: adminUserStatusSchema,
+  emailVerified: z.boolean(),
+  invitation: z.strictObject({
+    status: z.enum(["pending", "expired"]),
+    expiresAt: z.iso.datetime(),
+  }).nullable(),
+});
+
+export const adminUserInviteSchema = z.strictObject({
+  fullName: fullNameSchema,
+  email: emailSchema,
+  role: z.enum(["staff", "manager"]),
+  cinemaClusterId: z.uuid().transform((id) => id.toLowerCase()),
+});
+export const adminUserResendSchema = z.strictObject({});
+export const adminUserPatchSchema = z.strictObject({
+  fullName: fullNameSchema.optional(),
+  role: roleSchema.optional(),
+  cinemaClusterId: z.uuid().transform((id) => id.toLowerCase()).nullable().optional(),
+  isLocked: z.boolean().optional(),
+}).refine((value) => Object.keys(value).length > 0, "At least one field is required").meta({ minProperties: 1 });
+export const adminUserCommandHeadersSchema = z.object({
+  "Idempotency-Key": z.string().regex(/^[A-Za-z0-9_-]{16,128}$/),
 });

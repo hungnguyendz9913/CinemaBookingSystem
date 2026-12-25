@@ -5,6 +5,7 @@ import {
 import { AppError } from "../errors/app-error.js";
 import { createNotificationRepository } from "../repositories/notification-repository.js";
 import {
+  validateActivationUrl,
   validateEmailChangeConfirmationUrl,
   validatePasswordResetUrl,
   validateVerificationUrl,
@@ -15,71 +16,36 @@ import {
   parseEncryptionKey,
 } from "./payload-crypto.js";
 
+/** @type {Record<string, [string, (link: string, origin: string) => string]>} */
+const proofUrlValidators = {
+  [NOTIFICATION_TEMPLATE_TYPES.EMAIL_VERIFICATION]: ["verificationUrl", validateVerificationUrl],
+  [NOTIFICATION_TEMPLATE_TYPES.OPERATIONAL_INVITATION]: ["activationUrl", validateActivationUrl],
+  [NOTIFICATION_TEMPLATE_TYPES.PASSWORD_RESET]: ["resetUrl", validatePasswordResetUrl],
+  [NOTIFICATION_TEMPLATE_TYPES.EMAIL_CHANGE_CONFIRMATION]: ["confirmationUrl", validateEmailChangeConfirmationUrl],
+};
+
 /**
  * Validate template-specific URL origin & fragment rules before persistence.
  * @param {any} body
  * @param {string} appOrigin
  */
 function validateTemplateSpecificPayload(body, appOrigin) {
-  if (body.templateType === NOTIFICATION_TEMPLATE_TYPES.EMAIL_VERIFICATION) {
-    try {
-      validateVerificationUrl(body.data.verificationUrl, appOrigin);
-    } catch (err) {
-      throw new AppError({
-        statusCode: 422,
-        code: ERROR_CODES.VALIDATION_ERROR,
-        message: "Request validation failed",
-        details: [
-          {
-            field: "data.verificationUrl",
-            message:
-              err instanceof Error ? err.message : "Invalid verification URL",
-          },
-        ],
-      });
-    }
-    return;
-  }
+  const validate = proofUrlValidators[body.templateType];
+  if (!validate) return;
 
-  if (
-    body.templateType === NOTIFICATION_TEMPLATE_TYPES.EMAIL_CHANGE_CONFIRMATION
-  ) {
-    try {
-      validateEmailChangeConfirmationUrl(body.data.confirmationUrl, appOrigin);
-    } catch (err) {
-      throw new AppError({
-        statusCode: 422,
-        code: ERROR_CODES.VALIDATION_ERROR,
-        message: "Request validation failed",
-        details: [
-          {
-            field: "data.confirmationUrl",
-            message:
-              err instanceof Error ? err.message : "Invalid confirmation URL",
-          },
-        ],
-      });
-    }
-    return;
-  }
-
-  if (body.templateType === NOTIFICATION_TEMPLATE_TYPES.PASSWORD_RESET) {
-    try {
-      validatePasswordResetUrl(body.data.resetUrl, appOrigin);
-    } catch (err) {
-      throw new AppError({
-        statusCode: 422,
-        code: ERROR_CODES.VALIDATION_ERROR,
-        message: "Request validation failed",
-        details: [
-          {
-            field: "data.resetUrl",
-            message:
-              err instanceof Error ? err.message : "Invalid password reset URL",
-          },
-        ],
-      });
-    }
+  const [field, validateUrl] = validate;
+  try {
+    validateUrl(body.data[field], appOrigin);
+  } catch (err) {
+    throw new AppError({
+      statusCode: 422,
+      code: ERROR_CODES.VALIDATION_ERROR,
+      message: "Request validation failed",
+      details: [{
+        field: `data.${field}`,
+        message: err instanceof Error ? err.message : "Invalid notification URL",
+      }],
+    });
   }
 }
 

@@ -430,6 +430,7 @@ function BookingResult({ loaded, hasBookingDetailRoute }) {
           {ticketDestination ? (
             <Link
               to={ticketDestination}
+              state={{ bookingOrigin: "result" }}
               className={
                 confirmedAction +
                 " bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]"

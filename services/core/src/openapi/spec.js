@@ -6,8 +6,16 @@ import {
 import { z } from "zod";
 import {
   adminMovieSchema,
+  adminUserCommandHeadersSchema,
+  adminUserInviteSchema,
+  adminUserListQuerySchema,
+  adminUserPatchSchema,
+  adminUserResendSchema,
+  adminUserParamsSchema,
+  adminUserSchema,
   authMessageResponseSchema,
   authSessionResponseSchema,
+  bookingLookupOtpJobDataSchema,
   catalogStatusSchema,
   changePasswordRequestSchema,
   cinemaClusterCreateSchema,
@@ -74,6 +82,8 @@ import {
   showtimeTransitionSchema,
   showtimeWriteSchema,
 } from "../routes/showtimes.js";
+import { bookingCodeInput, bookingDetailParams } from "../routes/booking-lookup.js";
+import { cancelBookingInput } from "../services/booking-cancellation.js";
 
 let zodExtended = false;
 
@@ -390,7 +400,7 @@ export function buildCoreOpenApiDocument() {
     path: "/api/v1/auth/verify-email",
     operationId: "verifyEmailAndSetPassword",
     tags: ["Authentication"],
-    summary: "Verify Customer email proof and set initial password (DEC-03, BR-98)",
+    summary: "Verify Customer or operational invitation proof and set initial password (BR-98, BR-100)",
     description:
       "Atomically validates and consumes the 24-hour verification token, enforces 8–72 UTF-8 byte password rules without matching email/fullName, activates the account, and does not auto-login.",
     security: [],
@@ -639,6 +649,75 @@ export function buildCoreOpenApiDocument() {
     400: jsonError("Invalid Content-Type or malformed JSON."),
     413: jsonError("Request payload exceeds configured limit."),
   };
+  const adminUser = registerSharedSchema(registry, "AdminUser", adminUserSchema);
+  const adminUserPage = registerSharedSchema(registry, "AdminUserPage", pageSchema(adminUserSchema));
+  const adminUserPath = "/api/v1/admin/users";
+  const adminUserCommon = { ...clusterCommon, tags: ["User administration"] };
+  registry.registerPath({
+    ...adminUserCommon,
+    method: "get",
+    path: adminUserPath,
+    operationId: "listAdminUsers",
+    summary: "List user accounts (ADM-25)",
+    request: { query: adminUserListQuerySchema },
+    responses: {
+      ...clusterErrors,
+      200: { description: "Filtered page of account summaries.", content: { "application/json": { schema: adminUserPage } } },
+    },
+  });
+  registry.registerPath({
+    ...adminUserCommon,
+    method: "get",
+    path: `${adminUserPath}/{userId}`,
+    operationId: "getAdminUser",
+    summary: "Read a user account (ADM-26)",
+    request: { params: adminUserParamsSchema },
+    responses: {
+      ...clusterErrors,
+      404: jsonError("User not found."),
+      200: { description: "Current account summary.", content: { "application/json": { schema: adminUser } } },
+    },
+  });
+
+  const inviteUserBody = registerSharedSchema(registry, "InviteUser", adminUserInviteSchema);
+  const patchUserBody = registerSharedSchema(registry, "AdminUserPatch", adminUserPatchSchema);
+  for (const command of [
+    { method: "post", path: `${adminUserPath}/invitations`, operationId: "inviteOperationalUser",
+      summary: "Invite Staff or Manager (ADM-27)", success: 201, body: inviteUserBody, hasTarget: false },
+    { method: "post", path: `${adminUserPath}/{userId}/invitations/resend`, operationId: "resendOperationalInvitation",
+      summary: "Replace a pending invitation (ADM-28)", success: 202, body: adminUserResendSchema, hasTarget: true },
+    { method: "patch", path: `${adminUserPath}/{userId}`, operationId: "updateAdminUser",
+      summary: "Update permitted user fields (ADM-29)", success: 200, body: patchUserBody, hasTarget: true },
+  ]) {
+    registry.registerPath({
+      ...adminUserCommon,
+      method: /** @type {"post"|"patch"} */ (command.method),
+      path: command.path,
+      operationId: command.operationId,
+      summary: command.summary,
+      request: {
+        ...(command.hasTarget ? { params: adminUserParamsSchema } : {}),
+        headers: adminUserCommandHeadersSchema,
+        body: { required: true, content: { "application/json": { schema: command.body } } },
+      },
+      responses: {
+        ...clusterErrors,
+        400: jsonError("Invalid Content-Type or malformed JSON."),
+        ...(command.hasTarget ? { 404: jsonError("User not found.") } : {}),
+        409: jsonError("Account operation or idempotency conflict."),
+        413: jsonError("Request payload exceeds configured limit."),
+        429: { ...jsonError("Rate limit exceeded."), headers: {
+          "Retry-After": { schema: { type: "integer", minimum: 1 } },
+        } },
+        [command.success]: {
+          description: command.success === 200 ? "Updated account." : "Invitation accepted for delivery.",
+          ...(command.success === 201 ? { headers: { Location: { schema: { type: "string" } } } } : {}),
+          content: { "application/json": { schema: adminUser } },
+        },
+      },
+    });
+  }
+
   registry.registerPath({
     ...clusterCommon,
     method: "get",
@@ -2025,6 +2104,139 @@ export function buildCoreOpenApiDocument() {
     request: { params },
     responses: bookingResponses(bookingSchema),
   });
+
+  const bookingAccess = registry.registerComponent("securitySchemes", "BookingAccess", {
+    type: "apiKey",
+    in: "header",
+    name: "X-Booking-Access",
+    description: "The ten-minute booking-scoped grant issued by BKG-11.",
+  });
+  const bookingStatus = z.enum(["pending", "confirmed", "expired", "cancelled"]);
+  const seatType = z.enum(["regular", "vip", "couple"]);
+  const lookupCode = registerSharedSchema(registry, "BookingCodeInput", bookingCodeInput, {
+    example: { bookingCode: "18dfb28ec45e4be091e19e649b871bb1" },
+  });
+  const publicSummary = registerSharedSchema(registry, "BookingLookupSummary", z.strictObject({
+    movieTitle: z.string(), cinemaName: z.string(), scheduledStart: z.iso.datetime(), status: bookingStatus,
+  }), { example: { movieTitle: "River", cinemaName: "Riverside", scheduledStart: "2026-12-26T12:00:00Z", status: "confirmed" } });
+  const challenge = registerSharedSchema(registry, "BookingOtpChallenge", z.strictObject({
+    challengeId: z.uuid(), expiresAt: z.iso.datetime(), resendAvailableAt: z.iso.datetime(),
+  }), { example: { challengeId: "00000000-0000-4000-8000-000000000021", expiresAt: "2026-12-26T10:10:00Z", resendAvailableAt: "2026-12-26T10:01:00Z" } });
+  const verification = registerSharedSchema(registry, "BookingOtpVerification", bookingLookupOtpJobDataSchema, {
+    example: { challengeId: "00000000-0000-4000-8000-000000000021", otp: "012345" },
+  });
+  const grant = registerSharedSchema(registry, "BookingAccessGrant", z.strictObject({
+    bookingId: z.uuid(), bookingAccessToken: z.string(), expiresAt: z.iso.datetime(),
+  }), { example: { bookingId: "00000000-0000-4000-8000-000000000006", bookingAccessToken: "<booking access grant>", expiresAt: "2026-12-26T10:12:00Z" } });
+  const authorizedDetail = registerSharedSchema(registry, "AuthorizedBookingDetail", z.strictObject({
+    bookingId: z.uuid(), bookingCode: z.string(), status: bookingStatus, movieTitle: z.string(),
+    cinemaName: z.string(), roomName: z.string(), scheduledStart: z.iso.datetime(),
+    format: screeningFormatSchema, durationMinutes: z.int().positive(),
+    maskedName: z.string().nullable(), maskedEmail: z.string().nullable(),
+    seats: z.array(z.strictObject({ seatLabels: z.array(z.string()), seatType, amountVnd: z.int().nonnegative() })),
+    concessions: z.array(z.strictObject({ name: z.string(), quantity: z.int().positive(), unitPriceVnd: z.int().nonnegative() })),
+    totalVnd: z.int().nonnegative(),
+    tickets: z.array(z.strictObject({ ticketId: z.uuid(), seatLabels: z.array(z.string()), seatType,
+      status: z.enum(["valid", "checked_in", "cancelled"]), qrPayload: z.string().optional() })),
+    emailStatus: z.enum(["not_queued", "queued", "submitted", "failed", "unknown"]),
+    cancellation: z.strictObject({ eligible: z.boolean(), reason: z.enum(["BOOKING_NOT_CONFIRMED", "SHOWTIME_CLOSED", "TICKET_CHECKED_IN"]).nullable() }),
+    refundStatus: z.enum(["none", "required", "completed"]),
+  }), { example: {
+    bookingId: "00000000-0000-4000-8000-000000000006", bookingCode: "18dfb28ec45e4be091e19e649b871bb1",
+    status: "confirmed", movieTitle: "River", cinemaName: "Riverside", roomName: "Room 1",
+    scheduledStart: "2026-12-26T12:00:00Z", format: "2d", durationMinutes: 131,
+    maskedName: "N*** V***", maskedEmail: "a***@example.test",
+    seats: [{ seatLabels: ["C5", "C6"], seatType: "couple", amountVnd: 200000 }],
+    concessions: [{ name: "Popcorn combo", quantity: 1, unitPriceVnd: 65000 }], totalVnd: 265000,
+    tickets: [{ ticketId: "00000000-0000-4000-8000-000000000016", seatLabels: ["C5", "C6"],
+      seatType: "couple", status: "valid", qrPayload: "<issued ticket QR>" }],
+    emailStatus: "submitted", cancellation: { eligible: true, reason: null }, refundStatus: "none",
+  } });
+  const noStore = { "Cache-Control": checkoutHeaders["Cache-Control"] };
+  const lookupError = (description) => ({ ...jsonError(description), headers: noStore });
+  const lookupResponse = (description, schema) => ({ description, headers: noStore, content: { "application/json": { schema } } });
+  const lookupRateLimit = {
+    ...lookupError("Rate limit exceeded."),
+    headers: { ...noStore, "Retry-After": { description: "Seconds until retry.", schema: { type: /** @type {const} */ ("integer") } } },
+  };
+  const lookupWriteErrors = {
+    400: lookupError("Invalid JSON or Content-Type."),
+    413: lookupError("Request body exceeds the configured limit."),
+    422: lookupError("Invalid request or unusable verification proof."),
+    429: lookupRateLimit,
+    500: lookupError("Unexpected server error."),
+  };
+  const lookupTag = ["Booking lookup"];
+  registry.registerPath({
+    method: "post", path: "/api/v1/booking-lookup", operationId: "lookupBookingByCode",
+    tags: lookupTag, summary: "Read a limited booking summary (BKG-09)", security: [],
+    request: { body: requiredShowtimeBody(lookupCode) },
+    responses: { 200: lookupResponse("Public booking summary.", publicSummary),
+      404: lookupError("Unknown booking code."), ...lookupWriteErrors },
+  });
+  registry.registerPath({
+    method: "post", path: "/api/v1/booking-lookup/challenges", operationId: "requestBookingLookupOtp",
+    tags: lookupTag, summary: "Request an email OTP (BKG-10)", security: [],
+    description: "Queues delivery to the stored booking email after commit. Apply the 60-second resend cooldown and five sends per rolling hour.",
+    request: { body: requiredShowtimeBody(lookupCode) },
+    responses: { 202: lookupResponse("OTP challenge created and email queued.", challenge),
+      404: lookupError("Unknown booking code or no recorded recipient."), ...lookupWriteErrors },
+  });
+  registry.registerPath({
+    method: "post", path: "/api/v1/booking-lookup/challenges/verify", operationId: "verifyBookingLookupOtp",
+    tags: lookupTag, summary: "Redeem current OTP once (BKG-11)", security: [],
+    request: { body: requiredShowtimeBody(verification) },
+    responses: { 200: lookupResponse("Booking-scoped grant. Keep it out of URLs and logs.", grant), ...lookupWriteErrors },
+  });
+  registry.registerPath({
+    method: "get", path: basePath + "/detail", operationId: "getAuthorizedBookingDetail",
+    tags: lookupTag, summary: "Read authorized booking and ticket detail (BKG-12)",
+    security: [{ [bearerAuth.name]: [] }, { [bookingAccess.name]: [] }, { [guestCheckout.name]: [] }],
+    description: "Send one explicit credential. The checkout cookie can read the confirmed Guest booking only when neither explicit credential is sent. A usable QR is returned for a valid ticket on a confirmed booking.",
+    request: { params: bookingDetailParams },
+    responses: {
+      200: lookupResponse("Authorized projection with masked contact and retained prices.", authorizedDetail),
+      400: lookupError("Multiple explicit credentials."),
+      401: lookupError("Invalid account credentials."),
+      403: lookupError("Disallowed account role."),
+      404: lookupError("Booking missing or outside scope."),
+      422: lookupError("Invalid booking ID."),
+      429: lookupRateLimit,
+      500: lookupError("Unexpected server error."),
+    },
+  });
+  const cancellation = registerSharedSchema(registry, "BookingCancellation", z.strictObject({
+    bookingId: z.uuid(),
+    status: z.literal("cancelled"),
+    cancelledAt: z.iso.datetime(),
+    refundStatus: z.enum(["required", "completed"]),
+  }), { example: {
+    bookingId: "00000000-0000-4000-8000-000000000006", status: "cancelled",
+    cancelledAt: "2026-12-26T10:04:00Z", refundStatus: "required",
+  } });
+  registry.registerPath({
+    method: "post", path: basePath + "/cancel", operationId: "cancelBooking",
+    tags: lookupTag, summary: "Cancel a whole booking (BKG-13)",
+    security: [{ [bearerAuth.name]: [] }, { [bookingAccess.name]: [] }],
+    description: "A current owner or booking-scoped OTP grant can cancel the whole booking. An authorized replay returns the original cancellation time and current refund status. Concurrent requests wait for the booking transaction.",
+    request: {
+      params: bookingDetailParams,
+      headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }),
+      body: requiredShowtimeBody(cancelBookingInput),
+    },
+    responses: {
+      200: lookupResponse("Committed cancellation and current refund status.", cancellation),
+      400: lookupError("Invalid Idempotency-Key, invalid JSON or Content-Type, or multiple explicit credentials."),
+      401: lookupError("Invalid account credentials."),
+      403: lookupError("Disallowed account role."),
+      404: lookupError("Booking missing or outside scope, or unusable booking grant."),
+      409: lookupError("IDEMPOTENCY_CONFLICT for a changed request, SHOWTIME_CLOSED for the cutoff or sale closure, or CONFLICT for an ineligible booking, check-in or conflicting payment evidence."),
+      413: lookupError("Request body exceeds the configured limit."),
+      422: lookupError("Invalid booking ID or whole-booking confirmation."),
+      429: lookupRateLimit,
+      500: lookupError("Unexpected server error."),
+    },
+  });
   registry.registerPath({
     ...secured,
     method: "patch",
@@ -2161,6 +2373,7 @@ export function buildCoreOpenApiDocument() {
     ],
     tags: [
       { name: "Payment events", description: "Internal Payment-to-Core event delivery." },
+      { name: "Booking lookup", description: "Code-based summary, OTP and authorized ticket detail." },
       {
         name: "Operations",
         description: "Service health and readiness endpoints.",
@@ -2184,6 +2397,10 @@ export function buildCoreOpenApiDocument() {
       {
         name: "Cinema configuration",
         description: "Admin operations for cinema clusters.",
+      },
+      {
+        name: "User administration",
+        description: "Admin-only account reads, operational invitation and account updates (ADM-25..ADM-29).",
       },
       {
         name: "Admin Catalog",

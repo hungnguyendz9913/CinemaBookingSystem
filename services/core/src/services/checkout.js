@@ -191,7 +191,7 @@ export { reviewEligibility };
  * @param {string} bookingId
  * @param {string} bookingStatus
  */
-async function readTicketProjection(trx, bookingId, bookingStatus) {
+export async function readTicketProjection(trx, bookingId, bookingStatus) {
   const ticketRow = await trx("tickets")
     .where({ booking_id: bookingId })
     .count("* as count")
@@ -224,7 +224,7 @@ async function readTicketProjection(trx, bookingId, bookingStatus) {
  * @param {{ bookingStatus: string, ticketCount: number, deliveryId: string | null, outboxStatus: string | null }} projection
  * @param {{ notificationClient?: import("./notification-client.js").NotificationClient, requestId?: string, logger?: import("pino").Logger }} options
  */
-async function resolvePostCommitTicketSummary(
+export async function resolvePostCommitTicketSummary(
   projection,
   { notificationClient, requestId, logger },
 ) {

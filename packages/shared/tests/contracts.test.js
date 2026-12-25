@@ -147,6 +147,7 @@ describe("packages/shared contracts", () => {
       PAYMENT_EVENTS_WRITE_SCOPE: "payment-events:write",
       MAX_JWT_TTL_SECONDS: 60,
       EMAIL_VERIFICATION_EVENT_TYPE: "email_verification.requested",
+      OPERATIONAL_INVITATION_EVENT_TYPE: "operational_invitation.requested",
       TICKET_E_TICKETS_EVENT_TYPE: "ticket_e_tickets.requested",
       PASSWORD_RESET_EVENT_TYPE: "password_reset.requested",
       EMAIL_CHANGE_CONFIRMATION_EVENT_TYPE:

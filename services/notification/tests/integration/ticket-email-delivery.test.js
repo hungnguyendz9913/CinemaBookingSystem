@@ -123,6 +123,36 @@ describe("Notification QR ticket & account-security SMTP delivery + DEC-10 repla
       .expect(202);
   }
 
+  it("queues one booking lookup OTP across retries and suppresses expired delivery", async () => {
+    const payload = {
+      deliveryId: randomUUID(), templateType: "booking_lookup_otp",
+      recipientEmail: "lookup@example.test", sendBefore: new Date(Date.now() + 60_000).toISOString(),
+      data: { challengeId: randomUUID(), otp: "012345" },
+    };
+    await request(app).post("/api/v1/internal/notifications/jobs").send(payload).expect(401);
+    await request(app).post("/api/v1/internal/notifications/jobs")
+      .set("X-API-Key", TEST_RAW_API_KEY).set("Authorization", `Bearer ${await mintJwt()}`)
+      .set("X-Request-Id", randomUUID()).send({ ...payload, data: { ...payload.data, otp: 12345 } }).expect(422);
+    await enqueue(payload);
+    await enqueue(payload);
+    expect(await db("notification_jobs").where({ delivery_id: payload.deliveryId })).toHaveLength(1);
+    const sent = [];
+    const worker = createSmtpWorker({ db, config, logger: createLogger({ level: "silent" }), mailer: {
+      async sendMail(mail) { sent.push(mail); return { messageId: mail.messageId }; },
+      close() {},
+    } });
+    expect((await worker.processNext()).outcome).toBe("sent");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toBe(payload.recipientEmail);
+    expect(sent[0].text).toContain(payload.data.otp);
+
+    const expiredId = randomUUID();
+    await enqueue({ ...payload, deliveryId: expiredId });
+    await db("notification_jobs").where({ delivery_id: expiredId }).update({ send_before: new Date(0) });
+    expect((await worker.processNext()).outcome).toBe("expired");
+    expect(sent).toHaveLength(1);
+  });
+
   it("delivers ticket_e_tickets with inline QR PNG attachments, scrubs ciphertext, and reports sent via S2S-07", async () => {
     const payload = buildTicketJobPayload();
     await enqueue(payload);

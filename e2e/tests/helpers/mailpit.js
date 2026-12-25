@@ -11,6 +11,7 @@ export function getMailpitUrl() {
  * Poll Mailpit API until a message addressed to `recipientEmail` arrives and extract its verification URL.
  * @param {{
  *   recipientEmail: string,
+ *   excludeMessageId?: string,
  *   timeoutMs?: number,
  *   pollIntervalMs?: number,
  * }} options
@@ -18,6 +19,7 @@ export function getMailpitUrl() {
  */
 export async function waitForVerificationEmail({
   recipientEmail,
+  excludeMessageId,
   timeoutMs = 25_000,
   pollIntervalMs = 500,
 }) {
@@ -31,7 +33,7 @@ export async function waitForVerificationEmail({
       const data = await listRes.json();
       const messages = Array.isArray(data?.messages) ? data.messages : [];
       const match = messages.find((msg) =>
-        Array.isArray(msg.To) &&
+        msg.ID !== excludeMessageId && Array.isArray(msg.To) &&
         msg.To.some(
           (rcpt) =>
             typeof rcpt?.Address === "string" &&

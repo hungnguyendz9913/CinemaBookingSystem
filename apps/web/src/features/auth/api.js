@@ -75,17 +75,21 @@ export function parseRetryAfterSeconds(value) {
  *   idempotencyKey?: string,
  *   body?: unknown,
  *   accessToken?: string | null,
+ *   bookingAccessToken?: string,
+ *   credentials?: RequestCredentials,
  *   fetchImpl?: typeof fetch,
  *   signal?: AbortSignal,
  * }} [options]
  */
-async function requestJson(
+export async function requestJson(
   path,
   {
     method = "GET",
     idempotencyKey,
     body,
     accessToken = null,
+    bookingAccessToken,
+    credentials = "include",
     fetchImpl = globalThis.fetch,
     signal,
   } = {},
@@ -100,6 +104,8 @@ async function requestJson(
   }
   if (accessToken) {
     headers.Authorization = `Bearer ${accessToken}`;
+  } else if (bookingAccessToken) {
+    headers["X-Booking-Access"] = bookingAccessToken;
   }
 
   let response;
@@ -107,7 +113,7 @@ async function requestJson(
     response = await fetchImpl(`${getApiBaseUrl()}${path}`, {
       method,
       headers,
-      credentials: "include",
+      credentials,
       cache: "no-store",
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal,

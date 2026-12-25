@@ -387,10 +387,28 @@ describe("packages/shared notification S2S-06 and S2S-07 schemas", () => {
     ).toBe(false);
   });
 
+  it("validates the booking lookup OTP envelope and preserves a leading zero", () => {
+    const schema = sharedSchemas.createNotificationJobRequestSchema;
+    const envelope = {
+      deliveryId: DELIVERY_ID,
+      templateType: "booking_lookup_otp",
+      recipientEmail: "lookup@example.test",
+      sendBefore: "2026-12-25T12:00:00Z",
+      data: { challengeId: DELIVERY_ID, otp: "012345" },
+    };
+    expect(schema.safeParse(envelope).success).toBe(true);
+    expect(schema.parse(envelope).data).toEqual(envelope.data);
+    for (const data of [
+      { ...envelope.data, otp: 12345 }, { ...envelope.data, otp: "12345" },
+      { ...envelope.data, otp: "1234567" }, { ...envelope.data, otp: "12345x" },
+      { ...envelope.data, otp: " 012345" }, { ...envelope.data, challengeId: "unknown" },
+      { ...envelope.data, bookingCode: "unexpected" },
+    ]) expect(schema.safeParse({ ...envelope, data }).success).toBe(false);
+  });
+
   it("rejects unapproved notification templates until their contracts are approved", () => {
     for (const templateType of [
-      "operational_invitation",
-      "booking_lookup_otp",
+      "unknown_template",
     ]) {
       const result = sharedSchemas.createNotificationJobRequestSchema.safeParse(
         {

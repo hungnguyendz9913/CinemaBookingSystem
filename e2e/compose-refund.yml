@@ -1,0 +1,7 @@
+include: !override
+  - path: [services/docker-compose.yml, e2e/compose-refund-services.yml]
+
+services:
+  e2e:
+    environment:
+      REFUND_E2E_MODE: ${REFUND_E2E_MODE:-recover}

@@ -1,6 +1,6 @@
 import { Clapperboard, Film, KeyRound, LogOut, Menu, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router";
 import { ROLES } from "@cinema-booking-system/shared/contracts";
 import { useAuthSession } from "../../features/auth/auth-context.jsx";
 import { getDefaultHomeForRole } from "../../features/auth/redirect.js";
@@ -35,6 +35,9 @@ export function PublicShell({
   const { user, isAuthenticated, lastReason, logout } = useAuthSession();
   const navigate = useNavigate();
   const location = useLocation();
+  const isLookup = Boolean(useMatch("/booking-lookup"));
+  const isDetail = Boolean(useMatch("/bookings/:bookingId"));
+  const hideFooter = checkoutLayout || isLookup || isDetail;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -164,18 +167,18 @@ export function PublicShell({
                 key={item.to}
                 to={item.to}
                 end={item.end}
-                className={
-                  checkoutLayout
-                    ? ({ isActive }) =>
-                        cn(
-                          navLinkClasses({
-                            isActive: isActive || item.to === "/",
-                          }),
-                          "rounded-none px-4",
-                          item.to === "/sign-in" &&
-                            "min-w-31 justify-center border border-[var(--border)]",
-                        )
-                    : navLinkClasses
+                className={({ isActive }) =>
+                  cn(
+                    navLinkClasses({
+                      isActive:
+                        isActive ||
+                        (isDetail && item.to === "/booking-lookup") ||
+                        (checkoutLayout && item.to === "/"),
+                    }),
+                    checkoutLayout && "rounded-none px-4",
+                    checkoutLayout && item.to === "/sign-in" &&
+                      "min-w-31 justify-center border border-[var(--border)]",
+                  )
                 }
               >
                 {item.label}
@@ -340,7 +343,7 @@ export function PublicShell({
         {children ?? <Outlet />}
       </main>
 
-      {!checkoutLayout && (
+      {!hideFooter && (
         <footer className="border-t border-[var(--border-subtle)] bg-[var(--card)] py-6 text-sm text-[var(--muted-foreground)]">
           <div className="mx-auto flex w-full flex-col gap-2 px-4 sm:flex-row sm:items-center sm:justify-between md:px-6 xl:px-10 2xl:px-12">
             <p className="font-medium text-[var(--foreground)]">

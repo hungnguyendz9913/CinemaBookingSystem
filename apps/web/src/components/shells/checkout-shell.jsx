@@ -161,6 +161,7 @@ export function CheckoutShell() {
   const isReview = Boolean(useMatch("/checkout/:bookingId/review"));
   const isPayment = Boolean(useMatch("/checkout/:bookingId/payment"));
   const isResult = Boolean(useMatch("/checkout/:bookingId/result"));
+  const isBookingDetail = Boolean(useMatch("/bookings/:bookingId"));
   const checkoutLayout = isPayment || isResult;
   const [meta, setMeta] = useState(null);
   const metaValue = useMemo(() => ({ setMeta }), []);
@@ -182,7 +183,8 @@ export function CheckoutShell() {
           checkoutLayout ? "max-w-[1136px]" : "max-w-6xl",
         )}
       >
-        <BookingProvider key={auth.user?.id ?? "guest"}>
+        {/* Booking detail tracks the visit's original actor to deny access after an account change. */}
+        <BookingProvider key={isBookingDetail ? "booking-detail" : (auth.user?.id ?? "guest")}>
           <CheckoutShellMetaContext.Provider value={metaValue}>
             {step > 0 && <CheckoutStepper step={step} meta={meta} />}
             <Outlet />
