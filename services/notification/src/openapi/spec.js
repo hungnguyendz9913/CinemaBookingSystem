@@ -128,7 +128,7 @@ export function buildNotificationOpenApiDocument() {
     tags: ["Internal Notifications"],
     summary: "Enqueue an idempotent S2S multi-template email job (S2S-06)",
     description:
-      "Authenticated internal endpoint for Core Service to enqueue an encrypted email delivery job (email_verification, ticket_e_tickets, booking_lookup_otp, email_change_confirmation, credential_change_notice) deduplicated by (sender_service, delivery_id).",
+      "Core enqueues an encrypted email delivery job using one of the request schemas below. Notification deduplicates jobs by (sender_service, delivery_id).",
     security: [{ [apiKeyAuth.name]: [], [serviceBearerAuth.name]: [] }],
     request: {
       headers: requestIdHeaderSchema,
