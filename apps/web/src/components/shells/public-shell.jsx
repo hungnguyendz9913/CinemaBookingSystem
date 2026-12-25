@@ -31,8 +31,7 @@ export function PublicShell({
   const location = useLocation();
   const isLookup = Boolean(useMatch("/booking-lookup"));
   const isDetail = Boolean(useMatch("/bookings/:bookingId"));
-  const ticketLayout = isLookup || isDetail;
-  const focusedLayout = checkoutLayout || ticketLayout;
+  const hideFooter = checkoutLayout || isLookup || isDetail;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const menuButtonRef = useRef(null);
@@ -117,7 +116,7 @@ export function PublicShell({
         <div
           className={cn(
             "mx-auto flex w-full items-center justify-between gap-4 px-4 md:px-6",
-            focusedLayout
+            checkoutLayout
               ? "min-h-[72px] max-w-[1136px] xl:px-0"
               : "min-h-16 xl:px-10 2xl:px-12",
           )}
@@ -126,10 +125,10 @@ export function PublicShell({
             to="/"
             className={cn(
               "inline-flex min-h-11 items-center gap-2 rounded-lg font-bold tracking-tight text-[var(--foreground)]",
-              focusedLayout ? "text-xl" : "text-lg",
+              checkoutLayout ? "text-xl" : "text-lg",
             )}
           >
-            {focusedLayout ? (
+            {checkoutLayout ? (
               <span className="inline-flex size-9 items-center justify-center bg-[var(--primary)] text-[var(--primary-foreground)]">
                 <Clapperboard aria-hidden="true" size={18} />
               </span>
@@ -151,18 +150,18 @@ export function PublicShell({
                 key={item.to}
                 to={item.to}
                 end={item.end}
-                className={
-                  focusedLayout
-                    ? ({ isActive }) =>
-                        cn(
-                          navLinkClasses({
-                            isActive: isActive || (isDetail && item.to === "/booking-lookup") || (checkoutLayout && item.to === "/"),
-                          }),
-                          "rounded-none px-4",
-                          item.to === "/sign-in" &&
-                            "min-w-31 justify-center border border-[var(--border)]",
-                        )
-                    : navLinkClasses
+                className={({ isActive }) =>
+                  cn(
+                    navLinkClasses({
+                      isActive:
+                        isActive ||
+                        (isDetail && item.to === "/booking-lookup") ||
+                        (checkoutLayout && item.to === "/"),
+                    }),
+                    checkoutLayout && "rounded-none px-4",
+                    checkoutLayout && item.to === "/sign-in" &&
+                      "min-w-31 justify-center border border-[var(--border)]",
+                  )
                 }
               >
                 {item.label}
@@ -306,7 +305,7 @@ export function PublicShell({
         {children ?? <Outlet />}
       </main>
 
-      {!focusedLayout && (
+      {!hideFooter && (
         <footer className="border-t border-[var(--border-subtle)] bg-[var(--card)] py-6 text-sm text-[var(--muted-foreground)]">
           <div className="mx-auto flex w-full flex-col gap-2 px-4 sm:flex-row sm:items-center sm:justify-between md:px-6 xl:px-10 2xl:px-12">
             <p className="font-medium text-[var(--foreground)]">

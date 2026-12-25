@@ -610,6 +610,42 @@ describe("Payment checkout route entry", () => {
 });
 
 describe("PublicShell — Guest vs Customer navigation and mobile 360px drawer", () => {
+  it.each(["/booking-lookup", "/bookings/sample-booking"])(
+    "uses the same header as movie discovery on %s while selecting ticket lookup",
+    async (path) => {
+      const guestState = {
+        status: "unauthenticated",
+        accessToken: null,
+        expiresAt: null,
+        user: null,
+        lastReason: null,
+        refreshBlocked: false,
+      };
+      const homeView = renderApp({ initialAuthState: guestState });
+      const homeHeader = within(await screen.findByRole("banner"));
+      const homeLogo = homeHeader.getByRole("link", { name: "Cinema Booking" });
+      const homeLogoMarkup = homeLogo.innerHTML;
+      const homeLogoClass = homeLogo.className;
+      const homeRowClass = homeLogo.parentElement.className;
+      const signInClass = homeHeader.getByRole("link", { name: "Đăng nhập" }).className;
+      homeView.unmount();
+
+      renderApp({
+        initialEntries: [path],
+        initialAuthState: guestState,
+        bookingDetailRoute: { element: <h1>Chi tiết đặt chỗ</h1> },
+      });
+      const header = within(await screen.findByRole("banner"));
+      const logo = header.getByRole("link", { name: "Cinema Booking" });
+      expect(logo.innerHTML).toBe(homeLogoMarkup);
+      expect(logo.className).toBe(homeLogoClass);
+      expect(logo.parentElement.className).toBe(homeRowClass);
+      expect(header.getByRole("link", { name: "Đăng nhập" }).className).toBe(signInClass);
+      expect(header.getByRole("link", { name: "Tra cứu vé" })).toHaveClass("bg-[var(--error-bg)]");
+      expect(header.getByRole("link", { name: "Phim" })).not.toHaveClass("bg-[var(--error-bg)]");
+    },
+  );
+
   it("shows Guest navigation (Phim, Tra cứu vé, Đăng nhập) and omits Customer-only items", async () => {
     renderApp({
       initialEntries: ["/"],
