@@ -97,7 +97,10 @@ const deploy = (...selector) => run("bash", args(...selector));
 const calls = () => {
   const trace = join(bin, "trace");
   return existsSync(trace)
-    ? readFileSync(trace, "utf8").trim().split("\n").map(JSON.parse)
+    ? readFileSync(trace, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
     : [];
 };
 const assertSuccess = (result) => assert.equal(result.status, 0, result.stderr);

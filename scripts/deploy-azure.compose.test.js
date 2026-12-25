@@ -99,6 +99,17 @@ testCompose(
       PAYMENT_DB_PASSWORD: fixtureToken,
       NOTIFICATION_DB_PASSWORD: fixtureToken,
     };
+    const appService = {
+      build: { context: ".", dockerfile: "App.Dockerfile" },
+      healthcheck: { ...health },
+    };
+    const databaseService = (name) => ({
+      ...appService,
+      environment: {
+        [name.toUpperCase() + "_DATABASE_URL"]:
+          `postgresql://${name}_role:${fixtureToken}@postgres:5432/${name}_db`,
+      },
+    });
     const config = {
       services: {
         postgres: {
@@ -120,29 +131,10 @@ testCompose(
             ],
           },
         },
-        ...Object.fromEntries(
-          ["core", "payment", "notification", "web"].map((name) => [
-            name,
-            {
-              build: { context: ".", dockerfile: "App.Dockerfile" },
-              healthcheck: { ...health },
-              ...(name === "web"
-                ? {}
-                : {
-                    environment: {
-                      [name.toUpperCase() + "_DATABASE_URL"]:
-                        "postgresql://" +
-                        name +
-                        "_role:" +
-                        fixtureToken +
-                        "@postgres:5432/" +
-                        name +
-                        "_db",
-                    },
-                  }),
-            },
-          ]),
-        ),
+        core: databaseService("core"),
+        payment: databaseService("payment"),
+        notification: databaseService("notification"),
+        web: appService,
         mailpit: {
           image: "alpine:3.22",
           command: ["sleep", "3600"],
