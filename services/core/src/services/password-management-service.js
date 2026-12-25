@@ -185,6 +185,9 @@ function isPasswordResetProofValid({ tokenRow, userRow, nowMs }) {
   if (userRow.is_locked || !userRow.email_verified_at) {
     return false;
   }
+  if (!userRow.password_hash) {
+    return false;
+  }
   if (tokenRow.issued_session_version !== userRow.session_version) {
     return false;
   }

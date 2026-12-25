@@ -638,6 +638,64 @@ describe("Core CRD-02 public password recovery, migration 202612240002 & rolling
     expect(adminResetRes.status).toBe(200);
   });
 
+  it("rejects CRD-03 reset-password proof for a verified, unlocked Google-only account (password_hash === null) without activating a local password", async () => {
+    const [googleUser] = await db("users")
+      .insert({
+        email: "google.only.reset@cinema.local",
+        full_name: "Google Only Customer",
+        password_hash: null,
+        role_code: ROLES.CUSTOMER,
+        email_verified_at: new Date(),
+        session_version: 1,
+        is_locked: false,
+      })
+      .returning("*");
+
+    const rawToken = "google-only-reset-proof-token";
+    const [insertedToken] = await db("account_tokens")
+      .insert({
+        user_id: googleUser.id,
+        token_type: "password_reset",
+        token_hash: sha256Hex(rawToken),
+        issued_session_version: googleUser.session_version,
+        issued_email_digest: sha256Hex(`pwreset-email:${googleUser.email}`),
+        expires_at: db.raw("clock_timestamp() + interval '30 minutes'"),
+      })
+      .returning("id");
+
+    const res = await request(app)
+      .post("/api/v1/auth/reset-password")
+      .set("X-Forwarded-For", "198.51.100.98")
+      .set("Content-Type", "application/json")
+      .send({
+        token: rawToken,
+        // Even with email-matching or compliant password, null password_hash must return 400
+        newPassword: "InjectedLocalPass!2026",
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe(ERROR_CODES.AUTH_VERIFICATION_INVALID);
+
+    const reloadedUser = await db("users")
+      .where({ id: googleUser.id })
+      .first();
+    expect(reloadedUser.password_hash).toBeNull();
+    expect(reloadedUser.session_version).toBe(1);
+
+    const reloadedToken = await db("account_tokens")
+      .where({ id: insertedToken.id })
+      .first();
+    expect(reloadedToken.consumed_at).toBeNull();
+
+    const notices = await db("core_outbox_events")
+      .where({
+        aggregate_id: googleUser.id,
+        event_type: S2S_CONTRACTS.CREDENTIAL_CHANGE_NOTICE_EVENT_TYPE,
+      })
+      .select("*");
+    expect(notices).toHaveLength(0);
+  });
+
   it("enforces dedicated pwreset-redeem:ip: rate limit on CRD-03 isolated from /verify-email (D-08)", async () => {
     const tightConfig = buildTestConfig({ RATE_LIMIT_VERIFY_IP_MAX: "3" });
     const tightApp = createApp({

@@ -224,6 +224,7 @@ export function createPasswordManagementRepository(db) {
           db.raw("clock_timestamp() AS db_now"),
           "u.email",
           "u.full_name",
+          "u.password_hash",
           "u.role_code",
           "u.email_verified_at",
           "u.session_version",

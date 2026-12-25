@@ -698,7 +698,7 @@ describe("Core password-management unit tests (CRD-01, SEC-09)", () => {
     }
   });
 
-  it("resetPassword rejects invalid/expired/used/revoked/stale-version/stale-email/locked proofs with 400 AUTH_VERIFICATION_INVALID before identity check", async () => {
+  it("resetPassword rejects invalid/expired/used/revoked/stale-version/stale-email/locked/null-password proofs with 400 AUTH_VERIFICATION_INVALID before identity check", async () => {
     const mod = await loadServiceModule();
     expect(mod?.createPasswordManagementService).toBeTypeOf("function");
 
@@ -718,6 +718,8 @@ describe("Core password-management unit tests (CRD-01, SEC-09)", () => {
       db_now: now,
       email: "customer@cinema.local",
       full_name: "Nguyễn Văn An",
+      password_hash:
+        "$2b$10$existinghashvalue0000000000000000000000000000000000000",
       role_code: ROLES.CUSTOMER,
       email_verified_at: new Date("2026-12-20T00:00:00.000Z"),
       session_version: 2,
@@ -732,6 +734,7 @@ describe("Core password-management unit tests (CRD-01, SEC-09)", () => {
       { ...validProof, session_version: 3 }, // stale session_version
       { ...validProof, email: "changed@cinema.local" }, // stale email digest
       { ...validProof, is_locked: true }, // locked user
+      { ...validProof, password_hash: null }, // Google-only / no local password
     ];
 
     for (const proof of invalidProofs) {
@@ -782,6 +785,8 @@ describe("Core password-management unit tests (CRD-01, SEC-09)", () => {
         db_now: now,
         email: "customer@cinema.local",
         full_name: "Nguyễn Văn An",
+        password_hash:
+          "$2b$10$existinghashvalue0000000000000000000000000000000000000",
         role_code: ROLES.CUSTOMER,
         email_verified_at: new Date("2026-12-20T00:00:00.000Z"),
         session_version: 1,
@@ -828,6 +833,8 @@ describe("Core password-management unit tests (CRD-01, SEC-09)", () => {
       db_now: now,
       email: "admin@cinema.local",
       full_name: "Phạm Quản Trị",
+      password_hash:
+        "$2b$10$existinghashvalue0000000000000000000000000000000000000",
       role_code: ROLES.ADMIN,
       email_verified_at: new Date("2026-12-20T00:00:00.000Z"),
       session_version: 5,
@@ -841,6 +848,8 @@ describe("Core password-management unit tests (CRD-01, SEC-09)", () => {
         id: adminId,
         email: "admin@cinema.local",
         full_name: "Phạm Quản Trị",
+        password_hash:
+          "$2b$10$existinghashvalue0000000000000000000000000000000000000",
         role_code: ROLES.ADMIN,
         email_verified_at: new Date("2026-12-20T00:00:00.000Z"),
         session_version: 5,
@@ -914,6 +923,32 @@ describe("Core password-management unit tests (CRD-01, SEC-09)", () => {
       statusCode: 400,
       code: ERROR_CODES.AUTH_VERIFICATION_INVALID,
     });
+    expect(repo.updatePasswordAndBumpSessionVersion).not.toHaveBeenCalled();
+
+    // Post-lock race: user loses local password under FOR UPDATE -> 400 AUTH_VERIFICATION_INVALID
+    repo.findUserByIdForUpdate.mockResolvedValueOnce({
+      id: adminId,
+      email: "admin@cinema.local",
+      full_name: "Phạm Quản Trị",
+      password_hash: null,
+      role_code: ROLES.ADMIN,
+      email_verified_at: new Date("2026-12-20T00:00:00.000Z"),
+      session_version: 5,
+      is_locked: false,
+    });
+    repo.markPasswordResetTokenConsumed.mockClear();
+    repo.updatePasswordAndBumpSessionVersion.mockClear();
+    await expect(
+      service.resetPassword({
+        token: "admin-operator-token",
+        newPassword: "AdminRecoveredPass!9",
+        requestId: "req-reset-race-null-password",
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: ERROR_CODES.AUTH_VERIFICATION_INVALID,
+    });
+    expect(repo.markPasswordResetTokenConsumed).not.toHaveBeenCalled();
     expect(repo.updatePasswordAndBumpSessionVersion).not.toHaveBeenCalled();
   });
 

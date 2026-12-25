@@ -63,11 +63,11 @@ Per `BR-110` and `doc/system-architecture.md` (`§§5.4, 6.1, 9.2`), Core SHALL 
 Per `FR-10`, `UC-08`, `BR-110`, `SEC-02`, `SEC-06`, `SEC-08`, and `doc/api-design.md` (`CRD-03` `POST /api/v1/auth/reset-password`), Core SHALL redeem a valid `password_reset` proof submitted in a POST JSON body (never via `GET` or query string), validate password policy without consuming the proof on `422`, and atomically update the password, revoke sessions and proofs, clear refresh cookies, and enqueue `credential_change_notice` (`password_reset`) without signing the user in.
 
 #### Scenario: Valid proof resets password for eligible Customer, Staff, Manager, or operator-issued Admin
-- **WHEN** a caller submits an unused, unrevoked, unexpired (`clock_timestamp() < expires_at`) `password_reset` token matching the user's current `session_version` and verified email digest along with a compliant `newPassword` to `CRD-03`
+- **WHEN** a caller submits an unused, unrevoked, unexpired (`clock_timestamp() < expires_at`) `password_reset` token matching the user's current `session_version`, verified email digest, unlocked status, and non-null local password along with a compliant `newPassword` to `CRD-03`
 - **THEN** Core locks the user row, rechecks all validity bindings post-lock using `clock_timestamp()`, marks the proof consumed, stores the new password hash, increments `session_version`, revokes all active refresh token families (`password_change`), revokes any other open `password_reset` proofs, enqueues `credential_change_notice` (`change: "password_reset"`, `sendBefore: +24h`), clears `refresh_token`, and returns `200 OK` without issuing an access token or session cookie
 
 #### Scenario: Invalid, expired, used, replaced, or stale-binding proof fails with 400
-- **WHEN** a caller submits a nonexistent, expired (`clock_timestamp() >= expires_at`), already-consumed, revoked/replaced, stale-`session_version`, stale-email-digest, or locked-account proof to `CRD-03`
+- **WHEN** a caller submits a nonexistent, expired (`clock_timestamp() >= expires_at`), already-consumed, revoked/replaced, stale-`session_version`, stale-email-digest, locked-account, or non-local-password (`password_hash: null`) proof to `CRD-03`
 - **THEN** Core leaves the account and sessions unchanged and returns `400 AUTH_VERIFICATION_INVALID`
 
 #### Scenario: Policy error returns 422 without consuming a valid proof
