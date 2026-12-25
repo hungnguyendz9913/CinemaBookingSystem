@@ -3004,6 +3004,328 @@ components:
           eligible: true
           reason: null
         refundStatus: "none"
+    OpsBookingSummary:
+      type: "object"
+      properties:
+        bookingId:
+          type: "string"
+          format: "uuid"
+        bookingCode:
+          type: "string"
+        status:
+          type: "string"
+          enum:
+            - "pending"
+            - "confirmed"
+            - "expired"
+            - "cancelled"
+        totalVnd:
+          type: "integer"
+          minimum: 0
+        maskedName:
+          type:
+            - "string"
+            - "null"
+        maskedEmail:
+          type:
+            - "string"
+            - "null"
+        refundStatus:
+          type: "string"
+          enum:
+            - "none"
+            - "required"
+            - "completed"
+        showtime:
+          type: "object"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            movie:
+              type: "object"
+              properties:
+                id:
+                  type: "string"
+                  format: "uuid"
+                title:
+                  type: "string"
+              required:
+                - "id"
+                - "title"
+            cinema:
+              type: "object"
+              properties:
+                id:
+                  type: "string"
+                  format: "uuid"
+                name:
+                  type: "string"
+              required:
+                - "id"
+                - "name"
+            room:
+              type: "object"
+              properties:
+                id:
+                  type: "string"
+                  format: "uuid"
+                name:
+                  type: "string"
+              required:
+                - "id"
+                - "name"
+            scheduledStart:
+              type: "string"
+              format: "date-time"
+            scheduledEnd:
+              type: "string"
+              format: "date-time"
+            format:
+              type: "string"
+              enum:
+                - "2d"
+                - "3d"
+                - "imax"
+            status:
+              type: "string"
+              enum:
+                - "draft"
+                - "on_sale"
+                - "started"
+                - "completed"
+          required:
+            - "id"
+            - "movie"
+            - "cinema"
+            - "room"
+            - "scheduledStart"
+            - "scheduledEnd"
+            - "format"
+            - "status"
+      required:
+        - "bookingId"
+        - "bookingCode"
+        - "status"
+        - "totalVnd"
+        - "maskedName"
+        - "maskedEmail"
+        - "refundStatus"
+        - "showtime"
+      additionalProperties: false
+    OpsBookingDetail:
+      type: "object"
+      properties:
+        bookingId:
+          type: "string"
+          format: "uuid"
+        bookingCode:
+          type: "string"
+        status:
+          type: "string"
+          enum:
+            - "pending"
+            - "confirmed"
+            - "expired"
+            - "cancelled"
+        totalVnd:
+          type: "integer"
+          minimum: 0
+        maskedName:
+          type:
+            - "string"
+            - "null"
+        maskedEmail:
+          type:
+            - "string"
+            - "null"
+        refundStatus:
+          type: "string"
+          enum:
+            - "none"
+            - "required"
+            - "completed"
+        showtime:
+          type: "object"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            movie:
+              type: "object"
+              properties:
+                id:
+                  type: "string"
+                  format: "uuid"
+                title:
+                  type: "string"
+              required:
+                - "id"
+                - "title"
+            cinema:
+              type: "object"
+              properties:
+                id:
+                  type: "string"
+                  format: "uuid"
+                name:
+                  type: "string"
+              required:
+                - "id"
+                - "name"
+            room:
+              type: "object"
+              properties:
+                id:
+                  type: "string"
+                  format: "uuid"
+                name:
+                  type: "string"
+              required:
+                - "id"
+                - "name"
+            scheduledStart:
+              type: "string"
+              format: "date-time"
+            scheduledEnd:
+              type: "string"
+              format: "date-time"
+            format:
+              type: "string"
+              enum:
+                - "2d"
+                - "3d"
+                - "imax"
+            status:
+              type: "string"
+              enum:
+                - "draft"
+                - "on_sale"
+                - "started"
+                - "completed"
+          required:
+            - "id"
+            - "movie"
+            - "cinema"
+            - "room"
+            - "scheduledStart"
+            - "scheduledEnd"
+            - "format"
+            - "status"
+        seats:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              seatLabels:
+                type: "array"
+                items:
+                  type: "string"
+              seatType:
+                type: "string"
+                enum:
+                  - "regular"
+                  - "vip"
+                  - "couple"
+              amountVnd:
+                type: "integer"
+                minimum: 0
+            required:
+              - "seatLabels"
+              - "seatType"
+              - "amountVnd"
+            additionalProperties: false
+        concessions:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              name:
+                type: "string"
+              quantity:
+                type: "integer"
+                exclusiveMinimum: 0
+              unitPriceVnd:
+                type: "integer"
+                minimum: 0
+            required:
+              - "name"
+              - "quantity"
+              - "unitPriceVnd"
+            additionalProperties: false
+        tickets:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              ticketId:
+                type: "string"
+                format: "uuid"
+              seatLabels:
+                type: "array"
+                items:
+                  type: "string"
+              seatType:
+                type: "string"
+                enum:
+                  - "regular"
+                  - "vip"
+                  - "couple"
+              status:
+                type: "string"
+                enum:
+                  - "valid"
+                  - "checked_in"
+                  - "cancelled"
+              checkedInAt:
+                type:
+                  - "string"
+                  - "null"
+                format: "date-time"
+            required:
+              - "ticketId"
+              - "seatLabels"
+              - "seatType"
+              - "status"
+              - "checkedInAt"
+            additionalProperties: false
+        cancellation:
+          type: "object"
+          properties:
+            eligible:
+              type: "boolean"
+            reason:
+              type:
+                - "string"
+                - "null"
+              enum:
+                - "BOOKING_NOT_CONFIRMED"
+                - "SHOWTIME_CLOSED"
+                - "TICKET_CHECKED_IN"
+                - null
+          required:
+            - "eligible"
+            - "reason"
+          additionalProperties: false
+        cancelledAt:
+          type:
+            - "string"
+            - "null"
+          format: "date-time"
+      required:
+        - "bookingId"
+        - "bookingCode"
+        - "status"
+        - "totalVnd"
+        - "maskedName"
+        - "maskedEmail"
+        - "refundStatus"
+        - "showtime"
+        - "seats"
+        - "concessions"
+        - "tickets"
+        - "cancelledAt"
+      additionalProperties: false
     BookingCancellation:
       type: "object"
       properties:
@@ -7244,6 +7566,252 @@ paths:
             "application/json":
               schema:
                 "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/operations/bookings/search":
+    post:
+      tags:
+        - "Operations Bookings"
+      security:
+        - BearerAuth: []
+      operationId: "searchOperationalBookings"
+      summary: "Search scoped operational bookings (OPS-07)"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                page:
+                  type: "integer"
+                  minimum: 1
+                  maximum: 90071992547409
+                  default: 1
+                pageSize:
+                  type: "integer"
+                  minimum: 1
+                  maximum: 100
+                  default: 20
+                bookingCode:
+                  type: "string"
+                  minLength: 1
+                  maxLength: 32
+                  pattern: "^[A-Za-z0-9-]+$"
+                showtimeId:
+                  type: "string"
+                  format: "uuid"
+                status:
+                  type: "string"
+                  enum:
+                    - "pending"
+                    - "confirmed"
+                    - "expired"
+                    - "cancelled"
+                cinemaClusterId:
+                  type: "string"
+                  format: "uuid"
+              additionalProperties: false
+      responses:
+        200:
+          description: "Authorized booking page."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                properties:
+                  items:
+                    type: "array"
+                    items:
+                      "$ref": "#/components/schemas/OpsBookingSummary"
+                  page:
+                    type: "integer"
+                    minimum: 1
+                  pageSize:
+                    type: "integer"
+                    minimum: 1
+                    maximum: 100
+                  totalItems:
+                    type: "integer"
+                    minimum: 0
+                required:
+                  - "items"
+                  - "page"
+                  - "pageSize"
+                  - "totalItems"
+        400:
+          description: "Invalid JSON or Content-Type."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing or invalid bearer session."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Role or cluster filter is forbidden."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request body exceeds the configured limit."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid request fields."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/operations/bookings/{bookingId}":
+    get:
+      tags:
+        - "Operations Bookings"
+      security:
+        - BearerAuth: []
+      operationId: "getOperationalBooking"
+      summary: "Read an authorized operational booking (OPS-08)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "bookingId"
+          in: "path"
+      responses:
+        200:
+          description: "Authorized operational booking detail."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/OpsBookingDetail"
+        401:
+          description: "Missing or invalid bearer session."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Role or cluster filter is forbidden."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Booking is missing or outside the authorized scope."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid request fields."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
   "/api/v1/booking-lookup":
     post:
       operationId: "lookupBookingByCode"
@@ -7615,6 +8183,152 @@ paths:
               description: "Seconds until retry."
               schema:
                 type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/operations/bookings/{bookingId}/cancel":
+    post:
+      tags:
+        - "Operations Bookings"
+      security:
+        - BearerAuth: []
+      operationId: "cancelOperationalBooking"
+      summary: "Admin cancellation of a whole booking (OPS-09)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "bookingId"
+          in: "path"
+        - schema:
+            type: "string"
+            pattern: "^[A-Za-z0-9_-]{16,128}$"
+          required: true
+          name: "Idempotency-Key"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                reason:
+                  type: "string"
+                  minLength: 1
+                  maxLength: 255
+              required:
+                - "reason"
+              additionalProperties: false
+      responses:
+        200:
+          description: "Cancellation committed or current authorized replay."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/BookingCancellation"
+        400:
+          description: "Invalid JSON, Content-Type or Idempotency-Key."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing or invalid bearer session."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Role or cluster filter is forbidden."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Booking was not found."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Booking is ineligible, the showtime is closed, or the key conflicts."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request body exceeds the configured limit."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid request fields."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
           content:
             "application/json":
               schema:
