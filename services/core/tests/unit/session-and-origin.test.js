@@ -149,12 +149,23 @@ describe("Core Origin/Referer check, session helpers & OpenAPI unit tests", () =
       fullName: "Trần Nhân Viên Q1",
       role: ROLES.STAFF,
       cinemaClusterId: "11111111-1111-4111-8111-111111111111",
+      hasLocalPassword: true,
     });
     expect("password_hash" in dto).toBe(false);
     expect("token_hash" in dto).toBe(false);
     expect("session_version" in dto).toBe(false);
     expect("is_locked" in dto).toBe(false);
     expect("phone" in dto).toBe(false);
+
+    const googleOnlyDto = toAuthUserDto({
+      id: "bbbb2222-2222-4222-8222-222222222222",
+      email: "google@cinema.local",
+      full_name: "Khách Google",
+      role_code: ROLES.CUSTOMER,
+      cinema_cluster_id: null,
+      password_hash: null,
+    });
+    expect(googleOnlyDto.hasLocalPassword).toBe(false);
   });
 
   it("builds strict HttpOnly SameSite=Strict refresh cookie options and CSPRNG base64url tokens", () => {

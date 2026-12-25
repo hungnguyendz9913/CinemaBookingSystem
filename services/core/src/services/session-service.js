@@ -46,12 +46,14 @@ export function generateRefreshToken() {
 
 /**
  * Build explicit allowlisted user DTO omitting password_hash, token_hash, session_version, and internal fields (SEC-08).
+ * Includes additive `hasLocalPassword` boolean per Issue #38 D-04 (`BR-104`, `BR-109`).
  * @param {{
  *   id: string,
  *   email: string,
  *   full_name: string,
  *   role_code: string,
  *   cinema_cluster_id?: string | null,
+ *   password_hash?: string | null,
  *   [key: string]: unknown,
  * }} userRow
  */
@@ -62,6 +64,7 @@ export function toAuthUserDto(userRow) {
     fullName: userRow.full_name,
     role: userRow.role_code,
     cinemaClusterId: userRow.cinema_cluster_id ?? null,
+    hasLocalPassword: Boolean(userRow.password_hash),
   };
 }
 
