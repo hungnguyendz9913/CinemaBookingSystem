@@ -194,7 +194,7 @@ for (const flow of ["locked recovery", "payment"]) {
       await expect(successHeading).toBeFocused();
       await expect(successHeading).toHaveCSS("outline-style", "none");
       await expect(page.getByText("Mã đặt chỗ", { exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Xem vé điện tử & Mã QR" })).toBeDisabled();
+      await expect(page.getByRole("link", { name: "Xem vé điện tử & Mã QR" })).toHaveAttribute("href", `/bookings/${attempt.bookingId}`);
       await expect(page.getByRole("link", { name: "Về trang khám phá phim" })).toBeVisible();
       await reviewPaymentWidths(page, "confirmed-result-fixture");
 

@@ -259,98 +259,147 @@ test.describe("Electronic Ticket Issuance & QR Email Delivery E2E (FR-08, UC-13)
       expect(part.bytes.subarray(0, 8)).toEqual(pngSignature);
     }
 
-    await test.step("Recover the confirmed booking from a separate session using email OTP", async () => {
-      const bookingCode = email.text.match(/Mã đặt vé:\s*([A-Za-z0-9-]+)/)?.[1];
-      expect(Boolean(bookingCode)).toBe(true);
-      const challenge = await request.post("/api/v1/booking-lookup/challenges", {
-        data: { bookingCode },
-      });
-      expect(challenge.status()).toBe(202);
-      const { challengeId } = await challenge.json();
-
-      let otp;
-      await expect.poll(async () => {
-        const mailbox = await fetch(`${getMailpitUrl()}/api/v1/messages`);
-        if (!mailbox.ok) return false;
-        const { messages } = await mailbox.json();
-        const matches = messages.filter((message) =>
-          message.Subject === "Mã xác minh tra cứu vé" &&
-          message.To?.some((recipient) => recipient.Address === buyerEmail),
-        );
-        if (matches.length === 0) return false;
-        expect(matches.length).toBe(1);
-        const message = await fetch(`${getMailpitUrl()}/api/v1/message/${encodeURIComponent(matches[0].ID)}`);
-        if (!message.ok) return false;
-        const { Text } = await message.json();
-        otp = Text?.match(/\b[0-9]{6}\b/)?.[0];
-        return Boolean(otp);
-      }, { timeout: 20_000 }).toBe(true);
-
-      const proof = { challengeId, otp };
-      const verified = await request.post("/api/v1/booking-lookup/challenges/verify", { data: proof });
-      expect(verified.status()).toBe(200);
-      const grant = await verified.json();
-      const detail = await request.get(`/api/v1/bookings/${grant.bookingId}/detail`, {
-        headers: { "X-Booking-Access": grant.bookingAccessToken },
-      });
-      expect(detail.status()).toBe(200);
-      const booking = await detail.json();
-      expect(booking.status).toBe("confirmed");
-      expect(booking.tickets.filter((ticket) => Boolean(ticket.qrPayload))).toHaveLength(2);
-      const replay = await request.post("/api/v1/booking-lookup/challenges/verify", { data: proof });
-      expect(replay.status()).toBe(422);
-
-      await test.step("Cancel the whole booking and verify its refund using the OTP grant", async () => {
-        const headers = { "X-Booking-Access": grant.bookingAccessToken };
-        const cancelPath = `/api/v1/bookings/${grant.bookingId}/cancel`;
-        const intent = {
-          headers: { ...headers, "Idempotency-Key": randomUUID() },
-          data: { confirm: true },
-        };
-        const cancelled = await request.post(cancelPath, intent);
-        expect(cancelled.status()).toBe(200);
-        const cancellation = await cancelled.json();
-        expect(cancellation).toMatchObject({ bookingId: grant.bookingId, status: "cancelled", refundStatus: "required" });
-        const detailPath = `/api/v1/bookings/${grant.bookingId}/detail`;
-        if (refundMode) {
-          await expect.poll(async () => (await refundTransportState()).heldResults).toBeGreaterThan(0);
-          const pending = await request.get(detailPath, { headers });
-          expect(pending.status()).toBe(200);
-          const { status, refundStatus } = await pending.json();
-          expect({ status, refundStatus }).toEqual({ status: "cancelled", refundStatus: "required" });
-          await expectReleasedSeats(request, fixture.showtimeId);
-          await expect.poll(async () => (await refundTransportState()).recovered, {
-            timeout: 25_000, message: "S2S-04 recovers the original refund after its acknowledgement is lost",
-          }).toBe(true);
-          expect((await refundTransportState()).submits).toBe(1);
-          expect((await fetch(`${refundFixture}/release`, { method: "POST" })).status).toBe(204);
-        }
-        await expect.poll(async () => {
-          const response = await request.get(detailPath, { headers });
-          if (!response.ok()) return `HTTP ${response.status()}`;
-          const { refundStatus } = await response.json();
-          return refundStatus;
-        }, { timeout: refundMode === "recover" ? 85_000 : 25_000, message: "BKG-12 reports the verified refund completion" }).toBe("completed");
-
-        if (refundMode) {
-          await expect.poll(async () => (await refundTransportState()).completionReceipts).toEqual([204, 204]);
-        }
-
-        const repeated = await request.post(cancelPath, intent);
-        expect(repeated.status()).toBe(200);
-        expect(await repeated.json()).toMatchObject({
-          bookingId: grant.bookingId, status: "cancelled", cancelledAt: cancellation.cancelledAt, refundStatus: "completed",
-        });
-        const after = await request.get(detailPath, { headers });
-        expect(after.status()).toBe(200);
-        const detailAfter = await after.json();
-        expect(detailAfter.status).toBe("cancelled");
-        expect(detailAfter.totalVnd).toBe(booking.totalVnd);
-        expect(detailAfter.tickets.map((ticket) => ticket.ticketId).sort())
-          .toEqual(booking.tickets.map((ticket) => ticket.ticketId).sort());
-        expect(detailAfter.tickets.every((ticket) => ticket.status === "cancelled" && !Object.hasOwn(ticket, "qrPayload"))).toBe(true);
-        await expectReleasedSeats(request, fixture.showtimeId);
-      });
+    await test.step("Open authorized tickets from the checkout result", async () => {
+      await page.getByRole("link", { name: "Xem vé điện tử & Mã QR" }).click({ timeout: 5000 });
+      await expect(page).toHaveURL(/\/bookings\/[^/]+$/);
+      await expect(page.getByRole("img", { name: /mã qr/i })).toHaveCount(2);
+      await page.getByRole("link", { name: "Quay lại kết quả đặt vé" }).click();
+      await expect(page).toHaveURL(/\/checkout\/[^/]+\/result$/);
     });
+
+    // Opening a new browser context forces the lookup path to use the OTP grant.
+    const lookupContext = await page.context().browser().newContext({ baseURL });
+    try {
+      const lookupPage = await lookupContext.newPage();
+      await test.step("Recover the confirmed booking from a separate session using email OTP", async () => {
+        const bookingCode = email.text.match(/Mã đặt vé:\s*([A-Za-z0-9-]+)/)?.[1];
+        expect(Boolean(bookingCode)).toBe(true);
+        await lookupPage.goto("/booking-lookup");
+        const codeField = lookupPage.getByLabel(/Mã đặt chỗ/);
+        await codeField.fill(`CBS-missing-${randomUUID().slice(0, 8)}`);
+        await lookupPage.getByRole("button", { name: "Tra cứu đặt chỗ" }).click();
+        await expect(lookupPage.getByRole("alert")).toContainText("Không tìm thấy thông tin đặt chỗ phù hợp");
+        for (const width of [360, 768, 1280]) {
+          await lookupPage.setViewportSize({ width, height: 800 });
+          await expectNoHorizontalOverflow(lookupPage);
+        }
+        await codeField.fill(bookingCode);
+        await lookupPage.getByRole("button", { name: "Tra cứu đặt chỗ" }).click();
+        await expect(lookupPage.getByText(fixture.clusterName, { exact: true })).toBeVisible();
+        await expect(lookupPage.getByRole("img", { name: /mã qr/i })).toHaveCount(0);
+        const challengeResponse = lookupPage.waitForResponse((response) => response.url().endsWith("/api/v1/booking-lookup/challenges"));
+        await lookupPage.getByRole("button", { name: "Gửi mã xác minh" }).click();
+        const challenge = await challengeResponse;
+        expect(challenge.status()).toBe(202);
+        const { challengeId } = await challenge.json();
+
+        let otp;
+        await expect.poll(async () => {
+          const mailbox = await fetch(`${getMailpitUrl()}/api/v1/messages`);
+          if (!mailbox.ok) return false;
+          const { messages } = await mailbox.json();
+          const matches = messages.filter((message) =>
+            message.Subject === "Mã xác minh tra cứu vé" &&
+            message.To?.some((recipient) => recipient.Address === buyerEmail),
+          );
+          if (matches.length === 0) return false;
+          expect(matches.length).toBe(1);
+          const message = await fetch(`${getMailpitUrl()}/api/v1/message/${encodeURIComponent(matches[0].ID)}`);
+          if (!message.ok) return false;
+          const { Text } = await message.json();
+          otp = Text?.match(/\b[0-9]{6}\b/)?.[0];
+          return Boolean(otp);
+        }, { timeout: 20_000 }).toBe(true);
+
+        const proof = { challengeId, otp };
+        const verificationResponse = lookupPage.waitForResponse((response) => response.url().endsWith("/api/v1/booking-lookup/challenges/verify"));
+        await lookupPage.getByLabel(/Mã xác minh \(OTP\)/).fill(otp);
+        await lookupPage.getByRole("button", { name: "Xác minh và xem vé" }).click();
+        const verified = await verificationResponse;
+        expect(verified.status()).toBe(200);
+        const grant = await verified.json();
+        await expect(lookupPage).toHaveURL(new RegExp(`/bookings/${grant.bookingId}$`));
+        await expect(lookupPage.getByRole("img", { name: /mã qr/i })).toHaveCount(2);
+        for (const width of [360, 768, 1280]) {
+          await lookupPage.setViewportSize({ width, height: 800 });
+          await expectNoHorizontalOverflow(lookupPage);
+        }
+        const detail = await request.get(`/api/v1/bookings/${grant.bookingId}/detail`, {
+          headers: { "X-Booking-Access": grant.bookingAccessToken },
+        });
+        expect(detail.status()).toBe(200);
+        const booking = await detail.json();
+        expect(booking.status).toBe("confirmed");
+        expect(booking.tickets.filter((ticket) => Boolean(ticket.qrPayload))).toHaveLength(2);
+        const replay = await request.post("/api/v1/booking-lookup/challenges/verify", { data: proof });
+        expect(replay.status()).toBe(422);
+
+        await test.step("Cancel the whole booking and verify its refund using the OTP grant", async () => {
+          const headers = { "X-Booking-Access": grant.bookingAccessToken };
+          const cancelPath = `/api/v1/bookings/${grant.bookingId}/cancel`;
+          const intent = {
+            headers: { ...headers, "Idempotency-Key": randomUUID() },
+            data: { confirm: true },
+          };
+          const cancelled = await request.post(cancelPath, intent);
+          expect(cancelled.status()).toBe(200);
+          const cancellation = await cancelled.json();
+          expect(cancellation).toMatchObject({ bookingId: grant.bookingId, status: "cancelled", refundStatus: "required" });
+          const detailPath = `/api/v1/bookings/${grant.bookingId}/detail`;
+          if (refundMode) {
+            await expect.poll(async () => (await refundTransportState()).heldResults).toBeGreaterThan(0);
+            const pending = await request.get(detailPath, { headers });
+            expect(pending.status()).toBe(200);
+            const { status, refundStatus } = await pending.json();
+            expect({ status, refundStatus }).toEqual({ status: "cancelled", refundStatus: "required" });
+            await expectReleasedSeats(request, fixture.showtimeId);
+            await expect.poll(async () => (await refundTransportState()).recovered, {
+              timeout: 25_000, message: "S2S-04 recovers the original refund after its acknowledgement is lost",
+            }).toBe(true);
+            expect((await refundTransportState()).submits).toBe(1);
+            expect((await fetch(`${refundFixture}/release`, { method: "POST" })).status).toBe(204);
+          }
+          await expect.poll(async () => {
+            const response = await request.get(detailPath, { headers });
+            if (!response.ok()) return `HTTP ${response.status()}`;
+            const { refundStatus } = await response.json();
+            return refundStatus;
+          }, { timeout: refundMode === "recover" ? 85_000 : 25_000, message: "BKG-12 reports the verified refund completion" }).toBe("completed");
+
+          if (refundMode) {
+            await expect.poll(async () => (await refundTransportState()).completionReceipts).toEqual([204, 204]);
+          }
+
+          const repeated = await request.post(cancelPath, intent);
+          expect(repeated.status()).toBe(200);
+          expect(await repeated.json()).toMatchObject({
+            bookingId: grant.bookingId, status: "cancelled", cancelledAt: cancellation.cancelledAt, refundStatus: "completed",
+          });
+          const after = await request.get(detailPath, { headers });
+          expect(after.status()).toBe(200);
+          const detailAfter = await after.json();
+          expect(detailAfter.status).toBe("cancelled");
+          expect(detailAfter.totalVnd).toBe(booking.totalVnd);
+          expect(detailAfter.tickets.map((ticket) => ticket.ticketId).sort())
+            .toEqual(booking.tickets.map((ticket) => ticket.ticketId).sort());
+          expect(detailAfter.tickets.every((ticket) => ticket.status === "cancelled" && !Object.hasOwn(ticket, "qrPayload"))).toBe(true);
+          await expectReleasedSeats(request, fixture.showtimeId);
+          await lookupPage.getByRole("button", { name: "Làm mới trạng thái" }).click();
+          await expect(lookupPage.getByRole("heading", { name: /Chi tiết đặt chỗ/ })).toBeVisible();
+          await expect(lookupPage.getByText("Đã hủy", { exact: true }).first()).toBeVisible();
+          await expect(lookupPage.getByRole("img", { name: /mã qr/i })).toHaveCount(0);
+          await expect(lookupPage.getByText(detailAfter.tickets[0].ticketId, { exact: false }).first()).toBeVisible();
+          for (const width of [360, 768, 1280]) {
+            await lookupPage.setViewportSize({ width, height: 800 });
+            await expectNoHorizontalOverflow(lookupPage);
+          }
+          await lookupPage.reload();
+          await expect(lookupPage.getByText(/Xác minh lại để xem đặt chỗ/)).toBeVisible();
+          await expect(lookupPage.getByRole("img", { name: /mã qr/i })).toHaveCount(0);
+        });
+      });
+    } finally {
+      await lookupContext.close();
+    }
   });
 });
