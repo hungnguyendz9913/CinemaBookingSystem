@@ -335,18 +335,66 @@ test.describe("Electronic Ticket Issuance & QR Email Delivery E2E (FR-08, UC-13)
         expect(replay.status()).toBe(422);
 
         await test.step("Cancel the whole booking and verify its refund using the OTP grant", async () => {
+          const cancelAction = lookupPage.getByRole("button", { name: "Hủy đặt vé", exact: true });
+          await expect(cancelAction).toBeVisible();
+          await cancelAction.click();
+          const dialog = lookupPage.getByRole("dialog", { name: "Xác nhận hủy đặt vé" });
+          await expect(dialog.getByRole("button", { name: "Giữ đặt chỗ" })).toBeFocused();
+          await lookupPage.keyboard.press("Escape");
+          await expect(dialog).toBeHidden();
+          await expect(cancelAction).toBeFocused();
+          for (const width of [360, 768, 1280]) {
+            await lookupPage.setViewportSize({ width, height: width === 360 ? 410 : 800 });
+            await cancelAction.click();
+            await expectNoHorizontalOverflow(lookupPage);
+            const actions = dialog.getByRole("button");
+            for (const button of await actions.all()) {
+              expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44);
+            }
+            if (width === 360) {
+              const items = dialog.getByRole("list", { name: "Ghế và bắp nước trong đơn" });
+              await items.evaluate((list) => {
+                for (let index = 1; index <= 16; index += 1) {
+                  const item = document.createElement("li");
+                  item.textContent = `Ghế kiểm tra ${index}`;
+                  list.append(item);
+                }
+              });
+              await lookupPage.keyboard.press("Shift+Tab");
+              await expect(items).toBeFocused();
+              await lookupPage.keyboard.press("End");
+              await expect.poll(() => items.evaluate((list) => list.scrollTop)).toBeGreaterThan(0);
+              await expect(dialog.getByRole("button", { name: "Xác nhận hủy đặt vé" })).toBeInViewport();
+            }
+            await lookupPage.keyboard.press("Escape");
+            await expect(cancelAction).toBeFocused();
+          }
           const headers = { "X-Booking-Access": grant.bookingAccessToken };
           const cancelPath = `/api/v1/bookings/${grant.bookingId}/cancel`;
+          await cancelAction.click();
+          const [cancelled] = await Promise.all([
+            lookupPage.waitForResponse((response) => response.url().endsWith(cancelPath) && response.request().method() === "POST", { timeout: 8_000 }),
+            dialog.getByRole("button", { name: "Xác nhận hủy đặt vé" }).click(),
+          ]);
+          const cancellationRequest = cancelled.request();
+          const writtenHeaders = cancellationRequest.headers();
+          expect(writtenHeaders.authorization).toBeUndefined();
+          expect(writtenHeaders["x-booking-access"] === grant.bookingAccessToken).toBe(true);
+          expect(cancellationRequest.postDataJSON()).toEqual({ confirm: true });
           const intent = {
-            headers: { ...headers, "Idempotency-Key": randomUUID() },
+            headers: { ...headers, "Idempotency-Key": writtenHeaders["idempotency-key"] },
             data: { confirm: true },
           };
-          const cancelled = await request.post(cancelPath, intent);
           expect(cancelled.status()).toBe(200);
           const cancellation = await cancelled.json();
           expect(cancellation).toMatchObject({ bookingId: grant.bookingId, status: "cancelled", refundStatus: "required" });
           const detailPath = `/api/v1/bookings/${grant.bookingId}/detail`;
+          await expect(dialog).toBeHidden();
+          await expect(lookupPage.getByRole("heading", { name: /Chi tiết đặt chỗ/ })).toBeFocused();
+          await expect(cancelAction).toBeHidden();
+          await expect(lookupPage.getByRole("img", { name: /mã qr/i })).toHaveCount(0);
           if (refundMode) {
+            await expect(lookupPage.getByText(/Đang chờ xác minh hoàn tiền/)).toBeVisible();
             await expect.poll(async () => (await refundTransportState()).heldResults).toBeGreaterThan(0);
             const pending = await request.get(detailPath, { headers });
             expect(pending.status()).toBe(200);
@@ -387,6 +435,7 @@ test.describe("Electronic Ticket Issuance & QR Email Delivery E2E (FR-08, UC-13)
           await lookupPage.getByRole("button", { name: "Làm mới trạng thái" }).click();
           await expect(lookupPage.getByRole("heading", { name: /Chi tiết đặt chỗ/ })).toBeVisible();
           await expect(lookupPage.getByText("Đã hủy", { exact: true }).first()).toBeVisible();
+          await expect(lookupPage.getByText(/Đã hoàn tiền giả lập/)).toBeVisible();
           await expect(lookupPage.getByRole("img", { name: /mã qr/i })).toHaveCount(0);
           await expect(lookupPage.getByText(detailAfter.tickets[0].ticketId, { exact: false }).first()).toBeVisible();
           for (const width of [360, 768, 1280]) {
