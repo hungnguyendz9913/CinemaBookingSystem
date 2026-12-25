@@ -1,40 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { DEMO_PASSWORD, expectNoHorizontalOverflow, signInViaUi } from "./helpers/auth-ui.js";
-import { adminFixtureHeaders, publishSchedulingRoom } from "./helpers/showtime-fixtures.js";
-
-/** @param {import("@playwright/test").APIRequestContext} request @param {string} origin */
-async function openShowtime(request, origin) {
-  const headers = await adminFixtureHeaders(request, origin);
-  const cluster = await request.post("/api/v1/admin/cinema-clusters", {
-    headers, data: { name: `Seats ${randomUUID()}`, location: "Quận 1" },
-  });
-  expect(cluster.status()).toBe(201);
-  const { id: clusterId } = await cluster.json();
-  // Other journeys deliberately leave overlapping global tables. Give this cinema a unique winner.
-  const pricing = await request.post("/api/v1/admin/price-tables", {
-    headers, data: {
-      name: "Checkout " + randomUUID(), active: true, priority: 1000,
-      criteria: { cinemaClusterId: clusterId, format: "2d", dayType: null, timeSlot: null, validFrom: null, validTo: null },
-      regularPriceVnd: 75000, vipPriceVnd: 95000, couplePriceVnd: 150000,
-    },
-  });
-  expect(pricing.status()).toBe(201);
-  const room = await publishSchedulingRoom(request, headers, clusterId);
-  const options = await request.get("/api/v1/operations/showtime-options?type=movie", { headers });
-  expect(options.ok()).toBe(true);
-  const { items: [movie] } = await options.json();
-  const showtime = await request.post("/api/v1/operations/showtimes", { headers,
-    data: { movieId: movie.id, roomId: room.id, format: "2d", scheduledStart: new Date(Date.now() + 3_600_000).toISOString() },
-  });
-  expect(showtime.status()).toBe(201);
-  const { id } = await showtime.json();
-  const opened = await request.post(`/api/v1/operations/showtimes/${id}/transitions`, {
-    headers: { ...headers, "Idempotency-Key": randomUUID() }, data: { action: "open_sales" },
-  });
-  expect(opened.ok()).toBe(true);
-  return `/showtimes/${id}/seats`;
-}
+import { openShowtime } from "./helpers/showtime-fixtures.js";
 
 /** @param {import("@playwright/test").Page} page @param {string} path */
 async function verifyLockedRecovery(page, path) {

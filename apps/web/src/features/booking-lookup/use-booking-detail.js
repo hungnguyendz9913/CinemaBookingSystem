@@ -24,7 +24,7 @@ function isUsableDetail(booking, bookingId) {
     Array.isArray(booking.concessions) && Array.isArray(booking.tickets);
 }
 
-export function useBookingDetail(bookingId, { kind, token, expiresAt }, onDenied) {
+export function useBookingDetail(bookingId, { kind, token, expiresAt, authorizedRequest }, onDenied) {
   const [view, setView] = useState({
     status: "loading", booking: null, submitting: false, intent: null, notice: null,
     readRetryAt: 0, writeRetryAt: 0,
@@ -33,16 +33,21 @@ export function useBookingDetail(bookingId, { kind, token, expiresAt }, onDenied
   const writing = useRef(null);
 
   const expired = useCallback(() => expiresAt && Date.parse(expiresAt) <= Date.now(), [expiresAt]);
-  const request = useCallback((operation, controller, options = {}) => requestJson(
-    `/bookings/${encodeURIComponent(bookingId)}/${operation}`,
-    {
-      bookingAccessToken: kind === "otp" ? token : undefined,
-      accessToken: kind === "owner" ? token : null,
-      credentials: kind === "checkout" ? "include" : "omit",
+  const request = useCallback((operation, controller, options = {}) => {
+    const path = `/bookings/${encodeURIComponent(bookingId)}/${operation}`;
+    const requestOptions = {
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(requestTimeout)]),
       ...options,
-    },
-  ), [bookingId, kind, token]);
+    };
+    if (kind === "owner") {
+      return authorizedRequest(path, { ...requestOptions, credentials: "omit" });
+    }
+    return requestJson(path, {
+      ...requestOptions,
+      bookingAccessToken: kind === "otp" ? token : undefined,
+      credentials: kind === "checkout" ? "include" : "omit",
+    });
+  }, [bookingId, kind, token, authorizedRequest]);
 
   const load = useCallback(async () => {
     if (reading.current || writing.current) return;

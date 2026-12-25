@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
+import { createAuthApi } from "../../src/features/auth/api.js";
 import { AuthSessionProvider, useAuthSession } from "../../src/features/auth/auth-context.jsx";
 import { createAppRoutes } from "../../src/routes/router.jsx";
 
@@ -44,7 +45,7 @@ function mount(fetchImpl, { state = auth(), entry = detailPath } = {}) {
   vi.stubGlobal("fetch", fetchImpl);
   const router = createMemoryRouter(createAppRoutes(), { initialEntries: [entry] });
   render(<QueryClientProvider client={new QueryClient()}>
-    <AuthSessionProvider initialState={state} skipBootstrap>
+    <AuthSessionProvider initialState={state} authApi={createAuthApi(fetchImpl)} skipBootstrap>
       <ChangeAccount />
       <RouterProvider router={router} />
     </AuthSessionProvider>
@@ -53,6 +54,94 @@ function mount(fetchImpl, { state = auth(), entry = detailPath } = {}) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+const detailApiPath = `/api/v1${detailPath}/detail`;
+const cancelApiPath = `/api/v1${detailPath}/cancel`;
+const refreshApiPath = "/api/v1/auth/refresh";
+const ownerTokenExpired = () => Response.json({ code: "AUTH_TOKEN_EXPIRED" }, { status: 401 });
+const renewedOwnerSession = () => Response.json({
+  accessToken: "renewed-owner-bearer", expiresInSeconds: 900, user: auth().user,
+});
+
+it.each(["initial", "manual"])("renews the owner session on the %s detail read", async (when) => {
+  const api = vi.fn();
+  if (when === "manual") api.mockResolvedValueOnce(Response.json(detail));
+  api.mockResolvedValueOnce(ownerTokenExpired()).mockResolvedValueOnce(renewedOwnerSession())
+    .mockResolvedValueOnce(Response.json({ ...detail, movieTitle: "Bản chi tiết mới" }));
+  mount(api);
+  if (when === "manual") {
+    await screen.findByText(/Đêm Mưa/);
+    refreshDetail();
+  }
+  expect(await screen.findByText(/Bản chi tiết mới/)).toBeVisible();
+  expect(api.mock.calls.map(([path]) => path)).toEqual([
+    ...(when === "manual" ? [detailApiPath] : []), detailApiPath, refreshApiPath, detailApiPath,
+  ]);
+  const [, options] = api.mock.lastCall;
+  expect(options).toMatchObject({ credentials: "omit", headers: { Authorization: "Bearer renewed-owner-bearer" } });
+  expect(options.headers).not.toHaveProperty("X-Booking-Access");
+});
+
+it("clears a revoked owner on the direct detail route without trying Guest checkout", async () => {
+  const api = vi.fn().mockResolvedValueOnce(Response.json(detail))
+    .mockResolvedValueOnce(Response.json({ code: "AUTH_SESSION_REVOKED" }, { status: 401 }));
+  mount(api);
+  await screen.findByText(/Đêm Mưa/);
+  refreshDetail();
+  await screen.findByText(/Xác minh lại để xem đặt chỗ/);
+  expect(screen.queryByRole("img", { name: /mã qr/i })).not.toBeInTheDocument();
+  expect(screen.getAllByRole("link", { name: "Đăng nhập" }).length).toBeGreaterThan(0);
+  expect(api.mock.calls.map(([path]) => path)).toEqual([detailApiPath, detailApiPath]);
+});
+
+it("retries owner cancellation after renewal with the original key, body and signal", async () => {
+  const api = vi.fn().mockResolvedValueOnce(Response.json(detail))
+    .mockResolvedValueOnce(ownerTokenExpired()).mockResolvedValueOnce(renewedOwnerSession())
+    .mockResolvedValueOnce(Response.json(cancellation))
+    .mockResolvedValueOnce(Response.json({ ...cancelledDetail, refundStatus: "required" }));
+  mount(api);
+  await confirmCancellation();
+  expect(await screen.findByText(/Đang chờ xác minh hoàn tiền/)).toBeVisible();
+  expect(api.mock.calls.map(([path]) => path)).toEqual([
+    detailApiPath, cancelApiPath, refreshApiPath, cancelApiPath, detailApiPath,
+  ]);
+  const first = api.mock.calls[1][1];
+  const retry = api.mock.calls[3][1];
+  const key = first.headers["Idempotency-Key"];
+  expect(key).toBeTruthy();
+  expect(retry).toMatchObject({
+    method: "POST", credentials: "omit", body: JSON.stringify({ confirm: true }),
+    headers: { Authorization: "Bearer renewed-owner-bearer", "Idempotency-Key": key },
+  });
+  expect(retry.signal).toBe(first.signal);
+  expect(screen.queryByRole("img", { name: /mã qr/i })).not.toBeInTheDocument();
+});
+
+it.each(["AUTH_SESSION_REVOKED", "AUTH_UNAUTHORIZED"])("clears owner cancellation if renewal returns %s", async (code) => {
+  const api = vi.fn().mockResolvedValueOnce(Response.json(detail))
+    .mockResolvedValueOnce(ownerTokenExpired()).mockResolvedValueOnce(Response.json({ code }, { status: 401 }));
+  mount(api);
+  await confirmCancellation();
+  await screen.findByText(/Xác minh lại để xem đặt chỗ/);
+  expect(screen.queryByRole("img", { name: /mã qr/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Hủy đặt vé" })).not.toBeInTheDocument();
+  expect(api.mock.calls.map(([path]) => path)).toEqual([detailApiPath, cancelApiPath, refreshApiPath]);
+});
+
+it("discards the old cancellation when the account changes during renewal", async () => {
+  let finishRefresh;
+  const api = vi.fn().mockResolvedValueOnce(Response.json(detail))
+    .mockResolvedValueOnce(ownerTokenExpired())
+    .mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
+  mount(api);
+  await confirmCancellation();
+  await waitFor(() => expect(api.mock.calls.map(([path]) => path)).toContain(refreshApiPath));
+  fireEvent.click(screen.getByRole("button", { name: "Đổi tài khoản" }));
+  await screen.findByText(/Xác minh lại để xem đặt chỗ/);
+  await act(async () => finishRefresh(renewedOwnerSession()));
+  expect(api.mock.calls.map(([path]) => path)).toEqual([detailApiPath, cancelApiPath, refreshApiPath]);
+  expect(screen.queryByRole("img", { name: /mã qr/i })).not.toBeInTheDocument();
+});
 
 async function openCancellation() {
   const trigger = await screen.findByRole("button", { name: "Hủy đặt vé" });
@@ -207,17 +296,29 @@ it.each([401, 403, 404])("disposes private state after a denied cancellation (%s
 it("aborts the mutation and ignores a late success after an account change", async () => {
   let settle;
   const api = vi.fn().mockResolvedValueOnce(Response.json(detail))
-    .mockImplementationOnce(() => new Promise((resolve) => { settle = resolve; }))
-    .mockResolvedValueOnce(Response.json({}, { status: 404 }));
+    .mockImplementationOnce(() => new Promise((resolve) => { settle = resolve; }));
   mount(api);
   await confirmCancellation();
   fireEvent.click(screen.getByRole("button", { name: "Đổi tài khoản" }));
   await screen.findByText(/Xác minh lại để xem đặt chỗ/);
   expect(api.mock.calls[1][1].signal.aborted).toBe(true);
-  expect(api.mock.calls[2][1]).toMatchObject({ method: "GET", headers: { Authorization: "Bearer other-bearer" } });
   await act(async () => settle(Response.json(cancellation)));
   expect(screen.queryByText(/CBS-8F4K2M|TK-couple-02/)).not.toBeInTheDocument();
-  expect(api).toHaveBeenCalledTimes(3);
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
+it("aborts a pending cancellation when the owner leaves the detail route", async () => {
+  let settle;
+  const api = vi.fn().mockResolvedValueOnce(Response.json(detail))
+    .mockImplementationOnce(() => new Promise((resolve) => { settle = resolve; }));
+  const router = mount(api);
+  await confirmCancellation();
+  await act(async () => router.navigate("/booking-lookup"));
+  expect(api.mock.calls[1][1].signal.aborted).toBe(true);
+  await act(async () => settle(Response.json(cancellation)));
+  expect(screen.getByRole("heading", { name: /Tra cứu vé bằng mã đặt chỗ/ })).toBeVisible();
+  expect(screen.queryByRole("img", { name: /mã qr/i })).not.toBeInTheDocument();
+  expect(api).toHaveBeenCalledTimes(2);
 });
 
 it("renders verified refund progress without bringing tickets or cancellation back", async () => {
@@ -292,15 +393,16 @@ it.each([401, 403, 404])("clears private detail on denied refresh (%s), with no 
 
 it("ignores a late response from the previous account", async () => {
   let settle;
-  const api = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { settle = resolve; }))
-    .mockResolvedValueOnce(Response.json({}, { status: 404 }));
+  const api = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { settle = resolve; }));
   mount(api);
   await waitFor(() => expect(api).toHaveBeenCalledTimes(1));
   fireEvent.click(screen.getByRole("button", { name: "Đổi tài khoản" }));
   expect(await screen.findByText(/Xác minh lại để xem đặt chỗ/)).toBeVisible();
+  expect(api.mock.calls[0][1].signal.aborted).toBe(true);
   await act(async () => settle(Response.json(detail)));
   expect(screen.queryByText(/CBS-8F4K2M/)).not.toBeInTheDocument();
   expect(screen.queryAllByRole("img", { name: /mã qr/i })).toHaveLength(0);
+  expect(api).toHaveBeenCalledTimes(1);
 });
 
 it("requires a new lookup after reloading an OTP-origin URL without its in-memory grant", async () => {

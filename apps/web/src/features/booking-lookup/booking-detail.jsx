@@ -181,7 +181,7 @@ function BookingVisit({ bookingId, origin }) {
     authority = { kind: "otp", token: grant.bookingAccessToken, expiresAt: grant.expiresAt };
   } else if (auth.user) {
     if (!auth.accessToken || auth.user.role !== "customer") return <DetailRecovery />;
-    authority = { kind: "owner", token: auth.accessToken };
+    authority = { kind: "owner", authorizedRequest: auth.authorizedRequest };
   } else {
     if (origin === "history") return <DetailRecovery />;
     authority = { kind: "checkout" };
