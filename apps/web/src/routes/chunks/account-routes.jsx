@@ -1,21 +1,20 @@
-import { WorkspacePlaceholderPage } from "../../pages/workspace-placeholder-page.jsx";
+import { AccountBookingsPage } from "../../features/account/bookings-page.jsx";
+import { ConfirmEmailChangePage } from "../../features/account/confirm-email-page.jsx";
+import { AccountProfilePage } from "../../features/account/profile-page.jsx";
 
 export function AccountProfileRoute() {
-  return (
-    <WorkspacePlaceholderPage
-      screenId="SCR-ACC-01"
-      title="Hồ sơ cá nhân"
-      description="Quản lý thông tin cá nhân và trạng thái xác thực email của bạn."
-    />
-  );
+  return <AccountProfilePage />;
 }
 
-export function AccountBookingsRoute() {
+export function AccountConfirmEmailRoute() {
+  return <ConfirmEmailChangePage />;
+}
+
+/**
+ * @param {{ hasBookingDetailRoute?: boolean }} [props]
+ */
+export function AccountBookingsRoute({ hasBookingDetailRoute = false } = {}) {
   return (
-    <WorkspacePlaceholderPage
-      screenId="SCR-ACC-02"
-      title="Lịch sử đặt vé"
-      description="Danh sách các đơn đặt vé thuộc tài khoản khách hàng hiện tại."
-    />
+    <AccountBookingsPage hasBookingDetailRoute={hasBookingDetailRoute} />
   );
 }
