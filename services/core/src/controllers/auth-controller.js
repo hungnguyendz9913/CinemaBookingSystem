@@ -5,17 +5,19 @@ import {
 } from "../services/session-service.js";
 
 /**
- * HTTP controllers for public authentication endpoints:
- * register, resend-verification, verify-email, login, refresh, logout.
+ * HTTP controllers for authentication & password management endpoints:
+ * register, resend-verification, verify-email, login, refresh, logout, change-password.
  * @param {{
  *   registrationService: ReturnType<import("../services/registration-service.js").createRegistrationService>,
  *   sessionService: ReturnType<import("../services/session-service.js").createSessionService>,
+ *   passwordManagementService?: ReturnType<import("../services/password-management-service.js").createPasswordManagementService>,
  *   config: ReturnType<import("../config/env.js").parseEnv>,
  * }} deps
  */
 export function createAuthController({
   registrationService,
   sessionService,
+  passwordManagementService,
   config,
 }) {
   const refreshCookieOptions = buildRefreshCookieOptions(config);
@@ -125,6 +127,56 @@ export function createAuthController({
       clearSessionCookie(res);
       res.setHeader("Cache-Control", "no-store");
       res.status(204).end();
+    },
+
+    /**
+     * Authenticated local password change (CRD-01, BR-109).
+     * @param {import("express").Request & { requestId?: string, auth?: { userId: string, sessionVersion: number } }} req
+     * @param {import("express").Response} res
+     */
+    async changePassword(req, res) {
+      const result = await passwordManagementService.changePassword({
+        userId: req.auth.userId,
+        expectedSessionVersion: req.auth.sessionVersion,
+        currentPassword: req.body.currentPassword,
+        newPassword: req.body.newPassword,
+        requestId: req.requestId ?? "unknown",
+      });
+      clearSessionCookie(res);
+      res.setHeader("Cache-Control", "no-store");
+      res.status(200).json(result);
+    },
+
+    /**
+     * Public enumeration-resistant password recovery request (CRD-02, BR-110).
+     * @param {import("express").Request & { requestId?: string }} req
+     * @param {import("express").Response} res
+     */
+    async forgotPassword(req, res) {
+      const result = await passwordManagementService.requestPasswordReset({
+        email: req.body.email,
+        clientIp: req.ip || "127.0.0.1",
+        requestId: req.requestId ?? "unknown",
+      });
+      res.setHeader("Cache-Control", "no-store");
+      res.status(202).json(result);
+    },
+
+    /**
+     * One-time password reset proof redemption (CRD-03, BR-110).
+     * Never signs the caller in; always clears any active refresh_token cookie.
+     * @param {import("express").Request & { requestId?: string }} req
+     * @param {import("express").Response} res
+     */
+    async resetPassword(req, res) {
+      const result = await passwordManagementService.resetPassword({
+        token: req.body.token,
+        newPassword: req.body.newPassword,
+        requestId: req.requestId ?? "unknown",
+      });
+      clearSessionCookie(res);
+      res.setHeader("Cache-Control", "no-store");
+      res.status(200).json(result);
     },
   };
 }

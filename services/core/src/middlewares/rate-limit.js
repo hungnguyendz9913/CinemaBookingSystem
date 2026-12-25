@@ -71,6 +71,10 @@ export function createCoreRateLimiters(config) {
   };
   const emailKey = (req) => `email:${emailDigest(req)}`;
   const loginAccountKey = (req) => `login:${ipKey(req)}:${emailDigest(req)}`;
+  const changePasswordIpKey = (req) => `chgpwd:ip:${ipKey(req)}`;
+  const changePasswordUserKey = (req) =>
+    `chgpwd:user:${/** @type {any} */ (req).auth?.userId ?? ipKey(req)}`;
+  const passwordResetRedeemIpKey = (req) => `pwreset-redeem:ip:${ipKey(req)}`;
   const checkoutPrincipal = (req) => req.res.locals.checkoutPrincipal;
 
   return {
@@ -94,6 +98,16 @@ export function createCoreRateLimiters(config) {
       windowMs: 15 * 60 * 1000,
       limit: config.RATE_LIMIT_LOGIN_ACCOUNT_MAX,
       keyGenerator: loginAccountKey,
+    }),
+    changePasswordIpLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_LOGIN_IP_MAX,
+      keyGenerator: changePasswordIpKey,
+    }),
+    changePasswordUserLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_LOGIN_ACCOUNT_MAX,
+      keyGenerator: changePasswordUserKey,
     }),
     refreshIpLimiter: buildRateLimiter({
       windowMs: 15 * 60 * 1000,
@@ -119,6 +133,11 @@ export function createCoreRateLimiters(config) {
       windowMs: 15 * 60 * 1000,
       limit: config.RATE_LIMIT_VERIFY_IP_MAX,
       keyGenerator: ipKey,
+    }),
+    passwordResetRedeemIpLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_VERIFY_IP_MAX,
+      keyGenerator: passwordResetRedeemIpKey,
     }),
     // Shared across BOTH POST /auth/register and POST /auth/resend-verification
     sharedEmailCooldownLimiter: buildRateLimiter({
