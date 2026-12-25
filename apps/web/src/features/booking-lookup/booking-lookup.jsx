@@ -5,6 +5,7 @@ import { Alert } from "../../components/ui/alert.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Card } from "../../components/ui/card.jsx";
 import { Input } from "../../components/ui/input.jsx";
+import { Label } from "../../components/ui/label.jsx";
 import { requestJson } from "../auth/api.js";
 import { useAuthSession } from "../auth/auth-context.jsx";
 import { clearBookingAccess, handOffBookingAccess } from "./booking-access.js";
@@ -150,7 +151,7 @@ function LookupForm({ actorId, signedIn }) {
       </p>
       {feedback && <Alert className="mt-6 rounded-none border-[var(--primary)] px-3 py-2.5" variant="error">{feedback.message}</Alert>}
       <form className={feedback ? "mt-4" : "mt-6"} onSubmit={lookup} noValidate>
-        <label className="text-sm font-semibold" htmlFor="booking-code">Mã đặt chỗ *</label>
+        <Label htmlFor="booking-code" required>Mã đặt chỗ</Label>
         <Input id="booking-code" ref={codeInput} autoComplete="off" spellCheck={false} required value={code}
           aria-describedby="booking-code-help" invalid={feedback?.field === "code"} onChange={changeCode}
           className="mt-2 rounded-none" placeholder="Ví dụ: CBS-8F4K2M" />
@@ -178,7 +179,7 @@ function LookupForm({ actorId, signedIn }) {
           <p role="status" className="text-sm text-[var(--muted-foreground)]">
             {expired ? "Mã xác minh đã hết hạn. Hãy yêu cầu mã mới." : "Mã xác minh đã được yêu cầu gửi tới email nhận vé."}
           </p>
-          <label htmlFor="booking-otp" className="block text-sm font-semibold">Mã xác minh (OTP)</label>
+          <Label htmlFor="booking-otp" required>Mã xác minh (OTP)</Label>
           <Input ref={otpInput} id="booking-otp" className="rounded-none" autoComplete="one-time-code" inputMode="numeric"
             maxLength={6} required value={otp} invalid={feedback?.field === "otp"} onChange={(event) => setOtp(event.target.value)} />
           <Button type="submit" className="w-full rounded-none" loading={pending === "verify"} loadingLabel="Đang xác minh…"

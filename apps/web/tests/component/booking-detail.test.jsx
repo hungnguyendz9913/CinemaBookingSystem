@@ -122,6 +122,7 @@ it("sends one owner mutation and immediately invalidates QR while the status rea
   expect(screen.getByText(/TK-couple-02/)).toBeVisible();
   expect(screen.getAllByText(/265\.000/).length).toBeGreaterThan(0);
   expect(screen.getByText(/Đang chờ xác minh hoàn tiền/)).toBeVisible();
+  expect(screen.queryByText(/Đã hoàn tiền giả lập/)).not.toBeInTheDocument();
   await act(async () => finishRead(Response.json({}, { status: 503 })));
   expect(screen.getByText(/Không thể làm mới trạng thái/)).toBeVisible();
   expect(screen.getByText(/Đang chờ xác minh hoàn tiền/)).toBeVisible();
@@ -226,9 +227,15 @@ it("renders verified refund progress without bringing tickets or cancellation ba
     .mockResolvedValueOnce(Response.json({ ...cancelledDetail, refundStatus: "required" }))
     .mockResolvedValueOnce(Response.json({}, { status: 404 }));
   mount(api);
-  await screen.findByText(/Đang chờ xác minh hoàn tiền/);
+  const pending = await screen.findByText(/Đang chờ xác minh hoàn tiền/);
+  const refundPanel = screen.getAllByRole("status").find((region) => region.contains(pending));
+  expect(refundPanel).toHaveTextContent(/Trạng thái hoàn tiền giả lập/);
+  expect(pending).toHaveTextContent(/265\.000/);
+  expect(pending.parentElement).toHaveClass("bg-[var(--warning-bg)]");
   refreshDetail();
-  await screen.findByText(/Đã hoàn tiền giả lập/);
+  const completed = await within(refundPanel).findByText(/Đã hoàn tiền giả lập/);
+  expect(completed).toHaveTextContent(/265\.000/);
+  expect(completed.parentElement).toHaveClass("bg-[var(--success-bg)]");
   for (const calls of [3, 4]) {
     refreshDetail();
     await waitFor(() => expect(api).toHaveBeenCalledTimes(calls));

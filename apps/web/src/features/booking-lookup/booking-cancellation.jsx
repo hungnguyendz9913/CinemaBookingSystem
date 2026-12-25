@@ -3,6 +3,7 @@ import { CircleCheck, CircleX, Clock3 } from "lucide-react";
 import { useRef } from "react";
 import { Link } from "react-router";
 import { Alert } from "../../components/ui/alert.jsx";
+import { Badge } from "../../components/ui/badge.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Dialog } from "../../components/ui/dialog.jsx";
 import { cn } from "../../lib/cn.js";
@@ -70,10 +71,10 @@ export function CancellationRefund({ refundStatus, totalVnd }) {
           : "border-amber-700 bg-[var(--warning-bg)] text-[var(--warning-fg)]")}>
         <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
           <p>Trạng thái hoàn tiền giả lập</p>
-          <p className="inline-flex max-w-full items-center gap-1 rounded-full border bg-[var(--card)] px-2.5 py-0.5">
+          <Badge variant={completed ? "success" : "warning"} className="max-w-full border">
             <Icon size={14} className="shrink-0" aria-hidden="true" />
             <span>{completed ? "Đã hoàn tiền giả lập" : "Đang chờ xác minh hoàn tiền"} ({formatVnd(totalVnd)})</span>
-          </p>
+          </Badge>
         </div>
         {!completed && <p>Yêu cầu hoàn tiền toàn bộ đang được xử lý độc lập với việc hủy vé.</p>}
       </div>

@@ -46,6 +46,36 @@ it("preserves a trimmed code in the POST body and displays only the public summa
   expect(router.state.location.search).toBe("");
 });
 
+it("associates the required booking code label and its help with the input", async () => {
+  mount(vi.fn());
+  const input = await screen.findByRole("textbox", { name: "Mã đặt chỗ" });
+  expect(input).toBeRequired();
+  expect(input).toHaveAccessibleDescription("Nhập chính xác mã đặt chỗ nhận được sau khi đặt vé.");
+  const marker = document.querySelector('label[for="booking-code"] [aria-hidden="true"]');
+  expect(marker).toBeVisible();
+  expect(marker).toHaveTextContent("*");
+});
+
+it("marks the OTP as required and retains its label and focus after invalid proof", async () => {
+  const api = vi.fn().mockResolvedValueOnce(json(summary)).mockResolvedValueOnce(json({
+    challengeId: bookingId, expiresAt: new Date(Date.now() + 60000).toISOString(),
+    resendAvailableAt: new Date(Date.now() + 30000).toISOString(),
+  }, 202)).mockResolvedValueOnce(json({}, 422));
+  mount(api);
+  await lookup("CBS-1234");
+  fireEvent.click(await screen.findByRole("button", { name: "Gửi mã xác minh" }));
+  const input = await screen.findByRole("textbox", { name: "Mã xác minh (OTP)" });
+  expect(input).toBeRequired();
+  const marker = document.querySelector('label[for="booking-otp"] [aria-hidden="true"]');
+  expect(marker).toBeVisible();
+  expect(marker).toHaveTextContent("*");
+  fireEvent.change(input, { target: { value: "012345" } });
+  fireEvent.click(screen.getByRole("button", { name: "Xác minh và xem vé" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Mã xác minh không hợp lệ/);
+  expect(input).toHaveAttribute("aria-invalid", "true");
+  expect(input).toHaveFocus();
+});
+
 it.each(["", "ABC 12", "abc_12", "é12", "a".repeat(33)])("rejects malformed code %s without a request", async (code) => {
   const api = vi.fn();
   mount(api);
