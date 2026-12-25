@@ -583,6 +583,36 @@ normalized address and IP independently of whether an account exists. Retain
 issuance history through the rolling limit window. Remove expired, used or
 revoked proof records after 24 hours under Architecture §5.4.
 
+#### `password_reset_rate_events` (`BR-110`, `DB-REV-04`, Issue #38)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | |
+| `key_type` | `VARCHAR(10)` | `NOT NULL CHECK (key_type IN ('email','ip'))` | Separates normalized email digest and IP digest budgets. |
+| `key_digest` | `VARCHAR(128)` | `NOT NULL` | Keyed HMAC-SHA256 digest (`RATE_LIMIT_HMAC_KEY`) of normalized email or IP. |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | Evaluated against `clock_timestamp()` for rolling 60s and 1-hour windows. |
+
+Index `(key_type, key_digest, created_at)`. Serves as the single authoritative
+durable rolling-window store for `CRD-02` (`POST /api/v1/auth/forgot-password`)
+and operator-initiated Admin password resets regardless of whether an account
+exists. Serialize concurrent burst checks per `(key_type, key_digest)` with
+`pg_advisory_xact_lock`. Purge rows older than 24 hours in Core's periodic
+`password_reset` cleanup sweep under Architecture §5.4.
+
+#### `operator_password_reset_commands` (`BR-110`, `system-architecture.md §§5.4, 9.2`, Issue #38)
+| Column | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `command_id` | `UUID` | `PRIMARY KEY` | Durable caller-supplied command ID preventing restart replay on controlled startups. |
+| `user_id` | `UUID` | `NOT NULL REFERENCES users(id) ON DELETE CASCADE` | Verified, unlocked `admin` account targeted by the command. |
+| `operator_id` | `VARCHAR(120)` | `NOT NULL` | Deployment operator identifier for audit trail (§5.4). |
+| `reason` | `VARCHAR(500)` | `NOT NULL` | Non-empty operator justification for audit trail (§5.4). |
+| `request_id` | `VARCHAR(100)` | `NOT NULL` | Correlation ID linking command execution to outbox/notification delivery. |
+| `executed_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | UTC execution timestamp. |
+
+Insert inside the same Core transaction that issues the Admin's 30-minute
+`password_reset` proof and enqueues `password_reset.requested`, after checking
+the shared per-address rolling budget in `password_reset_rate_events`. Never
+store raw proofs or reset URLs in this table.
+
 #### `email_change_requests` (`BR-111`; proposed physical design)
 
 Store the target user, normalized proposed email, issuing session version, one
@@ -1173,11 +1203,11 @@ are zero. Both readings show one net Ticket and `2 / 30 ≈ 6.67%` occupancy.
 
 Tables are ordered so every `FOREIGN KEY` references an already-created table without circular migration dependencies:
 
-1. **`core_db` migration order (31 tables):**
+1. **`core_db` migration order (31 baseline tables + 2 Issue #38 password-reset control tables):**
    1. Extensions (`pgcrypto` if needed for `gen_random_uuid()`, `btree_gist`)
    2. `roles`, `cinema_clusters`, `genres`, `movies`, `concession_combos`
    3. `screening_rooms`, `users`, `price_tables`, `movie_genres`
-   4. `seat_maps`, `holiday_dates`, `oauth_identities`, `oauth_flows`, `account_tokens`, `refresh_tokens`
+   4. `seat_maps`, `holiday_dates`, `oauth_identities`, `oauth_flows`, `account_tokens`, `password_reset_rate_events`, `operator_password_reset_commands`, `refresh_tokens`
    5. `seat_map_versions`
    6. `seats`, `showtimes` (with `EXCLUDE USING gist`)
    7. `bookings`, `booking_payments`, `seat_reservations`, `seat_selections`, `concession_selections`
@@ -1197,7 +1227,7 @@ These database questions remain for migration review within the accepted `AD-01`
 | `DB-REV-01` | `BR-81`–`BR-83`, `§12.2` | Exact pricing criteria columns on `price_tables`, holiday calendar, and time-slot cutoffs | `cinema_cluster_id`, `format`, `day_type`, `time_slot`, `priority`, `valid_from/to` + `holiday_dates` table and `Asia/Ho_Chi_Minh` windows (`morning` `[05:00,12:00)`, `afternoon` `[12:00,17:00)`, `evening` `[17:00,22:00)`, `late` `[22:00,05:00)`) |
 | `DB-REV-02` | `BR-57`, `BR-107`, `domain-model.md §6` | Verify the physical layout-pinning design, publication transaction, and overlap constraints in migrations | Immutable published `seat_map_versions`, current version marker, `showtimes.seat_map_version_id` and `EXCLUDE USING gist` |
 | `DB-REV-03` | `BR-105`–`BR-108`, `domain-model.md §6` | Verify archive/reference constraints and concurrent guards. Decide retention for historical `expired`/`released` `seat_reservations`. | `ON DELETE RESTRICT` and `is_active` flags for archived records. Historical reservation retention remains a proposal. |
-| `DB-REV-04` | `BR-98`–`BR-103`, `BR-109`–`BR-111` | Verify proof expiry, atomic email confirmation, session invalidation, rate budgets under concurrency and cleanup | `account_tokens`, `email_change_requests`, `users.session_version`, booking-grant hashes and durable issuance/attempt history |
+| `DB-REV-04` | `BR-98`–`BR-103`, `BR-109`–`BR-111` | Verify proof expiry, atomic email confirmation, session invalidation, rate budgets under concurrency and cleanup | `account_tokens`, `password_reset_rate_events`, `operator_password_reset_commands`, `email_change_requests`, `users.session_version`, booking-grant hashes and durable issuance/attempt history |
 | `DB-REV-05` | `BR-93`–`BR-97`, `DEC-02`, `DEC-08` | Verify the migration constraints and report query plan for the approved policies | Admin audit columns and reporting from scoped showtimes, booking/payment snapshots, Tickets and physical seat rows |
 | `DB-REV-06` | `EXT-02`, `EXT-04`, System Architecture §6.6 | Verify VNPAY reference/evidence constraints, refund reconciliation, and one-use Google flows in migrations and integration tests | VNPAY merchant reference/date, gateway transaction/refund references, and unique Google identity and Customer/provider constraints |
 | `DB-REV-07` | `AD-04`, `AD-08`, `PAYMENT-08`, `DEC-10` | Verify migrations and cleanup against the retry, retention and operator rules in Architecture §5.4 | Durable outbox/inbox, leased compensation, attempt counters, audit records and a synchronized `booking_payments` projection |
