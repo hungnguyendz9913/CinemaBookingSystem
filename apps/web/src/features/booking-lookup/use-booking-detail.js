@@ -95,11 +95,21 @@ export function useBookingDetail(bookingId, { kind, token, expiresAt, authorized
   const nextDeadline = deadlines.length ? Math.min(...deadlines) : 0;
   useEffect(() => {
     if (!nextDeadline) return;
-    const timer = setTimeout(() => setView((current) => ({
-      ...current,
-      readRetryAt: timeUntil(current.readRetryAt) ? current.readRetryAt : 0,
-      writeRetryAt: timeUntil(current.writeRetryAt) ? current.writeRetryAt : 0,
-    })), Math.min(timeUntil(nextDeadline), 2_147_483_647));
+    let timer;
+    function scheduleRetryCheck() {
+      timer = setTimeout(() => {
+        if (timeUntil(nextDeadline)) {
+          scheduleRetryCheck();
+          return;
+        }
+        setView((current) => ({
+          ...current,
+          readRetryAt: timeUntil(current.readRetryAt) ? current.readRetryAt : 0,
+          writeRetryAt: timeUntil(current.writeRetryAt) ? current.writeRetryAt : 0,
+        }));
+      }, Math.min(timeUntil(nextDeadline), 2_147_483_647));
+    }
+    scheduleRetryCheck();
     return () => clearTimeout(timer);
   }, [nextDeadline]);
 

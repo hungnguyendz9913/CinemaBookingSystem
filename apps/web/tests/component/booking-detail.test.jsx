@@ -269,20 +269,41 @@ it.each([
 });
 
 it("honors a rate limit before a fresh confirmation issues a new key", async () => {
+  await import("../../src/features/booking-lookup/booking-detail.jsx");
   const api = vi.fn().mockResolvedValueOnce(Response.json(detail))
     .mockResolvedValueOnce(Response.json({}, { status: 429, headers: { "Retry-After": "1" } }))
     .mockResolvedValueOnce(Response.json(detail)).mockResolvedValueOnce(Response.json(cancellation))
     .mockResolvedValueOnce(Response.json(cancelledDetail));
   mount(api);
-  await confirmCancellation();
-  await screen.findByText(/quá nhiều yêu cầu hủy/);
-  const action = screen.getByRole("button", { name: "Hủy đặt vé" });
-  expect(action).toBeDisabled();
-  await waitFor(() => expect(action).toBeEnabled());
+  const dialog = await openCancellation();
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  let clockOffset = 0;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => new Date().getTime() - clockOffset);
+  const action = () => screen.getByRole("button", { name: "Hủy đặt vé" });
+  try {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Xác nhận hủy đặt vé" }));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText(/quá nhiều yêu cầu hủy/)).toBeVisible();
+    expect(api.mock.calls.map(([, options]) => options.method)).toEqual(["GET", "POST", "GET"]);
+
+    // Model a timer firing one millisecond before the wall-clock deadline.
+    clockOffset = 1;
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(action()).toBeDisabled();
+    expect(api).toHaveBeenCalledTimes(3);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(action()).toBeEnabled();
+    expect(api).toHaveBeenCalledTimes(3);
+  } finally {
+    clock.mockRestore();
+    vi.useRealTimers();
+  }
   await confirmCancellation();
   await screen.findByText(/Toàn bộ vé điện tử/);
+  expect(api.mock.calls.map(([, options]) => options.method)).toEqual(["GET", "POST", "GET", "POST", "GET"]);
+  expect(JSON.parse(api.mock.calls[3][1].body)).toEqual({ confirm: true });
   expect(api.mock.calls[3][1].headers["Idempotency-Key"]).not.toBe(api.mock.calls[1][1].headers["Idempotency-Key"]);
-});
+}, 15_000);
 
 it.each([401, 403, 404])("disposes private state after a denied cancellation (%s)", async (status) => {
   const api = vi.fn().mockResolvedValueOnce(Response.json(detail)).mockResolvedValueOnce(Response.json({}, { status }));
