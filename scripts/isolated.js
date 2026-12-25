@@ -21,12 +21,14 @@ export function buildE2eCommand() {
  *   compose: (...args: string[]) => void,
  *   services: string[],
  *   logTailLines?: number,
+ *   command?: string,
  * }} options
  */
 export function runE2eWithDiagnostics({
   compose,
   services: stackServices,
   logTailLines = 150,
+  command = buildE2eCommand(),
 }) {
   compose(
     "up",
@@ -46,7 +48,7 @@ export function runE2eWithDiagnostics({
       "e2e",
       "sh",
       "-ec",
-      buildE2eCommand(),
+      command,
     );
   } catch (err) {
     console.error("\n--- E2E failed; collecting container logs ---");
@@ -66,9 +68,58 @@ export function runE2eWithDiagnostics({
   }
 }
 
+/** @param {(owner: string, db: string, query: string) => string} sql */
+function verifyRefundLedgers(sql) {
+  assert.equal(sql("core", "core", `
+    SELECT count(*) FROM core_outbox_events WHERE event_type = 'payment_compensation.required'
+  `), "1", "Cancellation and replay must create only one refund command");
+  assert.equal(sql("payment", "payment", "SELECT count(*) FROM simulated_compensation_receipts"),
+    "1", "Payment must create only one financial effect");
+  const core = JSON.parse(sql("core", "core", `
+    SELECT coalesce(json_agg(json_build_object(
+      'operationId', job.operation_id, 'paymentId', booking.confirming_payment_id,
+      'bookingId', booking.id, 'amountVnd', booking.total_amount_vnd,
+      'received', attempt.compensation_completed_at
+    )), '[]'::json)
+    FROM core_outbox_events job
+    JOIN booking_payments attempt ON attempt.id = job.aggregate_id
+    JOIN bookings booking ON booking.id = attempt.booking_id
+    WHERE job.event_type = 'payment_compensation.required' AND job.status = 'delivered'
+      AND attempt.compensation_status = 'completed' AND booking.refund_status = 'completed'
+      AND booking.status = 'cancelled' AND attempt.payment_id = booking.confirming_payment_id
+      AND attempt.collected_amount_vnd = booking.total_amount_vnd
+  `));
+  assert.equal(core.length, 1, "Core must complete one refund of the confirming payment");
+
+  const payment = JSON.parse(sql("payment", "payment", `
+    SELECT coalesce(json_agg(json_build_object(
+      'operationId', receipt.operation_id, 'paymentId', charge.id,
+      'bookingId', charge.booking_id, 'amountVnd', receipt.amount_vnd,
+      'received', charge.compensated_at, 'eventId', result.event_id
+    )), '[]'::json)
+    FROM simulated_compensation_receipts receipt
+    JOIN payments charge ON charge.compensation_operation_id = receipt.operation_id
+    JOIN payment_outbox_events result ON result.payment_id = charge.id
+      AND result.event_type = 'payment_compensation_result'
+    WHERE charge.compensation_reason = 'refund' AND charge.compensation_status = 'completed'
+      AND charge.compensation_submissions = 1 AND receipt.amount_vnd = charge.collected_amount_vnd
+      AND date_trunc('milliseconds', receipt.applied_at) = charge.compensated_at
+      AND EXISTS (SELECT 1 FROM payment_inbox_events intake WHERE intake.operation_id = receipt.operation_id::text)
+  `));
+  assert.equal(payment.length, 1, "Payment must record one simulated effect and its original result");
+  const [{ eventId, ...completedRefund }] = payment;
+  assert.deepEqual(completedRefund, core[0]);
+  assert.match(eventId, /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/);
+  assert.equal(sql("core", "core", `
+    SELECT count(*) FROM core_inbox_events WHERE event_id = '${eventId}' AND response_status = 204
+  `), "1", "Duplicate delivery must preserve a single successful Core receipt");
+  console.log("Refund ledgers agree on one full refund, one financial effect and one Core result receipt");
+}
+
 function runCli() {
   const [mode, service] = process.argv.slice(2);
   const stack = mode === "e2e" ? plan() : null;
+  const refundJourney = mode === "e2e" && service === "refund";
   if (stack && (!stack.e2e || process.exitCode)) {
     console.error(
       "Cannot start E2E until the required workspaces and scripts are ready.",
@@ -79,8 +130,10 @@ function runCli() {
   const secret32 = () => randomBytes(32).toString("hex");
   const s2sApiKey = secret32();
   const paymentApiKey = secret32();
+  const paymentEventsApiKey = secret32();
   const { publicKey: s2sPublicKey, privateKey: s2sPrivateKey } =
     generateKeyPairSync("ed25519");
+  const paymentEventsKey = generateKeyPairSync("ed25519");
   const project = "cinema-test-" + token();
   const env = {
     ...process.env,
@@ -124,16 +177,24 @@ function runCli() {
           RATE_LIMIT_LOGIN_IP_MAX: "100",
           RATE_LIMIT_LOGIN_ACCOUNT_MAX: "50",
           RATE_LIMIT_REFRESH_IP_MAX: "240",
+          CORE_PAYMENT_EVENTS_API_KEY: paymentEventsApiKey,
+          PAYMENT_EVENTS_API_KEY_HASH: createHash("sha256").update(paymentEventsApiKey).digest("hex"),
+          PAYMENT_WEBHOOK_HMAC_SECRET: secret32(),
+          PAYMENT_EVENTS_SIGNING_KEY: paymentEventsKey.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64"),
+          PAYMENT_EVENTS_PUBLIC_KEY: paymentEventsKey.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
         }
       : {}),
   };
   for (const name of services)
     env[name.toUpperCase() + "_DB_PASSWORD"] = token();
 
+  const composeFiles = ["-f", "docker-compose.yml"];
+  if (refundJourney) composeFiles.push("-f", "e2e/compose-refund.yml");
+
   function compose(...args) {
     execFileSync(
       "docker",
-      ["compose", "-p", project, "-f", "docker-compose.yml", ...args],
+      ["compose", "-p", project, ...composeFiles, ...args],
       { env, stdio: "inherit" },
     );
   }
@@ -273,7 +334,12 @@ function runCli() {
     if (mode === "infra") {
       verify();
     } else if (stack) {
-      runE2eWithDiagnostics({ compose, services: stack.services });
+      runE2eWithDiagnostics({
+        compose,
+        services: refundJourney ? [...stack.services, "refund-transport"] : stack.services,
+        command: refundJourney ? "pnpm exec playwright test tests/electronic-tickets.spec.js" : undefined,
+      });
+      if (refundJourney) verifyRefundLedgers(sql);
     } else if (
       ["integration", "coverage"].includes(mode) &&
       services.includes(service)

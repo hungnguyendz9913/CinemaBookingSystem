@@ -7,6 +7,24 @@ import { adminFixtureHeaders } from "./helpers/showtime-fixtures.js";
 // The OTP exchange includes credentials that must stay out of trace archives.
 test.use({ trace: "off" });
 
+const refundMode = process.env.REFUND_E2E_MODE;
+const refundFixture = "http://refund-transport:4011/fixture/refund";
+
+async function refundTransportState() {
+  const response = await fetch(refundFixture);
+  expect(response.status).toBe(200);
+  return response.json();
+}
+
+/** @param {import('@playwright/test').APIRequestContext} request @param {string} showtimeId */
+async function expectReleasedSeats(request, showtimeId) {
+  const inventory = await request.get(`/api/v1/showtimes/${showtimeId}/seats`);
+  expect(inventory.status()).toBe(200);
+  const { units } = await inventory.json();
+  expect(units).toHaveLength(2);
+  expect(units.every((unit) => unit.status === "available")).toBe(true);
+}
+
 /**
  * Provision an isolated cluster, pricing table, room with 1 Regular + 1 Couple pair,
  * and an on_sale showtime for end-to-end ticket issuance & QR email delivery verification.
@@ -144,6 +162,7 @@ test.describe("Electronic Ticket Issuance & QR Email Delivery E2E (FR-08, UC-13)
     request,
     baseURL,
   }) => {
+    if (refundMode) test.setTimeout(150_000);
     const fixture = await createCoupleShowtimeFixture(
       request,
       new URL(baseURL).origin,
@@ -281,7 +300,7 @@ test.describe("Electronic Ticket Issuance & QR Email Delivery E2E (FR-08, UC-13)
       const replay = await request.post("/api/v1/booking-lookup/challenges/verify", { data: proof });
       expect(replay.status()).toBe(422);
 
-      await test.step("Cancel the whole Guest booking using the current OTP grant", async () => {
+      await test.step("Cancel the whole booking and verify its refund using the OTP grant", async () => {
         const headers = { "X-Booking-Access": grant.bookingAccessToken };
         const cancelPath = `/api/v1/bookings/${grant.bookingId}/cancel`;
         const intent = {
@@ -292,23 +311,45 @@ test.describe("Electronic Ticket Issuance & QR Email Delivery E2E (FR-08, UC-13)
         expect(cancelled.status()).toBe(200);
         const cancellation = await cancelled.json();
         expect(cancellation).toMatchObject({ bookingId: grant.bookingId, status: "cancelled", refundStatus: "required" });
+        const detailPath = `/api/v1/bookings/${grant.bookingId}/detail`;
+        if (refundMode) {
+          await expect.poll(async () => (await refundTransportState()).heldResults).toBeGreaterThan(0);
+          const pending = await request.get(detailPath, { headers });
+          expect(pending.status()).toBe(200);
+          const { status, refundStatus } = await pending.json();
+          expect({ status, refundStatus }).toEqual({ status: "cancelled", refundStatus: "required" });
+          await expectReleasedSeats(request, fixture.showtimeId);
+          await expect.poll(async () => (await refundTransportState()).recovered, {
+            timeout: 25_000, message: "S2S-04 recovers the original refund after its acknowledgement is lost",
+          }).toBe(true);
+          expect((await refundTransportState()).submits).toBe(1);
+          expect((await fetch(`${refundFixture}/release`, { method: "POST" })).status).toBe(204);
+        }
+        await expect.poll(async () => {
+          const response = await request.get(detailPath, { headers });
+          if (!response.ok()) return `HTTP ${response.status()}`;
+          const { refundStatus } = await response.json();
+          return refundStatus;
+        }, { timeout: refundMode === "recover" ? 85_000 : 25_000, message: "BKG-12 reports the verified refund completion" }).toBe("completed");
+
+        if (refundMode) {
+          await expect.poll(async () => (await refundTransportState()).completionReceipts).toEqual([204, 204]);
+        }
+
         const repeated = await request.post(cancelPath, intent);
         expect(repeated.status()).toBe(200);
-        const recovered = await repeated.json();
-        expect(recovered).toMatchObject({ bookingId: grant.bookingId, status: "cancelled", cancelledAt: cancellation.cancelledAt });
-        expect(["required", "completed"]).toContain(recovered.refundStatus);
-        const after = await request.get(`/api/v1/bookings/${grant.bookingId}/detail`, { headers });
+        expect(await repeated.json()).toMatchObject({
+          bookingId: grant.bookingId, status: "cancelled", cancelledAt: cancellation.cancelledAt, refundStatus: "completed",
+        });
+        const after = await request.get(detailPath, { headers });
         expect(after.status()).toBe(200);
         const detailAfter = await after.json();
         expect(detailAfter.status).toBe("cancelled");
+        expect(detailAfter.totalVnd).toBe(booking.totalVnd);
         expect(detailAfter.tickets.map((ticket) => ticket.ticketId).sort())
           .toEqual(booking.tickets.map((ticket) => ticket.ticketId).sort());
         expect(detailAfter.tickets.every((ticket) => ticket.status === "cancelled" && !Object.hasOwn(ticket, "qrPayload"))).toBe(true);
-        const inventory = await request.get(`/api/v1/showtimes/${fixture.showtimeId}/seats`);
-        expect(inventory.status()).toBe(200);
-        const { units } = await inventory.json();
-        expect(units).toHaveLength(2);
-        expect(units.every((unit) => unit.status === "available")).toBe(true);
+        await expectReleasedSeats(request, fixture.showtimeId);
       });
     });
   });

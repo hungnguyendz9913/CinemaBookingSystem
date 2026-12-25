@@ -1,0 +1,15 @@
+services:
+  core:
+    environment:
+      PAYMENT_SERVICE_URL: http://refund-transport:4011
+  payment:
+    environment:
+      CORE_WEBHOOK_URL: http://refund-transport:4011
+  refund-transport:
+    image: node:22-bookworm-slim
+    command: [node, /fixtures/refund-transport.js]
+    networks: [cinema_net]
+    environment:
+      REFUND_E2E_MODE: ${REFUND_E2E_MODE:-recover}
+    volumes:
+      - ../e2e/fixtures/refund-transport.js:/fixtures/refund-transport.js:ro
