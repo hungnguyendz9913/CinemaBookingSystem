@@ -22,7 +22,11 @@ import {
  * @param {{ extraRoutes?: import("react-router").RouteObject[], bookingDetailRoute?: import("react-router").NonIndexRouteObject }} [options]
  * @returns {import("react-router").RouteObject[]}
  */
-export function createAppRoutes({ extraRoutes = [], bookingDetailRoute } = {}) {
+export function createAppRoutes({ extraRoutes = [], bookingDetailRoute = {
+  lazy: async () => ({
+    Component: (await import("../features/booking-lookup/booking-detail.jsx")).BookingDetailRoute,
+  }),
+} } = {}) {
   return [
     {
       path: "/",
@@ -40,13 +44,9 @@ export function createAppRoutes({ extraRoutes = [], bookingDetailRoute } = {}) {
         },
         {
           path: "booking-lookup",
-          element: (
-            <WorkspacePlaceholderPage
-              screenId="SCR-BKG-06"
-              title="Tra cứu vé theo mã đặt chỗ"
-              description="Nhập mã đặt chỗ để xem thông tin tóm tắt đơn vé."
-            />
-          ),
+          lazy: async () => ({
+            Component: (await import("../features/booking-lookup/booking-lookup.jsx")).BookingLookupRoute,
+          }),
         },
         {
           path: "sign-in",

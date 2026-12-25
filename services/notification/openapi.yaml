@@ -313,6 +313,49 @@ components:
             templateType:
               type: "string"
               enum:
+                - "booking_lookup_otp"
+            data:
+              type: "object"
+              properties:
+                challengeId:
+                  type: "string"
+                  format: "uuid"
+                otp:
+                  type: "string"
+                  minLength: 6
+                  maxLength: 6
+                  pattern: "^[0-9]{6}$"
+              required:
+                - "challengeId"
+                - "otp"
+              additionalProperties: false
+          required:
+            - "deliveryId"
+            - "recipientEmail"
+            - "sendBefore"
+            - "templateType"
+            - "data"
+          additionalProperties: false
+        - type: "object"
+          properties:
+            deliveryId:
+              type: "string"
+              format: "uuid"
+            recipientEmail:
+              type: "string"
+              maxLength: 255
+              format: "email"
+            userId:
+              type:
+                - "string"
+                - "null"
+              format: "uuid"
+            sendBefore:
+              type: "string"
+              format: "date-time"
+            templateType:
+              type: "string"
+              enum:
                 - "email_change_confirmation"
             data:
               type: "object"
@@ -450,7 +493,7 @@ paths:
       tags:
         - "Internal Notifications"
       summary: "Enqueue an idempotent S2S multi-template email job (S2S-06)"
-      description: "Authenticated internal endpoint for Core Service to enqueue an encrypted email delivery job (email_verification, ticket_e_tickets, email_change_confirmation, credential_change_notice) deduplicated by (sender_service, delivery_id)."
+      description: "Authenticated internal endpoint for Core Service to enqueue an encrypted email delivery job (email_verification, ticket_e_tickets, booking_lookup_otp, email_change_confirmation, credential_change_notice) deduplicated by (sender_service, delivery_id)."
       security:
         - ApiKeyAuth: []
           ServiceBearerAuth: []

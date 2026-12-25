@@ -152,17 +152,18 @@ export function groupSelectionSeatLabels(rows) {
  * Load ordered active seat selections with physical seat labels for ticket issuance.
  * @param {import("knex").Knex.Transaction} tx
  * @param {string} bookingId
- * @param {string[]} selectionIds
+ * @param {string[]} [selectionIds]
  */
-async function loadSelectionSeatGroups(tx, bookingId, selectionIds) {
-  const rows = await tx("seat_selections as sel")
+export async function loadSelectionSeatGroups(tx, bookingId, selectionIds) {
+  const query = tx("seat_selections as sel")
     .join("seat_selection_items as item", "item.seat_selection_id", "sel.id")
     .join("showtime_seats as ss", "ss.id", "item.showtime_seat_id")
     .join("seats as seat", "seat.id", "ss.seat_id")
     .where({ "sel.booking_id": bookingId, "sel.is_active": true })
-    .whereIn("sel.id", selectionIds)
     .select("sel.id as selection_id", "sel.seat_type", "seat.seat_label")
     .orderBy(["seat.grid_y", "seat.grid_x", "seat.seat_label", "ss.id"]);
+  if (selectionIds) query.whereIn("sel.id", selectionIds);
+  const rows = await query;
 
   return groupSelectionSeatLabels(rows);
 }

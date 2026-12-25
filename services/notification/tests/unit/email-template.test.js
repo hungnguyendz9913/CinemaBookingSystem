@@ -11,6 +11,21 @@ import {
 describe("Notification HTML escaping & email_verification template unit tests", () => {
   const APP_ORIGIN = "http://localhost:3000";
 
+  it("renders a booking lookup OTP as six digits without a link or internal challenge ID", async () => {
+    const email = await emailTemplate.renderNotificationTemplate({
+      templateType: NOTIFICATION_TEMPLATE_TYPES.BOOKING_LOOKUP_OTP,
+      data: { otp: "012345", challengeId: "fixture-challenge" },
+      appOrigin: APP_ORIGIN,
+    });
+    expect(email.subject).toBe("Mã xác minh tra cứu vé");
+    expect(email.text).toContain("012345");
+    expect(email.html).toContain("012345");
+    expect(email.text).not.toContain("fixture-challenge");
+    expect(email.html).not.toContain("fixture-challenge");
+    expect(email.html).not.toContain("href=");
+    expect(email.attachments).toEqual([]);
+  });
+
   it("escapes all critical HTML metacharacters (&, <, >, \", ')", () => {
     expect(escapeHtml(`<script>alert("xss" & '1')</script>`)).toBe(
       "&lt;script&gt;alert(&quot;xss&quot; &amp; &#39;1&#39;)&lt;/script&gt;",
@@ -235,6 +250,7 @@ describe("Notification HTML escaping & email_verification template unit tests", 
 
   it("exposes extensible TEMPLATE_RENDERERS registry and rejects unapproved template types cleanly", async () => {
     expect(Object.keys(emailTemplate.TEMPLATE_RENDERERS).sort()).toEqual([
+      "booking_lookup_otp",
       "credential_change_notice",
       "email_change_confirmation",
       "email_verification",

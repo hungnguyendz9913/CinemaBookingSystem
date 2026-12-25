@@ -6,14 +6,52 @@ import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { parseEnv } from "../../src/config/env.js";
+import { createApp } from "../../src/app.js";
 import { createLogger } from "../../src/config/logger.js";
 import { errorHandler } from "../../src/middlewares/error-handler.js";
 import { createCoreRateLimiters } from "../../src/middlewares/rate-limit.js";
+import { bookingCodeInput } from "../../src/routes/booking-lookup.js";
 import * as validateModule from "../../src/middlewares/validate.js";
+import { cancelBookingInput } from "../../src/services/booking-cancellation.js";
 import {
   buildCatalogSearchParams,
   escapeLikePattern,
 } from "../../src/services/catalog-search.js";
+
+describe("Core BKG-13 cancellation perimeter", () => {
+  const path = "/api/v1/bookings/00000000-0000-4000-8000-000000000100/cancel";
+  const key = "cancel-key-demo-0001";
+  it.each([
+    ["missing key", {}, 400],
+    ["short key", { "Idempotency-Key": "short" }, 400],
+    ["oversized key", { "Idempotency-Key": "a".repeat(129) }, 400],
+    ["invalid key characters", { "Idempotency-Key": "invalid booking key" }, 400],
+    ["mixed credentials", { "Idempotency-Key": key, Authorization: "Bearer invalid", "X-Booking-Access": "x" }, 400],
+    ["bad bearer", { "Idempotency-Key": key, Authorization: "Bearer invalid" }, 401],
+    ["no booking authority", { "Idempotency-Key": key }, 404],
+    ["checkout cookie only", { "Idempotency-Key": key, Cookie: `guest_checkout=${"a".repeat(43)}` }, 404],
+  ])("rejects %s before using booking data", async (_scenario, headers, status) => {
+    const db = /** @type {any} */ (() => { throw new Error("Unexpected booking DB access"); });
+    const app = createApp({ db, config: parseEnv(makeValidCoreEnv()), logger: createLogger({ level: "silent" }) });
+    const res = await request(app).post(path).set(headers).send({ confirm: true }).expect(status);
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+});
+
+describe("Core BKG-13 cancellation confirmation", () => {
+  it.each([
+    { body: { confirm: true }, accepted: true },
+    { body: {}, accepted: false },
+    { body: { confirm: false }, accepted: false },
+    { body: { confirm: "true" }, accepted: false },
+    { body: { confirm: true, reason: "admin" }, accepted: false },
+    { body: { confirm: true, ticketIds: [] }, accepted: false },
+    { body: [true], accepted: false },
+    { body: null, accepted: false },
+  ])("validates $body with result $accepted", ({ body, accepted }) => {
+    expect(cancelBookingInput.safeParse(body).success).toBe(accepted);
+  });
+});
 
 const { privateKey } = generateKeyPairSync("ed25519");
 const VALID_ED25519_PRIVATE_KEY = privateKey
@@ -292,6 +330,62 @@ describe("Core perimeter config validation & pino redaction", () => {
     expect(output).not.toContain("topLevelToken");
     expect(output).not.toContain("TopLevelPassword!");
     expect(output).toContain("[Redacted]");
+  });
+
+  it("redacts lookup proof, access header and grant fields in structured logs", () => {
+    const chunks = [];
+    const stream = new PassThrough();
+    stream.on("data", (chunk) => chunks.push(chunk.toString("utf8")));
+    const logger = createLogger({ level: "info", destination: stream });
+    logger.info({
+      req: { headers: { "x-booking-access": "fixture-header" } },
+      payload: {
+        bookingCode: "fixture-booking", otp: "002244",
+        bookingAccessToken: "fixture-nested-grant", qrPayload: "fixture-qr",
+      },
+      bookingAccessToken: "fixture-grant",
+    });
+
+    const output = chunks.join("");
+    expect(output).toContain("[Redacted]");
+    for (const value of ["fixture-header", "fixture-booking", "002244", "fixture-nested-grant", "fixture-grant", "fixture-qr"]) {
+      expect(output.includes(value)).toBe(false);
+    }
+  });
+
+  it("validates a dedicated booking OTP send IP limit", () => {
+    expect(parseEnv(makeValidCoreEnv()).RATE_LIMIT_BOOKING_OTP_SEND_IP_MAX).toBe(20);
+    expect(parseEnv(makeValidCoreEnv({ RATE_LIMIT_BOOKING_OTP_SEND_IP_MAX: "3" })).RATE_LIMIT_BOOKING_OTP_SEND_IP_MAX).toBe(3);
+    expect(() => parseEnv(makeValidCoreEnv({ RATE_LIMIT_BOOKING_OTP_SEND_IP_MAX: "0" }))).toThrow(/RATE_LIMIT_BOOKING_OTP_SEND_IP_MAX/);
+  });
+
+  it("validates a dedicated booking OTP verification IP limit", () => {
+    expect(parseEnv(makeValidCoreEnv()).RATE_LIMIT_BOOKING_OTP_VERIFY_IP_MAX).toBe(10);
+    expect(parseEnv(makeValidCoreEnv({ RATE_LIMIT_BOOKING_OTP_VERIFY_IP_MAX: "2" })).RATE_LIMIT_BOOKING_OTP_VERIFY_IP_MAX).toBe(2);
+    expect(() => parseEnv(makeValidCoreEnv({ RATE_LIMIT_BOOKING_OTP_VERIFY_IP_MAX: "0" }))).toThrow(/RATE_LIMIT_BOOKING_OTP_VERIFY_IP_MAX/);
+  });
+
+  it("rejects mixed detail credentials before querying a booking", async () => {
+    const db = /** @type {any} */ (() => { throw new Error("Unexpected DB access"); });
+    const app = createApp({ db, config: parseEnv(makeValidCoreEnv()), logger: createLogger({ level: "silent" }) });
+    const res = await request(app)
+      .get("/api/v1/bookings/00000000-0000-4000-8000-000000000100/detail")
+      .set({ Authorization: "Bearer fixture", "X-Booking-Access": "fixture" }).expect(400);
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
+  it.each([
+    ["trims a human-readable code", { bookingCode: " ABC-123 " }, "ABC-123"],
+    ["preserves a stored 32-character code", { bookingCode: "f".repeat(32) }, "f".repeat(32)],
+    ["preserves case", { bookingCode: "AbC" }, "AbC"],
+    ["rejects whitespace alone", { bookingCode: " " }, null],
+    ["rejects excess length", { bookingCode: "a".repeat(33) }, null],
+    ["rejects separators outside the contract", { bookingCode: "A/B" }, null],
+    ["rejects a numeric code", { bookingCode: 42 }, null],
+    ["rejects an extra contact field", { bookingCode: "ABC", recipientEmail: "extra@example.test" }, null],
+  ])("booking lookup validation %s", (_name, input, expected) => {
+    const result = bookingCodeInput.safeParse(input);
+    expect(result.success ? result.data.bookingCode : null).toBe(expected);
   });
 
   it("parses RATE_LIMIT_SUGGESTIONS_MAX with default 30 and rejects invalid or >30 production overrides (M-04)", () => {

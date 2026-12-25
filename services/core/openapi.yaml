@@ -14,6 +14,8 @@ servers:
 tags:
   - name: "Payment events"
     description: "Internal Payment-to-Core event delivery."
+  - name: "Booking lookup"
+    description: "Code-based summary, OTP and authorized ticket detail."
   - name: "Operations"
     description: "Service health and readiness endpoints."
   - name: "Showtime operations"
@@ -56,6 +58,11 @@ components:
       in: "cookie"
       name: "guest_checkout"
       description: "Opaque HttpOnly, Secure, SameSite=Strict cookie scoped to /api/v1, with booking-specific grants."
+    BookingAccess:
+      type: "apiKey"
+      in: "header"
+      name: "X-Booking-Access"
+      description: "The ten-minute booking-scoped grant issued by BKG-11."
     PaymentServiceBearer:
       type: "http"
       scheme: "bearer"
@@ -2692,6 +2699,340 @@ components:
         - "canStartNewAttempt"
         - "compensations"
         - "tickets"
+    BookingCodeInput:
+      type: "object"
+      properties:
+        bookingCode:
+          type: "string"
+          minLength: 1
+          maxLength: 32
+          pattern: "^[A-Za-z0-9-]+$"
+      required:
+        - "bookingCode"
+      additionalProperties: false
+      example:
+        bookingCode: "18dfb28ec45e4be091e19e649b871bb1"
+    BookingLookupSummary:
+      type: "object"
+      properties:
+        movieTitle:
+          type: "string"
+        cinemaName:
+          type: "string"
+        scheduledStart:
+          type: "string"
+          format: "date-time"
+        status:
+          type: "string"
+          enum:
+            - "pending"
+            - "confirmed"
+            - "expired"
+            - "cancelled"
+      required:
+        - "movieTitle"
+        - "cinemaName"
+        - "scheduledStart"
+        - "status"
+      additionalProperties: false
+      example:
+        movieTitle: "River"
+        cinemaName: "Riverside"
+        scheduledStart: "2026-12-26T12:00:00Z"
+        status: "confirmed"
+    BookingOtpChallenge:
+      type: "object"
+      properties:
+        challengeId:
+          type: "string"
+          format: "uuid"
+        expiresAt:
+          type: "string"
+          format: "date-time"
+        resendAvailableAt:
+          type: "string"
+          format: "date-time"
+      required:
+        - "challengeId"
+        - "expiresAt"
+        - "resendAvailableAt"
+      additionalProperties: false
+      example:
+        challengeId: "00000000-0000-4000-8000-000000000021"
+        expiresAt: "2026-12-26T10:10:00Z"
+        resendAvailableAt: "2026-12-26T10:01:00Z"
+    BookingOtpVerification:
+      type: "object"
+      properties:
+        challengeId:
+          type: "string"
+          format: "uuid"
+        otp:
+          type: "string"
+          minLength: 6
+          maxLength: 6
+          pattern: "^[0-9]{6}$"
+      required:
+        - "challengeId"
+        - "otp"
+      additionalProperties: false
+      example:
+        challengeId: "00000000-0000-4000-8000-000000000021"
+        otp: "012345"
+    BookingAccessGrant:
+      type: "object"
+      properties:
+        bookingId:
+          type: "string"
+          format: "uuid"
+        bookingAccessToken:
+          type: "string"
+        expiresAt:
+          type: "string"
+          format: "date-time"
+      required:
+        - "bookingId"
+        - "bookingAccessToken"
+        - "expiresAt"
+      additionalProperties: false
+      example:
+        bookingId: "00000000-0000-4000-8000-000000000006"
+        bookingAccessToken: "<booking access grant>"
+        expiresAt: "2026-12-26T10:12:00Z"
+    AuthorizedBookingDetail:
+      type: "object"
+      properties:
+        bookingId:
+          type: "string"
+          format: "uuid"
+        bookingCode:
+          type: "string"
+        status:
+          type: "string"
+          enum:
+            - "pending"
+            - "confirmed"
+            - "expired"
+            - "cancelled"
+        movieTitle:
+          type: "string"
+        cinemaName:
+          type: "string"
+        roomName:
+          type: "string"
+        scheduledStart:
+          type: "string"
+          format: "date-time"
+        format:
+          type: "string"
+          enum:
+            - "2d"
+            - "3d"
+            - "imax"
+        durationMinutes:
+          type: "integer"
+          exclusiveMinimum: 0
+        maskedName:
+          type:
+            - "string"
+            - "null"
+        maskedEmail:
+          type:
+            - "string"
+            - "null"
+        seats:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              seatLabels:
+                type: "array"
+                items:
+                  type: "string"
+              seatType:
+                type: "string"
+                enum:
+                  - "regular"
+                  - "vip"
+                  - "couple"
+              amountVnd:
+                type: "integer"
+                minimum: 0
+            required:
+              - "seatLabels"
+              - "seatType"
+              - "amountVnd"
+            additionalProperties: false
+        concessions:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              name:
+                type: "string"
+              quantity:
+                type: "integer"
+                exclusiveMinimum: 0
+              unitPriceVnd:
+                type: "integer"
+                minimum: 0
+            required:
+              - "name"
+              - "quantity"
+              - "unitPriceVnd"
+            additionalProperties: false
+        totalVnd:
+          type: "integer"
+          minimum: 0
+        tickets:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              ticketId:
+                type: "string"
+                format: "uuid"
+              seatLabels:
+                type: "array"
+                items:
+                  type: "string"
+              seatType:
+                type: "string"
+                enum:
+                  - "regular"
+                  - "vip"
+                  - "couple"
+              status:
+                type: "string"
+                enum:
+                  - "valid"
+                  - "checked_in"
+                  - "cancelled"
+              qrPayload:
+                type: "string"
+            required:
+              - "ticketId"
+              - "seatLabels"
+              - "seatType"
+              - "status"
+            additionalProperties: false
+        emailStatus:
+          type: "string"
+          enum:
+            - "not_queued"
+            - "queued"
+            - "submitted"
+            - "failed"
+            - "unknown"
+        cancellation:
+          type: "object"
+          properties:
+            eligible:
+              type: "boolean"
+            reason:
+              type:
+                - "string"
+                - "null"
+              enum:
+                - "BOOKING_NOT_CONFIRMED"
+                - "SHOWTIME_CLOSED"
+                - "TICKET_CHECKED_IN"
+                - null
+          required:
+            - "eligible"
+            - "reason"
+          additionalProperties: false
+        refundStatus:
+          type: "string"
+          enum:
+            - "none"
+            - "required"
+            - "completed"
+      required:
+        - "bookingId"
+        - "bookingCode"
+        - "status"
+        - "movieTitle"
+        - "cinemaName"
+        - "roomName"
+        - "scheduledStart"
+        - "format"
+        - "durationMinutes"
+        - "maskedName"
+        - "maskedEmail"
+        - "seats"
+        - "concessions"
+        - "totalVnd"
+        - "tickets"
+        - "emailStatus"
+        - "cancellation"
+        - "refundStatus"
+      additionalProperties: false
+      example:
+        bookingId: "00000000-0000-4000-8000-000000000006"
+        bookingCode: "18dfb28ec45e4be091e19e649b871bb1"
+        status: "confirmed"
+        movieTitle: "River"
+        cinemaName: "Riverside"
+        roomName: "Room 1"
+        scheduledStart: "2026-12-26T12:00:00Z"
+        format: "2d"
+        durationMinutes: 131
+        maskedName: "N*** V***"
+        maskedEmail: "a***@example.test"
+        seats:
+          - seatLabels:
+              - "C5"
+              - "C6"
+            seatType: "couple"
+            amountVnd: 200000
+        concessions:
+          - name: "Popcorn combo"
+            quantity: 1
+            unitPriceVnd: 65000
+        totalVnd: 265000
+        tickets:
+          - ticketId: "00000000-0000-4000-8000-000000000016"
+            seatLabels:
+              - "C5"
+              - "C6"
+            seatType: "couple"
+            status: "valid"
+            qrPayload: "<issued ticket QR>"
+        emailStatus: "submitted"
+        cancellation:
+          eligible: true
+          reason: null
+        refundStatus: "none"
+    BookingCancellation:
+      type: "object"
+      properties:
+        bookingId:
+          type: "string"
+          format: "uuid"
+        status:
+          type: "string"
+          enum:
+            - "cancelled"
+        cancelledAt:
+          type: "string"
+          format: "date-time"
+        refundStatus:
+          type: "string"
+          enum:
+            - "required"
+            - "completed"
+      required:
+        - "bookingId"
+        - "status"
+        - "cancelledAt"
+        - "refundStatus"
+      additionalProperties: false
+      example:
+        bookingId: "00000000-0000-4000-8000-000000000006"
+        status: "cancelled"
+        cancelledAt: "2026-12-26T10:04:00Z"
+        refundStatus: "required"
     PaymentAttempt:
       type: "object"
       properties:
@@ -6899,6 +7240,544 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         500:
           description: "Unexpected server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/booking-lookup":
+    post:
+      operationId: "lookupBookingByCode"
+      tags:
+        - "Booking lookup"
+      summary: "Read a limited booking summary (BKG-09)"
+      security: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/BookingCodeInput"
+      responses:
+        200:
+          description: "Public booking summary."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/BookingLookupSummary"
+        400:
+          description: "Invalid JSON or Content-Type."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Unknown booking code."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request body exceeds the configured limit."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid request or unusable verification proof."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/booking-lookup/challenges":
+    post:
+      operationId: "requestBookingLookupOtp"
+      tags:
+        - "Booking lookup"
+      summary: "Request an email OTP (BKG-10)"
+      security: []
+      description: "Queues delivery to the stored booking email after commit. Apply the 60-second resend cooldown and five sends per rolling hour."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/BookingCodeInput"
+      responses:
+        202:
+          description: "OTP challenge created and email queued."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/BookingOtpChallenge"
+        400:
+          description: "Invalid JSON or Content-Type."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Unknown booking code or no recorded recipient."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request body exceeds the configured limit."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid request or unusable verification proof."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/booking-lookup/challenges/verify":
+    post:
+      operationId: "verifyBookingLookupOtp"
+      tags:
+        - "Booking lookup"
+      summary: "Redeem current OTP once (BKG-11)"
+      security: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/BookingOtpVerification"
+      responses:
+        200:
+          description: "Booking-scoped grant. Keep it out of URLs and logs."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/BookingAccessGrant"
+        400:
+          description: "Invalid JSON or Content-Type."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request body exceeds the configured limit."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid request or unusable verification proof."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/bookings/{bookingId}/detail":
+    get:
+      operationId: "getAuthorizedBookingDetail"
+      tags:
+        - "Booking lookup"
+      summary: "Read authorized booking and ticket detail (BKG-12)"
+      security:
+        - BearerAuth: []
+        - BookingAccess: []
+        - GuestCheckout: []
+      description: "Send one explicit credential. The checkout cookie can read the confirmed Guest booking only when neither explicit credential is sent. A usable QR is returned for a valid ticket on a confirmed booking."
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "bookingId"
+          in: "path"
+      responses:
+        200:
+          description: "Authorized projection with masked contact and retained prices."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AuthorizedBookingDetail"
+        400:
+          description: "Multiple explicit credentials."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Invalid account credentials."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Disallowed account role."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Booking missing or outside scope."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid booking ID."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/bookings/{bookingId}/cancel":
+    post:
+      operationId: "cancelBooking"
+      tags:
+        - "Booking lookup"
+      summary: "Cancel a whole booking (BKG-13)"
+      security:
+        - BearerAuth: []
+        - BookingAccess: []
+      description: "A current owner or booking-scoped OTP grant can cancel the whole booking. An authorized replay returns the original cancellation time and current refund status. Concurrent requests wait for the booking transaction."
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "bookingId"
+          in: "path"
+        - schema:
+            type: "string"
+            pattern: "^[A-Za-z0-9_-]{16,128}$"
+          required: true
+          name: "Idempotency-Key"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                confirm:
+                  type: "boolean"
+                  enum:
+                    - true
+              required:
+                - "confirm"
+              additionalProperties: false
+      responses:
+        200:
+          description: "Committed cancellation and current refund status."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/BookingCancellation"
+        400:
+          description: "Invalid Idempotency-Key, invalid JSON or Content-Type, or multiple explicit credentials."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Invalid account credentials."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Disallowed account role."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Booking missing or outside scope, or unusable booking grant."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "IDEMPOTENCY_CONFLICT for a changed request, SHOWTIME_CLOSED for the cutoff or sale closure, or CONFLICT for an ineligible booking, check-in or conflicting payment evidence."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request body exceeds the configured limit."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid booking ID or whole-booking confirmation."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
           content:
             "application/json":
               schema:

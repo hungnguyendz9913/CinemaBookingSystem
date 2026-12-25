@@ -20,6 +20,11 @@ export const emailVerificationJobDataSchema = z.strictObject({
   expiresInHours: z.number().int().positive().max(168),
 });
 
+export const bookingLookupOtpJobDataSchema = z.strictObject({
+  challengeId: uuidSchema,
+  otp: z.string().length(6).regex(/^[0-9]{6}$/),
+});
+
 export const operationalInvitationJobDataSchema = z.strictObject({
   fullName: z.string().min(1).max(150),
   activationUrl: z.url(),
@@ -79,6 +84,11 @@ export const createNotificationJobRequestSchema = z.discriminatedUnion(
       ...notificationEnvelopeBase,
       templateType: z.literal(NOTIFICATION_TEMPLATE_TYPES.TICKET_E_TICKETS),
       data: ticketEmailJobDataSchema,
+    }),
+    z.strictObject({
+      ...notificationEnvelopeBase,
+      templateType: z.literal(NOTIFICATION_TEMPLATE_TYPES.BOOKING_LOOKUP_OTP),
+      data: bookingLookupOtpJobDataSchema,
     }),
     z.strictObject({
       ...notificationEnvelopeBase,

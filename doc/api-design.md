@@ -20,6 +20,8 @@ booking-code/OTP lookup, cancellation, check-in,
 reports and the LLM assistant are separate contracts. This document includes the
 interfaces that the scoped screens use to enter or recover from those adjacent
 flows. Configuration of providers and implementation belong to their respective work.
+The [#44 supplement](#66-booking-lookup-ticket-detail-and-cancellation-44)
+records the approved self-service booking contracts for implementation.
 
 | Source | Application |
 | --- | --- |
@@ -724,6 +726,124 @@ while visible. Pause background polling. Refresh on focus and periodically
 while visible to recover a missed final delta. Throttle feed connections and close subscriptions to
 showtimes that leave public visibility. [AD-05 and §6.4](system-architecture.md#64-seat-synchronization-and-isolated-seat--couple-seat-concurrency)
 
+### 6.6 Booking lookup, ticket detail and cancellation (#44)
+
+**Team approved.** This supplement covers `T-044-01`,
+`SCR-BKG-06/07/08` and `UC-14/15`. All paths use the Core `/api/v1` prefix.
+`BKG-04` keeps its existing checkout projection, including ticket count and
+email status. Use this supplement to define the additional operations before
+implementing them.
+
+| ID | Method and path | Authority and success |
+| --- | --- | --- |
+| `BKG-09` | `POST /booking-lookup` | Public code lookup. `200 BookingLookupSummary`. |
+| `BKG-10` | `POST /booking-lookup/challenges` | Public booking code and send limits. `202 BookingOtpChallenge` after Core commits the challenge and email intent. |
+| `BKG-11` | `POST /booking-lookup/challenges/verify` | Current challenge and OTP. `200 BookingAccessGrant` after atomic redemption. |
+| `BKG-12` | `GET /bookings/{bookingId}/detail` | Customer owner, booking-scoped OTP proof, or a live `guest_checkout` grant for the same confirmed Guest booking. `200 AuthorizedBookingDetail`. |
+| `BKG-13` | `POST /bookings/{bookingId}/cancel` | Customer owner or booking-scoped OTP proof, plus `Idempotency-Key` and explicit whole-booking confirmation. `200 BookingCancellation` after commit or authorized replay. |
+
+```text
+BookingCodeInput = {bookingCode: string}
+BookingLookupSummary = {movieTitle: string, cinemaName: string, scheduledStart: Instant,
+                        status: enum(pending, confirmed, expired, cancelled)}
+BookingOtpChallenge = {challengeId: Id, expiresAt: Instant, resendAvailableAt: Instant}
+BookingOtpVerification = {challengeId: Id, otp: string}
+BookingAccessGrant = {bookingId: Id, bookingAccessToken: string, expiresAt: Instant}
+RefundStatus = enum(none, required, completed)
+CancellationEligibility = {eligible: boolean,
+                           reason: Nullable<enum(BOOKING_NOT_CONFIRMED, SHOWTIME_CLOSED, TICKET_CHECKED_IN)>}
+AuthorizedTicket = {ticketId: Id, seatLabels: string[], seatType: enum(regular, vip, couple),
+                    status: enum(valid, checked_in, cancelled), qrPayload?: string}
+AuthorizedBookingDetail = {bookingId: Id, bookingCode: string, status: BookingLookupSummary.status,
+                           movieTitle: string, cinemaName: string, roomName: string,
+                           scheduledStart: Instant, format: enum(2d, 3d, imax), durationMinutes: integer,
+                           maskedName: Nullable<string>, maskedEmail: Nullable<string>,
+                           seats: {seatLabels: string[], seatType: enum(regular, vip, couple), amountVnd: VND}[],
+                           concessions: {name: string, quantity: integer, unitPriceVnd: VND}[],
+                           totalVnd: VND, tickets: AuthorizedTicket[],
+                           emailStatus: enum(not_queued, queued, submitted, failed, unknown),
+                           cancellation: CancellationEligibility, refundStatus: RefundStatus}
+BookingCancellation = {bookingId: Id, status: "cancelled", cancelledAt: Instant,
+                       refundStatus: enum(required, completed)}
+```
+
+**Validation and privacy.** Use the common error envelope and set
+`Cache-Control: no-store` on browser responses. Reject unknown request
+fields. Trim the booking code and require 1–32 ASCII letters, digits or hyphens.
+Compare with the stored code, including the existing hyphenless UUID format.
+Amounts ending in `Vnd` are nonnegative safe integers in VND. Require UUID path and
+challenge IDs and a six-digit OTP string, allowing leading zeroes.
+`BKG-09` and `BKG-10` return `404 RESOURCE_NOT_FOUND` for an unknown code.
+`BKG-11` uses the same `422 VALIDATION_ERROR` for unknown, invalid, expired, used
+or replaced proof. Report a limit with `429 RATE_LIMIT_EXCEEDED` and
+`Retry-After`. Apply the limits per BR-103 across challenge replacements,
+including the five failed attempts per booking in ten minutes, the 60-second
+resend cooldown and five sends per booking per hour. Apply the public lookup
+and proof IP limits too. Treat equality with the database-clock deadline as
+expiry. Keep booking codes, proofs and QR payloads out of URLs and logs.
+
+**OTP delivery.** Send `NotificationEnvelope<BookingLookupOtp>` through
+`S2S-06`, using `templateType: booking_lookup_otp` and
+`data: {challengeId: Id, otp: string}`. The envelope recipient comes from the
+stored booking email. Commit the challenge and encrypted Core outbox intent
+together. A newly issued challenge gets a new `deliveryId`. Transport retries
+reuse that ID, with `sendBefore` equal to the OTP expiry. Notification accepts
+the existing service-authenticated envelope with `202`. Core consumes the OTP
+once and returns a separate 10-minute grant for that booking. The SPA keeps
+the grant in memory and sends `X-Booking-Access`.
+
+**Protected reads.** Use separate credential paths for Customer ownership and
+code-based Guest or Customer access. The SPA sends only the
+credential for the selected path. A request with both explicit credentials
+returns `400 BAD_REQUEST`; Core never falls back from a failed credential.
+When neither explicit credential is supplied, `BKG-12` may use the checkout
+cookie only for a matching, unexpired grant and a confirmed Guest booking.
+Reading detail does not extend the existing grant. If the grant is unavailable,
+send the Guest to booking lookup and OTP verification. The cookie does not
+authorize cancellation, and a cancellation eligibility hint does not confer
+that permission.
+Use `404 RESOURCE_NOT_FOUND` for missing/outside-scope bookings; apply the
+common `401` and `403` rules to account credentials and roles. Remove cached
+private detail on lost authority. Return the booked showtime's `format` and
+`durationMinutes` from its stored `scheduledEnd - scheduledStart` interval.
+Each retained seat selection includes its `seatType` and price. Return only
+masked recipient name and email, with `null` where the corresponding value is
+unavailable. Omit `qrPayload` unless the booking is confirmed
+and the ticket is valid. A Couple selection has one ticket and both seat labels.
+The checkout and code paths follow FR-06/08/09, SEC-03/08, BR-29/102
+and the authorized checkout entry in `SCR-BKG-07`. Access through a booking
+code always requires current OTP proof before QR disclosure.
+
+**Cancellation and refund.** Accept exactly `{ "confirm": true }`. Apply §2.1
+key validation and scope the key to the verified actor path and booking.
+Current authorization is required for replay. Identical replay and another
+authorized request for an already cancelled booking return the current
+cancellation and refund snapshot. Return `409 IDEMPOTENCY_CONFLICT` for a
+different command under the same scoped key. A still-running identical
+request can return `409 OPERATION_PENDING` with a retry delay. A UI eligibility
+hint never replaces the transaction recheck.
+
+Use the shared Core lock order `showtimes → bookings → showtime_seats → tickets`.
+Under those locks, require a confirmed booking, `on_sale`, database time
+strictly before scheduled start and zero checked-in tickets. Use
+`409 SHOWTIME_CLOSED` for time or lifecycle closure, and `409 CONFLICT` for
+ineligible booking or check-in state. The winning transaction invalidates all
+tickets, releases seats, retains the booked pricing snapshot and records one
+outbox refund obligation for the full verified confirming payment. Seat
+updates are published only after commit. Reuse `payment_compensation.required`
+with `kind: refund` and `reason: user_cancellation` through `S2S-03/04`.
+An unresolved or retryable result stays `required`. Core applies verified
+`payment_compensation_result` through `S2S-05` before the detail reads
+`completed`. `SCR-BKG-08` is the confirmation dialog on the detail screen.
+For this whole-booking cancellation, the verified confirming payment equals the
+locked `totalVnd`. The UI uses that amount in the confirmation dialog and when
+displaying a `required` or `completed` refund. The amount alone does not prove
+completion.
+
+References are BR-29/36–42/102–103, DEC-07/10, G-07,
+[Architecture §6.3](system-architecture.md#63-lookup-cancellation-compensation-and-check-in)
+and [Database Design §5.2](database-design.md#52-transaction--concurrency-control-protocol-in-core_db-proposed--ad-02-43).
+
 ## 7. Service-to-service and external contracts
 
 Payment owns execution outcomes, Core owns booking state and Notification
@@ -813,6 +933,9 @@ TicketEmail = {bookingId: Id, bookingCode: string, movieTitle: string,
 EmailChangeConfirmation = {confirmationUrl: string, mailbox: enum(current, proposed)}
 CredentialChangeNotice = {change: "email_changed", changedAt: Instant}
 ```
+
+The #44 `booking_lookup_otp` template uses the same
+`NotificationEnvelope` and is specified in §6.6.
 
 | Message | Producer → consumer | Idempotency and effects |
 | --- | --- | --- |
@@ -915,15 +1038,18 @@ Count each method/path pair once even when several screens or roles reuse it.
 | Core browser API — Admin | 29 |
 | Core browser API — Showtime operations | 6 |
 | Core browser API — Reservations, checkout and result | 8 |
-| **Core browser API subtotal** | **53** |
+| Core browser API — Booking lookup, detail and cancellation (#44) | 5 |
+| **Core browser API subtotal** | **58** |
 | Private HTTP — Payment (4), Core (1), Notification (2) | 7 |
 | External HTTP inbound — Payment VNPAY IPN | 1 |
-| **HTTP inventory total** | **61** |
+| **HTTP inventory total** | **66** |
 
 The Core seat feed adds one WebSocket interface. The inherited Notification job
 intake is counted once because this contract extends it. The six reused #20
 authentication operations, health probes and outbound provider APIs are outside
 the count.
+The original #22 baseline covers 56 HTTP operations. The five #44 browser
+operations in §6.6 reuse `S2S-03/04/05/06`, which are counted once.
 
 ## 9. Dependencies and failure coverage
 
@@ -2336,3 +2462,95 @@ After version 15 commits, Core emits the availability change.
 ```json
 {"type":"seatAvailabilityChanged","showtimeId":"00000000-0000-4000-8000-000000000005","seatVersion":"15","changes":[{"unitId":"00000000-0000-4000-8000-000000000008","status":"held"}]}
 ```
+
+### 11.9 Booking lookup, ticket detail and cancellation examples (#44)
+
+These examples follow the approved contracts in §6.6. JSON proof, grant and QR strings
+are illustrative test values.
+
+#### BKG-09 — `POST /booking-lookup`
+
+```json
+{"bookingCode":"18dfb28ec45e4be091e19e649b871bb1"}
+```
+
+`200` returns the public projection.
+
+```json
+{"movieTitle":"River","cinemaName":"Riverside","scheduledStart":"2026-12-26T12:00:00Z","status":"confirmed"}
+```
+
+An unknown code returns `404 RESOURCE_NOT_FOUND`. A malformed code returns
+`422 VALIDATION_ERROR`.
+
+#### BKG-10 — `POST /booking-lookup/challenges`
+
+Send the same `BookingCodeInput` as `BKG-09`. `202` after durable acceptance.
+
+```json
+{"challengeId":"00000000-0000-4000-8000-000000000021","expiresAt":"2026-12-26T10:10:00Z","resendAvailableAt":"2026-12-26T10:01:00Z"}
+```
+
+Example internal `S2S-06` envelope for that issuance.
+
+```json
+{"deliveryId":"00000000-0000-4000-8000-000000000022","templateType":"booking_lookup_otp","recipientEmail":"an@example.test","sendBefore":"2026-12-26T10:10:00Z","data":{"challengeId":"00000000-0000-4000-8000-000000000021","otp":"012345"}}
+```
+
+A resend during cooldown returns `429 RATE_LIMIT_EXCEEDED` with
+`Retry-After`. A replacement accepted after cooldown revokes the unused OTP.
+
+#### BKG-11 — `POST /booking-lookup/challenges/verify`
+
+```json
+{"challengeId":"00000000-0000-4000-8000-000000000021","otp":"012345"}
+```
+
+`200` after successful single-use verification at 10:02 UTC.
+
+```json
+{"bookingId":"00000000-0000-4000-8000-000000000006","bookingAccessToken":"<booking access grant>","expiresAt":"2026-12-26T10:12:00Z"}
+```
+
+Invalid, expired, replaced and reused proof share the safe
+`422 VALIDATION_ERROR` response. An exhausted attempt budget returns
+`429 RATE_LIMIT_EXCEEDED`.
+
+#### BKG-12 — `GET /bookings/{bookingId}/detail`
+
+Use the owner bearer, `X-Booking-Access`, or a live checkout grant matching
+the confirmed Guest path booking. `200` example for a confirmed Couple booking.
+
+```json
+{"bookingId":"00000000-0000-4000-8000-000000000006","bookingCode":"18dfb28ec45e4be091e19e649b871bb1","status":"confirmed","movieTitle":"River","cinemaName":"Riverside","roomName":"Room 1","scheduledStart":"2026-12-26T12:00:00Z","format":"2d","durationMinutes":131,"maskedName":"N*** V***","maskedEmail":"a***@example.test","seats":[{"seatLabels":["C5","C6"],"seatType":"couple","amountVnd":200000}],"concessions":[{"name":"Popcorn combo","quantity":1,"unitPriceVnd":65000}],"totalVnd":265000,"tickets":[{"ticketId":"00000000-0000-4000-8000-000000000016","seatLabels":["C5","C6"],"seatType":"couple","status":"valid","qrPayload":"<issued ticket QR>"}],"emailStatus":"submitted","cancellation":{"eligible":true,"reason":null},"refundStatus":"none"}
+```
+
+Wrong-booking or expired proof returns `404 RESOURCE_NOT_FOUND`. A
+cancelled booking can still return authorized detail, with cancelled tickets
+and no `qrPayload`. The same booking after whole cancellation, while the
+265000 VND refund is outstanding:
+
+```json
+{"bookingId":"00000000-0000-4000-8000-000000000006","bookingCode":"18dfb28ec45e4be091e19e649b871bb1","status":"cancelled","movieTitle":"River","cinemaName":"Riverside","roomName":"Room 1","scheduledStart":"2026-12-26T12:00:00Z","format":"2d","durationMinutes":131,"maskedName":"N*** V***","maskedEmail":"a***@example.test","seats":[{"seatLabels":["C5","C6"],"seatType":"couple","amountVnd":200000}],"concessions":[{"name":"Popcorn combo","quantity":1,"unitPriceVnd":65000}],"totalVnd":265000,"tickets":[{"ticketId":"00000000-0000-4000-8000-000000000016","seatLabels":["C5","C6"],"seatType":"couple","status":"cancelled"}],"emailStatus":"submitted","cancellation":{"eligible":false,"reason":"BOOKING_NOT_CONFIRMED"},"refundStatus":"required"}
+```
+
+#### BKG-13 — `POST /bookings/{bookingId}/cancel`
+
+Use the owner bearer or `X-Booking-Access` and `Idempotency-Key`.
+
+```json
+{"confirm":true}
+```
+
+`200` when cancellation commits.
+
+```json
+{"bookingId":"00000000-0000-4000-8000-000000000006","status":"cancelled","cancelledAt":"2026-12-26T10:04:00Z","refundStatus":"required"}
+```
+
+An authorized replay after verified refund returns the same booking and
+cancellation time with `refundStatus: completed`. A changed request under
+the same key returns `409 IDEMPOTENCY_CONFLICT`. If check-in wins the race,
+return `409 CONFLICT` and leave the booking, seats and refund unchanged.
+If the time reaches the scheduled start or sales close, return
+`409 SHOWTIME_CLOSED`.
