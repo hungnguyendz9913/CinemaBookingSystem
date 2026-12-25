@@ -1,4 +1,4 @@
-import { S2S_CONTRACTS } from "@cinema-booking-system/shared/contracts";
+import { NOTIFICATION_TEMPLATE_TYPES, S2S_CONTRACTS } from "@cinema-booking-system/shared/contracts";
 import { createOutboxRepository } from "../repositories/outbox-repository.js";
 import {
   decryptOutboxSecret,
@@ -53,7 +53,7 @@ function classifyHttpStatus(status) {
 /**
  * Assemble an S2S-06 notification job body from decrypted outbox secret data.
  * Supports generalized multi-template `{ recipientEmail, data }` secrets as well as
- * legacy #20 `email_verification` `{ recipientEmail, fullName, verificationUrl }` rows.
+ * legacy verification and invitation rows with a top-level proof URL.
  * @param {{ operation_id: string, payload: Record<string, any> }} row
  * @param {Record<string, any>} secret
  */
@@ -63,7 +63,9 @@ export function buildNotificationJobBody(row, secret) {
       ? secret.data
       : {
           fullName: secret.fullName,
-          verificationUrl: secret.verificationUrl,
+          ...(row.payload.templateType === NOTIFICATION_TEMPLATE_TYPES.OPERATIONAL_INVITATION
+            ? { activationUrl: secret.verificationUrl }
+            : { verificationUrl: secret.verificationUrl }),
           expiresInHours: row.payload.expiresInHours,
         };
 

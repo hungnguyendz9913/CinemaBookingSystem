@@ -233,6 +233,7 @@ export const S2S_CONTRACTS = Object.freeze({
   PAYMENT_WRITE_SCOPE: "payment:write",
   MAX_JWT_TTL_SECONDS: 60,
   EMAIL_VERIFICATION_EVENT_TYPE: "email_verification.requested",
+  OPERATIONAL_INVITATION_EVENT_TYPE: "operational_invitation.requested",
   TICKET_E_TICKETS_EVENT_TYPE: "ticket_e_tickets.requested",
   EMAIL_CHANGE_CONFIRMATION_EVENT_TYPE:
     "email_change_confirmation.requested",

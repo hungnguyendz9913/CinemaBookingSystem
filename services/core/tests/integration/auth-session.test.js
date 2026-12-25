@@ -677,13 +677,14 @@ describe("Core session authentication, single-use refresh rotation, logout & Ope
     let pausedOnce = false;
     const coordinatedRepo = {
       ...baseRepo,
-      async findUserById(conn, userId) {
+      async findUserById(conn, userId, lock) {
+        const user = await baseRepo.findUserById(conn, userId, lock);
         if (!pausedOnce) {
           pausedOnce = true;
           signalConsumed();
           await allowInsert;
         }
-        return baseRepo.findUserById(conn, userId);
+        return user;
       },
     };
 
@@ -770,19 +771,17 @@ describe("Core session authentication, single-use refresh rotation, logout & Ope
       repository: coordinatedRepo,
     });
 
-    // Start valid refresh(T1) and pause right before inserting T2
+    // Start valid refresh(T1) and pause once it holds the account lock.
     const refreshT1Promise = sessionService.refresh({ rawRefreshToken: token1 });
     await consumedReached;
 
     // Concurrently replay rotated token0 -> triggers family reuse revocation
     const replayT0Promise = sessionService.refresh({ rawRefreshToken: token0 });
+    const outcomes = Promise.allSettled([refreshT1Promise, replayT0Promise]);
     await new Promise((resolve) => setTimeout(resolve, 60));
     releaseInsert();
 
-    const [refreshOutcome, replayOutcome] = await Promise.allSettled([
-      refreshT1Promise,
-      replayT0Promise,
-    ]);
+    const [refreshOutcome, replayOutcome] = await outcomes;
     expect(replayOutcome.status).toBe("rejected");
     if (replayOutcome.status === "rejected") {
       expect(replayOutcome.reason).toMatchObject({

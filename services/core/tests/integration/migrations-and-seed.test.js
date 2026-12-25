@@ -90,8 +90,12 @@ describe("Core DB migrations, seed idempotency & schema constraints", () => {
         "staff",
       ]);
 
-      const clusters = await db("cinema_clusters").select("id");
-      expect(clusters).toHaveLength(2);
+      const demoClusterIds = DEMO_CLUSTERS.map(({ id }) => id).sort();
+      const clusters = await db("cinema_clusters")
+        .whereIn("name", DEMO_CLUSTERS.map(({ name }) => name))
+        .select("id")
+        .orderBy("id");
+      expect(clusters.map(({ id }) => id)).toEqual(demoClusterIds);
 
       const users = await db("users")
         .whereIn("email", [

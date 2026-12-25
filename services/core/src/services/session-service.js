@@ -218,13 +218,17 @@ export function createSessionService({
         config.REFRESH_TOKEN_PEPPER,
       );
 
-      await repo.insertRefreshToken(db, {
-        userId: user.id,
-        familyId,
-        tokenHash,
+      const liveUser = await db.transaction(async (trx) => {
+        const current = await repo.findUserById(trx, user.id, true);
+        if (!current?.email_verified_at || current.password_hash !== user.password_hash || current.email !== user.email) {
+          throw invalidCredentialsError();
+        }
+        if (current.is_locked) throw accountLockedError();
+        await repo.insertRefreshToken(trx, { userId: current.id, familyId, tokenHash });
+        return current;
       });
 
-      return buildSessionResult({ user, refreshToken });
+      return buildSessionResult({ user: liveUser, refreshToken });
     },
 
     /**
@@ -249,6 +253,8 @@ export function createSessionService({
           return { status: /** @type {const} */ ("invalid") };
         }
 
+        // Match account edits: take the user lock before any refresh-family mutation.
+        const user = await repo.findUserById(trx, existing.user_id, true);
         // Serialize rotation and family revocation across concurrent transactions on this family.
         await repo.lockRefreshFamily(trx, existing.family_id);
 
@@ -267,7 +273,6 @@ export function createSessionService({
         );
 
         if (consumed) {
-          const user = await repo.findUserById(trx, consumed.user_id);
           if (!user || !user.email_verified_at) {
             await repo.revokeRefreshFamily(
               trx,

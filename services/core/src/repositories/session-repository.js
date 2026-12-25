@@ -33,12 +33,12 @@ export function createSessionRepository(db) {
      * Read live user account state inside a transaction (BR-101).
      * @param {import("knex").Knex | import("knex").Knex.Transaction} conn
      * @param {string} userId
+     * @param {boolean} [lock]
      */
-    async findUserById(conn, userId) {
-      const row = await conn("users")
-        .select(USER_AUTH_COLUMNS)
-        .where({ id: userId })
-        .first();
+    async findUserById(conn, userId, lock = false) {
+      const query = conn("users").select(USER_AUTH_COLUMNS).where({ id: userId });
+      if (lock) query.forNoKeyUpdate();
+      const row = await query.first();
       return row ?? null;
     },
 
