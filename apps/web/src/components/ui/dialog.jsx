@@ -14,6 +14,8 @@ const FOCUSABLE_SELECTOR =
  *   description?: string,
  *   disableClose?: boolean,
  *   className?: string,
+ *   bodyClassName?: string,
+ *   initialFocusRef?: import("react").RefObject<HTMLElement | null>,
  *   children?: import("react").ReactNode,
  *   footer?: import("react").ReactNode,
  * }} props
@@ -25,6 +27,8 @@ export function Dialog({
   description,
   disableClose = false,
   className,
+  bodyClassName,
+  initialFocusRef,
   children,
   footer,
 }) {
@@ -45,7 +49,9 @@ export function Dialog({
     const focusables = panel
       ? Array.from(panel.querySelectorAll(FOCUSABLE_SELECTOR))
       : [];
-    if (focusables[0] instanceof HTMLElement) {
+    if (initialFocusRef?.current) {
+      initialFocusRef.current.focus();
+    } else if (focusables[0] instanceof HTMLElement) {
       focusables[0].focus();
     } else if (panel instanceof HTMLElement) {
       panel.focus();
@@ -88,7 +94,7 @@ export function Dialog({
         previousFocusRef.current.focus();
       }
     };
-  }, [open, disableClose, onClose]);
+  }, [open, disableClose, initialFocusRef, onClose]);
 
   if (!open) {
     return null;
@@ -132,7 +138,7 @@ export function Dialog({
           )}
         </div>
 
-        {children && <div className="mt-4">{children}</div>}
+        {children && <div className={cn("mt-4", bodyClassName)}>{children}</div>}
 
         {footer && (
           <div className="mt-6 flex flex-wrap items-center justify-end gap-3">

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { AuthSessionProvider, useAuthSession } from "../../src/features/auth/auth-context.jsx";
@@ -24,6 +25,14 @@ const detail = {
     { ticketId: ticketIds[1], seatLabels: ["C1", "C2"], seatType: "couple", status: "valid", qrPayload: "qr-couple" },
   ],
 };
+const cancellation = { bookingId, status: "cancelled", cancelledAt: "2026-12-29T10:04:00Z", refundStatus: "required" };
+const cancelledDetail = { ...detail, status: "cancelled", cancellation: { eligible: false, reason: "BOOKING_NOT_CONFIRMED" } };
+const refreshDetail = () => fireEvent.click(screen.getByRole("button", { name: "Làm mới trạng thái" }));
+
+async function confirmCancellation() {
+  const dialog = await openCancellation();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Xác nhận hủy đặt vé" }));
+}
 
 function ChangeAccount() {
   const { setAuthenticatedSession } = useAuthSession();
@@ -44,6 +53,194 @@ function mount(fetchImpl, { state = auth(), entry = detailPath } = {}) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+async function openCancellation() {
+  const trigger = await screen.findByRole("button", { name: "Hủy đặt vé" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  return screen.getByRole("dialog", { name: "Xác nhận hủy đặt vé" });
+}
+
+it("shows the whole locked booking in an accessible confirmation and dismisses without writing", async () => {
+  const api = vi.fn().mockResolvedValueOnce(Response.json(detail));
+  mount(api);
+  const dialog = await openCancellation();
+  expect(within(dialog).getByText(/CBS-8F4K2M/)).toBeVisible();
+  expect(within(dialog).getByText(/Đêm Mưa/)).toBeVisible();
+  expect(within(dialog).getByText(/C1, C2/)).toBeVisible();
+  expect(within(dialog).getByText(/1× Combo Bắp Ngọt/)).toBeVisible();
+  expect(within(dialog).getByText(/265\.000/)).toBeVisible();
+  const safeAction = within(dialog).getByRole("button", { name: "Giữ đặt chỗ" });
+  expect(safeAction).toHaveFocus();
+  await userEvent.tab({ shift: true });
+  expect(within(dialog).getByRole("list", { name: "Ghế và bắp nước trong đơn" })).toHaveFocus();
+  await userEvent.tab({ shift: true });
+  expect(within(dialog).getByRole("button", { name: "Xác nhận hủy đặt vé" })).toHaveFocus();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(dialog).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Hủy đặt vé" })).toHaveFocus();
+  const reopened = await openCancellation();
+  fireEvent.click(within(reopened).getByRole("button", { name: "Giữ đặt chỗ" }));
+  expect(reopened).not.toBeInTheDocument();
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
+it("routes an eligible checkout-cookie visitor to verification without carrying the code", async () => {
+  const api = vi.fn().mockResolvedValueOnce(Response.json(detail));
+  mount(api, { state: guest });
+  expect(await screen.findByRole("link", { name: "Xác minh để hủy đặt vé" })).toHaveAttribute("href", "/booking-lookup");
+  expect(screen.queryByRole("button", { name: "Hủy đặt vé" })).not.toBeInTheDocument();
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
+it("does not offer a destructive action when Core reports ineligibility", async () => {
+  mount(vi.fn().mockResolvedValueOnce(Response.json({ ...detail, cancellation: { eligible: false, reason: "SHOWTIME_CLOSED" } })));
+  await screen.findByRole("heading", { name: /CBS-8F4K2M/ });
+  expect(screen.queryByRole("button", { name: "Hủy đặt vé" })).not.toBeInTheDocument();
+});
+
+it("sends one owner mutation and immediately invalidates QR while the status read is still outstanding", async () => {
+  let finishPost;
+  let finishRead;
+  const api = vi.fn().mockResolvedValueOnce(Response.json(detail))
+    .mockImplementationOnce(() => new Promise((resolve) => { finishPost = resolve; }))
+    .mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
+  mount(api);
+  const confirm = within(await openCancellation()).getByRole("button", { name: "Xác nhận hủy đặt vé" });
+  act(() => { confirm.click(); confirm.click(); });
+  expect(api).toHaveBeenCalledTimes(2);
+  expect(api.mock.calls[1]).toMatchObject([`/api/v1${detailPath}/cancel`, {
+    method: "POST", credentials: "omit", cache: "no-store", body: '{"confirm":true}',
+    headers: { Authorization: "Bearer owner-bearer", "Idempotency-Key": expect.any(String) },
+  }]);
+  expect(api.mock.calls[1][1].headers).not.toHaveProperty("X-Booking-Access");
+  expect(screen.getByText(/Đang xử lý yêu cầu hủy/)).toBeVisible();
+  await act(async () => finishPost(Response.json(cancellation)));
+  expect(api.mock.calls[2][1].method).toBe("GET");
+  expect(screen.getByRole("heading", { name: /CBS-8F4K2M/ })).toHaveFocus();
+  expect(screen.queryAllByRole("img", { name: /mã qr/i })).toHaveLength(0);
+  expect(screen.getByText(/TK-couple-02/)).toBeVisible();
+  expect(screen.getAllByText(/265\.000/).length).toBeGreaterThan(0);
+  expect(screen.getByText(/Đang chờ xác minh hoàn tiền/)).toBeVisible();
+  await act(async () => finishRead(Response.json({}, { status: 503 })));
+  expect(screen.getByText(/Không thể làm mới trạng thái/)).toBeVisible();
+  expect(screen.getByText(/Đang chờ xác minh hoàn tiền/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Hủy đặt vé" })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["a lost response", () => Promise.reject(new DOMException("Timed out", "TimeoutError"))],
+  ["an invalid success", () => Promise.resolve(Response.json({ ...cancellation, bookingId: "wrong" }))],
+  ["a non-ISO receipt date", () => Promise.resolve(Response.json({ ...cancellation, cancelledAt: "2026" }))],
+  ["a server outage", () => Promise.resolve(Response.json({}, { status: 503 }))],
+  ["an operation pending", () => Promise.resolve(Response.json({ code: "OPERATION_PENDING" }, { status: 409, headers: { "Retry-After": "1" } }))],
+])("reconciles %s before offering an explicit same-key retry", async (_failure, respond) => {
+  const api = vi.fn().mockResolvedValueOnce(Response.json(detail)).mockImplementationOnce(respond)
+    .mockResolvedValueOnce(Response.json(detail)).mockResolvedValueOnce(Response.json(cancellation))
+    .mockResolvedValueOnce(Response.json({ ...cancelledDetail, refundStatus: "required" }));
+  mount(api);
+  await confirmCancellation();
+  const retry = await screen.findByRole("button", { name: "Gửi lại yêu cầu hủy" });
+  expect(api.mock.calls.map(([, options]) => options.method)).toEqual(["GET", "POST", "GET"]);
+  expect(screen.queryByRole("button", { name: "Hủy đặt vé" })).not.toBeInTheDocument();
+  if (_failure === "an operation pending") expect(retry).toBeDisabled();
+  await waitFor(() => expect(retry).toBeEnabled());
+  fireEvent.click(retry);
+  await screen.findByText(/Toàn bộ vé điện tử/);
+  expect(api.mock.calls[3][1].headers["Idempotency-Key"]).toBe(api.mock.calls[1][1].headers["Idempotency-Key"]);
+});
+
+it("blocks replay after a failed read and settles a later cancelled read without sending again", async () => {
+  const api = vi.fn().mockResolvedValueOnce(Response.json(detail)).mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValueOnce(Response.json({}, { status: 503 })).mockResolvedValueOnce(Response.json(cancelledDetail));
+  mount(api);
+  await confirmCancellation();
+  await screen.findByText(/Không thể làm mới trạng thái/);
+  expect(screen.queryByRole("button", { name: /Gửi lại yêu cầu hủy|^Hủy đặt vé$/ })).not.toBeInTheDocument();
+  refreshDetail();
+  await screen.findByText(/Toàn bộ vé điện tử/);
+  expect(screen.queryByText(/Trạng thái hoàn tiền giả lập/)).not.toBeInTheDocument();
+  expect(api.mock.calls.map(([, options]) => options.method)).toEqual(["GET", "POST", "GET", "GET"]);
+});
+
+it.each([
+  ["SHOWTIME_CLOSED", "SHOWTIME_CLOSED", /Suất chiếu đã đóng/],
+  ["CONFLICT", "TICKET_CHECKED_IN", /không còn đủ điều kiện hủy/],
+  ["IDEMPOTENCY_CONFLICT", "BOOKING_NOT_CONFIRMED", /xung đột với một yêu cầu trước đó/],
+])("refreshes a definitive %s refusal and respects Core eligibility", async (code, reason, message) => {
+  const api = vi.fn().mockResolvedValueOnce(Response.json(detail))
+    .mockResolvedValueOnce(Response.json({ code }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...detail, cancellation: { eligible: false, reason } }));
+  mount(api);
+  await confirmCancellation();
+  expect(await screen.findByText(message)).toBeVisible();
+  await waitFor(() => expect(api.mock.calls.map(([, options]) => options.method)).toEqual(["GET", "POST", "GET"]));
+  expect(screen.queryByRole("button", { name: /Gửi lại yêu cầu hủy|^Hủy đặt vé$/ })).not.toBeInTheDocument();
+});
+
+it("honors a rate limit before a fresh confirmation issues a new key", async () => {
+  const api = vi.fn().mockResolvedValueOnce(Response.json(detail))
+    .mockResolvedValueOnce(Response.json({}, { status: 429, headers: { "Retry-After": "1" } }))
+    .mockResolvedValueOnce(Response.json(detail)).mockResolvedValueOnce(Response.json(cancellation))
+    .mockResolvedValueOnce(Response.json(cancelledDetail));
+  mount(api);
+  await confirmCancellation();
+  await screen.findByText(/quá nhiều yêu cầu hủy/);
+  const action = screen.getByRole("button", { name: "Hủy đặt vé" });
+  expect(action).toBeDisabled();
+  await waitFor(() => expect(action).toBeEnabled());
+  await confirmCancellation();
+  await screen.findByText(/Toàn bộ vé điện tử/);
+  expect(api.mock.calls[3][1].headers["Idempotency-Key"]).not.toBe(api.mock.calls[1][1].headers["Idempotency-Key"]);
+});
+
+it.each([401, 403, 404])("disposes private state after a denied cancellation (%s)", async (status) => {
+  const api = vi.fn().mockResolvedValueOnce(Response.json(detail)).mockResolvedValueOnce(Response.json({}, { status }));
+  mount(api);
+  await confirmCancellation();
+  await screen.findByText(/Xác minh lại để xem đặt chỗ/);
+  expect(screen.queryByText(/CBS-8F4K2M|TK-couple-02/)).not.toBeInTheDocument();
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
+it("aborts the mutation and ignores a late success after an account change", async () => {
+  let settle;
+  const api = vi.fn().mockResolvedValueOnce(Response.json(detail))
+    .mockImplementationOnce(() => new Promise((resolve) => { settle = resolve; }))
+    .mockResolvedValueOnce(Response.json({}, { status: 404 }));
+  mount(api);
+  await confirmCancellation();
+  fireEvent.click(screen.getByRole("button", { name: "Đổi tài khoản" }));
+  await screen.findByText(/Xác minh lại để xem đặt chỗ/);
+  expect(api.mock.calls[1][1].signal.aborted).toBe(true);
+  expect(api.mock.calls[2][1]).toMatchObject({ method: "GET", headers: { Authorization: "Bearer other-bearer" } });
+  await act(async () => settle(Response.json(cancellation)));
+  expect(screen.queryByText(/CBS-8F4K2M|TK-couple-02/)).not.toBeInTheDocument();
+  expect(api).toHaveBeenCalledTimes(3);
+});
+
+it("renders verified refund progress without bringing tickets or cancellation back", async () => {
+  const api = vi.fn().mockResolvedValueOnce(Response.json({ ...cancelledDetail, refundStatus: "required" }))
+    .mockResolvedValueOnce(Response.json({ ...cancelledDetail, refundStatus: "completed" }))
+    .mockResolvedValueOnce(Response.json(detail))
+    .mockResolvedValueOnce(Response.json({ ...cancelledDetail, refundStatus: "required" }))
+    .mockResolvedValueOnce(Response.json({}, { status: 404 }));
+  mount(api);
+  await screen.findByText(/Đang chờ xác minh hoàn tiền/);
+  refreshDetail();
+  await screen.findByText(/Đã hoàn tiền giả lập/);
+  for (const calls of [3, 4]) {
+    refreshDetail();
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(calls));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Làm mới trạng thái" })).toBeEnabled());
+    expect(screen.getByText(/Đã hoàn tiền giả lập/)).toBeVisible();
+    expect(screen.queryAllByRole("img", { name: /mã qr/i })).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Hủy đặt vé" })).not.toBeInTheDocument();
+  }
+  refreshDetail();
+  await screen.findByText(/Xác minh lại để xem đặt chỗ/);
+  expect(screen.queryByText(/Đã hoàn tiền giả lập/)).not.toBeInTheDocument();
+});
 
 it("reads owner detail, displays the retained prices and renders only one QR for the Couple pair", async () => {
   const api = vi.fn().mockImplementation(() => Promise.resolve(Response.json(detail)));
@@ -123,10 +320,12 @@ it("uses only the OTP credential even for a signed-in customer and removes QR on
   expect(screen.getAllByRole("img", { name: /mã qr/i })).toHaveLength(2);
   expect(api.mock.calls[3][1]).toMatchObject({ credentials: "omit", headers: { "X-Booking-Access": "in-memory-proof" } });
   expect(api.mock.calls[3][1].headers).not.toHaveProperty("Authorization");
+  const dialog = await openCancellation();
   const clock = vi.spyOn(Date, "now").mockReturnValue(expiresAt);
   try {
     fireEvent(document, new Event("visibilitychange"));
     expect(await screen.findByText(/Xác minh lại để xem đặt chỗ/)).toBeVisible();
+    expect(dialog).not.toBeInTheDocument();
     expect(screen.queryAllByRole("img", { name: /mã qr/i })).toHaveLength(0);
   } finally {
     clock.mockRestore();

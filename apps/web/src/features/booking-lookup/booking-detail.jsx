@@ -7,11 +7,12 @@ import { Badge } from "../../components/ui/badge.jsx";
 import { Button } from "../../components/ui/button.jsx";
 import { Card } from "../../components/ui/card.jsx";
 import { Skeleton } from "../../components/ui/skeleton.jsx";
-import { requestJson } from "../auth/api.js";
 import { useAuthSession } from "../auth/auth-context.jsx";
 import { ElectronicTicketSection } from "../tickets/index.js";
 import { clearBookingAccess, readBookingAccess } from "./booking-access.js";
+import { CancellationAction, CancellationDialog, CancellationRefund } from "./booking-cancellation.jsx";
 import { bookingStatusLabels } from "./booking-display.js";
+import { useBookingDetail } from "./use-booking-detail.js";
 
 const bookingIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const seatTypeLabels = { regular: "Ghế thường", vip: "Ghế VIP", couple: "Ghế đôi" };
@@ -27,7 +28,7 @@ function DetailRecovery() {
   );
 }
 
-function BookingSnapshot({ booking }) {
+function BookingSnapshot({ booking, action }) {
   return (
     <Card role="region" className="min-w-0 space-y-4 p-5 sm:p-6" aria-labelledby="showtime-payment-title">
       <h2 id="showtime-payment-title" className="text-xl font-bold sm:text-2xl">Thông tin suất chiếu &amp; Thanh toán</h2>
@@ -50,55 +51,41 @@ function BookingSnapshot({ booking }) {
         <p className="text-lg font-bold">Tổng thanh toán: {formatVnd(booking.totalVnd)}</p>
         <p className="text-sm text-[var(--muted-foreground)]">Giá đã lưu tại thời điểm đặt vé</p>
       </div>
+      {booking.status === "cancelled" && <CancellationRefund refundStatus={booking.refundStatus} totalVnd={booking.totalVnd} />}
       <div className="space-y-1 border border-[var(--border-subtle)] bg-[var(--muted)] p-3 break-words">
         <h3 className="text-sm font-semibold text-[var(--muted-foreground)]">Người nhận vé</h3>
         <p>{[booking.maskedName, booking.maskedEmail].filter(Boolean).join(" • ") || "Không có thông tin người nhận"}</p>
       </div>
+      {action}
     </Card>
   );
 }
 
 function BookingDetails({ bookingId, authority, origin, onDenied }) {
-  const [result, setResult] = useState({ status: "loading", booking: null });
-  const inFlight = useRef(null);
-  const { kind, token, expiresAt } = authority;
-
-  const load = useCallback(async () => {
-    if (inFlight.current) return;
-    const controller = new AbortController();
-    inFlight.current = controller;
-    try {
-      const booking = await requestJson(`/bookings/${encodeURIComponent(bookingId)}/detail`, {
-        signal: controller.signal,
-        bookingAccessToken: kind === "otp" ? token : undefined,
-        accessToken: kind === "owner" ? token : null,
-        credentials: kind === "checkout" ? "include" : "omit",
-      });
-      if (controller.signal.aborted) return;
-      if (booking?.bookingId !== bookingId || (expiresAt && Date.parse(expiresAt) <= Date.now())) {
-        onDenied();
-        return;
-      }
-      setResult({ status: "ready", booking });
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      if ([400, 401, 403, 404, 422].includes(error.status)) onDenied();
-      else setResult({ status: "error", booking: null });
-    } finally {
-      if (inFlight.current === controller) inFlight.current = null;
-    }
-  }, [bookingId, expiresAt, kind, onDenied, token]);
-
+  const result = useBookingDetail(bookingId, authority, onDenied);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const closeDialog = useCallback(() => setDialogOpen(false), []);
+  const heading = useRef(null);
+  const moveFocusAfterSubmit = useRef(false);
   useEffect(() => {
-    const start = setTimeout(() => void load(), 0);
-    return () => {
-      clearTimeout(start);
-      inFlight.current?.abort();
-      inFlight.current = null;
-    };
-  }, [load]);
+    if (!dialogOpen && moveFocusAfterSubmit.current) {
+      heading.current?.focus();
+      moveFocusAfterSubmit.current = false;
+    }
+  }, [dialogOpen]);
+
+  function submitCancellation() {
+    if (dialogOpen) {
+      moveFocusAfterSubmit.current = true;
+      closeDialog();
+    } else {
+      heading.current?.focus();
+    }
+    void result.cancel();
+  }
 
   const booking = result.booking;
+  const { kind } = authority;
   const back = origin === "result"
     ? { to: `/checkout/${bookingId}/result`, label: "Quay lại kết quả đặt vé" }
     : origin === "history" || kind === "owner"
@@ -113,25 +100,34 @@ function BookingDetails({ bookingId, authority, origin, onDenied }) {
         </Link>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <h1 id="booking-detail-title" className="break-all text-2xl font-bold sm:text-[28px]">
+            <h1 id="booking-detail-title" ref={heading} tabIndex={-1} className="break-all text-2xl font-bold sm:text-[28px]">
               Chi tiết đặt chỗ{booking && ` ${booking.bookingCode}`}
             </h1>
             {booking && <Badge variant={booking.status === "confirmed" ? "success" : "neutral"}>{bookingStatusLabels[booking.status]}</Badge>}
           </div>
-          <Button variant="outline" className="rounded-none" loading={result.status === "loading"} loadingLabel="Đang làm mới…" onClick={() => {
-            if (inFlight.current) return;
-            setResult({ status: "loading", booking: null });
-            void load();
-          }}>
+          <Button variant="outline" className="rounded-none" loading={result.status === "loading"} loadingLabel="Đang làm mới…"
+            disabled={result.refreshingBlocked || dialogOpen} onClick={result.load}>
             <RefreshCw size={16} aria-hidden="true" /> Làm mới trạng thái
           </Button>
         </div>
       </header>
-      {result.status === "loading" && <Card aria-busy="true"><p role="status">Đang tải thông tin đặt chỗ…</p><Skeleton className="mt-3 h-24 w-full" /></Card>}
-      {result.status === "error" && <Alert variant="error">Không thể tải chi tiết đặt chỗ. Vui lòng làm mới trạng thái để thử lại.</Alert>}
+      {result.status === "loading" && !booking && <Card aria-busy="true"><p role="status">Đang tải thông tin đặt chỗ…</p><Skeleton className="mt-3 h-24 w-full" /></Card>}
+      {result.status === "error" && <Alert variant="error">Không thể làm mới trạng thái đặt chỗ. Vui lòng dùng “Làm mới trạng thái” để thử lại.</Alert>}
+      {result.submitting && <Alert variant="info">Đang xử lý yêu cầu hủy đặt vé…</Alert>}
+      {result.unverified && (
+        <Alert variant="warning" role="status">
+          <p>Kết quả hủy đang chờ xác minh. Hãy kiểm tra trạng thái đặt chỗ trước khi gửi lại yêu cầu.</p>
+          {result.showRetry && <Button variant="outline" className="mt-2 rounded-none" disabled={!result.canSubmit} onClick={submitCancellation}>
+            Gửi lại yêu cầu hủy
+          </Button>}
+        </Alert>
+      )}
+      {result.notice && <Alert variant="warning">{result.notice}</Alert>}
       {booking && (
         <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]">
-          <BookingSnapshot booking={booking} />
+          <BookingSnapshot booking={booking} action={result.eligible && !result.unverified && !result.submitting && (
+            <CancellationAction checkout={kind === "checkout"} disabled={!result.canSubmit} onOpen={() => setDialogOpen(true)} />
+          )} />
           <Card className="min-w-0 p-5 sm:p-6">
             <ElectronicTicketSection status="ready" stacked booking={{ status: booking.status, scheduledStart: booking.scheduledStart }}
               emailStatus={booking.emailStatus} tickets={booking.tickets.map((ticket) => ({
@@ -140,6 +136,8 @@ function BookingDetails({ bookingId, authority, origin, onDenied }) {
           </Card>
         </div>
       )}
+      <CancellationDialog booking={dialogOpen && result.canSubmit && kind !== "checkout" ? booking : null}
+        onClose={closeDialog} onConfirm={submitCancellation} />
     </section>
   );
 }
