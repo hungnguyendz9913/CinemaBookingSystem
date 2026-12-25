@@ -34,10 +34,12 @@ const command = arg[0] === "compose" && arg.includes("-f") ? arg.slice(arg.lastI
 const [op, sub, ...rest] = command;
 const secret = "synthetic-deploy-secret-canary";
 const id = (n) => "sha256:" + String(n).repeat(64);
+const manifest = (name) => "sha256:" + String.fromCharCode(97 + images.indexOf(name)).repeat(64);
 const print = (value) => console.log(value);
 const fail = () => { console.error(secret); process.exitCode = 1; };
 fs.appendFileSync(trace, JSON.stringify(arg) + "\n");
-if (op === "info" || (op === "compose" && sub === "version")) print("ok");
+if (op === "version") print("linux/amd64");
+else if (op === "info" || (op === "compose" && sub === "version")) print("ok");
 else if (op === "compose" && sub === "up") print("--wait-timeout");
 else if (op === "config") {
   if (settings.invalid) { fail(); return; }
@@ -54,9 +56,12 @@ else if (op === "config") {
 else if (arg[0] === "ps" && sub === "--all") print("container-postgres");
 else if (op === "inspect" && command.at(-1) === "container-postgres" && sub === "--type" && command[4].includes("Mounts")) {
   print(JSON.stringify({project:settings.wrongProject?"different":"existing",mount:"existing_pgdata"}));
+} else if (op === "inspect" && sub === "--type" && command[4].includes("ImageManifestDescriptor")) {
+  const service = command.at(-1).replace("container-", "");
+  if (!settings.noManifest) print(settings.wrongImage === service ? id(9) : manifest(service));
 } else if (op === "inspect" && sub === "--type") {
   const service = command.at(-1).replace("container-", "");
-  const digest = id(settings.wrongImage === service ? 9 : images.indexOf(service)+1);
+  const digest = id([settings.wrongImage, settings.rebuiltIndex].includes(service) ? 9 : images.indexOf(service)+1);
   print(digest + " " + (settings.unhealthy === service ? "unhealthy" : "healthy"));
 } else if (op === "pull") print("ok");
 else if (op === "build") {
@@ -68,7 +73,9 @@ else if (op === "build") {
   }
 } else if (op === "image") {
   const name = command.at(-1).replace("existing-", "");
-  print(id(name === "test/mail" ? 6 : images.indexOf(name)+1));
+  if (command.includes("--platform")) {
+    if (settings.noManifest) fail(); else print(manifest(images[Number(name.at(-1)) - 1]));
+  } else print(id(name === "test/mail" ? 6 : images.indexOf(name)+1));
 } else if (op === "up") { if (settings.failUp) fail(); }
 else if (op === "ps") {
   const service = command.at(-1);
@@ -316,10 +323,19 @@ describe("readiness and deployment evidence", () => {
       /synthetic-deploy-secret-canary/,
     );
   });
+  it("accepts an unchanged platform image after a cached rebuild changes its index digest", () => {
+    setup({ rebuiltIndex: "core" });
+    assertSuccess(deploy("--branch", "main"));
+    assert.match(
+      readFileSync(healthyRecord(), "utf8"),
+      new RegExp("^core=sha256:9{64}$", "m"),
+    );
+  });
   it.each([
     { unhealthy: "core", failUp: true },
     { missing: "notification" },
     { wrongImage: "web" },
+    { rebuiltIndex: "core", noManifest: true },
   ])(
     "retains the last healthy result on failure %j",
     (failure) => {

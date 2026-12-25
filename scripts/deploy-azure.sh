@@ -209,9 +209,25 @@ for label in "com.docker.compose.project=$project" "com.docker.compose.project.w
   check_postgres_mount "$database_ids" || fail "Existing database container belongs to a different project or volume"
 done
 
+# With the containerd image store, an image ID names an index that includes
+# build attestations. A cached rebuild can change it while the platform image
+# stays the same, and Compose then keeps the running container. Compare the
+# platform manifest in that case. Engines without this metadata use image IDs.
+platform=$(docker_run version --format '{{.Server.Os}}/{{.Server.Arch}}' 2>/dev/null) || platform=
+image_manifest() {
+  docker_run image inspect --platform "$platform" --format '{{.Id}}' "$1" 2>/dev/null || true
+}
+runs_prepared_manifest() {
+  local actual
+  [[ $2 =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
+  actual=$(docker_run inspect --type container \
+    --format '{{with .ImageManifestDescriptor}}{{.Digest}}{{end}}' "$1" 2>/dev/null) || return 1
+  [[ $actual == "$2" ]]
+}
+
 stage=image-preparation
 compose pull --policy missing mailpit >/dev/null 2>&1 || fail "Image preparation failed for mailpit"
-declare -a expected
+declare -a expected expected_manifests
 for index in "${!services[@]}"; do
   service=${services[index]}
   [[ $service != mailpit ]] || continue
@@ -221,6 +237,7 @@ for index in "${!services[@]}"; do
     fail "Cannot identify the prepared image for $service"
   [[ $image_id =~ ^sha256:[a-f0-9]{64}$ ]] || fail "Invalid prepared image ID for $service"
   expected[index]=$image_id
+  expected_manifests[index]=$(image_manifest "$image_id")
 done
 
 stage=readiness
@@ -243,8 +260,12 @@ for index in "${!services[@]}"; do
     continue
   fi
   read -r running_image container_health <<< "$status"
-  if [[ ! $running_image =~ ^sha256:[a-f0-9]{64}$ || $container_health != healthy ||
-    ( $service != mailpit && $running_image != "${expected[index]}" ) ]]; then
+  if [[ ! $running_image =~ ^sha256:[a-f0-9]{64}$ || $container_health != healthy ]]; then
+    problems+=("$service (unhealthy or unexpected image)")
+    continue
+  fi
+  if [[ $service != mailpit && $running_image != "${expected[index]}" ]] &&
+    ! runs_prepared_manifest "$container" "${expected_manifests[index]}"; then
     problems+=("$service (unhealthy or unexpected image)")
     continue
   fi

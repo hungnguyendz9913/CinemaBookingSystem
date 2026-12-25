@@ -81,6 +81,11 @@ git show "$verified_helper:scripts/deploy-azure.sh" > "$helper"
 bash "$helper" --sudo --project-name "$project" --commit "$target_sha"
 ```
 
+With Docker's containerd image store, a fully cached rebuild can give a tag a
+new index digest while its platform manifest is unchanged. Compose then keeps
+the running container. The helper accepts that container when its platform
+manifest equals the prepared one, and records the running image ID.
+
 An operator must invoke the helper again to deploy a later push. Record the
 last verified SHA, image IDs and publication URL from the actual run.
 The helper records a successful container check at
