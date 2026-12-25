@@ -14,6 +14,9 @@ describe("packages/shared notification S2S-06 and S2S-07 schemas", () => {
     expect(S2S_CONTRACTS.TICKET_E_TICKETS_EVENT_TYPE).toBe(
       "ticket_e_tickets.requested",
     );
+    expect(S2S_CONTRACTS.PASSWORD_RESET_EVENT_TYPE).toBe(
+      "password_reset.requested",
+    );
     expect(S2S_CONTRACTS.EMAIL_CHANGE_CONFIRMATION_EVENT_TYPE).toBe(
       "email_change_confirmation.requested",
     );
@@ -231,22 +234,28 @@ describe("packages/shared notification S2S-06 and S2S-07 schemas", () => {
     ).toBe(false);
   });
 
-  it("accepts credential_change_notice for email_changed and rejects unexpected proof fields", () => {
-    const parsed = sharedSchemas.createNotificationJobRequestSchema.parse({
-      deliveryId: DELIVERY_ID,
-      templateType: "credential_change_notice",
-      recipientEmail: "old@example.test",
-      userId: USER_ID,
-      sendBefore: "2026-12-26T12:00:00Z",
-      data: {
-        change: "email_changed",
+  it("accepts credential_change_notice for email_changed, password_changed, and password_reset and rejects invalid values or proof fields", () => {
+    for (const change of [
+      "email_changed",
+      "password_changed",
+      "password_reset",
+    ]) {
+      const parsed = sharedSchemas.createNotificationJobRequestSchema.parse({
+        deliveryId: DELIVERY_ID,
+        templateType: "credential_change_notice",
+        recipientEmail: "old@example.test",
+        userId: USER_ID,
+        sendBefore: "2026-12-26T12:00:00Z",
+        data: {
+          change,
+          changedAt: "2026-12-25T12:00:00Z",
+        },
+      });
+      expect(parsed.data).toEqual({
+        change,
         changedAt: "2026-12-25T12:00:00Z",
-      },
-    });
-    expect(parsed.data).toEqual({
-      change: "email_changed",
-      changedAt: "2026-12-25T12:00:00Z",
-    });
+      });
+    }
 
     expect(
       sharedSchemas.createNotificationJobRequestSchema.safeParse({
@@ -256,7 +265,21 @@ describe("packages/shared notification S2S-06 and S2S-07 schemas", () => {
         userId: USER_ID,
         sendBefore: "2026-12-26T12:00:00Z",
         data: {
-          change: "email_changed",
+          change: "password_leaked",
+          changedAt: "2026-12-25T12:00:00Z",
+        },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      sharedSchemas.createNotificationJobRequestSchema.safeParse({
+        deliveryId: DELIVERY_ID,
+        templateType: "credential_change_notice",
+        recipientEmail: "old@example.test",
+        userId: USER_ID,
+        sendBefore: "2026-12-26T12:00:00Z",
+        data: {
+          change: "password_changed",
           changedAt: "2026-12-25T12:00:00Z",
           token: "should-never-exist",
         },
@@ -264,9 +287,108 @@ describe("packages/shared notification S2S-06 and S2S-07 schemas", () => {
     ).toBe(false);
   });
 
+  it("validates passwordResetJobDataSchema and password_reset S2S-06 envelopes across >= 8 cases", () => {
+    expect(sharedSchemas.passwordResetJobDataSchema).toBeDefined();
+
+    // 1. Valid envelope via discriminated union normalizes recipientEmail
+    const validEnvelope = sharedSchemas.createNotificationJobRequestSchema.parse(
+      {
+        deliveryId: DELIVERY_ID,
+        templateType: "password_reset",
+        recipientEmail: "  Reset.User@Example.Test ",
+        userId: USER_ID,
+        sendBefore: "2026-12-25T12:30:00Z",
+        data: {
+          fullName: "Nguyễn Văn Bình",
+          resetUrl: "http://localhost:3000/reset-password#token=opaqueReset123",
+          expiresInMinutes: 30,
+        },
+      },
+    );
+    expect(validEnvelope.templateType).toBe("password_reset");
+    expect(validEnvelope.recipientEmail).toBe("reset.user@example.test");
+
+    // 2. Boundary: expiresInMinutes = 1 and 60 are accepted
+    expect(
+      sharedSchemas.passwordResetJobDataSchema.safeParse({
+        fullName: "A",
+        resetUrl: "http://localhost:3000/reset-password#token=abc",
+        expiresInMinutes: 1,
+      }).success,
+    ).toBe(true);
+    expect(
+      sharedSchemas.passwordResetJobDataSchema.safeParse({
+        fullName: "A".repeat(150),
+        resetUrl: "http://localhost:3000/reset-password#token=abc",
+        expiresInMinutes: 60,
+      }).success,
+    ).toBe(true);
+
+    // 3. Rejects empty fullName
+    expect(
+      sharedSchemas.passwordResetJobDataSchema.safeParse({
+        fullName: "",
+        resetUrl: "http://localhost:3000/reset-password#token=abc",
+        expiresInMinutes: 30,
+      }).success,
+    ).toBe(false);
+
+    // 4. Rejects fullName > 150 chars
+    expect(
+      sharedSchemas.passwordResetJobDataSchema.safeParse({
+        fullName: "A".repeat(151),
+        resetUrl: "http://localhost:3000/reset-password#token=abc",
+        expiresInMinutes: 30,
+      }).success,
+    ).toBe(false);
+
+    // 5. Rejects non-URL resetUrl
+    expect(
+      sharedSchemas.passwordResetJobDataSchema.safeParse({
+        fullName: "Nguyễn Văn Bình",
+        resetUrl: "not-a-valid-url",
+        expiresInMinutes: 30,
+      }).success,
+    ).toBe(false);
+
+    // 6. Rejects expiresInMinutes <= 0 or non-integer
+    expect(
+      sharedSchemas.passwordResetJobDataSchema.safeParse({
+        fullName: "Nguyễn Văn Bình",
+        resetUrl: "http://localhost:3000/reset-password#token=abc",
+        expiresInMinutes: 0,
+      }).success,
+    ).toBe(false);
+    expect(
+      sharedSchemas.passwordResetJobDataSchema.safeParse({
+        fullName: "Nguyễn Văn Bình",
+        resetUrl: "http://localhost:3000/reset-password#token=abc",
+        expiresInMinutes: 30.5,
+      }).success,
+    ).toBe(false);
+
+    // 7. Rejects expiresInMinutes > 60
+    expect(
+      sharedSchemas.passwordResetJobDataSchema.safeParse({
+        fullName: "Nguyễn Văn Bình",
+        resetUrl: "http://localhost:3000/reset-password#token=abc",
+        expiresInMinutes: 61,
+      }).success,
+    ).toBe(false);
+
+    // 8. Rejects unknown extra fields on data (.strictObject)
+    expect(
+      sharedSchemas.passwordResetJobDataSchema.safeParse({
+        fullName: "Nguyễn Văn Bình",
+        resetUrl: "http://localhost:3000/reset-password#token=abc",
+        expiresInMinutes: 30,
+        rawToken: "should-not-pass",
+      }).success,
+    ).toBe(false);
+  });
+
   it("rejects unapproved notification templates until their contracts are approved", () => {
     for (const templateType of [
-      "password_reset",
       "operational_invitation",
       "booking_lookup_otp",
     ]) {
