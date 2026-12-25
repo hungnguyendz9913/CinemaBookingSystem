@@ -82,6 +82,26 @@ export function createAppRoutes({ extraRoutes = [], bookingDetailRoute } = {}) {
           },
         },
         {
+          path: "forgot-password",
+          element: <GuestOnlyRoute />,
+          children: [
+            {
+              index: true,
+              lazy: async () => {
+                const mod = await import("../pages/forgot-password-page.jsx");
+                return { Component: mod.ForgotPasswordPage };
+              },
+            },
+          ],
+        },
+        {
+          path: "reset-password",
+          lazy: async () => {
+            const mod = await import("../pages/reset-password-page.jsx");
+            return { Component: mod.ResetPasswordPage };
+          },
+        },
+        {
           path: "account",
           element: <RequireAuth allowedRoles={[ROLES.CUSTOMER]} />,
           children: [
