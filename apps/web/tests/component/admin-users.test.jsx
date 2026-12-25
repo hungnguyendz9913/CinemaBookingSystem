@@ -90,6 +90,43 @@ describe("Admin user list", () => {
     );
   });
 
+  it("preserves the URL cluster filter when cluster options load asynchronously", async () => {
+    const clusterId = "cccc1111-1111-4111-8111-111111111111";
+    const cluster = { id: clusterId, name: "Quận 1", status: "active" };
+    let finishLoadingClusters = () => {};
+    const clusters = new Promise((resolve) => {
+      finishLoadingClusters = () => resolve({ items: [cluster], totalItems: 1 });
+    });
+    const requestAuthorized = vi.fn(async (path) =>
+      path.startsWith("/admin/cinema-clusters")
+        ? clusters
+        : { items: [], page: 1, pageSize: 20, totalItems: 0 },
+    );
+    const { router } = renderUsersRoute({
+      initialEntries: [`/admin/users?cinemaClusterId=${clusterId}`],
+      requestAuthorized,
+    });
+
+    const filter = await screen.findByLabelText("Cụm rạp");
+    expect(screen.queryByRole("option", { name: cluster.name })).toBeNull();
+    finishLoadingClusters();
+    await screen.findByRole("option", { name: cluster.name });
+    expect(filter).toHaveValue(clusterId);
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Tìm theo họ tên hoặc email"), "An");
+    await user.click(screen.getByRole("button", { name: "Tìm" }));
+    const params = new URLSearchParams(router.state.location.search);
+    expect(params.get("q")).toBe("An");
+    expect(params.get("cinemaClusterId")).toBe(clusterId);
+
+    await user.selectOptions(screen.getByLabelText("Cụm rạp"), "");
+    await user.click(screen.getByRole("button", { name: "Tìm" }));
+    expect(
+      new URLSearchParams(router.state.location.search).has("cinemaClusterId"),
+    ).toBe(false);
+  });
+
   it("shows an empty state when no accounts match", async () => {
     const requestAuthorized = vi
       .fn()

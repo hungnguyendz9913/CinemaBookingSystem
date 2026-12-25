@@ -51,6 +51,15 @@ export function AdminUsersPage() {
     ]),
   );
 
+  // Keep the URL selection mounted while its option label loads.
+  const clusterOptions = [...clusterNames];
+  if (cinemaClusterId && !clusterNames.has(cinemaClusterId)) {
+    clusterOptions.push([
+      cinemaClusterId,
+      venues.isPending ? "Đang tải cụm rạp…" : "Cụm rạp đã chọn",
+    ]);
+  }
+
   return (
     <section className="space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -108,7 +117,7 @@ export function AdminUsersPage() {
               defaultValue={cinemaClusterId}
             >
               <option value="">Tất cả</option>
-              {[...clusterNames].map(([id, name]) => (
+              {clusterOptions.map(([id, name]) => (
                 <option key={id} value={id}>
                   {name}
                 </option>
