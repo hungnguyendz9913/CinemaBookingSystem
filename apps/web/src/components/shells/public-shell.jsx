@@ -1,6 +1,6 @@
 import { Clapperboard, Film, LogOut, Menu, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router";
 import { ROLES } from "@cinema-booking-system/shared/contracts";
 import { useAuthSession } from "../../features/auth/auth-context.jsx";
 import { getDefaultHomeForRole } from "../../features/auth/redirect.js";
@@ -29,6 +29,10 @@ export function PublicShell({
   const { user, isAuthenticated, lastReason, logout } = useAuthSession();
   const navigate = useNavigate();
   const location = useLocation();
+  const isLookup = Boolean(useMatch("/booking-lookup"));
+  const isDetail = Boolean(useMatch("/bookings/:bookingId"));
+  const ticketLayout = isLookup || isDetail;
+  const focusedLayout = checkoutLayout || ticketLayout;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const menuButtonRef = useRef(null);
@@ -113,7 +117,7 @@ export function PublicShell({
         <div
           className={cn(
             "mx-auto flex w-full items-center justify-between gap-4 px-4 md:px-6",
-            checkoutLayout
+            focusedLayout
               ? "min-h-[72px] max-w-[1136px] xl:px-0"
               : "min-h-16 xl:px-10 2xl:px-12",
           )}
@@ -122,10 +126,10 @@ export function PublicShell({
             to="/"
             className={cn(
               "inline-flex min-h-11 items-center gap-2 rounded-lg font-bold tracking-tight text-[var(--foreground)]",
-              checkoutLayout ? "text-xl" : "text-lg",
+              focusedLayout ? "text-xl" : "text-lg",
             )}
           >
-            {checkoutLayout ? (
+            {focusedLayout ? (
               <span className="inline-flex size-9 items-center justify-center bg-[var(--primary)] text-[var(--primary-foreground)]">
                 <Clapperboard aria-hidden="true" size={18} />
               </span>
@@ -148,11 +152,11 @@ export function PublicShell({
                 to={item.to}
                 end={item.end}
                 className={
-                  checkoutLayout
+                  focusedLayout
                     ? ({ isActive }) =>
                         cn(
                           navLinkClasses({
-                            isActive: isActive || item.to === "/",
+                            isActive: isActive || (isDetail && item.to === "/booking-lookup") || (checkoutLayout && item.to === "/"),
                           }),
                           "rounded-none px-4",
                           item.to === "/sign-in" &&
@@ -302,7 +306,7 @@ export function PublicShell({
         {children ?? <Outlet />}
       </main>
 
-      {!checkoutLayout && (
+      {!focusedLayout && (
         <footer className="border-t border-[var(--border-subtle)] bg-[var(--card)] py-6 text-sm text-[var(--muted-foreground)]">
           <div className="mx-auto flex w-full flex-col gap-2 px-4 sm:flex-row sm:items-center sm:justify-between md:px-6 xl:px-10 2xl:px-12">
             <p className="font-medium text-[var(--foreground)]">

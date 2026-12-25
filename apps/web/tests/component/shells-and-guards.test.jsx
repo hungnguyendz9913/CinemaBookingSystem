@@ -448,13 +448,13 @@ describe("Payment checkout route entry", () => {
       authApi: { requestAuthorized: vi.fn(async (path) => path === bookingPath ? booking : booking.latestAttempt) },
     });
     expect(await screen.findByRole("heading", { name: "Đặt vé thành công" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Xem vé điện tử & Mã QR" })).toBeDisabled();
-    expect(screen.getByText("Đã phát hành")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Xem vé điện tử & Mã QR" })).toHaveAttribute("href", bookingPath);
+    expect(screen.getByText("Đã phát hành (xem mã QR chi tiết tại trang Vé điện tử)")).toBeVisible();
     expect(screen.getByText("Gửi email thất bại")).toBeVisible();
     expect(screen.getByText("Mã đặt chỗ")).toBeVisible();
     expect(screen.getByText("Chưa có mã đặt chỗ")).toBeInTheDocument();
     expect(screen.queryByText(id)).toBeNull();
-    expect(screen.queryByRole("link", { name: /mã QR/i })).toBeNull();
+    expect(screen.queryByRole("img", { name: /mã QR/i })).toBeNull();
   });
 
   it.each([true, false])("confirmed ticket handoff uses the registered detail route only for issued tickets (%s)", async (available) => {
