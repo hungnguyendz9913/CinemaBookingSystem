@@ -658,6 +658,19 @@ export function createPasswordManagementService({ db, config, repository }) {
           valid.commandId,
         );
         if (existing) {
+          const targetUser =
+            existing.operator_id === valid.operatorId &&
+            existing.reason === valid.reason
+              ? await repo.findUserByEmailForUpdate(trx, valid.email)
+              : null;
+          if (!targetUser || targetUser.id !== existing.user_id) {
+            throw new AppError({
+              statusCode: 409,
+              code: ERROR_CODES.IDEMPOTENCY_CONFLICT,
+              message:
+                "Operator password reset commandId was already used with different parameters.",
+            });
+          }
           return {
             status: /** @type {const} */ ("already_executed"),
             commandId: existing.command_id,

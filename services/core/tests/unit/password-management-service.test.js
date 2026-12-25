@@ -1051,22 +1051,96 @@ describe("Core password-management unit tests (CRD-01, SEC-09)", () => {
     expect(logLines.join("\n")).not.toContain("reset-password#token=");
     expect(logLines.join("\n")).not.toContain("admin@cinema.local");
 
-    // Replayed commandId returns already_executed without issuing a second proof
-    repo.findOperatorResetCommand.mockResolvedValueOnce({
+    // Exact replay with same commandId, email, operatorId, and reason returns already_executed without issuing a second proof
+    const storedCommand = {
       command_id: commandId,
       user_id: adminRow.id,
+      operator_id: "sre-operator-01",
+      reason: "Admin lost hardware password vault (Ticket INC-402)",
       executed_at: fixedNow,
-    });
+    };
+    repo.findOperatorResetCommand.mockResolvedValueOnce(storedCommand);
     repo.insertPasswordResetToken.mockClear();
     const replayed = await service.issueAdminPasswordResetByOperator({
       commandId,
-      email: "admin@cinema.local",
+      email: "  ADMIN@cinema.local ",
       operatorId: "sre-operator-01",
-      reason: "Restart replay",
+      reason: "Admin lost hardware password vault (Ticket INC-402)",
       requestId: "req-op-2",
       logger,
     });
     expect(replayed.status).toBe("already_executed");
+    expect(repo.insertPasswordResetToken).not.toHaveBeenCalled();
+
+    // Reusing commandId with a different target Admin email -> 409 IDEMPOTENCY_CONFLICT
+    repo.findOperatorResetCommand.mockResolvedValueOnce(storedCommand);
+    repo.findUserByEmailForUpdate.mockResolvedValueOnce({
+      ...adminRow,
+      id: "bbbb5555-5555-4555-8555-555555555555",
+      email: "admin2@cinema.local",
+    });
+    await expect(
+      service.issueAdminPasswordResetByOperator({
+        commandId,
+        email: "admin2@cinema.local",
+        operatorId: "sre-operator-01",
+        reason: "Admin lost hardware password vault (Ticket INC-402)",
+        requestId: "req-op-conflict-email",
+        logger,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: ERROR_CODES.IDEMPOTENCY_CONFLICT,
+    });
+
+    // Reusing commandId with an unknown email -> 409 IDEMPOTENCY_CONFLICT
+    repo.findOperatorResetCommand.mockResolvedValueOnce(storedCommand);
+    repo.findUserByEmailForUpdate.mockResolvedValueOnce(null);
+    await expect(
+      service.issueAdminPasswordResetByOperator({
+        commandId,
+        email: "unknown.admin@cinema.local",
+        operatorId: "sre-operator-01",
+        reason: "Admin lost hardware password vault (Ticket INC-402)",
+        requestId: "req-op-conflict-unknown",
+        logger,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: ERROR_CODES.IDEMPOTENCY_CONFLICT,
+    });
+
+    // Reusing commandId with a different operatorId -> 409 IDEMPOTENCY_CONFLICT
+    repo.findOperatorResetCommand.mockResolvedValueOnce(storedCommand);
+    await expect(
+      service.issueAdminPasswordResetByOperator({
+        commandId,
+        email: "admin@cinema.local",
+        operatorId: "other-operator-02",
+        reason: "Admin lost hardware password vault (Ticket INC-402)",
+        requestId: "req-op-conflict-operator",
+        logger,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: ERROR_CODES.IDEMPOTENCY_CONFLICT,
+    });
+
+    // Reusing commandId with a different reason -> 409 IDEMPOTENCY_CONFLICT
+    repo.findOperatorResetCommand.mockResolvedValueOnce(storedCommand);
+    await expect(
+      service.issueAdminPasswordResetByOperator({
+        commandId,
+        email: "admin@cinema.local",
+        operatorId: "sre-operator-01",
+        reason: "Different incident ticket INC-999",
+        requestId: "req-op-conflict-reason",
+        logger,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: ERROR_CODES.IDEMPOTENCY_CONFLICT,
+    });
     expect(repo.insertPasswordResetToken).not.toHaveBeenCalled();
 
     // Non-Admin target rejected with 403 AUTH_FORBIDDEN

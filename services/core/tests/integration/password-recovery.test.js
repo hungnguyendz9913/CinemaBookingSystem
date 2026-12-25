@@ -789,7 +789,7 @@ describe("Core CRD-02 public password recovery, migration 202612240002 & rolling
     expect(stdoutChunks.join("\n")).not.toContain("admin@cinema.local");
     expect(cliLogs.join("\n")).not.toContain(rawToken);
 
-    // Replay same commandId -> already_executed with zero new proof
+    // Exact replay (same commandId, normalized email, operatorId, reason) -> already_executed with zero new proof
     const tokenCountBefore = (
       await db("account_tokens").where({ token_type: "password_reset" })
     ).length;
@@ -798,11 +798,11 @@ describe("Core CRD-02 public password recovery, migration 202612240002 & rolling
         "--command-id",
         commandId,
         "--email",
-        "admin@cinema.local",
+        "  ADMIN@cinema.local ",
         "--operator-id",
         "ops-admin-lead",
         "--reason",
-        "Restart replay",
+        "Emergency recovery ticket INC-108",
       ],
       db,
       config,
@@ -810,6 +810,78 @@ describe("Core CRD-02 public password recovery, migration 202612240002 & rolling
       writeStdout: () => {},
     });
     expect(replayOut.status).toBe("already_executed");
+    expect(
+      (await db("account_tokens").where({ token_type: "password_reset" }))
+        .length,
+    ).toBe(tokenCountBefore);
+
+    // Reusing the same commandId with a different Admin email, operatorId, or reason -> 409 IDEMPOTENCY_CONFLICT
+    const secondAdminHash = await bcrypt.hash("SecondAdminPass!2026", 10);
+    await db("users").insert({
+      email: "admin.backup@cinema.local",
+      full_name: "Backup Admin",
+      password_hash: secondAdminHash,
+      role_code: ROLES.ADMIN,
+      email_verified_at: new Date(),
+      session_version: 1,
+      is_locked: false,
+    });
+
+    for (const conflictArgv of [
+      [
+        "--command-id",
+        commandId,
+        "--email",
+        "admin.backup@cinema.local",
+        "--operator-id",
+        "ops-admin-lead",
+        "--reason",
+        "Emergency recovery ticket INC-108",
+      ],
+      [
+        "--command-id",
+        commandId,
+        "--email",
+        "nonexistent.admin@cinema.local",
+        "--operator-id",
+        "ops-admin-lead",
+        "--reason",
+        "Emergency recovery ticket INC-108",
+      ],
+      [
+        "--command-id",
+        commandId,
+        "--email",
+        "admin@cinema.local",
+        "--operator-id",
+        "ops-other-operator",
+        "--reason",
+        "Emergency recovery ticket INC-108",
+      ],
+      [
+        "--command-id",
+        commandId,
+        "--email",
+        "admin@cinema.local",
+        "--operator-id",
+        "ops-admin-lead",
+        "--reason",
+        "Different incident ticket INC-999",
+      ],
+    ]) {
+      await expect(
+        cliMod.runAdminPasswordResetCli({
+          argv: conflictArgv,
+          db,
+          config,
+          logger: cliLogger,
+          writeStdout: () => {},
+        }),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        code: ERROR_CODES.IDEMPOTENCY_CONFLICT,
+      });
+    }
     expect(
       (await db("account_tokens").where({ token_type: "password_reset" }))
         .length,

@@ -56,8 +56,8 @@ Per `BR-110` and `doc/system-architecture.md` (`§§5.4, 6.1, 9.2`), Core SHALL 
 - **THEN** Core records `(command_id, user_id, operator_id, reason, request_id, executed_at)`, revokes prior unused Admin reset proofs, issues a 30-minute `password_reset` proof bound to live `session_version` and verified email digest, enqueues `password_reset.requested` to the Admin's current verified address, logs sanitized audit metadata, and omits the raw token and reset URL from stdout and logs
 
 #### Scenario: Replayed commandId, non-Admin target, or exceeded address budget is blocked safely
-- **WHEN** the operator replays an already-recorded `commandId`, targets a non-Admin, locked, or unverified account, or exceeds the 60-second / 5-per-rolling-hour per-address limit
-- **THEN** Core prevents duplicate proof issuance on replayed `commandId`, rejects ineligible targets and rate-limited requests safely, and never emits a raw reset token
+- **WHEN** the operator replays an already-recorded `commandId` with identical parameters, reuses a `commandId` with a different email, `operatorId`, or `reason`, targets a non-Admin, locked, or unverified account, or exceeds the 60-second / 5-per-rolling-hour per-address limit
+- **THEN** Core returns `already_executed` without issuing a duplicate proof on an exact `commandId` replay, rejects changed-parameter `commandId` reuse with `409 IDEMPOTENCY_CONFLICT`, rejects ineligible targets and rate-limited requests safely, and never emits a raw reset token
 
 ### Requirement: One-time reset proofs redeem atomically and revoke all sessions via CRD-03
 Per `FR-10`, `UC-08`, `BR-110`, `SEC-02`, `SEC-06`, `SEC-08`, and `doc/api-design.md` (`CRD-03` `POST /api/v1/auth/reset-password`), Core SHALL redeem a valid `password_reset` proof submitted in a POST JSON body (never via `GET` or query string), validate password policy without consuming the proof on `422`, and atomically update the password, revoke sessions and proofs, clear refresh cookies, and enqueue `credential_change_notice` (`password_reset`) without signing the user in.
