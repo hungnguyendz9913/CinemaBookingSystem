@@ -12,7 +12,10 @@ import {
   encryptOutboxSecret,
   parseEncryptionKey,
 } from "../../src/services/payload-crypto.js";
-import { createOutboxWorker } from "../../src/workers/outbox-worker.js";
+import {
+  buildNotificationJobBody,
+  createOutboxWorker,
+} from "../../src/workers/outbox-worker.js";
 
 const keyPair = generateKeyPairSync("ed25519");
 const outboxKeyRaw = `k1:${"ab".repeat(32)}`;
@@ -91,7 +94,11 @@ describe("Core multi-template notification outbox relay & SEC-09 logger redactio
     });
 
     const outcome = await worker.processNext();
-    expect(outcome).toEqual({ processed: true, outcome: "delivered", id: row.id });
+    expect(outcome).toEqual({
+      processed: true,
+      outcome: "delivered",
+      id: row.id,
+    });
     expect(fetchImpl).toHaveBeenCalledOnce();
     const [, init] = fetchImpl.mock.calls[0];
     expect(init.headers["X-Request-Id"]).toBe("req-relay-tkt");
@@ -115,8 +122,17 @@ describe("Core multi-template notification outbox relay & SEC-09 logger redactio
     );
   });
 
-  it("relays encrypted email_change_confirmation and credential_change_notice payloads cleanly", async () => {
+  it("relays encrypted invitation and credential notification payloads cleanly", async () => {
     for (const variant of [
+      {
+        eventType: S2S_CONTRACTS.OPERATIONAL_INVITATION_EVENT_TYPE,
+        templateType: NOTIFICATION_TEMPLATE_TYPES.OPERATIONAL_INVITATION,
+        data: {
+          fullName: "Nguyễn Minh",
+          activationUrl: "http://localhost:3000/verify-email#token=fixture",
+          expiresInHours: 24,
+        },
+      },
       {
         eventType: S2S_CONTRACTS.EMAIL_CHANGE_CONFIRMATION_EVENT_TYPE,
         templateType: NOTIFICATION_TEMPLATE_TYPES.EMAIL_CHANGE_CONFIRMATION,
@@ -176,6 +192,31 @@ describe("Core multi-template notification outbox relay & SEC-09 logger redactio
         variant.data,
       );
     }
+  });
+
+  it("relays older invitation jobs with a top-level proof URL", () => {
+    const data = {
+      fullName: "Nguyễn Minh",
+      activationUrl: "http://localhost:3000/verify-email#token=fixture",
+      expiresInHours: 24,
+    };
+    const job = buildNotificationJobBody(
+      {
+        operation_id: randomUUID(),
+        payload: {
+          templateType: NOTIFICATION_TEMPLATE_TYPES.OPERATIONAL_INVITATION,
+          userId: randomUUID(),
+          sendBefore: new Date(Date.now() + 86_400_000).toISOString(),
+          expiresInHours: data.expiresInHours,
+        },
+      },
+      {
+        recipientEmail: "user@example.test",
+        fullName: data.fullName,
+        verificationUrl: data.activationUrl,
+      },
+    );
+    expect(createNotificationJobRequestSchema.parse(job).data).toEqual(data);
   });
 
   it("remains backward-compatible with legacy #20 email_verification outbox secret shape", async () => {
@@ -262,9 +303,14 @@ describe("Core multi-template notification outbox relay & SEC-09 logger redactio
       config,
       logger: createLogger({ level: "silent" }),
       repository: /** @type {any} */ (retryRepo),
-      fetchImpl: vi.fn().mockResolvedValue(
-        new Response(null, { status: 429, headers: { "Retry-After": "120" } }),
-      ),
+      fetchImpl: vi
+        .fn()
+        .mockResolvedValue(
+          new Response(null, {
+            status: 429,
+            headers: { "Retry-After": "120" },
+          }),
+        ),
     });
     expect((await retryWorker.processNext()).outcome).toBe("retrying");
     expect(retryRepo.commitClaimedOutcome).toHaveBeenCalledWith(
@@ -279,7 +325,9 @@ describe("Core multi-template notification outbox relay & SEC-09 logger redactio
       repository: /** @type {any} */ (terminalRepo),
       fetchImpl: vi.fn().mockResolvedValue(new Response(null, { status: 422 })),
     });
-    expect((await terminalWorker.processNext()).outcome).toBe("failed_terminal");
+    expect((await terminalWorker.processNext()).outcome).toBe(
+      "failed_terminal",
+    );
     expect(terminalRepo.commitClaimedOutcome).toHaveBeenCalledWith(
       expect.objectContaining({
         nextStatus: "failed_terminal",
@@ -302,7 +350,8 @@ describe("Core multi-template notification outbox relay & SEC-09 logger redactio
         qrPayload: "tkt_core_secret_1",
         qr_token: "tkt_core_secret_2",
         bookingCode: "BK-CORE99",
-        confirmationUrl: "http://localhost:3000/account/email-change/confirm#coreSecret",
+        confirmationUrl:
+          "http://localhost:3000/account/email-change/confirm#coreSecret",
         otp: "654321",
         data: {
           bookingCode: "BK-CORE-NESTED",

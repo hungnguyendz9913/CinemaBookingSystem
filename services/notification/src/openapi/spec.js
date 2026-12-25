@@ -178,7 +178,7 @@ export function buildNotificationOpenApiDocument() {
         },
       },
       422: {
-        description: "Request body failed schema or verificationUrl origin validation.",
+        description: "Request body failed schema or template link validation.",
         content: {
           "application/json": { schema: ErrorEnvelope },
         },

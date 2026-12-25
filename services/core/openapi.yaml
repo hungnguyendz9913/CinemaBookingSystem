@@ -26,6 +26,8 @@ tags:
     description: "Public movie discovery, autocomplete suggestions, active cinema cluster options, movie details, and showtime availability (PUB-01 through PUB-05)."
   - name: "Cinema configuration"
     description: "Admin operations for cinema clusters."
+  - name: "User administration"
+    description: "Admin-only account reads, operational invitation and account updates (ADM-25..ADM-29)."
   - name: "Admin Catalog"
     description: "Admin-only movie genre and movie catalog management (ADM-11 through ADM-16)."
   - name: "Admin Pricing"
@@ -964,6 +966,194 @@ components:
           enum:
             - "active"
             - "archived"
+      additionalProperties: false
+      minProperties: 1
+    AdminUser:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        email:
+          type: "string"
+          maxLength: 255
+          format: "email"
+        fullName:
+          type: "string"
+          minLength: 1
+          maxLength: 150
+        role:
+          type: "string"
+          enum:
+            - "customer"
+            - "staff"
+            - "manager"
+            - "admin"
+        cinemaClusterId:
+          type:
+            - "string"
+            - "null"
+          format: "uuid"
+        status:
+          type: "string"
+          enum:
+            - "pending"
+            - "active"
+            - "locked"
+        emailVerified:
+          type: "boolean"
+        invitation:
+          type:
+            - "object"
+            - "null"
+          properties:
+            status:
+              type: "string"
+              enum:
+                - "pending"
+                - "expired"
+            expiresAt:
+              type: "string"
+              format: "date-time"
+          required:
+            - "status"
+            - "expiresAt"
+          additionalProperties: false
+      required:
+        - "id"
+        - "email"
+        - "fullName"
+        - "role"
+        - "cinemaClusterId"
+        - "status"
+        - "emailVerified"
+        - "invitation"
+    AdminUserPage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                format: "uuid"
+              email:
+                type: "string"
+                maxLength: 255
+                format: "email"
+              fullName:
+                type: "string"
+                minLength: 1
+                maxLength: 150
+              role:
+                type: "string"
+                enum:
+                  - "customer"
+                  - "staff"
+                  - "manager"
+                  - "admin"
+              cinemaClusterId:
+                type:
+                  - "string"
+                  - "null"
+                format: "uuid"
+              status:
+                type: "string"
+                enum:
+                  - "pending"
+                  - "active"
+                  - "locked"
+              emailVerified:
+                type: "boolean"
+              invitation:
+                type:
+                  - "object"
+                  - "null"
+                properties:
+                  status:
+                    type: "string"
+                    enum:
+                      - "pending"
+                      - "expired"
+                  expiresAt:
+                    type: "string"
+                    format: "date-time"
+                required:
+                  - "status"
+                  - "expiresAt"
+                additionalProperties: false
+            required:
+              - "id"
+              - "email"
+              - "fullName"
+              - "role"
+              - "cinemaClusterId"
+              - "status"
+              - "emailVerified"
+              - "invitation"
+        page:
+          type: "integer"
+          minimum: 1
+        pageSize:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: "integer"
+          minimum: 0
+      required:
+        - "items"
+        - "page"
+        - "pageSize"
+        - "totalItems"
+    InviteUser:
+      type: "object"
+      properties:
+        fullName:
+          type: "string"
+          minLength: 2
+          maxLength: 150
+        email:
+          type: "string"
+          maxLength: 255
+          format: "email"
+        role:
+          type: "string"
+          enum:
+            - "staff"
+            - "manager"
+        cinemaClusterId:
+          type: "string"
+          format: "uuid"
+      required:
+        - "fullName"
+        - "email"
+        - "role"
+        - "cinemaClusterId"
+      additionalProperties: false
+    AdminUserPatch:
+      type: "object"
+      properties:
+        fullName:
+          type: "string"
+          minLength: 2
+          maxLength: 150
+        role:
+          type: "string"
+          enum:
+            - "customer"
+            - "staff"
+            - "manager"
+            - "admin"
+        cinemaClusterId:
+          type:
+            - "string"
+            - "null"
+          format: "uuid"
+        isLocked:
+          type: "boolean"
       additionalProperties: false
       minProperties: 1
     ScreeningRoom:
@@ -3320,7 +3510,7 @@ paths:
       operationId: "verifyEmailAndSetPassword"
       tags:
         - "Authentication"
-      summary: "Verify Customer email proof and set initial password (DEC-03, BR-98)"
+      summary: "Verify Customer or operational invitation proof and set initial password (BR-98, BR-100)"
       description: "Atomically validates and consumes the 24-hour verification token, enforces 8–72 UTF-8 byte password rules without matching email/fullName, activates the account, and does not auto-login."
       security: []
       requestBody:
@@ -3517,6 +3707,429 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         429:
           description: "Logout IP rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/users":
+    get:
+      tags:
+        - "User administration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "listAdminUsers"
+      summary: "List user accounts (ADM-25)"
+      parameters:
+        - schema:
+            type: "integer"
+            minimum: 1
+            default: 1
+          required: false
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            default: 20
+          required: false
+          name: "pageSize"
+          in: "query"
+        - schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
+          required: false
+          name: "q"
+          in: "query"
+        - schema:
+            type: "string"
+            enum:
+              - "pending"
+              - "active"
+              - "locked"
+          required: false
+          name: "status"
+          in: "query"
+        - schema:
+            type: "string"
+            enum:
+              - "customer"
+              - "staff"
+              - "manager"
+              - "admin"
+          required: false
+          name: "role"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: false
+          name: "cinemaClusterId"
+          in: "query"
+      responses:
+        200:
+          description: "Filtered page of account summaries."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AdminUserPage"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/users/{userId}":
+    get:
+      tags:
+        - "User administration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "getAdminUser"
+      summary: "Read a user account (ADM-26)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "userId"
+          in: "path"
+      responses:
+        200:
+          description: "Current account summary."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AdminUser"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "User not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    patch:
+      tags:
+        - "User administration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "updateAdminUser"
+      summary: "Update permitted user fields (ADM-29)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "userId"
+          in: "path"
+        - schema:
+            type: "string"
+            pattern: "^[A-Za-z0-9_-]{16,128}$"
+          required: true
+          name: "Idempotency-Key"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/AdminUserPatch"
+      responses:
+        200:
+          description: "Updated account."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AdminUser"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "User not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Account operation or idempotency conflict."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Retry-After:
+              schema:
+                type: "integer"
+                minimum: 1
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/users/invitations":
+    post:
+      tags:
+        - "User administration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "inviteOperationalUser"
+      summary: "Invite Staff or Manager (ADM-27)"
+      parameters:
+        - schema:
+            type: "string"
+            pattern: "^[A-Za-z0-9_-]{16,128}$"
+          required: true
+          name: "Idempotency-Key"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/InviteUser"
+      responses:
+        201:
+          description: "Invitation accepted for delivery."
+          headers:
+            Location:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AdminUser"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Account operation or idempotency conflict."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Retry-After:
+              schema:
+                type: "integer"
+                minimum: 1
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/users/{userId}/invitations/resend":
+    post:
+      tags:
+        - "User administration"
+      security:
+        - AdminBearerAuth: []
+      operationId: "resendOperationalInvitation"
+      summary: "Replace a pending invitation (ADM-28)"
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "userId"
+          in: "path"
+        - schema:
+            type: "string"
+            pattern: "^[A-Za-z0-9_-]{16,128}$"
+          required: true
+          name: "Idempotency-Key"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties: {}
+              additionalProperties: false
+      responses:
+        202:
+          description: "Invitation accepted for delivery."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AdminUser"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid or revoked credentials."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Admin role required."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "User not found."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Account operation or idempotency conflict."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Retry-After:
+              schema:
+                type: "integer"
+                minimum: 1
           content:
             "application/json":
               schema:

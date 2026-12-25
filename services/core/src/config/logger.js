@@ -3,6 +3,7 @@ import pino from "pino";
 export const LOGGER_REDACT_PATHS = Object.freeze([
   "req.headers.authorization",
   "req.headers.cookie",
+  "req.headers.referer",
   "req.headers['x-api-key']",
   "req.headers['x-signature']",
   "res.headers['set-cookie']",
@@ -15,6 +16,7 @@ export const LOGGER_REDACT_PATHS = Object.freeze([
   "*.token_hash",
   "*.tokenHash",
   "*.verificationUrl",
+  "*.activationUrl",
   "*.confirmationUrl",
   "*.resetUrl",
   "*.invitationUrl",
@@ -41,6 +43,7 @@ export const LOGGER_REDACT_PATHS = Object.freeze([
   "token_hash",
   "tokenHash",
   "verificationUrl",
+  "activationUrl",
   "confirmationUrl",
   "resetUrl",
   "invitationUrl",

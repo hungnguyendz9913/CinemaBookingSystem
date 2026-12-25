@@ -6,6 +6,13 @@ import {
 import { z } from "zod";
 import {
   adminMovieSchema,
+  adminUserCommandHeadersSchema,
+  adminUserInviteSchema,
+  adminUserListQuerySchema,
+  adminUserPatchSchema,
+  adminUserResendSchema,
+  adminUserParamsSchema,
+  adminUserSchema,
   authMessageResponseSchema,
   authSessionResponseSchema,
   catalogStatusSchema,
@@ -372,7 +379,7 @@ export function buildCoreOpenApiDocument() {
     path: "/api/v1/auth/verify-email",
     operationId: "verifyEmailAndSetPassword",
     tags: ["Authentication"],
-    summary: "Verify Customer email proof and set initial password (DEC-03, BR-98)",
+    summary: "Verify Customer or operational invitation proof and set initial password (BR-98, BR-100)",
     description:
       "Atomically validates and consumes the 24-hour verification token, enforces 8–72 UTF-8 byte password rules without matching email/fullName, activates the account, and does not auto-login.",
     security: [],
@@ -520,6 +527,75 @@ export function buildCoreOpenApiDocument() {
     400: jsonError("Invalid Content-Type or malformed JSON."),
     413: jsonError("Request payload exceeds configured limit."),
   };
+  const adminUser = registerSharedSchema(registry, "AdminUser", adminUserSchema);
+  const adminUserPage = registerSharedSchema(registry, "AdminUserPage", pageSchema(adminUserSchema));
+  const adminUserPath = "/api/v1/admin/users";
+  const adminUserCommon = { ...clusterCommon, tags: ["User administration"] };
+  registry.registerPath({
+    ...adminUserCommon,
+    method: "get",
+    path: adminUserPath,
+    operationId: "listAdminUsers",
+    summary: "List user accounts (ADM-25)",
+    request: { query: adminUserListQuerySchema },
+    responses: {
+      ...clusterErrors,
+      200: { description: "Filtered page of account summaries.", content: { "application/json": { schema: adminUserPage } } },
+    },
+  });
+  registry.registerPath({
+    ...adminUserCommon,
+    method: "get",
+    path: `${adminUserPath}/{userId}`,
+    operationId: "getAdminUser",
+    summary: "Read a user account (ADM-26)",
+    request: { params: adminUserParamsSchema },
+    responses: {
+      ...clusterErrors,
+      404: jsonError("User not found."),
+      200: { description: "Current account summary.", content: { "application/json": { schema: adminUser } } },
+    },
+  });
+
+  const inviteUserBody = registerSharedSchema(registry, "InviteUser", adminUserInviteSchema);
+  const patchUserBody = registerSharedSchema(registry, "AdminUserPatch", adminUserPatchSchema);
+  for (const command of [
+    { method: "post", path: `${adminUserPath}/invitations`, operationId: "inviteOperationalUser",
+      summary: "Invite Staff or Manager (ADM-27)", success: 201, body: inviteUserBody, hasTarget: false },
+    { method: "post", path: `${adminUserPath}/{userId}/invitations/resend`, operationId: "resendOperationalInvitation",
+      summary: "Replace a pending invitation (ADM-28)", success: 202, body: adminUserResendSchema, hasTarget: true },
+    { method: "patch", path: `${adminUserPath}/{userId}`, operationId: "updateAdminUser",
+      summary: "Update permitted user fields (ADM-29)", success: 200, body: patchUserBody, hasTarget: true },
+  ]) {
+    registry.registerPath({
+      ...adminUserCommon,
+      method: /** @type {"post"|"patch"} */ (command.method),
+      path: command.path,
+      operationId: command.operationId,
+      summary: command.summary,
+      request: {
+        ...(command.hasTarget ? { params: adminUserParamsSchema } : {}),
+        headers: adminUserCommandHeadersSchema,
+        body: { required: true, content: { "application/json": { schema: command.body } } },
+      },
+      responses: {
+        ...clusterErrors,
+        400: jsonError("Invalid Content-Type or malformed JSON."),
+        ...(command.hasTarget ? { 404: jsonError("User not found.") } : {}),
+        409: jsonError("Account operation or idempotency conflict."),
+        413: jsonError("Request payload exceeds configured limit."),
+        429: { ...jsonError("Rate limit exceeded."), headers: {
+          "Retry-After": { schema: { type: "integer", minimum: 1 } },
+        } },
+        [command.success]: {
+          description: command.success === 200 ? "Updated account." : "Invitation accepted for delivery.",
+          ...(command.success === 201 ? { headers: { Location: { schema: { type: "string" } } } } : {}),
+          content: { "application/json": { schema: adminUser } },
+        },
+      },
+    });
+  }
+
   registry.registerPath({
     ...clusterCommon,
     method: "get",
@@ -2065,6 +2141,10 @@ export function buildCoreOpenApiDocument() {
       {
         name: "Cinema configuration",
         description: "Admin operations for cinema clusters.",
+      },
+      {
+        name: "User administration",
+        description: "Admin-only account reads, operational invitation and account updates (ADM-25..ADM-29).",
       },
       {
         name: "Admin Catalog",

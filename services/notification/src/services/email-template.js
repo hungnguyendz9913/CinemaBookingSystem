@@ -71,6 +71,19 @@ export function validateVerificationUrl(rawUrl, appOrigin) {
   });
 }
 
+/** @param {string} rawUrl @param {string} appOrigin */
+export function validateActivationUrl(rawUrl, appOrigin) {
+  const safeUrl = validateOriginFragmentUrl(rawUrl, appOrigin, {
+    fieldLabel: "activationUrl",
+    exactPath: "/verify-email",
+  });
+  const url = new URL(safeUrl);
+  if (url.username || url.password || !/^#token=[A-Za-z0-9_-]+$/.test(url.hash)) {
+    throw new Error("activationUrl must contain a single non-empty token and no URL credentials");
+  }
+  return safeUrl;
+}
+
 /**
  * Validate that an email-change confirmation link belongs to APP_ORIGIN, has no query string,
  * and carries its one-time proof strictly in the URL fragment (API Design §7.2, BR-111).
@@ -137,6 +150,7 @@ function formatLocalizedVietnamInstant(instant) {
  *   verificationUrl: string,
  *   expiresInHours: number,
  *   appOrigin: string,
+ *   invitation?: boolean,
  * }} params
  */
 export function renderEmailVerificationTemplate({
@@ -144,28 +158,33 @@ export function renderEmailVerificationTemplate({
   verificationUrl,
   expiresInHours,
   appOrigin,
+  invitation = false,
 }) {
-  const safeUrl = validateVerificationUrl(verificationUrl, appOrigin);
+  const validateUrl = invitation ? validateActivationUrl : validateVerificationUrl;
+  const safeUrl = validateUrl(verificationUrl, appOrigin);
   const escapedName = escapeHtml(fullName);
   const escapedUrl = escapeHtml(safeUrl);
   const hours = Number(expiresInHours);
 
-  const subject = "Xác thực tài khoản Cinema Booking System";
+  const subject = invitation ? "Lời mời kích hoạt tài khoản Cinema Booking System" : "Xác thực tài khoản Cinema Booking System";
+  const intro = invitation
+    ? "Bạn được mời tham gia vận hành tại Cinema Booking System."
+    : "Cảm ơn bạn đã đăng ký tài khoản tại Cinema Booking System.";
   const text = [
     `Xin chào ${fullName},`,
     "",
-    "Cảm ơn bạn đã đăng ký tài khoản tại Cinema Booking System.",
+    intro,
     `Vui lòng mở liên kết sau trong vòng ${hours} giờ để xác thực email và thiết lập mật khẩu:`,
     safeUrl,
     "",
-    "Nếu bạn không yêu cầu đăng ký, hãy bỏ qua email này.",
+    invitation ? "Nếu bạn không nhận ra lời mời, hãy bỏ qua email này." : "Nếu bạn không yêu cầu đăng ký, hãy bỏ qua email này.",
   ].join("\n");
 
   const html = wrapEmailLayout({
-    heading: "Xác thực tài khoản của bạn",
+    heading: invitation ? "Kích hoạt tài khoản nhân viên" : "Xác thực tài khoản của bạn",
     contentHtml: [
       `    <p style="margin: 0 0 16px;">Xin chào <strong>${escapedName}</strong>,</p>`,
-      `    <p style="margin: 0 0 16px;">Cảm ơn bạn đã đăng ký tài khoản tại Cinema Booking System. Nhấn vào nút bên dưới để xác thực địa chỉ email và thiết lập mật khẩu. Liên kết có hiệu lực trong <strong>${hours} giờ</strong> và chỉ sử dụng một lần.</p>`,
+      `    <p style="margin: 0 0 16px;">${intro} Nhấn vào nút bên dưới để xác thực địa chỉ email và thiết lập mật khẩu. Liên kết có hiệu lực trong <strong>${hours} giờ</strong> và chỉ sử dụng một lần.</p>`,
       `    <p style="margin: 0 0 20px;"><a href="${escapedUrl}" style="display: inline-block; background: #B91C1C; color: #FFFFFF; text-decoration: none; padding: 12px 20px; border-radius: 6px; font-weight: 600;">Xác thực email &amp; đặt mật khẩu</a></p>`,
       `    <p style="margin: 0 0 8px; font-size: 13px; color: #475569;">Nếu nút không hoạt động, hãy sao chép và mở liên kết sau trên trình duyệt:</p>`,
       `    <p style="margin: 0 0 16px; font-size: 13px; word-break: break-all;"><a href="${escapedUrl}">${escapedUrl}</a></p>`,
@@ -363,7 +382,7 @@ export function renderCredentialChangeNoticeTemplate(data) {
 
 /**
  * Extensible template renderer registry for approved S2S-06 notification templates.
- * Future approved contracts (password_reset, operational_invitation, booking_lookup_otp)
+ * Future approved contracts (password_reset, booking_lookup_otp)
  * plug directly into this map without modifying the intake or SMTP delivery pipeline.
  */
 export const TEMPLATE_RENDERERS = Object.freeze({
@@ -376,6 +395,14 @@ export const TEMPLATE_RENDERERS = Object.freeze({
       verificationUrl: data.verificationUrl,
       expiresInHours: data.expiresInHours,
       appOrigin,
+    }),
+  [NOTIFICATION_TEMPLATE_TYPES.OPERATIONAL_INVITATION]: async ({ data, appOrigin }) =>
+    renderEmailVerificationTemplate({
+      fullName: data.fullName,
+      verificationUrl: data.activationUrl,
+      expiresInHours: data.expiresInHours,
+      appOrigin,
+      invitation: true,
     }),
   [NOTIFICATION_TEMPLATE_TYPES.TICKET_E_TICKETS]: async ({ data }) =>
     renderTicketETicketsTemplate(data),

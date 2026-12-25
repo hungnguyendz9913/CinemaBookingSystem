@@ -169,6 +169,52 @@ components:
               maxLength: 255
               format: "email"
             userId:
+              type: "string"
+              format: "uuid"
+            sendBefore:
+              type: "string"
+              format: "date-time"
+            templateType:
+              type: "string"
+              enum:
+                - "operational_invitation"
+            data:
+              type: "object"
+              properties:
+                fullName:
+                  type: "string"
+                  minLength: 1
+                  maxLength: 150
+                activationUrl:
+                  type: "string"
+                  format: "uri"
+                expiresInHours:
+                  type: "number"
+                  enum:
+                    - 24
+              required:
+                - "fullName"
+                - "activationUrl"
+                - "expiresInHours"
+              additionalProperties: false
+          required:
+            - "deliveryId"
+            - "recipientEmail"
+            - "userId"
+            - "sendBefore"
+            - "templateType"
+            - "data"
+          additionalProperties: false
+        - type: "object"
+          properties:
+            deliveryId:
+              type: "string"
+              format: "uuid"
+            recipientEmail:
+              type: "string"
+              maxLength: 255
+              format: "email"
+            userId:
               type:
                 - "string"
                 - "null"
@@ -461,7 +507,7 @@ paths:
               schema:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         422:
-          description: "Request body failed schema or verificationUrl origin validation."
+          description: "Request body failed schema or template link validation."
           content:
             "application/json":
               schema:

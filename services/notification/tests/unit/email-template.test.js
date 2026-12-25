@@ -238,6 +238,7 @@ describe("Notification HTML escaping & email_verification template unit tests", 
       "credential_change_notice",
       "email_change_confirmation",
       "email_verification",
+      "operational_invitation",
       "ticket_e_tickets",
     ]);
     await expect(
@@ -247,5 +248,36 @@ describe("Notification HTML escaping & email_verification template unit tests", 
         data: {},
       }),
     ).rejects.toThrow(/unsupported notification template/i);
+  });
+});
+
+describe("Operational invitation email", () => {
+  const appOrigin = "http://localhost:3000";
+  const render = (verificationUrl) => renderEmailVerificationTemplate({
+    fullName: "<Nguyễn & An>",
+    verificationUrl,
+    expiresInHours: 24,
+    appOrigin,
+    ...{ invitation: true },
+  });
+
+  it("renders invitation copy, escaped name and the same activation link", () => {
+    const link = `${appOrigin}/verify-email#token=invite-proof`;
+    const mail = render(link);
+    expect(mail.subject).toContain("Lời mời");
+    expect(mail.html).toContain("&lt;Nguyễn &amp; An&gt;");
+    expect(mail.text).toContain(link);
+  });
+
+  it.each([
+    "http://other.test/verify-email#token=proof",
+    "http://localhost:3000/other#token=proof",
+    "http://localhost:3000/verify-email?x=1#token=proof",
+    "http://localhost:3000/verify-email",
+    "http://localhost:3000/verify-email#token=",
+    "http://localhost:3000/verify-email#unexpected",
+    "http://user:pass@localhost:3000/verify-email#token=proof",
+  ])("rejects an invalid operational activation URL %s", (link) => {
+    expect(() => render(link)).toThrow();
   });
 });
