@@ -98,6 +98,18 @@ export async function seed(knex) {
       session_version: 1,
       is_locked: false,
     },
+    {
+      id: "aaaa5555-5555-4555-8555-555555555555",
+      email: "staff.pwtest@cinema.local",
+      full_name: "Phạm Nhân Viên Đổi Mật Khẩu",
+      phone: "0901000005",
+      password_hash: passwordHash,
+      role_code: "staff",
+      cinema_cluster_id: DEMO_CLUSTERS[0].id,
+      email_verified_at: now,
+      session_version: 1,
+      is_locked: false,
+    },
   ];
 
   await knex("users").insert(demoUsers).onConflict("email").ignore();
