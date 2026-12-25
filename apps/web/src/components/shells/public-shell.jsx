@@ -1,5 +1,5 @@
-import { Clapperboard, Film, LogOut, Menu, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Clapperboard, Film, KeyRound, LogOut, Menu, X } from "lucide-react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { ROLES } from "@cinema-booking-system/shared/contracts";
 import { useAuthSession } from "../../features/auth/auth-context.jsx";
@@ -7,6 +7,12 @@ import { getDefaultHomeForRole } from "../../features/auth/redirect.js";
 import { cn } from "../../lib/cn.js";
 import { Alert } from "../ui/alert.jsx";
 import { Button } from "../ui/button.jsx";
+
+const LazyChangePasswordDialog = lazy(() =>
+  import("../../features/auth/change-password-dialog.jsx").then((mod) => ({
+    default: mod.ChangePasswordDialog,
+  })),
+);
 
 function navLinkClasses({ isActive }) {
   return cn(
@@ -30,6 +36,7 @@ export function PublicShell({
   const navigate = useNavigate();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const menuButtonRef = useRef(null);
   const closeButtonRef = useRef(null);
@@ -41,6 +48,11 @@ export function PublicShell({
     (user?.role === ROLES.STAFF ||
       user?.role === ROLES.MANAGER ||
       user?.role === ROLES.ADMIN);
+  const showShellPasswordChange =
+    isAuthenticated &&
+    user?.hasLocalPassword !== false &&
+    !checkoutLayout &&
+    location.pathname !== "/account/profile";
 
   useEffect(() => {
     if (prevPathRef.current !== location.pathname) {
@@ -75,6 +87,11 @@ export function PublicShell({
     } finally {
       setLoggingOut(false);
     }
+  }
+
+  function openChangePasswordDialog() {
+    setDrawerOpen(false);
+    setChangePasswordOpen(true);
   }
 
   function closeDrawer() {
@@ -165,6 +182,17 @@ export function PublicShell({
               </NavLink>
             ))}
 
+            {showShellPasswordChange && (
+              <Button
+                variant="outline"
+                size="compact"
+                onClick={openChangePasswordDialog}
+              >
+                <KeyRound aria-hidden="true" className="h-4 w-4" />
+                Đổi mật khẩu
+              </Button>
+            )}
+
             {isAuthenticated && (
               <Button
                 variant="outline"
@@ -252,7 +280,17 @@ export function PublicShell({
             </nav>
 
             {isAuthenticated && (
-              <div className="border-t border-[var(--border-subtle)] pt-3">
+              <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+                {showShellPasswordChange && (
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={openChangePasswordDialog}
+                  >
+                    <KeyRound aria-hidden="true" className="h-4 w-4" />
+                    Đổi mật khẩu
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   className="w-full"
@@ -311,6 +349,14 @@ export function PublicShell({
             <p>Múi giờ hiển thị: Asia/Ho_Chi_Minh · Đơn vị: VND</p>
           </div>
         </footer>
+      )}
+      {changePasswordOpen && (
+        <Suspense fallback={null}>
+          <LazyChangePasswordDialog
+            open={changePasswordOpen}
+            onClose={() => setChangePasswordOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

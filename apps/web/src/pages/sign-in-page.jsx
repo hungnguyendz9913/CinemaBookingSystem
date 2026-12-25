@@ -44,6 +44,12 @@ export function SignInPage() {
   });
 
   const isLogoutFailed = lastReason === "logout_failed";
+  const credentialSuccessNotice =
+    lastReason === "password_changed"
+      ? "Đổi mật khẩu thành công. Tất cả phiên đăng nhập trước đã được thu hồi. Vui lòng đăng nhập lại bằng mật khẩu mới."
+      : lastReason === "password_reset"
+        ? "Đặt lại mật khẩu thành công. Tất cả phiên đăng nhập trước đã được thu hồi. Vui lòng đăng nhập lại bằng mật khẩu mới."
+        : null;
   const sessionNotice =
     lastReason === "session_revoked" || lastReason === "token_reused"
       ? "Phiên đăng nhập trước đã kết thúc để bảo vệ tài khoản. Vui lòng đăng nhập lại."
@@ -135,7 +141,13 @@ export function SignInPage() {
           </Alert>
         )}
 
-        {sessionNotice && !isLogoutFailed && !formAlert && (
+        {credentialSuccessNotice && !isLogoutFailed && !formAlert && (
+          <Alert variant="success" title="Cập nhật mật khẩu thành công">
+            {credentialSuccessNotice}
+          </Alert>
+        )}
+
+        {sessionNotice && !credentialSuccessNotice && !isLogoutFailed && !formAlert && (
           <Alert variant="info" title="Thông báo phiên làm việc">
             {sessionNotice}
           </Alert>
@@ -186,9 +198,17 @@ export function SignInPage() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="sign-in-password" required>
-              Mật khẩu
-            </Label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label htmlFor="sign-in-password" required>
+                Mật khẩu
+              </Label>
+              <Link
+                to="/forgot-password"
+                className="text-sm font-semibold text-[var(--primary)] underline underline-offset-2"
+              >
+                Quên mật khẩu?
+              </Link>
+            </div>
             <div className="relative flex items-center">
               <Input
                 id="sign-in-password"
