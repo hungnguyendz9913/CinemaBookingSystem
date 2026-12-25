@@ -33,14 +33,36 @@ test("UC-21 Administrator invites, resends and locks an operational account", as
   const first = await waitForVerificationEmail({ recipientEmail: email });
   expect(first.subject).toContain("Lời mời");
 
-  await page.getByRole("button", { name: "Gửi lại lời mời" }).click();
+  const resend = page.getByRole("button", { name: "Gửi lại lời mời" });
+  async function sendResend() {
+    const [response] = await Promise.all([
+      page.waitForResponse((response) =>
+        response.request().method() === "POST" &&
+        /^\/api\/v1\/admin\/users\/[^/]+\/invitations\/resend$/.test(new URL(response.url()).pathname)
+      ),
+      resend.click(),
+    ]);
+    return response;
+  }
+
+  let response = await sendResend();
+  expect(response.status()).toBe(429);
   const cooldown = page.getByRole("alert");
   await expect(cooldown).toContainText(/Thử lại sau \d+ giây/);
-  const seconds = Number((await cooldown.innerText()).match(/\d+/)?.[0]);
-  await new Promise((resolve) => setTimeout(resolve, (seconds + 1) * 1000));
   const name = page.getByLabel("Họ và tên");
   await name.fill("Nguyễn Nhân Viên Chưa Lưu");
-  await page.getByRole("button", { name: "Gửi lại lời mời" }).click();
+
+  // Core and the test runner can measure elapsed time differently.
+  const resendDeadline = performance.now() + 90_000;
+  while (response.status() === 429) {
+    const seconds = Number(await response.headerValue("retry-after"));
+    expect(Number.isSafeInteger(seconds) && seconds > 0).toBe(true);
+    const delayMs = (seconds + 1) * 1_000;
+    expect(delayMs).toBeLessThanOrEqual(resendDeadline - performance.now());
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    response = await sendResend();
+  }
+  expect(response.status()).toBe(202);
   await expect(
     page.getByText("Yêu cầu gửi lại lời mời đã được tiếp nhận."),
   ).toBeVisible();
