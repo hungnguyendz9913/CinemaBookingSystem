@@ -29,7 +29,7 @@ export function showtimeSummaries(db) {
     );
 }
 
-function toSummary(row) {
+export function toSummary(row) {
   return {
     id: row.id,
     movie: { id: row.movie_id, title: row.movie_title },

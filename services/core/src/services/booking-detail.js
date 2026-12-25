@@ -10,7 +10,7 @@ import { resolveTicketEmailStatus } from "./notification-client.js";
 import { loadSelectionSeatGroups } from "./ticket-issuance.js";
 
 /** @param {string | null} value */
-function maskName(value) {
+export function maskName(value) {
   const name = value?.trim();
   if (!name) return null;
   return name
@@ -23,7 +23,7 @@ function maskName(value) {
 }
 
 /** @param {string | null} value */
-function maskEmail(value) {
+export function maskEmail(value) {
   const at = value?.lastIndexOf("@") ?? -1;
   if (!value || at < 1 || at === value.length - 1) return null;
   return `${at > 1 ? Array.from(value)[0] : ""}***${value.slice(at)}`;
