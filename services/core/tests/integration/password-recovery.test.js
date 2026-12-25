@@ -23,6 +23,7 @@ import { parseEnv } from "../../src/config/env.js";
 import { createLogger } from "../../src/config/logger.js";
 import { createDb } from "../../src/db/knex.js";
 import { seed } from "../../src/db/seeds/01_roles_and_demo_users.js";
+import { rollBackThrough } from "./helpers/rollback-migrations.js";
 import {
   decryptOutboxSecret,
   parseEncryptionKey,
@@ -171,8 +172,8 @@ describe("Core CRD-02 public password recovery, migration 202612240002 & rolling
         }),
       ).rejects.toThrow(/chk_operator_password_reset_reason/);
 
-      // Rollback one step (202612240002) and verify tables dropped
-      await migDb.migrate.down();
+      // Roll back through 202612240002_password_reset_controls.js and verify tables dropped
+      await rollBackThrough(migDb, "202612240002_password_reset_controls.js");
       expect(
         await migDb.schema.hasTable("password_reset_rate_events"),
       ).toBe(false);
