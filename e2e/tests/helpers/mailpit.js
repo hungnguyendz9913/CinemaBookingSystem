@@ -159,3 +159,146 @@ export async function waitForTicketEmail({
     `Timed out after ${timeoutMs}ms waiting for ticket email to ${targetEmail} in Mailpit (${mailpitBase})`,
   );
 }
+
+/**
+ * Poll Mailpit API until a password_reset email addressed to `recipientEmail` arrives
+ * and extract its fragment-based `/reset-password#token=...` URL (`BR-110`, `SEC-08`).
+ * @param {{
+ *   recipientEmail: string,
+ *   excludeMessageIds?: string[],
+ *   timeoutMs?: number,
+ *   pollIntervalMs?: number,
+ * }} options
+ * @returns {Promise<{ messageId: string, subject: string, resetUrl: string, text: string, html: string }>}
+ */
+export async function waitForPasswordResetEmail({
+  recipientEmail,
+  excludeMessageIds = [],
+  timeoutMs = 25_000,
+  pollIntervalMs = 500,
+}) {
+  const mailpitBase = getMailpitUrl();
+  const targetEmail = recipientEmail.trim().toLowerCase();
+  const excluded = new Set(excludeMessageIds);
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const listRes = await fetch(`${mailpitBase}/api/v1/messages`);
+    if (listRes.ok) {
+      const data = await listRes.json();
+      const messages = Array.isArray(data?.messages) ? data.messages : [];
+      const candidates = messages.filter(
+        (msg) =>
+          msg?.ID &&
+          !excluded.has(msg.ID) &&
+          Array.isArray(msg.To) &&
+          msg.To.some(
+            (rcpt) =>
+              typeof rcpt?.Address === "string" &&
+              rcpt.Address.trim().toLowerCase() === targetEmail,
+          ),
+      );
+
+      for (const candidate of candidates) {
+        const detailRes = await fetch(
+          `${mailpitBase}/api/v1/message/${encodeURIComponent(candidate.ID)}`,
+        );
+        if (!detailRes.ok) continue;
+        const detail = await detailRes.json();
+        const text = typeof detail.Text === "string" ? detail.Text : "";
+        const html = typeof detail.HTML === "string" ? detail.HTML : "";
+        const combined = `${text}\n${html}`;
+        const urlMatch = combined.match(
+          /https?:\/\/[^\s"'<>]+\/reset-password#token=[A-Za-z0-9_-]+/,
+        );
+        if (urlMatch) {
+          return {
+            messageId: candidate.ID,
+            subject: detail.Subject ?? "",
+            resetUrl: urlMatch[0],
+            text,
+            html,
+          };
+        }
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+  }
+
+  throw new Error(
+    `Timed out after ${timeoutMs}ms waiting for password reset email to ${targetEmail} in Mailpit (${mailpitBase})`,
+  );
+}
+
+/**
+ * Poll Mailpit API until a credential_change_notice email addressed to `recipientEmail` arrives (`BR-109`, `BR-110`).
+ * @param {{
+ *   recipientEmail: string,
+ *   expectedSubjectPattern?: RegExp,
+ *   excludeMessageIds?: string[],
+ *   timeoutMs?: number,
+ *   pollIntervalMs?: number,
+ * }} options
+ * @returns {Promise<{ messageId: string, subject: string, text: string, html: string }>}
+ */
+export async function waitForCredentialChangeNoticeEmail({
+  recipientEmail,
+  expectedSubjectPattern = /thay đổi mật khẩu|đổi mật khẩu|đặt lại mật khẩu/i,
+  excludeMessageIds = [],
+  timeoutMs = 25_000,
+  pollIntervalMs = 500,
+}) {
+  const mailpitBase = getMailpitUrl();
+  const targetEmail = recipientEmail.trim().toLowerCase();
+  const excluded = new Set(excludeMessageIds);
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const listRes = await fetch(`${mailpitBase}/api/v1/messages`);
+    if (listRes.ok) {
+      const data = await listRes.json();
+      const messages = Array.isArray(data?.messages) ? data.messages : [];
+      const candidates = messages.filter(
+        (msg) =>
+          msg?.ID &&
+          !excluded.has(msg.ID) &&
+          Array.isArray(msg.To) &&
+          msg.To.some(
+            (rcpt) =>
+              typeof rcpt?.Address === "string" &&
+              rcpt.Address.trim().toLowerCase() === targetEmail,
+          ),
+      );
+
+      for (const candidate of candidates) {
+        const detailRes = await fetch(
+          `${mailpitBase}/api/v1/message/${encodeURIComponent(candidate.ID)}`,
+        );
+        if (!detailRes.ok) continue;
+        const detail = await detailRes.json();
+        const subject = typeof detail.Subject === "string" ? detail.Subject : "";
+        const text = typeof detail.Text === "string" ? detail.Text : "";
+        const html = typeof detail.HTML === "string" ? detail.HTML : "";
+        if (
+          expectedSubjectPattern.test(subject) &&
+          !html.includes("#token=") &&
+          !text.includes("#token=")
+        ) {
+          return {
+            messageId: candidate.ID,
+            subject,
+            text,
+            html,
+          };
+        }
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+  }
+
+  throw new Error(
+    `Timed out after ${timeoutMs}ms waiting for credential change notice email to ${targetEmail} in Mailpit (${mailpitBase})`,
+  );
+}
