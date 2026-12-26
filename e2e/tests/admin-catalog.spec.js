@@ -227,4 +227,147 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
     ).toBeVisible();
     await expectNoHorizontalOverflow(page);
   });
+
+  test("1280px: Admin uploads movie poster directly on SCR-ADM-08 create & edit via ADM-16B signed flow and Customer gets 403 (#83)", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    const uniqueId = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    const movieTitle = `E2E Poster Upload ${uniqueId}`;
+    const uploadedPoster1 = `https://res.cloudinary.com/${CLOUDINARY_CLOUD_NAME}/image/upload/v1734567901/cinema/posters/e2e-create-${uniqueId}.png`;
+    const uploadedPoster2 = `https://res.cloudinary.com/${CLOUDINARY_CLOUD_NAME}/image/upload/v1734567902/cinema/posters/e2e-edit-${uniqueId}.webp`;
+
+    let uploadCallCount = 0;
+    /** @type {string[]} */
+    const capturedBodies = [];
+
+    await page.route(
+      `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`,
+      async (route) => {
+        uploadCallCount += 1;
+        capturedBodies.push(route.request().postData() ?? "");
+        const secureUrl =
+          uploadCallCount === 1 ? uploadedPoster1 : uploadedPoster2;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            secure_url: secureUrl,
+            width: 800,
+            height: 1200,
+          }),
+        });
+      },
+    );
+
+    for (const posterUrl of [uploadedPoster1, uploadedPoster2]) {
+      await page.route(posterUrl, (route) =>
+        route.fulfill({
+          contentType: "image/svg+xml",
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200"><rect width="800" height="1200" fill="#1e3a5f"/></svg>',
+        }),
+      );
+    }
+
+    await signInViaUi(page, {
+      email: "admin@cinema.local",
+      password: DEMO_PASSWORD,
+    });
+    await expect(page).toHaveURL(/\/admin\/cinemas$/);
+
+    await page.goto("/admin/movies/new");
+    await expect(
+      page.getByRole("heading", { name: /thêm phim mới/i }),
+    ).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+
+    await page.getByLabel(/tên phim/i).fill(movieTitle);
+    await page
+      .getByLabel(/mô tả phim/i)
+      .fill("Kiểm thử E2E tải poster trực tiếp qua chữ ký Cloudinary.");
+    await page.getByLabel(/thời lượng/i).fill("115");
+
+    // 1. Invalid file rejected locally without calling Cloudinary
+    const fileInput = page.getByLabel(/chọn tệp ảnh poster/i);
+    await fileInput.setInputFiles({
+      name: "invalid.gif",
+      mimeType: "image/gif",
+      buffer: Buffer.from("GIF89a"),
+    });
+    await expect(
+      page.getByText(/định dạng tệp không hợp lệ/i),
+    ).toBeVisible();
+    expect(uploadCallCount).toBe(0);
+
+    // 2. Valid PNG upload on create screen -> real ADM-16B signature -> Cloudinary -> preview -> save
+    await fileInput.setInputFiles({
+      name: "poster-create.png",
+      mimeType: "image/png",
+      buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    });
+
+    const posterInput = page.getByLabel(/url poster cloudinary/i);
+    await expect(posterInput).toHaveValue(uploadedPoster1);
+    const previewImg = page.getByRole("img", {
+      name: `Poster phim ${movieTitle}`,
+    });
+    await expect(previewImg).toBeVisible();
+    await expect(previewImg).toHaveJSProperty("naturalWidth", 800);
+
+    expect(capturedBodies[0]).toContain("cinema_posters");
+    expect(capturedBodies[0]).toContain("cinema/posters");
+    expect(capturedBodies[0]).toContain("jpg,png,webp");
+
+    await page.getByRole("button", { name: /tạo phim/i }).click();
+    await expect(page).toHaveURL(/\/admin\/movies\/[0-9a-f-]{36}\/edit$/);
+    await expect(posterInput).toHaveValue(uploadedPoster1);
+
+    // 3. Edit screen: upload replacement WebP poster and save
+    await page.getByLabel(/chọn tệp ảnh poster/i).setInputFiles({
+      name: "poster-edit.webp",
+      mimeType: "image/webp",
+      buffer: Buffer.from("RIFF\x00\x00\x00\x00WEBP"),
+    });
+    await expect(posterInput).toHaveValue(uploadedPoster2);
+
+    await page.getByRole("button", { name: /lưu thay đổi/i }).click();
+    await expect(
+      page.getByText(`Đã cập nhật thông tin phim "${movieTitle}"`),
+    ).toBeVisible();
+    await page.reload();
+    await expect(page.getByLabel(/url poster cloudinary/i)).toHaveValue(
+      uploadedPoster2,
+    );
+
+    // 4. Sign out and verify Customer calling ADM-16B directly is rejected with 403
+    const adminSidebar = page.getByRole("navigation", {
+      name: /điều hướng vận hành/i,
+    });
+    await adminSidebar.getByRole("button", { name: "Đăng xuất" }).click();
+    await expect(page).toHaveURL(/\/sign-in$/);
+
+    await signInViaUi(page, {
+      email: "customer@cinema.local",
+      password: DEMO_PASSWORD,
+    });
+    await expect(page).toHaveURL(/\/$/);
+
+    const customerSigStatus = await page.evaluate(async () => {
+      const refreshRes = await fetch("/api/v1/auth/refresh", {
+        method: "POST",
+        credentials: "include",
+      });
+      const refreshData = await refreshRes.json();
+      const sigRes = await fetch(
+        "/api/v1/admin/movies/poster-upload-signature",
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${refreshData.accessToken}` },
+        },
+      );
+      return sigRes.status;
+    });
+    expect(customerSigStatus).toBe(403);
+  });
 });
