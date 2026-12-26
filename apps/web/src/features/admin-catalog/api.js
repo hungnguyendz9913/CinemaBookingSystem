@@ -85,5 +85,15 @@ export function createAdminCatalogApi(authorizedRequest) {
         method: "PATCH",
         body: patch,
       }),
+
+    /**
+     * Request a short-lived signed Cloudinary upload payload (`ADM-16B`, #83).
+     * @param {{ signal?: AbortSignal }} [options]
+     */
+    requestPosterUploadSignature: ({ signal } = {}) =>
+      authorizedRequest("/admin/movies/poster-upload-signature", {
+        method: "POST",
+        signal,
+      }),
   };
 }

@@ -16,6 +16,7 @@ import { Label } from "../ui/label.jsx";
 import { Textarea } from "../ui/textarea.jsx";
 import { GenreMultiSelect } from "./genre-multi-select.jsx";
 import { PosterPreview } from "./poster-preview.jsx";
+import { PosterUploadControl } from "./poster-upload-control.jsx";
 
 function areIdArraysEqual(a, b) {
   if (a.length !== b.length) return false;
@@ -55,6 +56,7 @@ export function MovieForm({
       null
     ),
   );
+  const [isUploadingPoster, setIsUploadingPoster] = useState(false);
 
   const initialValues = useMemo(
     () => ({
@@ -78,6 +80,8 @@ export function MovieForm({
     handleSubmit,
     reset,
     setError,
+    setValue,
+    clearErrors,
     formState: { errors, isSubmitting, isDirty },
   } = useForm({
     resolver: async (rawValues, context, options) => {
@@ -133,6 +137,7 @@ export function MovieForm({
   const genreErrorId = useId();
 
   const submitting = isSubmitting || isBusy;
+  const formLocked = submitting || isUploadingPoster;
 
   async function onSubmit(values) {
     setFormAlert(null);
@@ -344,8 +349,20 @@ export function MovieForm({
             )}
           </div>
 
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <Label htmlFor={posterId}>URL poster Cloudinary</Label>
+            <PosterUploadControl
+              cloudName={cloudName}
+              disabled={submitting}
+              onUploadingChange={setIsUploadingPoster}
+              onUploaded={(secureUrl) => {
+                setValue("posterUrl", secureUrl, {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+                clearErrors("posterUrl");
+              }}
+            />
             <Input
               id={posterId}
               invalid={Boolean(errors.posterUrl)}
@@ -354,15 +371,16 @@ export function MovieForm({
                   ? `${posterHelpId} ${posterErrorId}`
                   : posterHelpId
               }
-              placeholder={`https://res.cloudinary.com/${cloudName}/image/upload/v1734567890/posters/ten-phim.jpg`}
-              disabled={submitting}
+              placeholder={`https://res.cloudinary.com/${cloudName}/image/upload/v1734567890/cinema/posters/ten-phim.jpg`}
+              disabled={formLocked}
               {...register("posterUrl")}
             />
             <p
               id={posterHelpId}
               className="text-xs text-[var(--muted-foreground)]"
             >
-              Tải ảnh lên Cloudinary Media Library và dán URL HTTPS dạng chuẩn{" "}
+              Tải ảnh trực tiếp ở trên hoặc dán URL HTTPS từ Cloudinary Media
+              Library dạng chuẩn{" "}
               <code>{`https://res.cloudinary.com/${cloudName}/image/upload/v<số>/<public_id>`}</code>{" "}
               (tối đa 500 ký tự, không transformation). Để trống nếu muốn xóa
               poster.
@@ -385,7 +403,7 @@ export function MovieForm({
             <Button
               type="button"
               variant="outline"
-              disabled={submitting}
+              disabled={formLocked}
               onClick={onBackToList}
               className="w-full sm:w-auto"
             >
@@ -393,6 +411,7 @@ export function MovieForm({
             </Button>
             <Button
               type="submit"
+              disabled={isUploadingPoster}
               loading={submitting}
               loadingLabel={mode === "create" ? "Đang tạo..." : "Đang lưu..."}
               className="w-full sm:w-auto"

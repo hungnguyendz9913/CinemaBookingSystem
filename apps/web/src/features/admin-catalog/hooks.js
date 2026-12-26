@@ -209,3 +209,14 @@ export function useUpdateMovie(movieId) {
     },
   });
 }
+
+/**
+ * Request a signed Cloudinary poster upload payload (`ADM-16B`, #83).
+ */
+export function useRequestPosterUploadSignature() {
+  const api = useAdminCatalogApi();
+  return useMutation({
+    /** @param {{ signal?: AbortSignal } | undefined} [options] */
+    mutationFn: (options) => api.requestPosterUploadSignature(options),
+  });
+}
