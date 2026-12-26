@@ -108,7 +108,7 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
     // 4. Create movie at SCR-ADM-08 (/admin/movies/new) with M-04/M-05/M-07 validation
     await page.getByRole("link", { name: /^thêm phim$/i }).click();
     await expect(page).toHaveURL(/\/admin\/movies\/new$/);
-    await expect(page.getByText(/br-107/i)).toBeVisible();
+    await expect(page.getByText(/br-107/i)).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
 
     await page.getByLabel(/tên phim/i).fill(movieTitle);
@@ -121,7 +121,11 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
     });
     await expect(createdGenreCheckbox).toBeVisible();
     await createdGenreCheckbox.check();
+    await expect(page.getByText(/đã chọn:\s*1/i)).toBeVisible();
 
+    await page
+      .getByRole("button", { name: /nhập url poster thủ công/i })
+      .click();
     await page.getByLabel(/url poster cloudinary/i).fill(validPosterUrl);
     const poster = page.getByRole("img", { name: `Poster phim ${movieTitle}` });
     await expect(poster).toBeVisible();
@@ -307,12 +311,11 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
       buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     });
 
-    const posterInput = page.getByLabel(/url poster cloudinary/i);
-    await expect(posterInput).toHaveValue(uploadedPoster1);
     const previewImg = page.getByRole("img", {
       name: `Poster phim ${movieTitle}`,
     });
     await expect(previewImg).toBeVisible();
+    await expect(previewImg).toHaveAttribute("src", uploadedPoster1);
     await expect(previewImg).toHaveJSProperty("naturalWidth", 800);
 
     expect(capturedBodies[0]).toContain("cinema_posters");
@@ -321,7 +324,7 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
 
     await page.getByRole("button", { name: /tạo phim/i }).click();
     await expect(page).toHaveURL(/\/admin\/movies\/[0-9a-f-]{36}\/edit$/);
-    await expect(posterInput).toHaveValue(uploadedPoster1);
+    await expect(previewImg).toHaveAttribute("src", uploadedPoster1);
 
     // 3. Edit screen: upload replacement WebP poster and save
     await page.getByLabel(/chọn tệp ảnh poster/i).setInputFiles({
@@ -329,16 +332,14 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
       mimeType: "image/webp",
       buffer: Buffer.from("RIFF\x00\x00\x00\x00WEBP"),
     });
-    await expect(posterInput).toHaveValue(uploadedPoster2);
+    await expect(previewImg).toHaveAttribute("src", uploadedPoster2);
 
     await page.getByRole("button", { name: /lưu thay đổi/i }).click();
     await expect(
       page.getByText(`Đã cập nhật thông tin phim "${movieTitle}"`),
     ).toBeVisible();
     await page.reload();
-    await expect(page.getByLabel(/url poster cloudinary/i)).toHaveValue(
-      uploadedPoster2,
-    );
+    await expect(previewImg).toHaveAttribute("src", uploadedPoster2);
 
     // 4. Sign out and verify Customer calling ADM-16B directly is rejected with 403
     await page

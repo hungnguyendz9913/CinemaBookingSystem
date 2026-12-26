@@ -248,21 +248,30 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
       requestAuthorized,
     });
 
-    expect(await screen.findByText(/cloudinary media library/i)).toBeInTheDocument();
+    expect(await screen.findByText(/hỗ trợ jpg, png, webp/i)).toBeInTheDocument();
     expect(screen.queryByText(/scr-adm-08/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/br-107/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/cinema\/posters/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/cloudinary media library/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/suất chiếu đã xếp lịch/i)).not.toBeInTheDocument();
     const breadcrumb = screen.getByRole("navigation", { name: /đường dẫn/i });
     expect(within(breadcrumb).getByRole("button", { name: "Phim" })).toBeInTheDocument();
     expect(within(breadcrumb).getByText("Thêm phim mới")).toBeInTheDocument();
     const topBackBtn = screen.getByRole("button", { name: /quay lại danh sách/i });
     expect(topBackBtn).toBeInTheDocument();
-    expect(screen.getByText(/thể loại có sẵn \(chọn nhiều\)/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/^thể loại$/i, { selector: "label" }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^hủy$/i })).toBeInTheDocument();
-    expect(screen.getByText(/br-107/i)).toBeInTheDocument();
 
     const titleInput = screen.getByLabelText(/tên phim/i);
     const descInput = screen.getByLabelText(/mô tả phim/i);
     const durationInput = screen.getByLabelText(/thời lượng/i);
-    const posterInput = screen.getByLabelText(/url poster/i);
+    expect(screen.queryByLabelText(/url poster cloudinary/i)).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: /nhập url poster thủ công/i }),
+    );
+    const posterInput = screen.getByLabelText(/url poster cloudinary/i);
     const submitBtn = screen.getByRole("button", { name: /tạo phim/i });
 
     // M-04 empty/whitespace description, duration <= 0, M-07 transformation segment rejected locally
@@ -378,8 +387,13 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
       requestAuthorized,
     });
 
-    // Wait for prefill (M-05)
+    // Wait for prefill (M-05), edit-mode duration guidance without BR-107 prefix, and genre count
     expect(await screen.findByDisplayValue("River")).toBeInTheDocument();
+    expect(
+      screen.getByText(/thay đổi thời lượng chỉ áp dụng cho các suất chiếu tạo mới/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/br-107/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/đã chọn:\s*1/i)).toBeInTheDocument();
     const dramaCheckbox = await screen.findByRole("checkbox", {
       name: "Drama",
     });
@@ -683,14 +697,19 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
       firstXhr.responseText = JSON.stringify({ secure_url: UPLOADED_POSTER_1 });
       firstXhr.onload?.();
 
-      const posterInput = screen.getByLabelText(/url poster cloudinary/i);
-      await waitFor(() => expect(posterInput).toHaveValue(UPLOADED_POSTER_1));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("img", { name: /poster phim uploaded film/i }),
+        ).toHaveAttribute("src", UPLOADED_POSTER_1),
+      );
       expect(
         screen.getByText(/đã tải ảnh poster lên cloudinary và tự động điền url/i),
       ).toBeInTheDocument();
-      expect(
-        screen.getByRole("img", { name: /poster phim uploaded film/i }),
-      ).toHaveAttribute("src", UPLOADED_POSTER_1);
+      await user.click(
+        screen.getByRole("button", { name: /nhập url poster thủ công/i }),
+      );
+      const posterInput = screen.getByLabelText(/url poster cloudinary/i);
+      expect(posterInput).toHaveValue(UPLOADED_POSTER_1);
 
       await user.click(screen.getByRole("button", { name: /tạo phim/i }));
       await screen.findByRole("heading", { name: /chỉnh sửa: uploaded film/i });
@@ -709,6 +728,14 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
       secondXhr.responseText = JSON.stringify({ secure_url: UPLOADED_POSTER_2 });
       secondXhr.onload?.();
 
+      await waitFor(() =>
+        expect(
+          screen.getByRole("img", { name: /poster phim uploaded film/i }),
+        ).toHaveAttribute("src", UPLOADED_POSTER_2),
+      );
+      await user.click(
+        screen.getByRole("button", { name: /nhập url poster thủ công/i }),
+      );
       const editPosterInput = screen.getByLabelText(/url poster cloudinary/i);
       await waitFor(() => expect(editPosterInput).toHaveValue(UPLOADED_POSTER_2));
       await waitFor(() => expect(editPosterInput).toBeEnabled());
@@ -725,6 +752,12 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
           ),
         ).not.toBeInTheDocument(),
       );
+      await user.type(editPosterInput, UPLOADED_POSTER_2);
+
+      // 1-click "Xóa poster" clears posterUrl and shows placeholder, then re-enter to test PATCH
+      await user.click(screen.getByRole("button", { name: /xóa poster/i }));
+      expect(editPosterInput).toHaveValue("");
+      expect(screen.getByText(/chưa có poster/i)).toBeInTheDocument();
       await user.type(editPosterInput, UPLOADED_POSTER_2);
 
       await user.click(screen.getByRole("button", { name: /lưu thay đổi/i }));
@@ -804,7 +837,10 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
         requestAuthorized,
       });
 
-      const posterInput = await screen.findByLabelText(/url poster cloudinary/i);
+      await user.click(
+        await screen.findByRole("button", { name: /nhập url poster thủ công/i }),
+      );
+      const posterInput = screen.getByLabelText(/url poster cloudinary/i);
       expect(posterInput).toHaveValue(VALID_POSTER);
 
       // 1. Invalid GIF file -> inline alert, zero signature calls, posterUrl preserved

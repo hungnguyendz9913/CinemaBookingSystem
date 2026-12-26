@@ -1,4 +1,4 @@
-import { CheckCircle2, Upload, X } from "lucide-react";
+import { CheckCircle2, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { POSTER_UPLOAD_ALLOWED_MIME_TYPES } from "@cinema-booking-system/shared/schemas";
 import { useRequestPosterUploadSignature } from "../../features/admin-catalog/hooks.js";
@@ -13,16 +13,20 @@ const ACCEPTED_MIME_STRING = POSTER_UPLOAD_ALLOWED_MIME_TYPES.join(",");
  * @param {{
  *   cloudName: string,
  *   isPosterSynced?: boolean,
+ *   hasPoster?: boolean,
  *   disabled?: boolean,
  *   onUploaded: (secureUrl: string) => void,
+ *   onRemovePoster?: () => void,
  *   onUploadingChange?: (uploading: boolean) => void,
  * }} props
  */
 export function PosterUploadControl({
   cloudName,
   isPosterSynced = true,
+  hasPoster = false,
   disabled = false,
   onUploaded,
+  onRemovePoster,
   onUploadingChange,
 }) {
   const inputId = useId();
@@ -112,11 +116,10 @@ export function PosterUploadControl({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">
           <p className="text-xs font-semibold text-[var(--foreground)]">
-            Tải ảnh poster trực tiếp lên Cloudinary
+            Ảnh poster
           </p>
           <p className="text-xs text-[var(--muted-foreground)]">
-            Hỗ trợ JPG, PNG, WebP (tối đa 10 MB, tự động lưu vào{" "}
-            <code>cinema/posters</code> kích thước 800 × 1200 px).
+            Hỗ trợ JPG, PNG, WebP (tối đa 10 MB, tự động chuẩn hóa 800 × 1200 px).
           </p>
         </div>
 
@@ -131,7 +134,7 @@ export function PosterUploadControl({
           className="sr-only"
         />
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="secondary"
@@ -142,7 +145,7 @@ export function PosterUploadControl({
             <Upload aria-hidden="true" className="h-4 w-4 shrink-0" />
             {isUploading ? "Đang tải lên..." : "Tải ảnh poster lên"}
           </Button>
-          {isUploading && (
+          {isUploading ? (
             <Button
               type="button"
               variant="outline"
@@ -152,6 +155,20 @@ export function PosterUploadControl({
               <X aria-hidden="true" className="h-4 w-4 shrink-0" />
               Hủy tải lên
             </Button>
+          ) : (
+            hasPoster &&
+            onRemovePoster && (
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                disabled={disabled}
+                onClick={onRemovePoster}
+              >
+                <Trash2 aria-hidden="true" className="h-4 w-4 shrink-0" />
+                Xóa poster
+              </Button>
+            )
           )}
         </div>
       </div>
