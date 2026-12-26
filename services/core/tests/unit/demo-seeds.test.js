@@ -12,6 +12,7 @@ import {
   DEMO_CHECKIN_SHOWTIME_IDS,
   buildDemoCheckInFixtures,
 } from "../../src/db/seeds/04_demo_bookings_and_tickets.js";
+import { DEMO_CUSTOMER_BOOKINGS } from "../../src/db/seeds/04_demo_customer_bookings.js";
 
 const UUID_V4_LIKE_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -158,6 +159,13 @@ describe("Demo seed data pagination & overlap invariants", () => {
     const fixtures = buildDemoCheckInFixtures(new Date("2026-12-20T05:00:00.000Z"));
     expect(fixtures.bookings.length).toBeGreaterThanOrEqual(4);
     expect(fixtures.tickets.length).toBeGreaterThanOrEqual(5);
+
+    // Must never pollute customer@cinema.local booking history or collide with 04_demo_customer_bookings IDs
+    const customerHistoryIds = new Set(DEMO_CUSTOMER_BOOKINGS.map((b) => b.id));
+    for (const booking of fixtures.bookings) {
+      expect(booking.user_id).toBeNull();
+      expect(customerHistoryIds.has(booking.id)).toBe(false);
+    }
 
     const qrTokens = fixtures.tickets.map((t) => t.qr_token);
     expect(new Set(qrTokens).size).toBe(qrTokens.length);

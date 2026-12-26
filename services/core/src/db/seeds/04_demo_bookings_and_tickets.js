@@ -1,8 +1,5 @@
 import { createHash } from "node:crypto";
-import { DEMO_USERS } from "./01_roles_and_demo_users.js";
 import { DEMO_SHOWTIME_IDS } from "./03_venue_and_showtimes.js";
-
-const CUSTOMER_USER_ID = DEMO_USERS[0].id;
 
 export const DEMO_CHECKIN_SHOWTIME_IDS = Object.freeze({
   Q1_ON_SALE: DEMO_SHOWTIME_IDS[2],
@@ -126,8 +123,8 @@ export function buildDemoCheckInFixtures(now = new Date()) {
       id: BOOKING_IDS.Q1_CONFIRMED,
       booking_code: "CHKQ1VALID01",
       showtime_id: DEMO_CHECKIN_SHOWTIME_IDS.Q1_ON_SALE,
-      user_id: CUSTOMER_USER_ID,
-      checkout_token_hash: null,
+      user_id: null,
+      checkout_token_hash: guestTokenHash,
       client_key_hash: null,
       contact_name: "Nguyễn Khách Hàng",
       contact_email: "customer@cinema.local",
@@ -176,8 +173,8 @@ export function buildDemoCheckInFixtures(now = new Date()) {
       id: BOOKING_IDS.Q1_OTHER,
       booking_code: "CHKQ1OTHER01",
       showtime_id: DEMO_CHECKIN_SHOWTIME_IDS.Q1_OTHER_ON_SALE,
-      user_id: CUSTOMER_USER_ID,
-      checkout_token_hash: null,
+      user_id: null,
+      checkout_token_hash: guestTokenHash,
       client_key_hash: null,
       contact_name: "Nguyễn Khách Hàng",
       contact_email: "customer@cinema.local",
@@ -201,8 +198,8 @@ export function buildDemoCheckInFixtures(now = new Date()) {
       id: BOOKING_IDS.Q1_PAST,
       booking_code: "CHKQ1PAST01",
       showtime_id: DEMO_CHECKIN_SHOWTIME_IDS.Q1_PAST_CUTOFF,
-      user_id: CUSTOMER_USER_ID,
-      checkout_token_hash: null,
+      user_id: null,
+      checkout_token_hash: guestTokenHash,
       client_key_hash: null,
       contact_name: "Nguyễn Khách Hàng",
       contact_email: "customer@cinema.local",
@@ -226,8 +223,8 @@ export function buildDemoCheckInFixtures(now = new Date()) {
       id: BOOKING_IDS.TD_CONFIRMED,
       booking_code: "CHKTDVALID01",
       showtime_id: DEMO_CHECKIN_SHOWTIME_IDS.TD_ON_SALE,
-      user_id: CUSTOMER_USER_ID,
-      checkout_token_hash: null,
+      user_id: null,
+      checkout_token_hash: guestTokenHash,
       client_key_hash: null,
       contact_name: "Nguyễn Khách Hàng",
       contact_email: "customer@cinema.local",
@@ -459,12 +456,6 @@ export async function seed(knex) {
     .whereIn("id", targetShowtimeIds)
     .select("id", "seat_map_version_id");
   if (showtimes.length < targetShowtimeIds.length) {
-    return;
-  }
-  const customer = await knex("users")
-    .where({ id: CUSTOMER_USER_ID })
-    .first("id");
-  if (!customer) {
     return;
   }
 
