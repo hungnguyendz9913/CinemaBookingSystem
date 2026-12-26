@@ -210,5 +210,28 @@ export function createCoreRateLimiters(config) {
         `email-change-confirm:${ipKey(req)}:${/** @type {any} */ (req).auth?.userId ?? "anon"}`,
       skipSuccessfulRequests: true,
     }),
+    oauthStartIpLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_OAUTH_START_IP_MAX,
+      keyGenerator: (req) => `oauth-start:ip:${ipKey(req)}`,
+    }),
+    oauthCallbackIpLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_OAUTH_CALLBACK_IP_MAX,
+      keyGenerator: (req) => `oauth-callback:ip:${ipKey(req)}`,
+    }),
+    oauthLinkReauthIpLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_LOGIN_IP_MAX,
+      keyGenerator: (req) => `oauth-link-reauth:ip:${ipKey(req)}`,
+      skipSuccessfulRequests: true,
+    }),
+    oauthLinkReauthAccountLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_LOGIN_ACCOUNT_MAX,
+      keyGenerator: (req) =>
+        `oauth-link-reauth:${ipKey(req)}:${/** @type {any} */ (req).auth?.userId ?? "anon"}`,
+      skipSuccessfulRequests: true,
+    }),
   };
 }

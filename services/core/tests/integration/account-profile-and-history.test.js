@@ -281,6 +281,11 @@ describe("Core ACC-01, ACC-02, ACC-03 — Customer profile and owned booking his
       phone: "0901234567",
       canChangeEmail: true,
       pendingEmailChange: null,
+      googleAccount: {
+        linked: false,
+        linkedAt: null,
+        canLink: false,
+      },
     });
 
     const resOAuth = await request(app)
@@ -288,6 +293,11 @@ describe("Core ACC-01, ACC-02, ACC-03 — Customer profile and owned booking his
       .set("Authorization", await bearerFor(oauthCustomer));
     expect(resOAuth.status).toBe(200);
     expect(resOAuth.body.canChangeEmail).toBe(false);
+    expect(resOAuth.body.googleAccount).toEqual({
+      linked: false,
+      linkedAt: null,
+      canLink: false,
+    });
   });
 
   it("ACC-02 updates fullName and phone, clears phone via null, rejects invalid/unknown fields, and preserves prior booking snapshots", async () => {

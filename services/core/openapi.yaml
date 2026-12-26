@@ -47,6 +47,11 @@ components:
       in: "cookie"
       name: "refresh_token"
       description: "Single-use opaque refresh token in HttpOnly, SameSite=Strict, Path=/api/v1/auth cookie (SEC-02)."
+    OAuthFlowCookieAuth:
+      type: "apiKey"
+      in: "cookie"
+      name: "google_oauth_flow"
+      description: "Single-use browser-binding token in HttpOnly, SameSite=Strict, Path=/api/v1/auth, Max-Age=600 cookie (EXT-04, SEC-02)."
     BearerAuth:
       type: "http"
       scheme: "bearer"
@@ -119,6 +124,11 @@ components:
             - "AUTH_ACCOUNT_LOCKED"
             - "AUTH_FORBIDDEN"
             - "AUTH_ORIGIN_FORBIDDEN"
+            - "AUTH_OAUTH_INVALID"
+            - "AUTH_OAUTH_CANCELLED"
+            - "AUTH_OAUTH_INELIGIBLE"
+            - "AUTH_OAUTH_LINK_CONFLICT"
+            - "AUTH_OAUTH_UNAVAILABLE"
             - "RESOURCE_NOT_FOUND"
             - "CONFLICT"
             - "LAYOUT_VERSION_CONFLICT"
@@ -950,6 +960,23 @@ components:
         - "expiresAt"
         - "confirmed"
       additionalProperties: false
+    GoogleAccountStatus:
+      type: "object"
+      properties:
+        linked:
+          type: "boolean"
+        linkedAt:
+          type:
+            - "string"
+            - "null"
+          format: "date-time"
+        canLink:
+          type: "boolean"
+      required:
+        - "linked"
+        - "linkedAt"
+        - "canLink"
+      additionalProperties: false
     AccountProfile:
       type: "object"
       properties:
@@ -999,6 +1026,8 @@ components:
             - "expiresAt"
             - "confirmed"
           additionalProperties: false
+        googleAccount:
+          "$ref": "#/components/schemas/GoogleAccountStatus"
       required:
         - "fullName"
         - "email"
@@ -1006,6 +1035,7 @@ components:
         - "phone"
         - "canChangeEmail"
         - "pendingEmailChange"
+        - "googleAccount"
       additionalProperties: false
     AccountProfilePatch:
       type: "object"
@@ -1107,6 +1137,157 @@ components:
       required:
         - "proof"
       additionalProperties: false
+    GoogleOAuthConfigResponse:
+      type: "object"
+      properties:
+        enabled:
+          type: "boolean"
+      required:
+        - "enabled"
+      additionalProperties: false
+    GoogleSignInStartRequest:
+      type: "object"
+      properties: {}
+      additionalProperties: false
+    GoogleLinkStartRequest:
+      type: "object"
+      properties:
+        currentPassword:
+          type: "string"
+      required:
+        - "currentPassword"
+      additionalProperties: false
+    GoogleAuthorizationResponse:
+      type: "object"
+      properties:
+        authorizationUrl:
+          type: "string"
+          maxLength: 4096
+          format: "uri"
+      required:
+        - "authorizationUrl"
+      additionalProperties: false
+    GoogleCallbackRequest:
+      anyOf:
+        - type: "object"
+          properties:
+            state:
+              type: "string"
+              minLength: 1
+              maxLength: 256
+            code:
+              type: "string"
+              minLength: 1
+              maxLength: 2048
+            iss:
+              type: "string"
+              minLength: 1
+              maxLength: 256
+          required:
+            - "state"
+            - "code"
+          additionalProperties: false
+        - type: "object"
+          properties:
+            state:
+              type: "string"
+              minLength: 1
+              maxLength: 256
+            error:
+              type: "string"
+              minLength: 1
+              maxLength: 128
+            iss:
+              type: "string"
+              minLength: 1
+              maxLength: 256
+          required:
+            - "state"
+            - "error"
+          additionalProperties: false
+    GoogleCallbackResponse:
+      oneOf:
+        - type: "object"
+          properties:
+            purpose:
+              type: "string"
+              enum:
+                - "sign_in"
+            session:
+              type: "object"
+              properties:
+                accessToken:
+                  type: "string"
+                  minLength: 1
+                expiresInSeconds:
+                  type: "integer"
+                  exclusiveMinimum: 0
+                user:
+                  type: "object"
+                  properties:
+                    id:
+                      type: "string"
+                      format: "uuid"
+                    email:
+                      type: "string"
+                      maxLength: 255
+                      format: "email"
+                    fullName:
+                      type: "string"
+                      minLength: 1
+                      maxLength: 150
+                    role:
+                      type: "string"
+                      enum:
+                        - "customer"
+                        - "staff"
+                        - "manager"
+                        - "admin"
+                    cinemaClusterId:
+                      type:
+                        - "string"
+                        - "null"
+                      format: "uuid"
+                    hasLocalPassword:
+                      type: "boolean"
+                  required:
+                    - "id"
+                    - "email"
+                    - "fullName"
+                    - "role"
+                    - "cinemaClusterId"
+                    - "hasLocalPassword"
+              required:
+                - "accessToken"
+                - "expiresInSeconds"
+                - "user"
+          required:
+            - "purpose"
+            - "session"
+          additionalProperties: false
+        - type: "object"
+          properties:
+            purpose:
+              type: "string"
+              enum:
+                - "link"
+            linked:
+              type: "boolean"
+              enum:
+                - true
+            provider:
+              type: "string"
+              enum:
+                - "google"
+            linkedAt:
+              type: "string"
+              format: "date-time"
+          required:
+            - "purpose"
+            - "linked"
+            - "provider"
+            - "linkedAt"
+          additionalProperties: false
     CinemaCluster:
       type: "object"
       properties:
@@ -4500,6 +4681,10 @@ paths:
                 phone: null
                 canChangeEmail: true
                 pendingEmailChange: null
+                googleAccount:
+                  linked: false
+                  linkedAt: null
+                  canLink: true
               schema:
                 "$ref": "#/components/schemas/AccountProfile"
         401:
@@ -5566,6 +5751,507 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         500:
           description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/auth/google/config":
+    get:
+      operationId: "getGoogleOAuthConfig"
+      tags:
+        - "Authentication"
+      summary: "Check runtime Google OAuth availability (OAU-00, EXT-04, AD-11)"
+      description: "Returns { enabled: boolean } reflecting Core's runtime Google OAuth configuration with Cache-Control: no-store and zero secrets or client identifiers."
+      security: []
+      responses:
+        200:
+          description: "Runtime Google OAuth availability flag."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/GoogleOAuthConfigResponse"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until the caller may retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/auth/google/start":
+    post:
+      operationId: "startGoogleSignIn"
+      tags:
+        - "Authentication"
+      summary: "Initiate Customer Google OIDC sign-in with PKCE S256 (OAU-01, EXT-04)"
+      description: "Validates trusted Origin and strict empty JSON body, persists a 10-minute browser-bound PKCE S256 oauth_flows row, sets google_oauth_flow cookie, and returns Google's authorizationUrl."
+      security: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uri"
+          required: false
+          name: "Origin"
+          in: "header"
+        - schema:
+            type: "string"
+            format: "uri"
+          required: false
+          name: "Referer"
+          in: "header"
+      requestBody:
+        required: true
+        description: "Strict empty JSON object {}."
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/GoogleSignInStartRequest"
+      responses:
+        200:
+          description: "Google OIDC authorization URL issued with google_oauth_flow cookie."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+            Set-Cookie:
+              description: "Sets HttpOnly, SameSite=Strict, Path=/api/v1/auth, Max-Age=600 google_oauth_flow browser-binding cookie."
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/GoogleAuthorizationResponse"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Untrusted or missing Origin/Referer header (AUTH_ORIGIN_FORBIDDEN)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Unexpected request fields rejected."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until the caller may retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        503:
+          description: "Google OAuth is disabled or discovery is unavailable (AUTH_OAUTH_UNAVAILABLE)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/auth/google/link/start":
+    post:
+      operationId: "startGoogleAccountLink"
+      tags:
+        - "Authentication"
+      summary: "Initiate explicit Customer Google account linking after current-password confirmation (OAU-02, BR-104)"
+      description: "Requires an authenticated verified Customer with a local password, trusted Origin, verified currentPassword, and live unrevoked refresh_token cookie. Persists a 10-minute link oauth_flows row bound to target_user_id, session_version, and refresh_family_id while preserving refresh_token."
+      security:
+        - BearerAuth: []
+          RefreshCookieAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uri"
+          required: false
+          name: "Origin"
+          in: "header"
+        - schema:
+            type: "string"
+            format: "uri"
+          required: false
+          name: "Referer"
+          in: "header"
+      requestBody:
+        required: true
+        description: "Current local password confirmation."
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/GoogleLinkStartRequest"
+      responses:
+        200:
+          description: "Google OIDC authorization URL issued with google_oauth_flow cookie while preserving refresh_token."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+            Set-Cookie:
+              description: "Sets HttpOnly, SameSite=Strict, Path=/api/v1/auth, Max-Age=600 google_oauth_flow browser-binding cookie."
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/GoogleAuthorizationResponse"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Wrong currentPassword (AUTH_INVALID_CREDENTIALS) or revoked/missing refresh session (AUTH_SESSION_REVOKED)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Customer with local password required (AUTH_FORBIDDEN) or untrusted Origin (AUTH_ORIGIN_FORBIDDEN)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Customer already has a linked Google identity (AUTH_OAUTH_LINK_CONFLICT)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid currentPassword bounds or unknown fields."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until the caller may retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        503:
+          description: "Google OAuth is disabled or discovery is unavailable (AUTH_OAUTH_UNAVAILABLE)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/auth/google/callback":
+    post:
+      operationId: "completeGoogleOAuth"
+      tags:
+        - "Authentication"
+      summary: "Complete single-use Google OIDC sign-in or explicit account linking (OAU-03, BR-104, QAS-22)"
+      description: "Validates trusted Origin, atomically consumes and scrubs the single-use browser-bound oauth_flows row before token exchange, verifies ID-token signature/JWKS, iss, aud, exp, nonce, and boolean email_verified === true, discards Google tokens, and completes sign_in or explicit link."
+      security:
+        - OAuthFlowCookieAuth: []
+        - OAuthFlowCookieAuth: []
+          RefreshCookieAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            format: "uri"
+          required: false
+          name: "Origin"
+          in: "header"
+        - schema:
+            type: "string"
+            format: "uri"
+          required: false
+          name: "Referer"
+          in: "header"
+      requestBody:
+        required: true
+        description: "Either { state, code, iss? } on consent success or { state, error, iss? } on cancellation/provider error (optional RFC 9207 iss forwarded when returned by Google)."
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/GoogleCallbackRequest"
+      responses:
+        200:
+          description: "Google sign-in session issued (sign_in) or Google identity linked preserving active session (link)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+            Set-Cookie:
+              description: "Always clears google_oauth_flow (Max-Age=0). Also issues refresh_token on sign_in success; preserves refresh_token untouched on link."
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/GoogleCallbackResponse"
+        400:
+          description: "User cancelled Google consent (AUTH_OAUTH_CANCELLED) or malformed JSON."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Invalid/expired/replayed OAuth flow or ID token (AUTH_OAUTH_INVALID), or revoked linking session (AUTH_SESSION_REVOKED)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Ineligible sign-in, local email collision, non-authoritative email (AUTH_OAUTH_INELIGIBLE), or untrusted Origin (AUTH_ORIGIN_FORBIDDEN)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Mismatched verified email, duplicate Google subject, or already-linked Customer (AUTH_OAUTH_LINK_CONFLICT)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid callback payload shape or unknown fields."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until the caller may retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        503:
+          description: "Google OAuth disabled or upstream timeout/outage (AUTH_OAUTH_UNAVAILABLE)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
           content:
             "application/json":
               schema:

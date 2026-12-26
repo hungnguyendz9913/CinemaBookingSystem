@@ -1,16 +1,19 @@
+import { createGoogleOAuthRepository } from "../repositories/google-oauth-repository.js";
 import { createPasswordManagementRepository } from "../repositories/password-management-repository.js";
 
 const DEFAULT_CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
 
 /**
- * Bounded periodic cleanup worker removing terminated `password_reset` proofs
- * and `password_reset_rate_events` aged > 24 hours (`system-architecture.md §5.4`, `D-11`).
- * Preserves active resets and all non-`password_reset` (`email_verification`, `operational_invitation`) tokens.
+ * Bounded periodic cleanup worker removing terminated `password_reset` proofs,
+ * `password_reset_rate_events`, and expired/consumed `oauth_flows` aged > 24 hours
+ * (while scrubbing PKCE ciphertexts immediately on expiry) (`system-architecture.md §5.4`, `D-11`, `EXT-04`).
+ * Preserves active resets, live unconsumed OAuth flows, and all non-`password_reset` tokens.
  *
  * @param {{
- *   db: import("knex").Knex,
+ *   db?: import("knex").Knex,
  *   logger: import("pino").Logger,
  *   repository?: Pick<ReturnType<typeof createPasswordManagementRepository>, "purgeExpiredResetArtifacts">,
+ *   oauthRepository?: Pick<ReturnType<typeof createGoogleOAuthRepository>, "purgeExpiredOauthFlows">,
  *   intervalMs?: number,
  * }} deps
  */
@@ -18,13 +21,19 @@ export function createProofCleanupWorker({
   db,
   logger,
   repository,
+  oauthRepository,
   intervalMs = DEFAULT_CLEANUP_INTERVAL_MS,
 }) {
-  const repo = repository ?? createPasswordManagementRepository(db);
+  const repo =
+    repository ??
+    createPasswordManagementRepository(/** @type {import("knex").Knex} */ (db));
+  const oauthRepo =
+    oauthRepository ??
+    (typeof db === "function" ? createGoogleOAuthRepository(db) : null);
 
   /** @type {ReturnType<typeof setInterval> | null} */
   let timer = null;
-  /** @type {Promise<{ deletedResetTokens: number, deletedRateEvents: number }> | null} */
+  /** @type {Promise<{ deletedResetTokens: number, deletedRateEvents: number, scrubbedOauthFlows: number, deletedOauthFlows: number }> | null} */
   let inFlight = null;
   let stopping = false;
 
@@ -37,15 +46,29 @@ export function createProofCleanupWorker({
     }
     inFlight = (async () => {
       try {
-        const result = await repo.purgeExpiredResetArtifacts();
-        if (result.deletedResetTokens > 0 || result.deletedRateEvents > 0) {
+        const resetResult = await repo.purgeExpiredResetArtifacts();
+        const oauthResult = oauthRepo
+          ? await oauthRepo.purgeExpiredOauthFlows()
+          : { scrubbedOauthFlows: 0, deletedOauthFlows: 0 };
+        const result = {
+          ...resetResult,
+          ...oauthResult,
+        };
+        if (
+          result.deletedResetTokens > 0 ||
+          result.deletedRateEvents > 0 ||
+          result.scrubbedOauthFlows > 0 ||
+          result.deletedOauthFlows > 0
+        ) {
           logger.info(
             {
-              event: "password_reset_cleanup_completed",
+              event: "proof_and_oauth_cleanup_completed",
               deletedResetTokens: result.deletedResetTokens,
               deletedRateEvents: result.deletedRateEvents,
+              scrubbedOauthFlows: result.scrubbedOauthFlows,
+              deletedOauthFlows: result.deletedOauthFlows,
             },
-            "Purged aged password-reset artifacts (>24h)",
+            "Purged aged password-reset and OAuth flow artifacts",
           );
         }
         return result;
