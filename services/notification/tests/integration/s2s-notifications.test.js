@@ -171,7 +171,7 @@ describe("Notification S2S-06 multi-template intake & S2S-07 caller-scoped statu
       sendBefore: new Date(Date.now() + 1_800_000).toISOString(),
       data: {
         confirmationUrl:
-          "http://localhost:3000/account/email-change/confirm#opaqueProof99",
+          "http://localhost:3000/account/confirm-email#proof=opaqueProof99",
         mailbox: "proposed",
       },
     };
@@ -193,7 +193,7 @@ describe("Notification S2S-06 multi-template intake & S2S-07 caller-scoped statu
         deliveryId: randomUUID(),
         data: {
           confirmationUrl:
-            "https://phish.example/account/email-change/confirm#opaqueProof99",
+            "https://phish.example/account/confirm-email#proof=opaqueProof99",
           mailbox: "current",
         },
       });

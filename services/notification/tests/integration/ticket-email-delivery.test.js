@@ -310,7 +310,7 @@ describe("Notification QR ticket & account-security SMTP delivery + DEC-10 repla
       sendBefore: new Date(Date.now() + 2 * 3600_000).toISOString(),
       data: {
         confirmationUrl:
-          "http://localhost:3000/account/email-change/confirm#oneTimeProof",
+          "http://localhost:3000/account/confirm-email#proof=oneTimeProof",
         mailbox: "current",
       },
     });
@@ -347,7 +347,7 @@ describe("Notification QR ticket & account-security SMTP delivery + DEC-10 repla
       sendBefore: new Date(Date.now() + 3600_000).toISOString(),
       data: {
         confirmationUrl:
-          "http://localhost:3000/account/email-change/confirm#proofXYZ",
+          "http://localhost:3000/account/confirm-email#proof=proofXYZ",
         mailbox: "proposed",
       },
     });
@@ -380,7 +380,7 @@ describe("Notification QR ticket & account-security SMTP delivery + DEC-10 repla
 
     expect(await worker.runBatch(10)).toBe(2);
     expect(sent).toHaveLength(2);
-    expect(sent.some((m) => m.html.includes("#proofXYZ"))).toBe(true);
+    expect(sent.some((m) => m.html.includes("#proof=proofXYZ"))).toBe(true);
     expect(sent.some((m) => m.html.includes("21:05"))).toBe(true);
 
     const rows = await db("notification_jobs").whereIn("delivery_id", [d1, d2]);

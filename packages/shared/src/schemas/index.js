@@ -1,3 +1,4 @@
+import { contactFullNameSchema, contactPhoneSchema } from "./account.js";
 import { z } from "zod";
 import { ERROR_CODES, ROLE_LIST } from "../contracts/index.js";
 import { emailSchema, instantSchema } from "./primitives.js";
@@ -186,6 +187,7 @@ export {
 } from "./notification.js";
 
 export { publishSeatMapSchema, seatMapLayoutSchema, seatMapIdempotencyKeySchema } from "./seat-map.js";
+export * from "./account.js";
 export * from "./catalog.js";
 export * from "./discovery.js";
 export * from "./pricing.js";
@@ -194,15 +196,9 @@ export * from "./share.js";
 export * from "./check-in.js";
 
 export const checkoutContactSchema = z.strictObject({
-  fullName: z.string().trim().min(1).max(150),
+  fullName: contactFullNameSchema,
   email: emailSchema,
-  phone: z
-    .string()
-    .max(30)
-    .transform((value) => value.trim().replace(/[ ()-]/g, ""))
-    .pipe(z.string().regex(/^\+?[0-9]{7,15}$/))
-    .nullable()
-    .default(null),
+  phone: contactPhoneSchema.default(null),
 });
 export const checkoutPatchSchema = z
   .strictObject({

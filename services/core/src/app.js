@@ -11,6 +11,7 @@ import { createCoreRateLimiters } from "./middlewares/rate-limit.js";
 import { requestIdMiddleware } from "./middlewares/request-id.js";
 import { buildCoreOpenApiDocument } from "./openapi/spec.js";
 import { createUserAuthRepository } from "./repositories/user-auth-repository.js";
+import { createAccountRouter } from "./routes/account.js";
 import { createAdminCatalogRouter } from "./routes/admin-catalog.js";
 import { createAdminCinemaClusterRouter } from "./routes/admin-cinema-clusters.js";
 import { createAdminPricingRouter } from "./routes/admin-pricing.js";
@@ -113,7 +114,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
     }),
   );
   app.use(cookieParser());
-  app.use(["/api/v1/booking-lookup", "/api/v1/bookings/:bookingId/detail", "/api/v1/bookings/:bookingId/cancel"], (_req, res, next) => {
+  app.use(["/api/v1/account", "/api/v1/booking-lookup", "/api/v1/bookings/:bookingId/detail", "/api/v1/bookings/:bookingId/cancel"], (_req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     next();
   });
@@ -155,6 +156,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
     (config.NOTIFICATION_SERVICE_URL && config.NOTIFICATION_S2S_API_KEY
       ? createNotificationClient(config)
       : undefined);
+  app.use(createAccountRouter({ db, config, rateLimiters, authenticate }));
   app.use(createBookingLookupRouter({ db, config, rateLimiters, authenticate, notificationClient: notification, logger }));
   app.use(createOperationalBookingsRouter({ db, authenticate }));
   app.use(createCheckInRouter({ db, authenticate, rateLimiters }));

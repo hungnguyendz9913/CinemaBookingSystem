@@ -24,15 +24,17 @@ function computeRetryAfterSeconds(req, windowMs) {
  *   limit: number,
  *   keyGenerator: (req: import("express").Request) => string,
  *   skip?: (req: import("express").Request) => boolean,
+ *   skipSuccessfulRequests?: boolean,
  * }} options
  */
-function buildRateLimiter({ windowMs, limit, keyGenerator, skip }) {
+function buildRateLimiter({ windowMs, limit, keyGenerator, skip, skipSuccessfulRequests }) {
   return rateLimit({
     windowMs,
     limit,
     standardHeaders: false,
     legacyHeaders: false,
     passOnStoreError: false,
+    skipSuccessfulRequests: Boolean(skipSuccessfulRequests),
     validate: {
       trustProxy: false,
       xForwardedForHeader: false,
@@ -163,6 +165,31 @@ export function createCoreRateLimiters(config) {
         const userId = /** @type {any} */ (req).auth?.userId;
         return userId ? `checkin-user:${userId}` : ipKey(req);
       },
+    }),
+    emailChangeReauthIpLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_LOGIN_IP_MAX,
+      keyGenerator: ipKey,
+      skipSuccessfulRequests: true,
+    }),
+    emailChangeReauthAccountLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_LOGIN_ACCOUNT_MAX,
+      keyGenerator: (req) =>
+        `email-change-reauth:${ipKey(req)}:${/** @type {any} */ (req).auth?.userId ?? "anon"}`,
+      skipSuccessfulRequests: true,
+    }),
+    emailChangeConfirmIpLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_REFRESH_IP_MAX,
+      keyGenerator: ipKey,
+    }),
+    emailChangeConfirmFailLimiter: buildRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      limit: config.RATE_LIMIT_VERIFY_IP_MAX,
+      keyGenerator: (req) =>
+        `email-change-confirm:${ipKey(req)}:${/** @type {any} */ (req).auth?.userId ?? "anon"}`,
+      skipSuccessfulRequests: true,
     }),
   };
 }

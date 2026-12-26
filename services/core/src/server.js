@@ -8,6 +8,7 @@ import { createOutboxWorker } from "./workers/outbox-worker.js";
 import { createCompensationDispatcher, createPaymentWorker } from "./workers/payment-worker.js";
 import { createPaymentClient } from "./services/payment-client.js";
 import { createTicketIntentWriter } from "./services/ticket-issuance.js";
+import { startEmailChangeCleanup } from "./workers/email-change-cleanup.js";
 import { startSeatExpiryWorker } from "./workers/seat-expiry-worker.js";
 import { attachSeatFeed } from "./services/seat-feed.js";
 
@@ -31,6 +32,7 @@ export function startServer(rawEnv = process.env) {
   const compensationDispatcher = paymentClient && createCompensationDispatcher({ db, logger, client: paymentClient });
   paymentWorker?.start();
   compensationDispatcher?.start();
+  const stopEmailCleanup = startEmailChangeCleanup({ db, logger });
   const stopSeatExpiryWorker = startSeatExpiryWorker({ db, logger });
 
   const server = app.listen(config.PORT, () => {
@@ -49,6 +51,7 @@ export function startServer(rawEnv = process.env) {
     }
     server.close(async () => {
       await stopSeatExpiryWorker();
+      await stopEmailCleanup();
       await paymentWorker?.stop();
       await compensationDispatcher?.stop();
       await db.destroy();

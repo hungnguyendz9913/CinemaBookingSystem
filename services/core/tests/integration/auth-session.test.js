@@ -697,15 +697,13 @@ describe("Core session authentication, single-use refresh rotation, logout & Ope
     const refreshPromise = sessionService.refresh({ rawRefreshToken: token1 });
     await consumedReached;
 
-    // Trigger concurrent logout while refresh holds T1 consumed and has not yet inserted T2
+    // Trigger concurrent logout while refresh holds the account lock
     const logoutPromise = sessionService.logout({ rawRefreshToken: token1 });
+    const outcomes = Promise.allSettled([refreshPromise, logoutPromise]);
     await new Promise((resolve) => setTimeout(resolve, 60));
     releaseInsert();
 
-    const [refreshOutcome, logoutOutcome] = await Promise.allSettled([
-      refreshPromise,
-      logoutPromise,
-    ]);
+    const [refreshOutcome, logoutOutcome] = await outcomes;
     expect(logoutOutcome.status).toBe("fulfilled");
 
     const familyRows = await db("refresh_tokens")
@@ -755,13 +753,14 @@ describe("Core session authentication, single-use refresh rotation, logout & Ope
     let pausedOnce = false;
     const coordinatedRepo = {
       ...baseRepo,
-      async findUserById(conn, userId) {
+      async findUserById(conn, userId, lock) {
+        const user = await baseRepo.findUserById(conn, userId, lock);
         if (!pausedOnce) {
           pausedOnce = true;
           signalConsumed();
           await allowInsert;
         }
-        return baseRepo.findUserById(conn, userId);
+        return user;
       },
     };
 
