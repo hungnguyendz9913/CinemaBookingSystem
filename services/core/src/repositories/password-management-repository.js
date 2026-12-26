@@ -4,6 +4,8 @@ import { scrubOutboxPayload } from "../services/payload-crypto.js";
 const PASSWORD_RESET_TOKEN_TYPE = "password_reset";
 const PASSWORD_RESET_OUTBOX_EVENT_TYPE =
   S2S_CONTRACTS.PASSWORD_RESET_EVENT_TYPE;
+const EMAIL_CHANGE_CONFIRMATION_OUTBOX_EVENT_TYPE =
+  S2S_CONTRACTS.EMAIL_CHANGE_CONFIRMATION_EVENT_TYPE;
 
 const USER_PASSWORD_COLUMNS = [
   "id",
@@ -311,13 +313,19 @@ export function createPasswordManagementRepository(db) {
 
     /**
      * Revoke all outstanding `password_reset` proofs and supersede pending reset outbox deliveries for a user.
-     * Integration hook for DEV-03-01 (`email_change_requests` under BR-111): extend this helper in the same PR
-     * that creates `email_change_requests`.
+     * When `includeEmailChangeRequests` is true (committed `CRD-01`/`CRD-03` under `BR-109`/`BR-110`/`BR-111`),
+     * also closes and scrubs pending `email_change_requests` rows and supersedes their pending confirmation outbox jobs.
      * @param {import("knex").Knex.Transaction} trx
      * @param {string} userId
      * @param {string} [excludeTokenId]
+     * @param {{ includeEmailChangeRequests?: boolean }} [options]
      */
-    async revokeOutstandingAccountProofs(trx, userId, excludeTokenId) {
+    async revokeOutstandingAccountProofs(
+      trx,
+      userId,
+      excludeTokenId,
+      { includeEmailChangeRequests = true } = {},
+    ) {
       const query = trx("account_tokens")
         .where({
           user_id: userId,
@@ -334,13 +342,32 @@ export function createPasswordManagementRepository(db) {
         revoked_at: trx.raw("clock_timestamp()"),
       });
 
+      const eventTypesToSupersede = includeEmailChangeRequests
+        ? [
+            PASSWORD_RESET_OUTBOX_EVENT_TYPE,
+            EMAIL_CHANGE_CONFIRMATION_OUTBOX_EVENT_TYPE,
+          ]
+        : [PASSWORD_RESET_OUTBOX_EVENT_TYPE];
+
+      if (includeEmailChangeRequests) {
+        await trx("email_change_requests")
+          .where({ user_id: userId, status: "pending" })
+          .update({
+            status: "revoked",
+            proposed_email: null,
+            current_proof_hash: null,
+            proposed_proof_hash: null,
+            closed_at: trx.raw("clock_timestamp()"),
+          });
+      }
+
       const pendingRows = await trx("core_outbox_events")
         .where({
           aggregate_id: userId,
           target_service: "notification",
-          event_type: PASSWORD_RESET_OUTBOX_EVENT_TYPE,
           status: "pending",
         })
+        .whereIn("event_type", eventTypesToSupersede)
         .select("id", "payload")
         .forUpdate();
 

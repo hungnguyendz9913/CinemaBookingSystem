@@ -89,6 +89,7 @@ describe("Core CRD-02 public password recovery, migration 202612240002 & rolling
   });
 
   beforeEach(async () => {
+    await db("email_change_requests").del();
     await db("operator_password_reset_commands").del();
     await db("password_reset_rate_events").del();
     await db("refresh_tokens").del();
@@ -489,13 +490,47 @@ describe("Core CRD-02 public password recovery, migration 202612240002 & rolling
       : loginBefore.headers["set-cookie"];
     const oldRefreshCookie = String(rawCookieHeader).split(";")[0];
 
-    // 3. Request password reset via CRD-02 and decrypt rawToken from outbox
+    // 3. Create an open pending email_change_request; unauthenticated CRD-02 MUST preserve it,
+    //    while committed CRD-03 redemption MUST revoke & scrub it (BR-109, BR-110, BR-111).
+    const customerBeforeReset = await db("users")
+      .where({ email: "customer@cinema.local" })
+      .first();
+    const [pendingEmailChange] = await db("email_change_requests")
+      .insert({
+        user_id: customerBeforeReset.id,
+        proposed_email: "pending.reset.revoked@cinema.local",
+        issued_session_version: customerBeforeReset.session_version,
+        current_proof_hash: sha256Hex("ec-cur-before-reset"),
+        proposed_proof_hash: sha256Hex("ec-new-before-reset"),
+        status: "pending",
+        expires_at: db.raw("clock_timestamp() + interval '30 minutes'"),
+      })
+      .returning("id");
+    await db("core_outbox_events").insert({
+      operation_id: randomUUID(),
+      target_service: "notification",
+      event_type: S2S_CONTRACTS.EMAIL_CHANGE_CONFIRMATION_EVENT_TYPE,
+      aggregate_id: customerBeforeReset.id,
+      request_id: "req-ec-before-reset",
+      status: "pending",
+      payload: {
+        templateType: NOTIFICATION_TEMPLATE_TYPES.EMAIL_CHANGE_CONFIRMATION,
+        encrypted: { ciphertext: "ec-secret" },
+      },
+    });
+
+    // Request password reset via CRD-02 and decrypt rawToken from outbox
     const forgotRes = await request(testApp)
       .post("/api/v1/auth/forgot-password")
       .set("X-Forwarded-For", "198.51.100.81")
       .set("Content-Type", "application/json")
       .send({ email: "customer@cinema.local" });
     expect(forgotRes.status).toBe(202);
+
+    const emailChangeAfterForgot = await db("email_change_requests")
+      .where({ id: pendingEmailChange.id })
+      .first();
+    expect(emailChangeAfterForgot.status).toBe("pending");
 
     const outboxRow = await db("core_outbox_events")
       .where({ event_type: S2S_CONTRACTS.PASSWORD_RESET_EVENT_TYPE })
@@ -600,6 +635,26 @@ describe("Core CRD-02 public password recovery, migration 202612240002 & rolling
     );
     expect(noticeSecret.recipientEmail).toBe("customer@cinema.local");
     expect(noticeSecret.data.change).toBe("password_reset");
+
+    // Pending email_change_requests & confirmation outbox revoked & scrubbed by CRD-03 (BR-109/110/111)
+    const emailChangeAfterReset = await db("email_change_requests")
+      .where({ id: pendingEmailChange.id })
+      .first();
+    expect(emailChangeAfterReset.status).toBe("revoked");
+    expect(emailChangeAfterReset.proposed_email).toBeNull();
+    expect(emailChangeAfterReset.current_proof_hash).toBeNull();
+    expect(emailChangeAfterReset.proposed_proof_hash).toBeNull();
+    expect(emailChangeAfterReset.closed_at).not.toBeNull();
+
+    const supersededEcOutbox = await db("core_outbox_events")
+      .where({
+        aggregate_id: customerBeforeReset.id,
+        event_type: S2S_CONTRACTS.EMAIL_CHANGE_CONFIRMATION_EVENT_TYPE,
+      })
+      .first();
+    expect(supersededEcOutbox.status).toBe("failed_terminal");
+    expect(supersededEcOutbox.last_error).toBe("superseded");
+    expect(supersededEcOutbox.payload.encrypted).toBeNull();
 
     // 10. Expired, stale-version, stale-email, locked proofs fail with 400; Admin proof succeeds with 200
     const adminRow = await db("users")

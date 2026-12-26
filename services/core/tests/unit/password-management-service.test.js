@@ -489,6 +489,8 @@ describe("Core password-management unit tests (CRD-01, SEC-09)", () => {
     expect(repo.revokeOutstandingAccountProofs).toHaveBeenCalledWith(
       expect.anything(),
       userRow.id,
+      undefined,
+      { includeEmailChangeRequests: false },
     );
     expect(repo.insertPasswordResetToken).toHaveBeenCalledTimes(1);
     const [, tokenInput] = repo.insertPasswordResetToken.mock.calls[0];

@@ -273,7 +273,9 @@ export function createPasswordManagementService({ db, config, repository }) {
    * }} params
    */
   async function issuePasswordResetProofInTrx(trx, { user, dbNow, requestId }) {
-    await repo.revokeOutstandingAccountProofs(trx, user.id);
+    await repo.revokeOutstandingAccountProofs(trx, user.id, undefined, {
+      includeEmailChangeRequests: false,
+    });
 
     const rawToken = generateVerificationToken();
     const tokenHash = sha256Hex(rawToken);

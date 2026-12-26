@@ -94,6 +94,7 @@ describe("Core CRD-01 authenticated password change & hasLocalPassword integrati
   });
 
   beforeEach(async () => {
+    await db("email_change_requests").del();
     await db("refresh_tokens").del();
     await db("account_tokens").del();
     await db("core_outbox_events").del();
@@ -166,6 +167,34 @@ describe("Core CRD-01 authenticated password change & hasLocalPassword integrati
         payload: { templateType: "password_reset", encrypted: { ciphertext: "old" } },
       });
 
+      let openEmailChangeId = null;
+      if (email === "customer@cinema.local") {
+        const [ecRow] = await db("email_change_requests")
+          .insert({
+            user_id: userId,
+            proposed_email: "pending.new@cinema.local",
+            issued_session_version: 1,
+            current_proof_hash: sha256Hex(`ec-cur-${randomUUID()}`),
+            proposed_proof_hash: sha256Hex(`ec-new-${randomUUID()}`),
+            status: "pending",
+            expires_at: db.raw("clock_timestamp() + interval '30 minutes'"),
+          })
+          .returning("id");
+        openEmailChangeId = ecRow.id;
+        await db("core_outbox_events").insert({
+          operation_id: randomUUID(),
+          target_service: "notification",
+          event_type: S2S_CONTRACTS.EMAIL_CHANGE_CONFIRMATION_EVENT_TYPE,
+          aggregate_id: userId,
+          request_id: "req-old-email-change",
+          status: "pending",
+          payload: {
+            templateType: NOTIFICATION_TEMPLATE_TYPES.EMAIL_CHANGE_CONFIRMATION,
+            encrypted: { ciphertext: "old-ec" },
+          },
+        });
+      }
+
       const nextPassword = `UpdatedPass#${idx}2026!`;
       const changeRes = await request(app)
         .post("/api/v1/auth/change-password")
@@ -218,6 +247,27 @@ describe("Core CRD-01 authenticated password change & hasLocalPassword integrati
         .first();
       expect(oldResetOutbox.status).toBe("failed_terminal");
       expect(oldResetOutbox.last_error).toBe("superseded");
+
+      if (openEmailChangeId) {
+        const revokedEmailChange = await db("email_change_requests")
+          .where({ id: openEmailChangeId })
+          .first();
+        expect(revokedEmailChange.status).toBe("revoked");
+        expect(revokedEmailChange.proposed_email).toBeNull();
+        expect(revokedEmailChange.current_proof_hash).toBeNull();
+        expect(revokedEmailChange.proposed_proof_hash).toBeNull();
+        expect(revokedEmailChange.closed_at).not.toBeNull();
+
+        const oldEmailChangeOutbox = await db("core_outbox_events")
+          .where({
+            aggregate_id: userId,
+            event_type: S2S_CONTRACTS.EMAIL_CHANGE_CONFIRMATION_EVENT_TYPE,
+          })
+          .first();
+        expect(oldEmailChangeOutbox.status).toBe("failed_terminal");
+        expect(oldEmailChangeOutbox.last_error).toBe("superseded");
+        expect(oldEmailChangeOutbox.payload.encrypted).toBeNull();
+      }
 
       // Encrypted credential_change_notice enqueued
       const noticeOutbox = await db("core_outbox_events")
