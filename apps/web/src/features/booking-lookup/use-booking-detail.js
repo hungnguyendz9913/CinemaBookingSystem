@@ -1,3 +1,6 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { accountQueryKeys } from "../account/queries.js";
+import { useAuthSession } from "../auth/auth-context.jsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createIdempotencyKey } from "../../lib/idempotency-key.js";
 import { requestJson } from "../auth/api.js";
@@ -29,6 +32,16 @@ export function useBookingDetail(bookingId, { kind, token, expiresAt, authorized
     status: "loading", booking: null, submitting: false, intent: null, notice: null,
     readRetryAt: 0, writeRetryAt: 0,
   });
+  const client = useQueryClient();
+  const { user } = useAuthSession();
+  const ownerId = kind === "owner" ? user?.id : null;
+  const clearHistory = useCallback(() => {
+    if (!ownerId) return;
+    // A cancellation changes totals and page boundaries across every status filter.
+    const queryKey = accountQueryKeys.historyPrefix(ownerId);
+    client.removeQueries({ queryKey, type: "inactive" });
+    void client.invalidateQueries({ queryKey, type: "active" });
+  }, [client, ownerId]);
   const reading = useRef(null);
   const writing = useRef(null);
 
@@ -60,6 +73,7 @@ export function useBookingDetail(bookingId, { kind, token, expiresAt, authorized
       if (controller.signal.aborted) return;
       if (expired() || (detail?.bookingId && detail.bookingId !== bookingId)) { onDenied(); return; }
       if (!isUsableDetail(detail, bookingId)) throw new Error("Invalid booking detail");
+      if (detail.status === "cancelled") clearHistory();
       setView((current) => {
         const booking = mergeBookingDetail(current.booking, detail);
         return {
@@ -78,7 +92,7 @@ export function useBookingDetail(bookingId, { kind, token, expiresAt, authorized
     } finally {
       if (reading.current === controller) reading.current = null;
     }
-  }, [bookingId, expired, onDenied, request]);
+  }, [bookingId, expired, onDenied, request, clearHistory]);
 
   useEffect(() => {
     const start = setTimeout(() => void load(), 0);
@@ -131,6 +145,7 @@ export function useBookingDetail(bookingId, { kind, token, expiresAt, authorized
       if (controller.signal.aborted) return;
       if (expired()) { onDenied(); return; }
       if (matchesCancellationReceipt(receipt, bookingId)) {
+        clearHistory();
         setView((current) => ({
           ...current, booking: cancelledSnapshot(current.booking, receipt.refundStatus), intent: null,
         }));

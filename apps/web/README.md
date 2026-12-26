@@ -2,6 +2,10 @@
 
 Client-rendered (`CSR`) React 19 SPA for **Cinema Booking System** built with Vite 8, React Router 8 Data Router (`createBrowserRouter`), TanStack Query 5, React Hook Form + Zod 4 (`@cinema-booking-system/shared`), Tailwind CSS 4, and locally owned `shadcn/ui` primitives.
 
+## Customer account (#37)
+
+Customer routes include /account/profile, /account/confirm-email and /account/bookings. Confirmation links carry a single proof in the URL fragment. The SPA removes the fragment and keeps the proof only in memory through sign-in. History opens the authorized #44 owner detail route (BKG-12) and preserves filters on return. Run pnpm run test:unit here and pnpm run test:e2e at the workspace root.
+
 ## Key Architecture & Security Invariants
 
 - **Light-mode design tokens (`doc/design-system.md`):** Surface `#F8FAFC`, card `#FFFFFF`, primary `#B91C1C`, primary hover `#991B1B`, essential control border `#64748B`, visible keyboard focus ring `#1D4ED8`, `>= 44 × 44 px` touch targets, Vietnamese copy with full diacritics (`ARC-07`).

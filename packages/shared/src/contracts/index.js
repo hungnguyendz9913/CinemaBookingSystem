@@ -59,6 +59,21 @@ export const CATALOG_STATUS_LIST = Object.freeze([
   CATALOG_STATUSES.ARCHIVED,
 ]);
 
+export const BOOKING_STATUSES = Object.freeze({
+  PENDING: "pending",
+  CONFIRMED: "confirmed",
+  EXPIRED: "expired",
+  CANCELLED: "cancelled",
+});
+
+/** @type {readonly ["pending", "confirmed", "expired", "cancelled"]} */
+export const BOOKING_STATUS_LIST = Object.freeze([
+  BOOKING_STATUSES.PENDING,
+  BOOKING_STATUSES.CONFIRMED,
+  BOOKING_STATUSES.EXPIRED,
+  BOOKING_STATUSES.CANCELLED,
+]);
+
 export const SHOWTIME_STATUSES = Object.freeze({
   DRAFT: "draft",
   ON_SALE: "on_sale",

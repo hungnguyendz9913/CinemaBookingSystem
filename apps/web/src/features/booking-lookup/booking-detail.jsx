@@ -62,6 +62,7 @@ function BookingSnapshot({ booking, action }) {
 }
 
 function BookingDetails({ bookingId, authority, origin, onDenied }) {
+  const from = useLocation().state?.from;
   const result = useBookingDetail(bookingId, authority, onDenied);
   const [dialogOpen, setDialogOpen] = useState(false);
   const closeDialog = useCallback(() => setDialogOpen(false), []);
@@ -86,10 +87,13 @@ function BookingDetails({ bookingId, authority, origin, onDenied }) {
 
   const booking = result.booking;
   const { kind } = authority;
+  const historyUrl = origin === "history" && typeof from === "string" && from.startsWith("/account/bookings?")
+    ? from
+    : "/account/bookings";
   const back = origin === "result"
     ? { to: `/checkout/${bookingId}/result`, label: "Quay lại kết quả đặt vé" }
     : origin === "history" || kind === "owner"
-      ? { to: "/account/bookings", label: "Quay lại lịch sử đặt vé" }
+      ? { to: historyUrl, label: "Quay lại lịch sử đặt vé" }
       : { to: "/booking-lookup", label: "Quay lại tra cứu vé" };
 
   return (

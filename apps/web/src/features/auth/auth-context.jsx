@@ -10,6 +10,7 @@ import {
   useRef,
 } from "react";
 import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
+import { clearPendingEmailChangeProof } from "../account/proof-store.js";
 import { defaultAuthApi } from "./api.js";
 import {
   registerRouterBridge,
@@ -130,7 +131,27 @@ export function AuthSessionProvider({
       // credential available before dispatch and before cache observers run.
       accessTokenRef.current = session.accessToken;
       if (identityChanged) {
+        if (prevUser) clearPendingEmailChangeProof();
         queryClient.clear();
+      } else if (forceBumpGeneration && prevUser) {
+        // A replacement login ignores old responses, so reconcile any outstanding account write.
+        for (const operation of ["profile-save", "email-change", "email-confirm"]) {
+          queryClient.setQueryData(
+            ["account", operation, prevUser.id],
+            /** @param {{sending: boolean, unknown: boolean} | undefined} state */ (
+              state,
+            ) =>
+              state?.sending
+                ? { ...state, sending: false, unknown: true }
+                : undefined,
+          );
+        }
+        for (const readOp of ["profile-load", "bookings-load"]) {
+          queryClient.removeQueries({
+            queryKey: ["account", readOp, prevUser.id],
+            exact: true,
+          });
+        }
       }
       if (identityChanged || newlyAuthenticated || forceBumpGeneration) {
         sessionGenerationRef.current += 1;
@@ -244,7 +265,13 @@ export function AuthSessionProvider({
       clearPrivateState("refresh_failed");
       return null;
     }
-  }, [applyAuthenticatedSession, authApi, clearPrivateState, dispatchState, getCoordinator]);
+  }, [
+    applyAuthenticatedSession,
+    authApi,
+    clearPrivateState,
+    dispatchState,
+    getCoordinator,
+  ]);
 
   useEffect(() => {
     refreshSessionRef.current = refreshSession;
@@ -331,7 +358,9 @@ export function AuthSessionProvider({
         !code
       ) {
         const reason =
-          typeof code === "string" && code ? code.toLowerCase() : "unauthorized";
+          typeof code === "string" && code
+            ? code.toLowerCase()
+            : "unauthorized";
         if (
           code === ERROR_CODES.AUTH_SESSION_REVOKED ||
           code === ERROR_CODES.AUTH_TOKEN_REUSED
@@ -354,7 +383,10 @@ export function AuthSessionProvider({
         if (requestGeneration !== sessionGenerationRef.current) {
           throw err;
         }
-        if (err?.status === 401 && err?.code === ERROR_CODES.AUTH_TOKEN_EXPIRED) {
+        if (
+          err?.status === 401 &&
+          err?.code === ERROR_CODES.AUTH_TOKEN_EXPIRED
+        ) {
           const renewed = await refreshSession();
           if (
             renewed?.accessToken &&
@@ -384,7 +416,7 @@ export function AuthSessionProvider({
   );
 
   const completeCredentialChange = useCallback(
-    /** @param {"password_changed" | "password_reset"} [reason] */
+    /** @param {"password_changed" | "password_reset" | "email_changed"} [reason] */
     (reason = "password_changed") => {
       sessionGenerationRef.current += 1;
       loginInvalidationGenerationRef.current += 1;
@@ -397,6 +429,32 @@ export function AuthSessionProvider({
   const clearLastReason = useCallback(() => {
     dispatchState({ type: AUTH_ACTIONS.CLEAR_REASON });
   }, [dispatchState]);
+
+  const updateUserProfile = useCallback(
+    /** @param {{ fullName?: string, email?: string }} patch */
+    (patch) => {
+      if (!patch || !stateRef.current.user) return;
+      dispatchState({
+        type: AUTH_ACTIONS.UPDATE_USER_PROFILE,
+        payload: patch,
+      });
+    },
+    [dispatchState],
+  );
+
+  // Token rotation preserves the session. A new login, including in another tab, does not.
+  const captureSession = useCallback(() => {
+    const generation = sessionGenerationRef.current;
+    return () => generation === sessionGenerationRef.current;
+  }, []);
+
+  const endSessionAfterCredentialChange = useCallback(
+    /** @param {"password_changed" | "password_reset" | "email_changed"} [reason] */
+    (reason = "email_changed") => {
+      completeCredentialChange(reason);
+    },
+    [completeCredentialChange],
+  );
 
   const authorizedRequestRef = useRef(authorizedRequest);
   const authApiRef = useRef(authApi);
@@ -461,6 +519,9 @@ export function AuthSessionProvider({
       refreshSession,
       setAuthenticatedSession,
       authorizedRequest,
+      updateUserProfile,
+      captureSession,
+      endSessionAfterCredentialChange,
       clearLastReason,
     }),
     [
@@ -472,6 +533,9 @@ export function AuthSessionProvider({
       refreshSession,
       setAuthenticatedSession,
       authorizedRequest,
+      updateUserProfile,
+      captureSession,
+      endSessionAfterCredentialChange,
       clearLastReason,
     ],
   );

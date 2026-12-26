@@ -11,6 +11,7 @@ import { createCompensationDispatcher, createPaymentWorker } from "./workers/pay
 import { createPasswordManagementService } from "./services/password-management-service.js";
 import { createPaymentClient } from "./services/payment-client.js";
 import { createTicketIntentWriter } from "./services/ticket-issuance.js";
+import { startEmailChangeCleanup } from "./workers/email-change-cleanup.js";
 import { startSeatExpiryWorker } from "./workers/seat-expiry-worker.js";
 import { attachSeatFeed } from "./services/seat-feed.js";
 
@@ -67,6 +68,7 @@ export function startServer(rawEnv = process.env) {
   const compensationDispatcher = paymentClient && createCompensationDispatcher({ db, logger, client: paymentClient });
   paymentWorker?.start();
   compensationDispatcher?.start();
+  const stopEmailCleanup = startEmailChangeCleanup({ db, logger });
   const stopSeatExpiryWorker = startSeatExpiryWorker({ db, logger });
 
   const server = app.listen(config.PORT, () => {
@@ -87,6 +89,7 @@ export function startServer(rawEnv = process.env) {
       await adminResetStartup;
       await proofCleanupWorker.stop();
       await stopSeatExpiryWorker();
+      await stopEmailCleanup();
       await paymentWorker?.stop();
       await compensationDispatcher?.stop();
       await db.destroy();

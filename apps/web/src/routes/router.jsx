@@ -75,6 +75,13 @@ export function createAppRoutes({ extraRoutes = [], bookingDetailRoute = {
           ],
         },
         {
+          path: "account/confirm-email",
+          lazy: async () => {
+            const mod = await import("./chunks/account-routes.jsx");
+            return { Component: mod.AccountConfirmEmailRoute };
+          },
+        },
+        {
           path: "verify-email",
           lazy: async () => {
             const mod = await import("../pages/verify-email-page.jsx");
@@ -115,8 +122,18 @@ export function createAppRoutes({ extraRoutes = [], bookingDetailRoute = {
             {
               path: "bookings",
               lazy: async () => {
-                const mod = await import("./chunks/account-routes.jsx");
-                return { Component: mod.AccountBookingsRoute };
+                const { AccountBookingsRoute } = await import(
+                  "./chunks/account-routes.jsx"
+                );
+                return {
+                  Component: function AccountBookingsScreen() {
+                    return (
+                      <AccountBookingsRoute
+                        hasBookingDetailRoute={Boolean(bookingDetailRoute)}
+                      />
+                    );
+                  },
+                };
               },
             },
           ],

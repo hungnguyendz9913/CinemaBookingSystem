@@ -24,6 +24,8 @@ tags:
     description: "Public seat inventory, Guest and Customer holds, and committed availability updates."
   - name: "Authentication"
     description: "Customer registration, email verification, credential sign-in, single-use refresh rotation, and logout."
+  - name: "Customer Account"
+    description: "Authenticated Customer profile management, dual-mailbox email change, and owned booking history (ACC-01 through ACC-05)."
   - name: "Public Discovery"
     description: "Public movie discovery, autocomplete suggestions, active cinema cluster options, movie details, and showtime availability (PUB-01 through PUB-05)."
   - name: "Cinema configuration"
@@ -907,6 +909,197 @@ components:
             "$ref": "#/components/schemas/Suggestion"
       required:
         - "items"
+      additionalProperties: false
+    AccountBookingStatus:
+      type: "string"
+      enum:
+        - "pending"
+        - "confirmed"
+        - "expired"
+        - "cancelled"
+    EmailChangeProgress:
+      type: "object"
+      properties:
+        status:
+          type: "string"
+          enum:
+            - "pending"
+            - "completed"
+        expiresAt:
+          type: "string"
+          format: "date-time"
+        confirmed:
+          type: "object"
+          properties:
+            current:
+              type: "boolean"
+            proposed:
+              type: "boolean"
+          required:
+            - "current"
+            - "proposed"
+          additionalProperties: false
+      required:
+        - "status"
+        - "expiresAt"
+        - "confirmed"
+      additionalProperties: false
+    AccountProfile:
+      type: "object"
+      properties:
+        fullName:
+          type: "string"
+          minLength: 1
+          maxLength: 150
+        email:
+          type: "string"
+          maxLength: 255
+          format: "email"
+        emailVerified:
+          type: "boolean"
+        phone:
+          type:
+            - "string"
+            - "null"
+          maxLength: 30
+        canChangeEmail:
+          type: "boolean"
+        pendingEmailChange:
+          type:
+            - "object"
+            - "null"
+          properties:
+            status:
+              type: "string"
+              enum:
+                - "pending"
+                - "completed"
+            expiresAt:
+              type: "string"
+              format: "date-time"
+            confirmed:
+              type: "object"
+              properties:
+                current:
+                  type: "boolean"
+                proposed:
+                  type: "boolean"
+              required:
+                - "current"
+                - "proposed"
+              additionalProperties: false
+          required:
+            - "status"
+            - "expiresAt"
+            - "confirmed"
+          additionalProperties: false
+      required:
+        - "fullName"
+        - "email"
+        - "emailVerified"
+        - "phone"
+        - "canChangeEmail"
+        - "pendingEmailChange"
+      additionalProperties: false
+    AccountProfilePatch:
+      type: "object"
+      properties:
+        fullName:
+          type: "string"
+          minLength: 1
+          maxLength: 150
+        phone:
+          type:
+            - "string"
+            - "null"
+          maxLength: 30
+      additionalProperties: false
+      minProperties: 1
+    BookingHistoryItem:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        movieTitle:
+          type: "string"
+          minLength: 1
+        cinemaName:
+          type: "string"
+          minLength: 1
+        scheduledStart:
+          type: "string"
+          format: "date-time"
+        seatLabels:
+          type: "array"
+          items:
+            type: "string"
+            minLength: 1
+        totalVnd:
+          type:
+            - "integer"
+            - "null"
+          minimum: 0
+        status:
+          type: "string"
+          enum:
+            - "pending"
+            - "confirmed"
+            - "expired"
+            - "cancelled"
+      required:
+        - "id"
+        - "movieTitle"
+        - "cinemaName"
+        - "scheduledStart"
+        - "seatLabels"
+        - "totalVnd"
+        - "status"
+      additionalProperties: false
+    BookingHistoryPage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/BookingHistoryItem"
+        page:
+          type: "integer"
+          minimum: 1
+        pageSize:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: "integer"
+          minimum: 0
+      required:
+        - "items"
+        - "page"
+        - "pageSize"
+        - "totalItems"
+    EmailChangeRequest:
+      type: "object"
+      properties:
+        newEmail:
+          type: "string"
+          maxLength: 255
+          format: "email"
+        currentPassword:
+          type: "string"
+      required:
+        - "newEmail"
+        - "currentPassword"
+      additionalProperties: false
+    EmailChangeConfirmRequest:
+      type: "object"
+      properties:
+        proof:
+          type: "string"
+          minLength: 1
+          maxLength: 256
+      required:
+        - "proof"
       additionalProperties: false
     CinemaCluster:
       type: "object"
@@ -4107,6 +4300,618 @@ paths:
             "application/json":
               schema:
                 "$ref": "#/components/schemas/HealthResponse"
+  "/api/v1/account/profile":
+    get:
+      tags:
+        - "Customer Account"
+      security:
+        - BearerAuth: []
+      operationId: "getCustomerProfile"
+      summary: "Read current Customer profile (ACC-01)"
+      description: "Returns the authenticated Customer's allowlisted profile fields and any live unexpired pending email-change progress for the current session version with Cache-Control: no-store."
+      responses:
+        200:
+          description: "Authenticated Customer profile."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              example:
+                fullName: "An Nguyen"
+                email: "an@example.test"
+                emailVerified: true
+                phone: null
+                canChangeEmail: true
+                pendingEmailChange: null
+              schema:
+                "$ref": "#/components/schemas/AccountProfile"
+        401:
+          description: "Missing, expired, or revoked Customer credentials."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Customer role required (or email change unavailable for Google-only accounts)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until the caller may retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    patch:
+      tags:
+        - "Customer Account"
+      security:
+        - BearerAuth: []
+      operationId: "updateCustomerProfile"
+      summary: "Update Customer fullName and/or phone (ACC-02)"
+      description: "Updates trimmed fullName (1–150 chars) and/or normalized optional phone (null clears phone). Missing fields are preserved and prior booking contact snapshots remain untouched."
+      requestBody:
+        required: true
+        description: "Permitted profile fields to update."
+        content:
+          "application/json":
+            example:
+              fullName: "An Nguyen"
+              phone: "+84901234567"
+            schema:
+              "$ref": "#/components/schemas/AccountProfilePatch"
+      responses:
+        200:
+          description: "Updated Customer profile."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AccountProfile"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, expired, or revoked Customer credentials."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Customer role required (or email change unavailable for Google-only accounts)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until the caller may retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/account/bookings":
+    get:
+      tags:
+        - "Customer Account"
+      security:
+        - BearerAuth: []
+      operationId: "listCustomerBookings"
+      summary: "List authenticated Customer's own booking history (ACC-03)"
+      description: "Returns a paginated list strictly scoped to the authenticated Customer, sorted by showtime start descending then booking ID descending, with optional status and Asia/Ho_Chi_Minh calendar date range filters."
+      parameters:
+        - schema:
+            type: "integer"
+            minimum: 1
+            default: 1
+          required: false
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            default: 20
+          required: false
+          name: "pageSize"
+          in: "query"
+        - schema:
+            "$ref": "#/components/schemas/AccountBookingStatus"
+          required: false
+          name: "status"
+          in: "query"
+        - schema:
+            type: "string"
+            pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+            description: "Inclusive Asia/Ho_Chi_Minh start calendar date (YYYY-MM-DD)."
+          required: false
+          description: "Inclusive Asia/Ho_Chi_Minh start calendar date (YYYY-MM-DD)."
+          name: "dateFrom"
+          in: "query"
+        - schema:
+            type: "string"
+            pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+            description: "Inclusive Asia/Ho_Chi_Minh end calendar date (YYYY-MM-DD)."
+          required: false
+          description: "Inclusive Asia/Ho_Chi_Minh end calendar date (YYYY-MM-DD)."
+          name: "dateTo"
+          in: "query"
+      responses:
+        200:
+          description: "Paginated owned booking history (never includes bookingCode)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              example:
+                items:
+                  - id: "00000000-0000-4000-8000-000000000006"
+                    movieTitle: "River"
+                    cinemaName: "Riverside"
+                    scheduledStart: "2026-12-20T12:00:00.000Z"
+                    seatLabels:
+                      - "A5"
+                      - "A6"
+                    totalVnd: 180000
+                    status: "confirmed"
+                page: 1
+                pageSize: 20
+                totalItems: 1
+              schema:
+                "$ref": "#/components/schemas/BookingHistoryPage"
+        401:
+          description: "Missing, expired, or revoked Customer credentials."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Customer role required (or email change unavailable for Google-only accounts)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid query parameter, reversed date range, or unsupported filter."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until the caller may retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/account/email-changes":
+    post:
+      tags:
+        - "Customer Account"
+      security:
+        - BearerAuth: []
+      operationId: "requestCustomerEmailChange"
+      summary: "Initiate verified dual-mailbox email change (ACC-04)"
+      description: "Verifies the Customer's current local password, enforces a 60-second cooldown and 5 requests per rolling hour, replaces any existing open request, and enqueues independent 30-minute confirmation proofs to both current and proposed mailboxes (BR-111)."
+      requestBody:
+        required: true
+        description: "Proposed new email and current local password."
+        content:
+          "application/json":
+            example:
+              newEmail: "new@example.test"
+              currentPassword: "<user input>"
+            schema:
+              "$ref": "#/components/schemas/EmailChangeRequest"
+      responses:
+        202:
+          description: "Dual-mailbox confirmation request accepted."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              example:
+                status: "pending"
+                expiresAt: "2026-12-20T12:30:00.000Z"
+                confirmed:
+                  current: false
+                  proposed: false
+              schema:
+                "$ref": "#/components/schemas/EmailChangeProgress"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, expired, or revoked Customer credentials."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Customer role required (or email change unavailable for Google-only accounts)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Proposed email address is already registered (CONFLICT)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until the caller may retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/account/email-changes/confirm":
+    post:
+      tags:
+        - "Customer Account"
+      security:
+        - BearerAuth: []
+      operationId: "confirmCustomerEmailChange"
+      summary: "Confirm one mailbox proof of an email change (ACC-05)"
+      description: "Accepts either mailbox proof once in either order for the signed-in Customer. On the second confirmation, rechecks uniqueness (409 CONFLICT), updates the verified email, increments session_version, revokes all active sessions and proofs, clears the refresh cookie, and queues completion notices to both addresses."
+      requestBody:
+        required: true
+        description: "Single-use confirmation proof extracted from the email fragment."
+        content:
+          "application/json":
+            example:
+              proof: "<one-time proof>"
+            schema:
+              "$ref": "#/components/schemas/EmailChangeConfirmRequest"
+      responses:
+        200:
+          description: "Mailbox confirmation recorded (pending after first, completed after second)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              example:
+                status: "completed"
+                expiresAt: "2026-12-20T12:30:00.000Z"
+                confirmed:
+                  current: true
+                  proposed: true
+              schema:
+                "$ref": "#/components/schemas/EmailChangeProgress"
+        400:
+          description: "Invalid Content-Type or malformed JSON."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, expired, or revoked Customer credentials."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Customer role required (or email change unavailable for Google-only accounts)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "Proposed email became unavailable before final confirmation (CONFLICT)."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request payload exceeds configured limit."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Request validation failed."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until the caller may retry."
+              schema:
+                type: "integer"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          headers:
+            Cache-Control:
+              description: "Private customer response must never be cached."
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
   "/api/v1/auth/register":
     post:
       operationId: "registerCustomer"

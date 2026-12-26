@@ -83,6 +83,15 @@ describe("Authenticated password change UI (SCR-ACC-01 & signed-in shells, BR-10
     hasLocalPassword: true,
   };
 
+  const localProfileDto = {
+    fullName: localCustomer.fullName,
+    email: localCustomer.email,
+    emailVerified: true,
+    phone: null,
+    canChangeEmail: true,
+    pendingEmailChange: null,
+  };
+
   it("renders SCR-ACC-01 with Hồ sơ cá nhân heading and password-change form, clears private cache on success, and redirects to /sign-in with AUTH-12 banner", async () => {
     const user = userEvent.setup();
     const queryClient = new QueryClient({
@@ -90,8 +99,13 @@ describe("Authenticated password change UI (SCR-ACC-01 & signed-in shells, BR-10
     });
     queryClient.setQueryData(["private", "bookings"], [{ id: "bk-1" }]);
 
-    const requestAuthorized = vi.fn().mockResolvedValue({
-      message: "Đổi mật khẩu thành công. Vui lòng đăng nhập lại.",
+    const requestAuthorized = vi.fn().mockImplementation(async (path) => {
+      if (path === "/account/profile") {
+        return localProfileDto;
+      }
+      return {
+        message: "Đổi mật khẩu thành công. Vui lòng đăng nhập lại.",
+      };
     });
 
     const { router } = renderApp({
@@ -104,7 +118,9 @@ describe("Authenticated password change UI (SCR-ACC-01 & signed-in shells, BR-10
     expect(
       await screen.findByRole("heading", { name: /hồ sơ cá nhân/i }),
     ).toBeInTheDocument();
-    expect(screen.getByText("customer@cinema.local")).toBeInTheDocument();
+    expect(
+      await screen.findByDisplayValue("customer@cinema.local"),
+    ).toBeInTheDocument();
 
     await user.type(
       screen.getByLabelText(/mật khẩu hiện tại/i),
@@ -148,26 +164,49 @@ describe("Authenticated password change UI (SCR-ACC-01 & signed-in shells, BR-10
   });
 
   it("hides password change form for Google-only Customers (hasLocalPassword === false) on SCR-ACC-01 and PublicShell", async () => {
+    const requestAuthorized = vi.fn().mockResolvedValue({
+      fullName: googleOnlyCustomer.fullName,
+      email: googleOnlyCustomer.email,
+      emailVerified: true,
+      phone: null,
+      canChangeEmail: false,
+      pendingEmailChange: null,
+    });
+
     renderApp({
       initialEntries: ["/account/profile"],
       initialAuthState: authedState(googleOnlyCustomer),
+      authApi: { requestAuthorized },
     });
 
     expect(
       await screen.findByRole("heading", { name: /hồ sơ cá nhân/i }),
     ).toBeInTheDocument();
+    expect(
+      await screen.findByDisplayValue("google@cinema.local"),
+    ).toBeInTheDocument();
     expect(screen.queryByLabelText(/mật khẩu hiện tại/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /đổi mật khẩu/i })).toBeNull();
     expect(
-      screen.getByText(/không sử dụng mật khẩu cục bộ|chưa có mật khẩu cục bộ/i),
+      screen.getByText(/không có mật khẩu cục bộ/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/đăng nhập bằng Google và không hỗ trợ đổi mật khẩu/i),
     ).toBeInTheDocument();
   });
 
   it("offers lazy ChangePasswordDialog from PublicShell for authenticated local holders", async () => {
     const user = userEvent.setup();
+    const requestAuthorized = vi.fn().mockResolvedValue({
+      items: [],
+      page: 1,
+      pageSize: 10,
+      totalItems: 0,
+    });
     renderApp({
       initialEntries: ["/account/bookings"],
       initialAuthState: authedState(localCustomer),
+      authApi: { requestAuthorized },
     });
 
     const changeBtn = await screen.findByRole("button", {
@@ -241,19 +280,26 @@ describe("Authenticated password change UI (SCR-ACC-01 & signed-in shells, BR-10
 
   it("shows COMMON-06 validation, 401 wrong current password, and 429 COMMON-11 retry guidance without signing the user out", async () => {
     const user = userEvent.setup();
-    const requestAuthorized = vi
-      .fn()
-      .mockRejectedValueOnce({
-        status: 401,
-        code: ERROR_CODES.AUTH_INVALID_CREDENTIALS,
-        message: "Current password is incorrect.",
-      })
-      .mockRejectedValueOnce({
+    let changeAttempts = 0;
+    const requestAuthorized = vi.fn().mockImplementation(async (path) => {
+      if (path === "/account/profile") {
+        return localProfileDto;
+      }
+      changeAttempts += 1;
+      if (changeAttempts === 1) {
+        throw {
+          status: 401,
+          code: ERROR_CODES.AUTH_INVALID_CREDENTIALS,
+          message: "Current password is incorrect.",
+        };
+      }
+      throw {
         status: 429,
         code: ERROR_CODES.RATE_LIMIT_EXCEEDED,
         message: "Too many requests",
         retryAfterSeconds: 60,
-      });
+      };
+    });
 
     const { router } = renderApp({
       initialEntries: ["/account/profile"],
@@ -262,6 +308,7 @@ describe("Authenticated password change UI (SCR-ACC-01 & signed-in shells, BR-10
     });
 
     await screen.findByRole("heading", { name: /hồ sơ cá nhân/i });
+    await screen.findByDisplayValue("customer@cinema.local");
 
     // Client-side validation: mismatched confirmation
     await user.type(
@@ -280,7 +327,7 @@ describe("Authenticated password change UI (SCR-ACC-01 & signed-in shells, BR-10
       screen.getByRole("button", { name: /cập nhật mật khẩu|đổi mật khẩu/i }),
     );
     expect(await screen.findByText(/không khớp/i)).toBeInTheDocument();
-    expect(requestAuthorized).not.toHaveBeenCalled();
+    expect(changeAttempts).toBe(0);
 
     // Fix confirmation -> server 401 wrong current password (does NOT sign out)
     const confirmInput = screen.getByLabelText(/xác nhận mật khẩu mới/i);
