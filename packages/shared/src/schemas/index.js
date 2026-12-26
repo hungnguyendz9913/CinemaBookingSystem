@@ -206,6 +206,7 @@ export * from "./catalog.js";
 export * from "./discovery.js";
 export * from "./pricing.js";
 export * from "./payment.js";
+export * from "./reporting.js";
 export * from "./share.js";
 export * from "./check-in.js";
 
