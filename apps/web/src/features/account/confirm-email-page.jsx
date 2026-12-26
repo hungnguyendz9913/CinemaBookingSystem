@@ -1,5 +1,5 @@
 import { CheckCircle2, Clock, MailCheck, ShieldAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation } from "react-router";
 import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
 import { Alert } from "../../components/ui/alert.jsx";
@@ -16,12 +16,56 @@ import {
   useExpired,
 } from "./queries.js";
 import { confirmAccountEmailChange } from "./api.js";
-import { formatBookingShowtime, mapAccountApiError } from "./helpers.js";
+import {
+  formatBookingShowtime,
+  mapAccountApiError,
+  resolveAccountReadAlert,
+} from "./helpers.js";
 import {
   captureEmailChangeProofFromLocation,
   clearPendingEmailChangeProof,
+  EMAIL_CHANGE_PROOF_CLEARING_REASONS,
   getPendingEmailChangeProof,
 } from "./proof-store.js";
+
+/**
+ * Shared mailbox confirmation progress badges and expiry notice (`SCR-ACC-01`, `BR-111`).
+ * @param {{ progress: { expiresAt?: string, confirmed?: { current?: boolean, proposed?: boolean } } }} props
+ */
+function MailboxProgressSummary({ progress }) {
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <Badge variant={progress.confirmed?.current ? "success" : "warning"}>
+          {progress.confirmed?.current ? (
+            <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" />
+          ) : (
+            <Clock aria-hidden="true" className="h-3.5 w-3.5" />
+          )}
+          Hộp thư hiện tại:{" "}
+          {progress.confirmed?.current ? "Đã xác nhận" : "Chờ xác nhận"}
+        </Badge>
+        <Badge variant={progress.confirmed?.proposed ? "success" : "warning"}>
+          {progress.confirmed?.proposed ? (
+            <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" />
+          ) : (
+            <Clock aria-hidden="true" className="h-3.5 w-3.5" />
+          )}
+          Hộp thư mới:{" "}
+          {progress.confirmed?.proposed ? "Đã xác nhận" : "Chờ xác nhận"}
+        </Badge>
+      </div>
+      {progress.expiresAt && (
+        <p className="text-xs text-[var(--muted-foreground)]">
+          Hạn xác nhận còn lại đến:{" "}
+          <strong className="font-semibold text-[var(--foreground)]">
+            {formatBookingShowtime(progress.expiresAt)}
+          </strong>
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
  * `/account/confirm-email` — Dual-mailbox email-change proof redemption (`SCR-ACC-01`, `BR-111`, `AUTH-12`).
@@ -37,6 +81,7 @@ export function ConfirmEmailChangePage() {
     isChecking,
     isAuthenticated,
     user,
+    lastReason,
     authorizedRequest,
     captureSession,
     endSessionAfterCredentialChange,
@@ -45,6 +90,8 @@ export function ConfirmEmailChangePage() {
   const [proof, setProof] = useState(() =>
     captureEmailChangeProofFromLocation(location.hash),
   );
+  const consumedRouterHashRef = useRef(location.hash);
+  const lastSyncedProofRef = useRef(proof);
   const [phase, setPhase] = useState(
     /** @type {"ready" | "pending_other" | "completed" | "rejected"} */ (
       proof ? "ready" : "rejected"
@@ -57,8 +104,19 @@ export function ConfirmEmailChangePage() {
   const expired = useExpired(progress?.expiresAt);
   const [submitting, setSubmitting] = useState(false);
   const [localAlert, setAlertState] = useState(/** @type {any} */ (null));
+  const [checkReadError, setCheckReadError] = useState(
+    /** @type {any} */ (null),
+  );
 
   const alertState = localAlert ?? retry.alert;
+  const checkReadAlert = alertState?.unknownOutcome
+    ? resolveAccountReadAlert(
+        profileRead.alert,
+        Boolean(checkReadError),
+        checkReadError,
+        "profile-load",
+      )
+    : null;
 
   // A cross-tab sign-in must not inherit a previous customer's link or success screen.
   const [owner, setOwner] = useState(user?.id);
@@ -68,10 +126,15 @@ export function ConfirmEmailChangePage() {
       setProof(null);
       setProgress(null);
       setAlertState(null);
+      setCheckReadError(null);
       setSubmitting(false);
       setPhase("rejected");
     }
   }
+
+  useEffect(() => {
+    lastSyncedProofRef.current = getPendingEmailChangeProof();
+  }, [owner]);
 
   // Enforce strict `no-referrer` while on the proof confirmation screen
   useEffect(() => {
@@ -95,28 +158,46 @@ export function ConfirmEmailChangePage() {
     };
   }, []);
 
-  // Re-absorb any hash fragment arriving while mounted (e.g., opening the second mailbox link in the same tab)
+  // Re-absorb a new hash fragment arriving while mounted (e.g., opening the second mailbox link in the same tab)
+  // without re-capturing the initial already-consumed router hash after a logout/revocation clear.
   useEffect(() => {
-    const syncProof = () => {
-      const captured = captureEmailChangeProofFromLocation(location.hash);
-      if (captured) {
-        setProof(captured);
-        setPhase((prev) => (prev === "completed" ? prev : "ready"));
-        setAlertState(null);
-      } else {
-        const inMemory = getPendingEmailChangeProof();
-        if (inMemory) {
-          setProof(inMemory);
-          setPhase((prev) => (prev === "completed" ? prev : "ready"));
-        }
+    const applyCapturedProof = (captured) => {
+      if (!captured) return;
+      if (captured !== lastSyncedProofRef.current) {
+        lastSyncedProofRef.current = captured;
+        setProgress(null);
+        setCheckReadError(null);
       }
+      setProof(captured);
+      setPhase((prev) => (prev === "completed" ? prev : "ready"));
+      setAlertState(null);
     };
 
-    syncProof();
+    if (location.hash !== consumedRouterHashRef.current) {
+      consumedRouterHashRef.current = location.hash;
+      if (location.hash) {
+        applyCapturedProof(captureEmailChangeProofFromLocation(location.hash));
+      }
+    }
+
     if (typeof window === "undefined") return undefined;
-    window.addEventListener("hashchange", syncProof);
-    return () => window.removeEventListener("hashchange", syncProof);
+    const handleHashChange = () => {
+      if (!window.location.hash) return;
+      applyCapturedProof(
+        captureEmailChangeProofFromLocation(window.location.hash),
+      );
+    };
+    window.addEventListener("hashchange", handleHashChange);
+    return () => window.removeEventListener("hashchange", handleHashChange);
   }, [location.hash]);
+
+  // Clear held RAM proof once a known pending request reaches expiry while open
+  const isExpiredPending = Boolean(expired && progress && phase !== "completed");
+  useEffect(() => {
+    if (!isExpiredPending) return;
+    clearPendingEmailChangeProof();
+    lastSyncedProofRef.current = null;
+  }, [isExpiredPending]);
 
   // Non-Customer authenticated roles are not permitted to redeem Customer email-change proofs
   const isNonCustomer = Boolean(
@@ -125,6 +206,7 @@ export function ConfirmEmailChangePage() {
   useEffect(() => {
     if (isNonCustomer) {
       clearPendingEmailChangeProof();
+      lastSyncedProofRef.current = null;
     }
   }, [isNonCustomer]);
 
@@ -148,9 +230,16 @@ export function ConfirmEmailChangePage() {
     }
 
     if (!isAuthenticated || !user) {
+      const hasHeldProof = Boolean(getPendingEmailChangeProof());
+      const returnTo =
+        !hasHeldProof &&
+        lastReason &&
+        EMAIL_CHANGE_PROOF_CLEARING_REASONS.has(lastReason)
+          ? "/account/profile"
+          : "/account/confirm-email";
       return (
         <Navigate
-          to={`/sign-in?returnTo=${encodeURIComponent("/account/confirm-email")}`}
+          to={`/sign-in?returnTo=${encodeURIComponent(returnTo)}`}
           replace
         />
       );
@@ -163,8 +252,10 @@ export function ConfirmEmailChangePage() {
 
   async function checkConfirmation() {
     if (submitting || profileRead.isBlockedNow()) return;
+    const activeProof = proof ?? getPendingEmailChangeProof();
     const isCurrent = captureSession();
     setSubmitting(true);
+    setCheckReadError(null);
     try {
       const profile = await fetchGuardedAccountProfile({
         client: queryClient,
@@ -172,20 +263,58 @@ export function ConfirmEmailChangePage() {
         captureSession,
         authorizedRequest,
       });
-      if (!isCurrent() || proof !== getPendingEmailChangeProof()) return;
+      if (!isCurrent() || activeProof !== getPendingEmailChangeProof()) return;
       retry.finish();
       queryClient.setQueryData(accountQueryKeys.profile(user?.id), profile);
       const pending = profile.pendingEmailChange;
-      if (!pending || pending.confirmed.current || pending.confirmed.proposed) {
+      if (!pending) {
         clearPendingEmailChangeProof();
+        lastSyncedProofRef.current = null;
         setProof(null);
-        setAlertState(null);
-        setProgress(pending);
-        setPhase(pending ? "pending_other" : "rejected");
-      } else {
-        setAlertState(null);
+        setProgress(null);
+        setAlertState({
+          variant: "error",
+          title: "Liên kết xác nhận không hợp lệ",
+          message:
+            "Hiện không còn yêu cầu đổi email nào đang chờ xác nhận. Liên kết có thể đã hết hạn, bị thay thế hoặc yêu cầu đã kết thúc; vui lòng kiểm tra địa chỉ email hiện tại trong hồ sơ cá nhân.",
+        });
+        setPhase("rejected");
+        return;
       }
-    } catch {
+
+      // ACC-01 only exposes mailbox confirmation flags, not which proof was submitted.
+      // Preserve the in-memory proof while a pending request remains open so an unused
+      // proof is never discarded during uncertain-outcome reconciliation (`COMMON-13`, `BR-111`).
+      const { current, proposed } = pending.confirmed;
+      setProgress(pending);
+      setPhase("ready");
+      if (current !== proposed) {
+        const confirmedLabel = current ? "hộp thư hiện tại" : "hộp thư mới";
+        const remainingLabel = current ? "hộp thư mới" : "hộp thư hiện tại";
+        setAlertState({
+          variant: "info",
+          title: "Đã xác nhận 1 trong 2 hộp thư",
+          message: `Trạng thái mới nhất cho thấy ${confirmedLabel} đã được xác nhận và ${remainingLabel} đang chờ xác nhận. Hệ thống chưa thể xác định liên kết đang mở đã được dùng hay chưa: nếu đây là liên kết từ ${remainingLabel}, hãy nhấn "Xác nhận đổi email" bên dưới để tiếp tục mà không cần mở lại email; nếu liên kết này thuộc ${confirmedLabel}, vui lòng mở liên kết trong ${remainingLabel}.`,
+        });
+      } else if (!current && !proposed) {
+        setAlertState({
+          variant: "info",
+          title: "Cả hai hộp thư vẫn đang chờ xác nhận",
+          message:
+            'Hệ thống chưa ghi nhận xác nhận nào cho yêu cầu đổi email hiện tại. Liên kết vẫn được giữ lại — hãy nhấn "Xác nhận đổi email" để thử lại.',
+        });
+      } else {
+        setAlertState({
+          variant: "info",
+          title: "Vui lòng kiểm tra trạng thái hồ sơ",
+          message:
+            "Trạng thái đổi email đã thay đổi. Vui lòng kiểm tra lại địa chỉ email hiện tại trong hồ sơ cá nhân.",
+        });
+      }
+    } catch (err) {
+      if (isCurrent()) {
+        setCheckReadError(err);
+      }
       // Keep the unknown outcome and block further POSTs until a fresh read succeeds.
     } finally {
       setSubmitting(false);
@@ -193,7 +322,8 @@ export function ConfirmEmailChangePage() {
   }
 
   async function handleConfirm() {
-    if (retry.blocked || submitting || alertState?.unknownOutcome) return;
+    if (retry.blocked || submitting || alertState?.unknownOutcome || expired)
+      return;
     const activeProof = proof ?? getPendingEmailChangeProof();
     if (!activeProof) {
       setPhase("rejected");
@@ -203,6 +333,7 @@ export function ConfirmEmailChangePage() {
     if (!retry.begin()) return;
     const isCurrent = captureSession();
     setAlertState(null);
+    setCheckReadError(null);
     try {
       const result = await confirmAccountEmailChange(authorizedRequest, {
         proof: activeProof,
@@ -215,6 +346,7 @@ export function ConfirmEmailChangePage() {
       )
         return;
       clearPendingEmailChangeProof();
+      lastSyncedProofRef.current = null;
       setProof(null);
       setProgress(result);
 
@@ -234,12 +366,16 @@ export function ConfirmEmailChangePage() {
       if (activeProof !== getPendingEmailChangeProof()) return;
       if (
         err?.code === ERROR_CODES.AUTH_VERIFICATION_INVALID ||
+        err?.code === ERROR_CODES.VALIDATION_ERROR ||
         err?.code === ERROR_CODES.CONFLICT ||
+        err?.status === 422 ||
         err?.status === 409 ||
         err?.status === 403
       ) {
         clearPendingEmailChangeProof();
+        lastSyncedProofRef.current = null;
         setProof(null);
+        setProgress(null);
         setPhase("rejected");
         setAlertState(mapped);
       } else {
@@ -315,38 +451,7 @@ export function ConfirmEmailChangePage() {
                 cả hai hộp thư được xác nhận.
               </p>
             </div>
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <Badge
-                variant={progress.confirmed?.current ? "success" : "warning"}
-              >
-                {progress.confirmed?.current ? (
-                  <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" />
-                ) : (
-                  <Clock aria-hidden="true" className="h-3.5 w-3.5" />
-                )}
-                Hộp thư hiện tại:{" "}
-                {progress.confirmed?.current ? "Đã xác nhận" : "Chờ xác nhận"}
-              </Badge>
-              <Badge
-                variant={progress.confirmed?.proposed ? "success" : "warning"}
-              >
-                {progress.confirmed?.proposed ? (
-                  <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" />
-                ) : (
-                  <Clock aria-hidden="true" className="h-3.5 w-3.5" />
-                )}
-                Hộp thư mới:{" "}
-                {progress.confirmed?.proposed ? "Đã xác nhận" : "Chờ xác nhận"}
-              </Badge>
-            </div>
-            {progress.expiresAt && (
-              <p className="text-xs text-[var(--muted-foreground)]">
-                Hạn xác nhận còn lại đến:{" "}
-                <strong className="font-semibold text-[var(--foreground)]">
-                  {formatBookingShowtime(progress.expiresAt)}
-                </strong>
-              </p>
-            )}
+            <MailboxProgressSummary progress={progress} />
             <Link
               to="/account/profile"
               className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-semibold text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
@@ -356,7 +461,7 @@ export function ConfirmEmailChangePage() {
           </>
         )}
 
-        {(phase === "rejected" || (phase === "pending_other" && expired)) && (
+        {(phase === "rejected" || isExpiredPending) && (
           <>
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--error-bg)] text-[var(--error-fg)]">
               <ShieldAlert aria-hidden="true" className="h-6 w-6" />
@@ -366,11 +471,12 @@ export function ConfirmEmailChangePage() {
                 id="confirm-email-heading"
                 className="text-2xl font-bold text-[var(--foreground)]"
               >
-                {alertState?.title ?? "Liên kết xác nhận không hợp lệ"}
+                {(!isExpiredPending && alertState?.title) ||
+                  "Liên kết xác nhận không hợp lệ"}
               </h1>
               <p className="text-sm text-[var(--muted-foreground)]">
-                {alertState?.message ??
-                  "Liên kết xác nhận đổi email này không hợp lệ, đã được sử dụng, đã bị thay thế hoặc đã hết hạn. Địa chỉ email tài khoản chưa thay đổi."}
+                {(!isExpiredPending && alertState?.message) ||
+                  "Liên kết xác nhận đổi email này không hợp lệ, đã được sử dụng, đã bị thay thế hoặc đã hết hạn."}
               </p>
             </div>
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--muted)] px-4 py-3 text-left text-xs text-[var(--muted-foreground)]">
@@ -394,7 +500,7 @@ export function ConfirmEmailChangePage() {
           </>
         )}
 
-        {phase === "ready" && (
+        {phase === "ready" && !expired && (
           <>
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--info-bg)] text-[var(--info-fg)]">
               <MailCheck aria-hidden="true" className="h-6 w-6" />
@@ -416,6 +522,10 @@ export function ConfirmEmailChangePage() {
               </p>
             </div>
 
+            {progress && !alertState?.unknownOutcome && (
+              <MailboxProgressSummary progress={progress} />
+            )}
+
             {alertState && (
               <Alert
                 variant={alertState.variant}
@@ -426,13 +536,13 @@ export function ConfirmEmailChangePage() {
               </Alert>
             )}
 
-            {alertState?.unknownOutcome && profileRead.alert && (
+            {checkReadAlert && (
               <Alert
-                variant={profileRead.alert.variant}
-                title={profileRead.alert.title}
+                variant={checkReadAlert.variant}
+                title={checkReadAlert.title}
                 className="text-left"
               >
-                {profileRead.alert.message}
+                {checkReadAlert.message}
               </Alert>
             )}
 

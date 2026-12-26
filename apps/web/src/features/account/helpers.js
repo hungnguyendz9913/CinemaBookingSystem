@@ -223,7 +223,11 @@ export function mapAccountApiError(err, context) {
     };
   }
 
-  if (code === ERROR_CODES.AUTH_VERIFICATION_INVALID) {
+  if (
+    code === ERROR_CODES.AUTH_VERIFICATION_INVALID ||
+    (context === "email-confirm" &&
+      (code === ERROR_CODES.VALIDATION_ERROR || status === 422))
+  ) {
     return {
       variant: /** @type {"error"} */ ("error"),
       title: "Liên kết xác nhận không hợp lệ",

@@ -10,7 +10,10 @@ import {
   useRef,
 } from "react";
 import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
-import { clearPendingEmailChangeProof } from "../account/proof-store.js";
+import {
+  clearPendingEmailChangeProof,
+  EMAIL_CHANGE_PROOF_CLEARING_REASONS,
+} from "../account/proof-store.js";
 import { defaultAuthApi } from "./api.js";
 import {
   registerRouterBridge,
@@ -164,6 +167,13 @@ export function AuthSessionProvider({
 
   const clearPrivateState = useCallback(
     (reason, { bumpGeneration = true, preserveReturnTo = false } = {}) => {
+      const hadAuthenticatedUser = Boolean(activeUserRef.current);
+      if (
+        hadAuthenticatedUser &&
+        EMAIL_CHANGE_PROOF_CLEARING_REASONS.has(reason)
+      ) {
+        clearPendingEmailChangeProof();
+      }
       if (bumpGeneration) {
         sessionGenerationRef.current += 1;
         loginInvalidationGenerationRef.current += 1;
