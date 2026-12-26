@@ -22,7 +22,7 @@ concurrency controls, and `404` scope) and the confirmed **1 Ticket (1 QR code)
 per Couple Seat Selection** cardinality in [Domain Model](domain-model.md) form
 the approved team baseline. In addition, the team has opted to implement all
 extension requirements (**`EXT-01`–`EXT-05`**: WebSocket seat sync, real payment
-gateway integration, LLM virtual assistant, Google OAuth, and `autocannon` load
+gateway integration, LLM virtual assistant, Google OAuth, and `k6` load
 testing) within the mandatory three-service boundary (`ARC-02`). Decisions
 labelled **AD** form the accepted implementation baseline in §11. Authority
 for business policies and actor permissions remains with the upstream sources.
@@ -43,7 +43,7 @@ for business policies and actor permissions remains with the upstream sources.
 - In-scope team extensions (`EXT-01`–`EXT-05`): WebSocket seat sync (`EXT-01`),
   LLM virtual assistant (`EXT-03`), and Google OAuth (`EXT-04`) are hosted as
   modules inside Core; real/sandbox payment gateway integration (`EXT-02`) is
-  hosted inside Payment alongside simulated payment; `autocannon` load testing
+  hosted inside Payment alongside simulated payment; `k6` load testing
   (`EXT-05`) is included in performance verification — preserving the
   three-service Express boundary (ARC-02).
 
@@ -71,8 +71,8 @@ The scenarios below translate non-functional requirements from [Software Require
 
 | ID | Quality Attribute | Priority (Imp, Diff) | Source & Stimulus | Artifact & Environment | Response & Measurable Target | Planned Tactic → Section | Verified by |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `QAS-01` | Performance (Latency) | (H, M) | `Guest`/`Customer` requests paginated movie or showtime listing (`pageSize ≤ 100`) | `Core` list API + `Core DB` on seeded Docker Compose local dataset (`p95` under single-client & `EXT-05` `autocannon` concurrent load) | Returns filtered page without N+1 queries; **`p95 < 200 ms`** (`PERF-06`, `EXT-05`) | Indexing, pagination, N+1 avoidance, Knex pool, compression → `4.2`, `10.1` | Supertest timing, `EXPLAIN ANALYZE`, `autocannon` (`EXT-05`) |
-| `QAS-02` | Performance (Latency) | (H, M) | Client fetches seat availability map for an active showtime | `Core` seat-status API + `Core DB` on seeded Docker Compose local dataset (`p95` under `EXT-05` `autocannon` concurrent load) | Reads indexed per-showtime seat state cleanly; **`p95 < 100 ms`** (`PERF-07`, `EXT-05`) | `showtime_id` index, lean DTO query, Knex pool → `4.2`, `10.1` | Supertest timing, `EXPLAIN ANALYZE`, `autocannon` (`EXT-05`) |
+| `QAS-01` | Performance (Latency) | (H, M) | `Guest`/`Customer` requests paginated movie or showtime listing (`pageSize ≤ 100`) | `Core` list API + `Core DB` on seeded Docker Compose local dataset (`p95` under single-client & `EXT-05` `k6` concurrent load) | Returns filtered page without N+1 queries; **`p95 < 200 ms`** (`PERF-06`, `EXT-05`) | Indexing, pagination, N+1 avoidance, Knex pool, compression → `4.2`, `10.1` | Supertest timing, `EXPLAIN ANALYZE`, `k6` (`EXT-05`) |
+| `QAS-02` | Performance (Latency) | (H, M) | Client fetches seat availability map for an active showtime | `Core` seat-status API + `Core DB` on seeded Docker Compose local dataset (`p95` under `EXT-05` `k6` concurrent load) | Reads indexed per-showtime seat state cleanly; **`p95 < 100 ms`** (`PERF-07`, `EXT-05`) | `showtime_id` index, lean DTO query, Knex pool → `4.2`, `10.1` | Supertest timing, `EXPLAIN ANALYZE`, `k6` (`EXT-05`) |
 | `QAS-03` | Performance (Freshness) | (H, M) | User A holds, books, or releases seats while User B is viewing the same showtime seat map | `SPA` ↔ `Core` WebSocket (`EXT-01`) + fallback polling on Docker Compose local | User B's seat map reflects the authoritative state change in real time via WebSocket (**proposed baseline: `≤ 1 s` push; `≤ 5 s` under REST fallback**) without granting client-side holds (`BR-02`, `EXT-01`) | WebSocket broadcast + bounded TanStack Query fallback (`AD-05`) → `6.4`, `10.1` | Playwright multi-context E2E test for a change during subscription and resync after a version gap or disconnect |
 | `QAS-04` | Performance (Payload) | (M, L) | Uncached visitor loads initial SPA entry route | `Web` production build (`dist/`) served over HTTPS/local Nginx | Route-level code splitting excludes admin/secondary routes from initial chunk; **initial JS bundle `≤ 250 KB` gzip** (`PERF-03`) | React Router `lazy()` route splitting → `7.3`, `10.1` | Vite build bundle report (`dist/` size check in CI) |
 | `QAS-05` | Performance (UI) | (M, M) | Uncached desktop client opens homepage | Built `SPA` + seeded `Core` on desktop profile | Cached queries, lazy-loaded `2:3` posters with fixed dimensions avoid layout shift; **Lighthouse Performance score `≥ 80`** (`PERF-08`) | TanStack Query cache, `loading="lazy"`, fixed poster dimensions → `7.3`, `10.1` | Lighthouse desktop audit report |
@@ -118,7 +118,7 @@ Rather than duplicating full use-case diagrams or user stories from [Use Case An
 
 ### 2.1 C4 Level 1 — System Context Diagram
 
-- **Scope:** Whole-system business context covering online discovery, public link sharing, seat selection, booking/payment, QR ticketing, venue operations, and reporting. Cloud hosting platforms (Vercel, Render, DigitalOcean) belong to Deployment (§9), and `EXT-05` (`autocannon`) is an offline/QA load-testing tool covered in §10.
+- **Scope:** Whole-system business context covering online discovery, public link sharing, seat selection, booking/payment, QR ticketing, venue operations, and reporting. Cloud hosting platforms (Vercel, Render, DigitalOcean) belong to Deployment (§9), and `EXT-05` (`k6`) is an offline/QA load-testing tool covered in §10.
 - **Version / Date:** `v1.2 — 2026-12-11`
 - **Legend:** Diagram colors follow C4 conventions (`#08427b` Person, `#1168bd` Software System, `#8a8a8a` External System). Solid arrows (`──▶`) denote **mandatory baseline** interactions; dashed arrows (`-.▶` / `Extension: EXT-*`) denote **in-scope extension integrations (`EXT-02`–`EXT-04`)** which can be omitted cleanly if disabled in configuration.
 
@@ -1422,7 +1422,7 @@ flowchart TB
         CORE["«package»<br/>services/core<br/>(Express 5 + WS + SSR)"]
         PAY["«package»<br/>services/payment<br/>(Express 5 + EXT-02)"]
         NOTIF["«package»<br/>services/notification<br/>(Express 5 + SMTP + QR)"]
-        E2E["«package»<br/>e2e/<br/>(Playwright &amp; autocannon)"]
+        E2E["e2e/ (Playwright)<br/>tests/performance/ (k6)"]
     end
 
     subgraph SHARED_PKG["«package» packages/shared (Pure ES2023 ESM — Zero Framework, DB, DOM, or Secrets)"]
@@ -1463,7 +1463,7 @@ All workspaces target `Node.js >= 22 LTS` with native ESM (`"type": "module"`) a
 | **`services/core`** | `express` 5, `knex` 3, `pg` (PostgreSQL 17), `jose`, `bcrypt`, `cookie-parser`, `helmet`, `cors`, `express-rate-limit`, `pino`, `pino-http`, `swagger-ui-express`, `ws` (`EXT-01`), Node built-in `crypto`/`fetch` (S2S Ed25519/HMAC, OAuth `EXT-04`, LLM `EXT-03`) | Owns browser auth, CORS/Origin checks, `scopeToCinema`, and WebSocket seat hub; never exposes DB driver or private keys to `apps/web` |
 | **`services/payment`** | `express` 5, `knex` 3, `pg`, `helmet`, `express-rate-limit`, `pino`, `pino-http`, `swagger-ui-express`, Node built-in `crypto`/`fetch` (S2S auth, HMAC webhook, `EXT-02` gateway HTTP/IPN) | No browser CORS or session cookies (`AD-01`); accepts S2S commands and signed gateway IPNs only |
 | **`services/notification`** | `express` 5, `knex` 3, `pg`, `helmet`, `express-rate-limit`, `pino`, `pino-http`, `swagger-ui-express`, `nodemailer`, `qrcode` | No browser CORS; renders escaped HTML/QR e-tickets and dispatches via SMTP |
-| **Monorepo root (`devDependencies`)** | `eslint`, `vitest`, `supertest`, `@testing-library/react`, `@playwright/test`, `redocly` CLI (OpenAPI lint/drift), `autocannon` (`EXT-05`), `npm audit` | QA, contract verification, and load tooling stay outside runtime container layers |
+| **Monorepo root (`devDependencies`)** | `eslint`, `vitest`, `supertest`, `@testing-library/react`, `@playwright/test`, `redocly` CLI (OpenAPI lint/drift), `npm audit` | QA and contract verification tooling stay outside runtime container layers. The EXT-05 runner installs the k6 binary separately. |
 
 #### Build outputs, test layout, and packaging artifacts
 
@@ -1471,7 +1471,7 @@ All workspaces target `Node.js >= 22 LTS` with native ESM (`"type": "module"`) a
 - **Test placement in the repository:**
   - *Unit & component suites:* `Vitest` unit specs (`*.test.js`, `≥ 8` cases/module) and React Testing Library (`RTL`, `≥ 2` components) live inside `packages/shared`, `apps/web`, and `services/*` domain layers (`QA-01`, `QA-03`).
   - *API integration suites:* `Vitest + Supertest` suites live under `services/*/tests/integration/`, executing against isolated test PostgreSQL databases with controlled peer-service stubs (`QA-02`). Include them with each service's unit tests in the §10.3 coverage run.
-  - *End-to-end & load suites:* `Playwright` specs (`UC-01`–`UC-05`) and `autocannon` benchmarks (`EXT-05`) live at root `e2e/` and run against the integrated Docker Compose stack (`QA-04`).
+  - *End-to-end & load suites:* `Playwright` specs (`UC-01`–`UC-05`) live in `e2e/` and run against the integrated Docker Compose stack (`QA-04`). The [k6 EXT-05 benchmarks](../tests/performance/README.md) live in `tests/performance/` and run separately against local Compose or the selected benchmark deployment.
 - **Deployable packaging artifacts:** Builds produce **four** clean runtime artifacts:
   1. **Static SPA bundle (`apps/web/dist/`):** Deployable to static edge hosting (Vercel in cloud) or the local Nginx/static `web` Compose container.
   2. **Three Express Docker images (`core`, `payment`, `notification`):** Multi-stage Node 22 LTS container images copying only the owning service, `packages/shared`, its Knex `migrations/` and `seeds/`, and pruned production `node_modules` (excluding test suites, dev tooling, `.env`, and sibling service code).
@@ -1490,7 +1490,7 @@ flowchart LR
         S_CORE["services/core<br/>(+ Knex migrations &amp; seeds)"]
         S_PAY["services/payment<br/>(+ Knex migrations &amp; seeds)"]
         S_NOTIF["services/notification<br/>(+ Knex migrations &amp; seeds)"]
-        S_E2E["e2e/<br/>(Playwright &amp; autocannon)"]
+        S_E2E["e2e/ (Playwright)<br/>tests/performance/ (k6)"]
     end
 
     subgraph BLD["2. Build, Contract &amp; Verification Gates"]
@@ -1507,7 +1507,7 @@ flowchart LR
         A_CORE["core Docker Image<br/>(core + shared + migrations + openapi)"]
         A_PAY["payment Docker Image<br/>(payment + shared + migrations + openapi)"]
         A_NOTIF["notification Docker Image<br/>(notify + shared + migrations + openapi)"]
-        A_RPT["Contract &amp; QA Evidence<br/>(openapi.json, coverage, Playwright/autocannon)"]
+        A_RPT["Contract &amp; QA Evidence<br/>(openapi.json, coverage, Playwright/k6)"]
     end
 
     S_WEB & S_SH --> B_VITE --> A_SPA
@@ -2131,7 +2131,7 @@ config:
 title: Local Docker Compose Topology, Network Isolation & Startup Order
 ---
 flowchart TB
-    DEV(["Host Browser · Playwright E2E ·<br/>autocannon EXT-05"])
+    DEV(["Host Browser · Playwright E2E ·<br/>k6 EXT-05"])
 
     subgraph COMPOSE["Docker Compose Stack (cinema_net internal bridge network)"]
         direction TB
@@ -2357,7 +2357,7 @@ flowchart LR
     PREP --> INTEG["2c. API Integration Tests<br/>(Vitest + Supertest on isolated test DBs,<br/>enforce each service and each metric >= 60%)"]
 
     UNIT & SPEC & INTEG --> BUILD["3. Build Artifacts &amp; Bundle Audit<br/>(Vite build <= 250 KB init gzip,<br/>grep 0 secrets in apps/web/dist/)"]
-    BUILD --> E2E["4. Integrated E2E &amp; Load Check<br/>(Clean docker compose up -> /health -> migrate/seed<br/>-> Playwright UC-01..UC-05 + autocannon EXT-05)"]
+    BUILD --> E2E["4. Integrated E2E<br/>(Clean docker compose up -> /health -> migrate/seed<br/>-> Playwright UC-01..UC-05)"]
     E2E --> GATE{"All PR Checks<br/>Green &amp; main branch?"}
     GATE -->|"No (PR feedback)"| STOP(["Block merge &amp; report failures"])
     GATE -->|"Yes (Deploy Gate)"| DEPLOY["5. Deploy Cloud Targets<br/>(Vercel SPA + Render services,<br/>post-deploy /health verification)"]
@@ -2409,8 +2409,9 @@ avoid overlapping requests, resync state on reconnect, and recover from stale
 results; final fallback cadence follows measurement. Synchronization cannot
 replace transactional reservation checks. `Core` hosts WebSocket support
 inside the existing service boundary (`AD-11`), avoiding a fourth Express service.
-Load testing showtime list and seat-status APIs with `autocannon` (`EXT-05`) is
-included in performance verification.
+The [k6 EXT-05 benchmark](../tests/performance/README.md) measures `PUB-05` and
+`BKG-01` from a separate runner and contributes to the final performance
+report. Run the benchmark separately from mandatory PR checks.
 
 ### 10.2 CSR and SSR evaluation plan
 
@@ -2436,7 +2437,7 @@ and executed automatically on every Pull Request (`§9.3`):
 | **Component Tests** | `Vitest` + `React Testing Library` (`RTL`) in `apps/web` with mocked API fixtures | Reusable UI primitives: `Form` (`react-hook-form` + `zod` validation & server-error mapping), `SeatMap` (Regular/VIP/Couple selection & live status visuals), and `DataTable` (pagination, filter, allowlisted sort) | `≥ 2` components required; all three primary primitives targeted (`QA-03`, `QAS-21`) |
 | **API Integration, Security & Concurrency** | `Vitest` and `Supertest` against each service's own test DB with peer-service stubs | Success/error cases for principal APIs, required security cases, contention and crash recovery | Core, Payment and Notification each meet 60% statements, branches, functions and lines under QA-06. |
 | **End-to-End (E2E)** | `Playwright` in `e2e/` against clean Docker Compose stack (`web`, 3 services, `postgres`, `mailpit`) | All 5 mandatory workflows (`UC-01`–`UC-05` / `AVS-01`–`AVS-06`), including 5-role demo seed, Mailpit email verification/QR delivery, `WSS` + fallback seat sync (`QAS-03`), `1 QR/Couple unit` check-in, and masked Guest lookup | All 5 E2E workflows passing on Compose (`QA-04`, `OPS-04`) |
-| **Performance, Contract & Supply-Chain** | `autocannon` (`EXT-05`), `EXPLAIN ANALYZE`, `Lighthouse`, `Vite` bundle check, `Redocly CLI`, `npm audit` | API `p95 < 200 ms` (list) & `< 100 ms` (seat status); initial JS `≤ 250 KB` gzip & `0` secrets in `dist/`; homepage Lighthouse `≥ 80`; OpenAPI 3.1 parity; dependency audit (`npm audit` or agreed equivalent) | CI PR gates + final evidence report (`QA-05`, `QA-07`, `PERF-01`–`PERF-08`) |
+| **Performance, Contract & Supply-Chain** | `k6` (`EXT-05`), `EXPLAIN ANALYZE`, `Lighthouse`, `Vite` bundle check, `Redocly CLI`, `npm audit` | API `p95 < 200 ms` (list) & `< 100 ms` (seat status); initial JS `≤ 250 KB` gzip & `0` secrets in `dist/`; homepage Lighthouse `≥ 80`; OpenAPI 3.1 parity; dependency audit (`npm audit` or agreed equivalent) | Existing CI PR gates and final evidence report. EXT-05 k6 runs provide separate report evidence (`QA-05`, `QA-07`, `PERF-01`–`PERF-08`). |
 
 - **Cross-service stubbing boundary:** Integration suites for `Core` stub HTTP responses from `Payment`, `Notification`, `Google IdP`, and `External LLM` using contract shapes validated against `packages/shared`; `Payment` and `Notification` integration suites stub `Core` callbacks and SMTP (`Mailpit` or mock transport). No integration test reads or writes across another service's test database (`ARC-04`).
 
@@ -2562,7 +2563,7 @@ remaining specifications, deployment checks, and policy decisions.
 | PERF-01–PERF-08 | Section 10.1 | EXPLAIN ANALYZE, API timings, bundle report, Lighthouse |
 | UI-01–UI-06 | Section 7.3 | Responsive, accessible Vietnamese UI and feedback checks |
 | OPS-01–OPS-07 | Section 9 | Env/health/log checks and Compose startup/seed. Free-demo evidence includes HTTPS SPA/Swagger, same-origin refresh, direct WSS, scoped databases, poster delivery and receipt of Brevo mail. |
-| EXT-01–EXT-05 | Sections 1.3–2.3, 6.2, 6.6, 10.1 (`UC-08`, `UC-10`, `UC-12`, `UC-24`) | WebSocket seat sync, VNPAY IPN/refund and inquiry, Gemini grounding/fallback, explicit Google linking, and `autocannon` load tests |
+| EXT-01–EXT-05 | Sections 1.3–2.3, 6.2, 6.6, 10.1 (`UC-08`, `UC-10`, `UC-12`, `UC-24`) | WebSocket seat sync, VNPAY IPN/refund and inquiry, Gemini grounding/fallback, explicit Google linking, and `k6` load tests |
 
 Follow the required QA minima: at least eight cases per module, success/error
 coverage for principal APIs, at least two tested components, and all five E2E
@@ -2626,7 +2627,7 @@ remain subsequent work.
 | --- | --- | :---: | --- | --- |
 | **`RISK-01`** | **React Router 8 package availability:** Assignment mandates React Router 8 (`requirement.md §5.1`), which must be verified against versions published in the package registry during project initialization | Medium | Verify package version early before scaffolding routes; escalate to lecturer if version adjustment is required rather than silently altering the spec | `§1.2`, `§7.3`, `§12.2` |
 | **`RISK-02`** | **Strict cookie and WSS on assigned domains (`AD-06`)** | High | Verify that the Vercel HTTP rewrite preserves the Strict cookie and that direct Render WSS accepts only the SPA Origin. | `§8.3`, `§9.2`, `§12.2` |
-| **`RISK-03`** | **`WSS` fallback polling load & proxy drops:** Cloud proxies closing idle `WSS` connections trigger REST polling fallback, increasing `Core` read load during peak showtime sales | Medium | Use `TanStack Query` `AbortSignal` deduplication, pause background tabs (`refetchIntervalInBackground: false`), index `ShowtimeSeat(showtime_id)`, and benchmark with `autocannon` (`EXT-05`) | `§6.4`, `§9.2`, `§10.1` |
+| **`RISK-03`** | **`WSS` fallback polling load & proxy drops:** Cloud proxies closing idle `WSS` connections trigger REST polling fallback, increasing `Core` read load during peak showtime sales | Medium | Use `TanStack Query` `AbortSignal` deduplication, pause background tabs (`refetchIntervalInBackground: false`), index `ShowtimeSeat(showtime_id)`, and benchmark with `k6` (`EXT-05`) | `§6.4`, `§9.2`, `§10.1` |
 | **`RISK-04`** | **QA terminology and evidence:** `services/api` is the assignment label for a backend split into three workspaces | Low | Keep each service's four independent CI thresholds and show the directory mapping in the submission. Record approval for any audit equivalent. | `§7.1`, `§10.3`, `§12.2` |
 | **`RISK-05`** | **External integration failures:** VNPAY IPN delays or unknown refund results, Gemini timeout/quota, and Google consent/callback errors | Medium | Test reconciliation without duplicate refunds, discovery fallback and one-time OAuth binding against §6.6. | `§6.6`, `§11 AD-11`, `§12.2` |
 | **`RISK-06`** | **Account and code-proof abuse:** Stale operational sessions, mail delays and repeated OTP attempts | Medium | Test session version revocation, one-time proof consumption, resend/attempt limits and booking-scoped authorization | `§6.1`, `§6.3`, `BR-98`–`BR-103` |

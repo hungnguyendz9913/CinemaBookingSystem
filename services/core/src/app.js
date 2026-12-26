@@ -141,7 +141,8 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
   });
   app.use("/docs", swaggerUi.serve, swaggerUi.setup(openApiDocument));
   app.use(rateLimiters.globalIpLimiter);
-  app.use(createAuthRouter({ db, config, rateLimiters }));
+  const authenticate = createAuthenticate({ config, userAuthRepository: createUserAuthRepository(db) });
+  app.use(createAuthRouter({ db, config, rateLimiters, authenticate }));
   app.use(createPublicDiscoveryRouter({ db, rateLimiters }));
   app.use(createPublicShareRouter({ db, config }));
   app.use("/api/v1/admin", createAdminScreeningRoomRouter({ db, config }));
@@ -149,7 +150,6 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
   app.use("/api/v1/admin/users", createAdminUsersRouter({ db, config, rateLimiters }));
   app.use(createAdminPricingRouter({ db, config }));
   app.use(createAdminCatalogRouter({ db, config }));
-  const authenticate = createAuthenticate({ config, userAuthRepository: createUserAuthRepository(db) });
   const payment = paymentClient ?? (config.PAYMENT_SERVICE_URL && config.PAYMENT_S2S_API_KEY ? createPaymentClient(config) : undefined);
   const notification =
     notificationClient ??

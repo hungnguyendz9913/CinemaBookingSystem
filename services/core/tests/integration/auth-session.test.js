@@ -157,6 +157,7 @@ describe("Core session authentication, single-use refresh rotation, logout & Ope
         fullName: "Trần Nhân Viên Q1",
         role: ROLES.STAFF,
         cinemaClusterId: "11111111-1111-4111-8111-111111111111",
+        hasLocalPassword: true,
       },
     });
     expect(res.body.user.password_hash).toBeUndefined();
@@ -385,6 +386,7 @@ describe("Core session authentication, single-use refresh rotation, logout & Ope
         fullName: "Nguyễn Khách Hàng",
         role: ROLES.CUSTOMER,
         cinemaClusterId: null,
+        hasLocalPassword: true,
       },
     });
     expect(refresh1.body.accessToken).not.toBe(login.res.body.accessToken);

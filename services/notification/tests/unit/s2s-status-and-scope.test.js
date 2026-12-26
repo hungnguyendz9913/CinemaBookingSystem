@@ -217,6 +217,53 @@ describe("Notification S2S-06 multi-template, S2S-07 status/scope & SEC-09 redac
         templateType: "credential_change_notice",
       }),
     );
+
+    enqueueJobIdempotent.mockClear();
+    await service.intakeJob({
+      senderService: S2S_CONTRACTS.CORE_SERVICE_ISSUER,
+      requestId: "req-reset-1",
+      body: {
+        deliveryId: randomUUID(),
+        templateType: NOTIFICATION_TEMPLATE_TYPES.PASSWORD_RESET,
+        recipientEmail: "user@example.test",
+        userId: randomUUID(),
+        sendBefore: "2026-12-25T12:30:00Z",
+        data: {
+          fullName: "Nguyễn Văn Bình",
+          resetUrl: "http://localhost:3000/reset-password#token=proofReset1",
+          expiresInMinutes: 30,
+        },
+      },
+    });
+    expect(enqueueJobIdempotent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bookingId: null,
+        templateType: "password_reset",
+      }),
+    );
+
+    await expect(
+      service.intakeJob({
+        senderService: S2S_CONTRACTS.CORE_SERVICE_ISSUER,
+        requestId: "req-reset-bad-origin",
+        body: {
+          deliveryId: randomUUID(),
+          templateType: NOTIFICATION_TEMPLATE_TYPES.PASSWORD_RESET,
+          recipientEmail: "user@example.test",
+          userId: randomUUID(),
+          sendBefore: "2026-12-25T12:30:00Z",
+          data: {
+            fullName: "Nguyễn Văn Bình",
+            resetUrl: "https://evil.example/reset-password#token=proofReset1",
+            expiresInMinutes: 30,
+          },
+        },
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 422,
+      code: ERROR_CODES.VALIDATION_ERROR,
+      details: [expect.objectContaining({ field: "data.resetUrl" })],
+    });
   });
 
   it("returns allowlisted S2S-07 status DTO for owned delivery and omits sensitive fields", async () => {

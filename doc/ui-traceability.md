@@ -148,7 +148,7 @@ classified into three explicit statuses:
 | `PERF-01`, `PERF-02`, `PERF-06`, `PERF-07` | DB indexes, N+1 prevention, Knex pooling, HTTP compression, `< 200 ms` list APIs, `< 100 ms` seat-status API, `EXPLAIN ANALYZE` |
 | `QA-01`, `QA-02`, `QA-05`–`07` | Vitest unit and Supertest integration tests, security verification, and a PR gate of ≥ 60% on lines, statements, branches and functions independently for Core, Payment and Notification. See [System Architecture §10.3](system-architecture.md#103-architecture-level-testing-strategy-qa-01qa-07). |
 | `OPS-01`–`07` | Compose health/seed checks, Vercel Hobby API rewrite, three Render Free services, public Core Swagger, Cloudinary Free posters, and Brevo Free SMTP verification. See [System Architecture §9.2](system-architecture.md#92-cloud-topology-and-samesitestrict-compatibility). |
-| `EXT-01`–`05` | Seat WebSocket, VNPAY Sandbox, Gemini 3.1 Flash-Lite, Google sign-in/explicit linking, and backend `autocannon` load tests | Visual deltas cover `SCR-BKG-01/04/05`, `SCR-AUTH-01/02`, `SCR-ACC-01`, and the Storefront Assistant Drawer. |
+| `EXT-01`–`05` | Seat WebSocket, VNPAY Sandbox, Gemini 3.1 Flash-Lite, Google sign-in/explicit linking, and backend `k6` load tests | Visual deltas cover `SCR-BKG-01/04/05`, `SCR-AUTH-01/02`, `SCR-ACC-01`, and the Storefront Assistant Drawer. |
 
 ## 6. Missing coverage, inconsistencies, and resolution register
 

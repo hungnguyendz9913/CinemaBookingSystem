@@ -7,6 +7,7 @@ import { createNotificationRepository } from "../repositories/notification-repos
 import {
   validateActivationUrl,
   validateEmailChangeConfirmationUrl,
+  validatePasswordResetUrl,
   validateVerificationUrl,
 } from "./email-template.js";
 import {
@@ -19,6 +20,7 @@ import {
 const proofUrlValidators = {
   [NOTIFICATION_TEMPLATE_TYPES.EMAIL_VERIFICATION]: ["verificationUrl", validateVerificationUrl],
   [NOTIFICATION_TEMPLATE_TYPES.OPERATIONAL_INVITATION]: ["activationUrl", validateActivationUrl],
+  [NOTIFICATION_TEMPLATE_TYPES.PASSWORD_RESET]: ["resetUrl", validatePasswordResetUrl],
   [NOTIFICATION_TEMPLATE_TYPES.EMAIL_CHANGE_CONFIRMATION]: ["confirmationUrl", validateEmailChangeConfirmationUrl],
 };
 

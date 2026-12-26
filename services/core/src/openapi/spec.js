@@ -23,6 +23,7 @@ import {
   bookingHistoryItemSchema,
   bookingStatusSchema,
   catalogStatusSchema,
+  changePasswordRequestSchema,
   checkInRequestSchema,
   checkInResponseSchema,
   cinemaClusterCreateSchema,
@@ -45,6 +46,7 @@ import {
   emailChangeProgressSchema,
   emailChangeRequestSchema,
   errorEnvelopeSchema,
+  forgotPasswordRequestSchema,
   genreCreateRequestSchema,
   genrePatchRequestSchema,
   genreSchema,
@@ -67,6 +69,7 @@ import {
   publicSuggestionsQuerySchema,
   registerRequestSchema,
   resendVerificationRequestSchema,
+  resetPasswordRequestSchema,
   screeningFormatSchema,
   screeningRoomCreateSchema,
   screeningRoomListQuerySchema,
@@ -185,6 +188,21 @@ export function buildCoreOpenApiDocument() {
     registry,
     "LoginRequest",
     loginRequestSchema,
+  );
+  const ChangePasswordRequest = registerSharedSchema(
+    registry,
+    "ChangePasswordRequest",
+    changePasswordRequestSchema,
+  );
+  const ForgotPasswordRequest = registerSharedSchema(
+    registry,
+    "ForgotPasswordRequest",
+    forgotPasswordRequestSchema,
+  );
+  const ResetPasswordRequest = registerSharedSchema(
+    registry,
+    "ResetPasswordRequest",
+    resetPasswordRequestSchema,
   );
   const AuthMessageResponse = registerSharedSchema(
     registry,
@@ -783,6 +801,107 @@ export function buildCoreOpenApiDocument() {
       },
       403: jsonError("Untrusted or missing Origin/Referer header (AUTH_ORIGIN_FORBIDDEN)."),
       429: jsonError("Logout IP rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/auth/change-password",
+    operationId: "changePassword",
+    tags: ["Authentication"],
+    summary: "Change local password for an authenticated account (CRD-01, BR-109, SEC-02)",
+    description:
+      "Verifies the caller's current local password and new password policy (8–72 UTF-8 bytes, distinct from email, full name, and current password), atomically updates the hash, increments session_version, revokes all active refresh token families and outstanding password_reset proofs, enqueues credential_change_notice (password_changed), and clears the refresh_token cookie.",
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      body: {
+        required: true,
+        description: "Current password and compliant replacement password.",
+        content: {
+          "application/json": { schema: ChangePasswordRequest },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "Password changed, all sessions and open reset proofs revoked, and refresh_token cookie cleared.",
+        content: {
+          "application/json": { schema: AuthMessageResponse },
+        },
+      },
+      400: jsonError("Invalid Content-Type or malformed JSON."),
+      401: jsonError("Missing/invalid/expired/revoked bearer token or incorrect currentPassword."),
+      403: jsonError("Account has no local password (Google-only account)."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("New password failed policy, identity-match, or distinctness validation."),
+      429: jsonError("IP or userId password-change rate limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/auth/forgot-password",
+    operationId: "requestPasswordReset",
+    tags: ["Authentication"],
+    summary: "Request a single-use password reset email (CRD-02, BR-110, SEC-08)",
+    description:
+      "Enumeration-resistant password recovery entry point. Always returns uniform 202 Accepted with generic guidance for syntactically valid emails within durable rolling rate limits (60s cooldown, 5/h email, 20/h IP), issuing a single-use 30-minute proof only for verified, unlocked Customer, Staff, and Manager accounts with a local password (Admin recovery is operator-only).",
+    security: [],
+    request: {
+      body: {
+        required: true,
+        description: "Email address requesting password recovery.",
+        content: {
+          "application/json": { schema: ForgotPasswordRequest },
+        },
+      },
+    },
+    responses: {
+      202: {
+        description: "Generic check-email guidance returned without disclosing account existence or role.",
+        content: {
+          "application/json": { schema: AuthMessageResponse },
+        },
+      },
+      400: jsonError("Invalid Content-Type or malformed JSON."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Malformed email address or unknown JSON fields."),
+      429: jsonError("Rolling 60s email cooldown, 5/h email, or 20/h IP recovery limit exceeded."),
+      500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/auth/reset-password",
+    operationId: "resetPassword",
+    tags: ["Authentication"],
+    summary: "Redeem a single-use password reset proof and set a new password (CRD-03, BR-110, SEC-02)",
+    description:
+      "Validates a single-use 30-minute password_reset proof submitted in a POST JSON body, enforces 8–72 UTF-8 byte password policy and identity-match rules (returning 422 without consuming a valid proof), atomically updates the password, increments session_version, revokes all active refresh families and open reset proofs, enqueues credential_change_notice (password_reset), clears refresh_token, and requires fresh sign-in.",
+    security: [],
+    request: {
+      body: {
+        required: true,
+        description: "Opaque password reset proof token and compliant new password.",
+        content: {
+          "application/json": { schema: ResetPasswordRequest },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "Password reset completed, all active sessions revoked, and refresh_token cookie cleared (no auto-login).",
+        content: {
+          "application/json": { schema: AuthMessageResponse },
+        },
+      },
+      400: jsonError("Invalid Content-Type, malformed JSON, or invalid/expired/used/revoked/stale reset proof (AUTH_VERIFICATION_INVALID)."),
+      413: jsonError("Request payload exceeds configured limit."),
+      422: jsonError("Token bounds or newPassword policy/identity-match validation failed (valid proof left unconsumed)."),
+      429: jsonError("Per-IP password reset redemption rate limit exceeded."),
       500: jsonError("Unexpected internal server error."),
     },
   });

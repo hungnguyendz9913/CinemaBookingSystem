@@ -7,11 +7,11 @@ Manages credential sign-in, short-lived memory-only bearer access tokens, single
 ## Requirements
 
 ### Requirement: Credential sign-in authenticates verified users without leaking account status
-Per `FR-10`, `UC-08`, `UF-02`, `SCR-AUTH-01`, `AUTH-06`, `SEC-01`, `SEC-02`, `SEC-06`, and `SEC-08`, `POST /api/v1/auth/login` and `/sign-in` SHALL authenticate verified local users via email and non-empty password without role selection. Core SHALL enforce IP and `(IP, email)` rate limits, run timing-consistent verification, disclose `403 AUTH_ACCOUNT_LOCKED` only after password match, and issue a 15-minute access token, allowlisted user DTO, and `HttpOnly` `SameSite=Strict` refresh cookie.
+Per `FR-10`, `UC-08`, `UF-02`, `SCR-AUTH-01`, `AUTH-06`, `BR-104/109`, and `SEC-01/02/06/08`, `POST /api/v1/auth/login` and `/sign-in` SHALL authenticate verified local users via email and password without role selection. Core SHALL enforce IP and `(IP, email)` rate limits, timing-consistent checks, `403 AUTH_ACCOUNT_LOCKED` only after password match, and issue a 15-minute access token, allowlisted user DTO (with `hasLocalPassword`), and `HttpOnly` `SameSite=Strict` refresh cookie.
 
 #### Scenario: Verified unlocked user signs in and redirects by role
 - **WHEN** a verified, unlocked user submits valid credentials to `POST /api/v1/auth/login`
-- **THEN** Core creates a refresh token family hash, sets the `refresh_token` cookie (`HttpOnly`, `SameSite=Strict`, `Path=/api/v1/auth`, `Secure` when enabled), returns `200 OK` with `Cache-Control: no-store`, `accessToken`, `expiresInSeconds: 900`, and allowlisted `user` (omitting `password_hash`, `token_hash`, `session_version`), and the SPA redirects to a role-permitted destination
+- **THEN** Core creates a refresh token family hash, sets the `refresh_token` cookie (`HttpOnly`, `SameSite=Strict`, `Path=/api/v1/auth`, `Secure` when enabled), returns `200 OK` with `Cache-Control: no-store`, `accessToken`, `expiresInSeconds: 900`, and allowlisted `user` (`id`, `email`, `fullName`, `role`, `cinemaClusterId`, `hasLocalPassword: true`, omitting `password_hash`, `token_hash`, `session_version`), and the SPA redirects to a role-permitted destination
 
 #### Scenario: Login input bounds reject empty or over-72-byte passwords without enforcing registration rules
 - **WHEN** a caller submits a valid non-empty password within `1–72` UTF-8 bytes that predates length rules versus an empty or `> 72` UTF-8 byte password
@@ -49,15 +49,15 @@ Per `SEC-01`, `SEC-08`, and `BR-101`, protected Core routes SHALL validate the `
 - **THEN** Core rejects the request with `401 AUTH_SESSION_REVOKED` and zero mutation side effects
 
 ### Requirement: Single-use refresh rotation revokes reused families and untrusted origins
-Per `SEC-02`, `SEC-05`, `QAS-07`, `QAS-08`, `BR-101`, and `AUTH-07`–`AUTH-10`, `POST /api/v1/auth/refresh` SHALL validate `Origin` (or `Referer` if absent), check live user status, and atomically rotate the single-use `refresh_token`. Replaying a rotated or revoked token MUST revoke the entire `family_id` (`401 AUTH_TOKEN_REUSED`). The SPA MUST keep tokens solely in memory and serialize concurrent refreshes.
+Per `SEC-02`, `SEC-05`, `QAS-07`, `QAS-08`, `BR-101`, `BR-104`, `BR-109`, `BR-110`, and `AUTH-07`–`AUTH-10`, `POST /api/v1/auth/refresh` SHALL validate `Origin` (or `Referer` if absent), check live user status, and atomically rotate the single-use `refresh_token`. Replaying a rotated or revoked token (including tokens revoked due to `password_change`) MUST revoke the entire `family_id` (`401 AUTH_TOKEN_REUSED`). The SPA MUST keep tokens solely in memory and serialize concurrent refreshes.
 
 #### Scenario: Valid refresh rotates cookie and renews memory access token
 - **WHEN** a caller with a trusted `Origin` and an unused, unrevoked, non-expired `refresh_token` cookie calls `POST /api/v1/auth/refresh`
-- **THEN** Core atomically marks the old token `used_at`, inserts a new `refresh_token` in the same `family_id`, sets the new cookie, and returns `200 OK` with a new 15-minute `accessToken` and allowlisted `user`
+- **THEN** Core atomically marks the old token `used_at`, inserts a new `refresh_token` in the same `family_id`, sets the new cookie, and returns `200 OK` with a new 15-minute `accessToken` and allowlisted `user` including `hasLocalPassword` (`true` when a local password hash exists, `false` for Google-only accounts)
 
 #### Scenario: Reusing a rotated or revoked refresh token revokes the entire family
-- **WHEN** a caller replays a previously rotated or revoked `refresh_token` cookie on `POST /api/v1/auth/refresh`
-- **THEN** Core revokes every unrevoked row in that `family_id` with `revoked_reason = 'reuse_detected'`, clears the cookie, returns `401 AUTH_TOKEN_REUSED`, and subsequent refresh attempts using the newer token in that family also fail with `401 AUTH_TOKEN_REUSED`
+- **WHEN** a caller replays a previously rotated or revoked `refresh_token` cookie on `POST /api/v1/auth/refresh` (including after a password change or password reset set `revoked_reason = 'password_change'`)
+- **THEN** Core revokes every unrevoked row in that `family_id` with `revoked_reason = 'reuse_detected'` while preserving existing revocation reasons, clears the cookie, returns `401 AUTH_TOKEN_REUSED`, and subsequent refresh attempts using the newer token in that family also fail with `401 AUTH_TOKEN_REUSED`
 
 #### Scenario: Untrusted or missing Origin/Referer is rejected with 403
 - **WHEN** `POST /api/v1/auth/refresh` is called with an untrusted `Origin` or with both `Origin` and `Referer` missing/untrusted
@@ -85,3 +85,10 @@ Per `UC-08`, `SEC-02`, `SEC-05`, and `AUTH-08`, `POST /api/v1/auth/logout` SHALL
 #### Scenario: Explicit re-login after logout synchronizes across sibling tabs while rejecting delayed events
 - **WHEN** a tab logs out and broadcasts session termination to sibling tabs, and a subsequent explicit `POST /api/v1/auth/login` succeeds in that tab or another sibling tab
 - **THEN** sibling tabs remain protected against delayed events belonging to the terminated session while synchronizing cleanly to the newer explicit login session without using Web Storage
+
+### Requirement: Credential changes broadcast explicit session termination across browser tabs
+Per `BR-109`, `BR-110`, `SEC-02`, `AUTH-08`, and `AUTH-12`, when a tab completes an authenticated password change or password reset, the SPA SHALL clear its in-memory access token and private query cache and broadcast an explicit session termination (`password_changed` or `password_reset`) so sibling tabs immediately drop stale sessions without using Web Storage.
+
+#### Scenario: Sibling tab clears private state after password change or reset
+- **WHEN** Tab A completes `CRD-01` (`POST /api/v1/auth/change-password`) or `CRD-03` (`POST /api/v1/auth/reset-password`) while Tab B holds an active session for the browser
+- **THEN** Tab A clears its in-memory token and private query cache, broadcasts `SESSION_CLEARED` with reason `password_changed` or `password_reset`, Tab B invalidates any in-flight refresh and clears its private state without touching Web Storage, and subsequent explicit login re-synchronizes both tabs cleanly

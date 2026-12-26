@@ -5,6 +5,7 @@
  *   fullName: string,
  *   role: "customer" | "staff" | "manager" | "admin",
  *   cinemaClusterId: string | null,
+ *   hasLocalPassword?: boolean,
  * }} AuthUser
  */
 

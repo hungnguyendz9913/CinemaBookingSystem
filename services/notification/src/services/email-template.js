@@ -85,6 +85,20 @@ export function validateActivationUrl(rawUrl, appOrigin) {
 }
 
 /**
+ * Validate that a password-reset link belongs to the configured APP_ORIGIN, targets /reset-password,
+ * contains no query string, and carries the one-time proof strictly in the URL fragment (`BR-110`, `SEC-08`).
+ * @param {string} rawUrl
+ * @param {string} appOrigin
+ * @returns {string}
+ */
+export function validatePasswordResetUrl(rawUrl, appOrigin) {
+  return validateOriginFragmentUrl(rawUrl, appOrigin, {
+    fieldLabel: "resetUrl",
+    exactPath: "/reset-password",
+  });
+}
+
+/**
  * Validate that an email-change confirmation link belongs to APP_ORIGIN, has no query string,
  * and carries its one-time proof strictly in the URL fragment (API Design §7.2, BR-111).
  * @param {string} rawUrl
@@ -357,18 +371,54 @@ export function renderEmailChangeConfirmationTemplate({
   return { subject, text, html, attachments: [] };
 }
 
+const CREDENTIAL_CHANGE_NOTICE_COPY = Object.freeze({
+  email_changed: {
+    subject: "Thông báo thay đổi email tài khoản Cinema Booking System",
+    summaryText: (date, time) =>
+      `Địa chỉ email của tài khoản Cinema Booking System đã được cập nhật vào ${date} lúc ${time} (giờ Việt Nam).`,
+    summaryHtml: (safeDate, safeTime) =>
+      `Địa chỉ email của tài khoản Cinema Booking System đã được cập nhật vào <strong>${safeDate}</strong> lúc <strong>${safeTime}</strong> (giờ Việt Nam).`,
+    reSignInLine:
+      "Tất cả các phiên đăng nhập trước đó đã được thu hồi. Vui lòng đăng nhập lại bằng email mới.",
+  },
+  password_changed: {
+    subject: "Thông báo thay đổi mật khẩu tài khoản Cinema Booking System",
+    summaryText: (date, time) =>
+      `Mật khẩu của tài khoản Cinema Booking System đã được thay đổi vào ${date} lúc ${time} (giờ Việt Nam).`,
+    summaryHtml: (safeDate, safeTime) =>
+      `Mật khẩu của tài khoản Cinema Booking System đã được thay đổi vào <strong>${safeDate}</strong> lúc <strong>${safeTime}</strong> (giờ Việt Nam).`,
+    reSignInLine:
+      "Tất cả các phiên đăng nhập trước đó đã được thu hồi. Vui lòng đăng nhập lại bằng mật khẩu mới.",
+  },
+  password_reset: {
+    subject: "Thông báo đặt lại mật khẩu tài khoản Cinema Booking System",
+    summaryText: (date, time) =>
+      `Mật khẩu của tài khoản Cinema Booking System đã được đặt lại qua liên kết khôi phục vào ${date} lúc ${time} (giờ Việt Nam).`,
+    summaryHtml: (safeDate, safeTime) =>
+      `Mật khẩu của tài khoản Cinema Booking System đã được đặt lại qua liên kết khôi phục vào <strong>${safeDate}</strong> lúc <strong>${safeTime}</strong> (giờ Việt Nam).`,
+    reSignInLine:
+      "Tất cả các phiên đăng nhập trước đó đã được thu hồi. Vui lòng đăng nhập lại bằng mật khẩu mới.",
+  },
+});
+
 /**
- * Render the HTML-escaped Vietnamese credential_change_notice email with zero credential proofs (BR-111).
- * @param {{ change: "email_changed", changedAt: string }} data
+ * Render the HTML-escaped Vietnamese credential_change_notice email with zero credential proofs (BR-109, BR-110, BR-111).
+ * @param {{ change: "email_changed" | "password_changed" | "password_reset", changedAt: string }} data
  */
 export function renderCredentialChangeNoticeTemplate(data) {
   const localized = formatLocalizedVietnamInstant(data.changedAt);
-  const subject = "Thông báo thay đổi email tài khoản Cinema Booking System";
+  const copy = CREDENTIAL_CHANGE_NOTICE_COPY[data.change];
+  if (!copy) {
+    throw new Error(`Unsupported credential_change_notice change: ${data.change}`);
+  }
+  const safeDate = escapeHtml(localized.date);
+  const safeTime = escapeHtml(localized.time);
+  const subject = copy.subject;
   const text = [
     "Thông báo bảo mật tài khoản",
     "",
-    `Địa chỉ email của tài khoản Cinema Booking System đã được cập nhật vào ${localized.date} lúc ${localized.time} (giờ Việt Nam).`,
-    "Tất cả các phiên đăng nhập trước đó đã được thu hồi. Vui lòng đăng nhập lại bằng email mới.",
+    copy.summaryText(localized.date, localized.time),
+    copy.reSignInLine,
     "",
     "Nếu bạn không thực hiện thay đổi này, vui lòng liên hệ bộ phận hỗ trợ rạp ngay lập tức.",
   ].join("\n");
@@ -376,11 +426,59 @@ export function renderCredentialChangeNoticeTemplate(data) {
   const html = wrapEmailLayout({
     heading: "Thông báo bảo mật tài khoản",
     contentHtml: [
-      `    <p style="margin: 0 0 12px;">Địa chỉ email của tài khoản Cinema Booking System đã được cập nhật vào <strong>${escapeHtml(localized.date)}</strong> lúc <strong>${escapeHtml(localized.time)}</strong> (giờ Việt Nam).</p>`,
-      '    <p style="margin: 0 0 12px;">Tất cả các phiên đăng nhập trước đó đã được thu hồi. Vui lòng đăng nhập lại bằng email mới.</p>',
+      `    <p style="margin: 0 0 12px;">${copy.summaryHtml(safeDate, safeTime)}</p>`,
+      `    <p style="margin: 0 0 12px;">${escapeHtml(copy.reSignInLine)}</p>`,
     ].join("\n"),
     footerHtml:
       '    <p style="margin: 0; font-size: 12px; color: #64748B;">Nếu bạn không thực hiện thay đổi này, vui lòng liên hệ bộ phận hỗ trợ ngay lập tức.</p>',
+  });
+
+  return { subject, text, html, attachments: [] };
+}
+
+/**
+ * Render the HTML-escaped Vietnamese password_reset email and plain-text fallback (`BR-110`, `SEC-04/08`).
+ * @param {{
+ *   fullName: string,
+ *   resetUrl: string,
+ *   expiresInMinutes: number,
+ *   appOrigin: string,
+ * }} params
+ */
+export function renderPasswordResetTemplate({
+  fullName,
+  resetUrl,
+  expiresInMinutes,
+  appOrigin,
+}) {
+  const safeUrl = validatePasswordResetUrl(resetUrl, appOrigin);
+  const escapedName = escapeHtml(fullName);
+  const escapedUrl = escapeHtml(safeUrl);
+  const minutes = Number(expiresInMinutes);
+
+  const subject = "Đặt lại mật khẩu tài khoản Cinema Booking System";
+  const text = [
+    `Xin chào ${fullName},`,
+    "",
+    "Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản Cinema Booking System của bạn.",
+    `Vui lòng mở liên kết dùng một lần sau trong vòng ${minutes} phút để đặt lại mật khẩu:`,
+    safeUrl,
+    "",
+    "Sau khi đặt lại mật khẩu thành công, tất cả phiên đăng nhập trước đó sẽ bị thu hồi và bạn cần đăng nhập lại.",
+    "Nếu bạn không yêu cầu đặt lại mật khẩu, hãy bỏ qua email này — mật khẩu hiện tại của bạn vẫn giữ nguyên.",
+  ].join("\n");
+
+  const html = wrapEmailLayout({
+    heading: "Đặt lại mật khẩu tài khoản",
+    contentHtml: [
+      `    <p style="margin: 0 0 16px;">Xin chào <strong>${escapedName}</strong>,</p>`,
+      `    <p style="margin: 0 0 16px;">Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản Cinema Booking System của bạn. Liên kết bên dưới chỉ sử dụng một lần và có hiệu lực trong <strong>${minutes} phút</strong>.</p>`,
+      `    <p style="margin: 0 0 20px;"><a href="${escapedUrl}" style="display: inline-block; background: #B91C1C; color: #FFFFFF; text-decoration: none; padding: 12px 20px; border-radius: 6px; font-weight: 600;">Đặt lại mật khẩu</a></p>`,
+      `    <p style="margin: 0 0 8px; font-size: 13px; color: #475569;">Nếu nút không hoạt động, hãy sao chép và mở liên kết sau trên trình duyệt:</p>`,
+      `    <p style="margin: 0 0 16px; font-size: 13px; word-break: break-all;"><a href="${escapedUrl}">${escapedUrl}</a></p>`,
+    ].join("\n"),
+    footerHtml:
+      '    <p style="margin: 0; font-size: 12px; color: #64748B;">Nếu bạn không thực hiện yêu cầu này, bạn có thể bỏ qua email này một cách an toàn.</p>',
   });
 
   return { subject, text, html, attachments: [] };
@@ -421,6 +519,16 @@ export const TEMPLATE_RENDERERS = Object.freeze({
       expiresInHours: data.expiresInHours,
       appOrigin,
       invitation: true,
+    }),
+  [NOTIFICATION_TEMPLATE_TYPES.PASSWORD_RESET]: async ({
+    data,
+    appOrigin,
+  }) =>
+    renderPasswordResetTemplate({
+      fullName: data.fullName,
+      resetUrl: data.resetUrl,
+      expiresInMinutes: data.expiresInMinutes,
+      appOrigin,
     }),
   [NOTIFICATION_TEMPLATE_TYPES.TICKET_E_TICKETS]: async ({ data }) =>
     renderTicketETicketsTemplate(data),
