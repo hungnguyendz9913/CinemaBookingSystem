@@ -233,5 +233,11 @@ export function createCoreRateLimiters(config) {
         `oauth-link-reauth:${ipKey(req)}:${/** @type {any} */ (req).auth?.userId ?? "anon"}`,
       skipSuccessfulRequests: true,
     }),
+    posterUploadUserLimiter: buildRateLimiter({
+      windowMs: 60 * 1000,
+      limit: config.RATE_LIMIT_POSTER_UPLOAD_USER_MAX,
+      keyGenerator: (req) =>
+        `poster-upload:user:${/** @type {any} */ (req).auth?.userId ?? ipKey(req)}`,
+    }),
   };
 }

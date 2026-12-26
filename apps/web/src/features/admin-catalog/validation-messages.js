@@ -131,3 +131,45 @@ export function mapCatalogApiError(err, { action = "create" } = {}) {
     message: err?.message || "Đã xảy ra lỗi không mong muốn. Vui lòng thử lại.",
   };
 }
+
+/**
+ * Map direct poster upload errors (client validation, ADM-16B, or Cloudinary XHR) to Vietnamese messages (#83).
+ * @param {any} err
+ * @returns {string}
+ */
+export function mapPosterUploadError(err) {
+  const code = err?.code;
+  const status = err?.status;
+
+  if (code === "INVALID_TYPE") {
+    return "Định dạng tệp không hợp lệ. Vui lòng chọn ảnh JPG, PNG hoặc WebP.";
+  }
+  if (code === "FILE_EMPTY") {
+    return "Tệp ảnh đang rỗng hoặc không hợp lệ. Vui lòng chọn tệp khác.";
+  }
+  if (code === "FILE_TOO_LARGE") {
+    return "Dung lượng ảnh vượt quá giới hạn tối đa 10 MB.";
+  }
+  if (code === "UPLOAD_ABORTED" || err?.name === "AbortError") {
+    return "Đã hủy tải ảnh poster lên.";
+  }
+  if (code === ERROR_CODES.AUTH_FORBIDDEN || status === 403 || status === 401) {
+    return "Bạn không có quyền tải ảnh poster. Vui lòng đăng nhập lại bằng tài khoản Quản trị viên.";
+  }
+  if (code === ERROR_CODES.RATE_LIMIT_EXCEEDED || status === 429) {
+    return formatRateLimitMessage(
+      err?.retryAfterSeconds,
+      "yêu cầu tải ảnh quá nhiều lần",
+    );
+  }
+  if (status === 503) {
+    return "Dịch vụ tải ảnh poster chưa được cấu hình trên máy chủ. Bạn vẫn có thể dán URL Cloudinary thủ công.";
+  }
+  if (code === "NETWORK_ERROR" || status === 0) {
+    return "Không thể kết nối tới dịch vụ tải ảnh. Vui lòng kiểm tra mạng và thử lại.";
+  }
+  if (code === "INVALID_RESPONSE_URL" || code === "INVALID_SIGNATURE") {
+    return "Phản hồi tải ảnh không hợp lệ so với cấu hình Cloudinary của hệ thống.";
+  }
+  return "Tải ảnh poster thất bại. Vui lòng thử lại hoặc dán URL Cloudinary hợp lệ.";
+}

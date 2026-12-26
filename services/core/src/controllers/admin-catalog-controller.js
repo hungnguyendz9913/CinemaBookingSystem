@@ -1,11 +1,16 @@
 /**
- * HTTP controllers for Admin genre and movie catalog endpoints (`ADM-11`–`ADM-16`).
+ * HTTP controllers for Admin genre and movie catalog endpoints (`ADM-11`–`ADM-16B`).
  * @param {{
  *   genreService: ReturnType<import("../services/genre-service.js").createGenreService>,
  *   movieService: ReturnType<import("../services/movie-service.js").createMovieService>,
+ *   posterUploadService?: ReturnType<import("../services/poster-upload-service.js").createPosterUploadService>,
  * }} deps
  */
-export function createAdminCatalogController({ genreService, movieService }) {
+export function createAdminCatalogController({
+  genreService,
+  movieService,
+  posterUploadService,
+}) {
   return {
     /**
      * @param {import("express").Request & { validatedQuery?: any }} req
@@ -76,6 +81,18 @@ export function createAdminCatalogController({ genreService, movieService }) {
         req.body,
       );
       res.status(200).json(movie);
+    },
+
+    /**
+     * Issue a short-lived signed Cloudinary upload payload (`ADM-16B`, #83).
+     * @param {import("express").Request} _req
+     * @param {import("express").Response} res
+     */
+    async createPosterUploadSignature(_req, res) {
+      const signature = /** @type {NonNullable<typeof posterUploadService>} */ (
+        posterUploadService
+      ).createUploadSignature();
+      res.status(200).json(signature);
     },
   };
 }

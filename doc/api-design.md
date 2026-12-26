@@ -194,7 +194,7 @@ the boundary described in §9. [Screen specification](screen-specification.md#9-
 | `SCR-ADM-05` | `UC-16/10`, `FR-03/11`, `BR-01/07/15/87/88/107` | `ADM-09/10` |
 | `SCR-ADM-06` | `UC-17`, `FR-12`, `BR-105` | `ADM-11/12/12B` |
 | `SCR-ADM-07` | `UC-17`, `FR-12`, `BR-106` | `ADM-11/13` |
-| `SCR-ADM-08` | `UC-17`, `FR-12`, `BR-105–107` | `ADM-11/14/15/16` |
+| `SCR-ADM-08` | `UC-17`, `FR-12`, `BR-105–107` | `ADM-11/14/15/16/16B` |
 | `SCR-ADM-09` | `UC-18`, `FR-13`, `BR-18–20/81–83` | `ADM-17` |
 | `SCR-ADM-10` | `UC-18`, `FR-13`, `BR-18–20/81–84` | `ADM-01/17/18/19/20`, `OPS-01` for preview |
 | `SCR-ADM-11` | `UC-18`, `FR-13`, `BR-21/22/106` | `ADM-21` |
@@ -453,6 +453,10 @@ AdminMovie = MovieDetail + {status: CatalogStatus}
 MovieCreate = {title: string, description: string, durationMinutes: integer,
                genreIds: Id[], posterUrl?: Nullable<string>}
 MoviePatch = optional fields from MovieCreate + {status?: CatalogStatus}
+PosterUploadSignature = {uploadUrl: string, cloudName: string, apiKey: string,
+                         timestamp: integer, signature: string,
+                         uploadPreset: string, folder: string,
+                         allowedFormats: string[]}
 ```
 
 | ID | Operation | Request | Success response | Validation and example |
@@ -464,6 +468,7 @@ MoviePatch = optional fields from MovieCreate + {status?: CatalogStatus}
 | `ADM-14` | `POST /admin/movies` | `MovieCreate` | `201 AdminMovie` | Example `{title:"River",description:"A journey",durationMinutes:105,genreIds:[]}`. |
 | `ADM-15` | `GET /admin/movies/{movieId}` | Path ID | `200 AdminMovie` | Include the archive state and expanded `genres` (each with `id` and `name`). |
 | `ADM-16` | `PATCH /admin/movies/{movieId}` | Path ID, `MoviePatch` | `200 AdminMovie` | Example `{posterUrl:null}` clears the poster. `{status:"archived"}` from `active` returns `409` when live showtimes exist; repeating current status is idempotent `200`. |
+| `ADM-16B` | `POST /admin/movies/poster-upload-signature` | None (Admin JWT) | `200 PosterUploadSignature` | Returns signed Cloudinary upload params (`uploadPreset:"cinema_posters"`, `folder:"cinema/posters"`, `allowedFormats:["jpg","png","webp"]`) with `Cache-Control: no-store`. Rejects non-Admin (`401`/`403`), throttles excess requests (`429`), and returns `503` if upload credentials are not configured. Never exposes `CLOUDINARY_API_SECRET`. |
 
 Genres permit listing, creation, and renaming under `BR-105` (no archive/delete). Validate positive integer
 duration, nonempty trimmed title (up to 255), nonempty trimmed description, and
@@ -472,7 +477,10 @@ Cloudinary HTTPS host, account and image delivery path, include a version
 segment (`v` followed by digits) immediately followed by an image public ID (no
 transformation segments, queries or fragments), and fit 500 characters. Reject
 other origins, accounts, unversioned paths and transformation segments with
-`422`. The poster upload remains in Cloudinary's Media Library.
+`422`. Admins may upload `JPG`, `PNG`, or `WebP` posters directly from
+`SCR-ADM-08` using a short-lived signature from `ADM-16B` targeting the signed
+`cinema_posters` preset (`cinema/posters`, incoming `800 × 1200` normalization),
+or paste/clear a valid Cloudinary URL manually.
 Editing duration applies to new scheduling and preserves existing intervals.
 Archiving keeps historical records and prevents selection for public discovery
 and new scheduling. [UC-17](use-cases.md#uc-17--enter-genres-and-manage-movies) ·

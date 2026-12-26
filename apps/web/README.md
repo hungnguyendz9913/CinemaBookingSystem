@@ -34,7 +34,7 @@ Customer routes include /account/profile, /account/confirm-email and /account/bo
 - **Admin Movie Catalog (`FR-12`, `UC-17`, `BR-105`–`BR-107`, `DEC-01`, `DEC-06`):**
   - `/admin/genres` (`SCR-ADM-06`): URL-synced genre search/pagination and inline entry form (`1–100` chars, case-insensitive `409 CONFLICT` feedback, no edit/delete per `BR-105`).
   - `/admin/movies` (`SCR-ADM-07`): URL-synced search/genre/status filters (`active`/`archived`), `2:3` lazy poster thumbnails with fallback, status badges, no Delete buttons.
-  - `/admin/movies/new` & `/admin/movies/:movieId/edit` (`SCR-ADM-08`): shared Zod validation (`description` non-empty, `BR-107` duration notice, `2:3` poster preview with strict Cloudinary URL format), existing-genre multi-select, and `DEC-06` archive/restore confirmation dialog handling `409 CATALOG_IN_USE` (`OPERATIONS-03`).
+  - `/admin/movies/new` & `/admin/movies/:movieId/edit` (`SCR-ADM-08`): shared Zod validation (`description` non-empty, `BR-107` duration notice, `2:3` poster preview with strict Cloudinary URL format), direct signed Cloudinary poster upload (`JPG`/`PNG`/`WebP`, `≤ 10 MB`, `ADM-16B` signature into `cinema/posters` at `800 × 1200` px with upload progress, cancellation, and error recovery while preserving manual URL editing/clearing), existing-genre multi-select, and `DEC-06` archive/restore confirmation dialog handling `409 CATALOG_IN_USE` (`OPERATIONS-03`).
 - **Admin Pricing & Concession Combo Management (`FR-13`, `UC-01`, `UC-18`, `BR-18`–`BR-24`, `BR-81`–`BR-84`, `BR-106`, `BR-108`):**
   - `/admin/prices` (`SCR-ADM-09`): URL-synced price-table search/filters/pagination, `OPERATIONS-03` equal-priority conflict warnings, non-overlapping `768px` tablet table + `< 768px` mobile cards, and decoupled showtime pricing resolution preview (`OPS-01` + `ADM-17`).
   - `/admin/prices/new` & `/admin/prices/:priceTableId/edit` (`SCR-ADM-10`): shared Zod validation, `ADM-01` cluster options, VND previews, `BR-24`/`BR-84` snapshot preservation notice, `COMMON-09` unsaved navigation guard, `COMMON-13` uncertain-save reconciliation, and post-save preview.
@@ -48,7 +48,7 @@ Only public `VITE_*` variables are read by the browser bundle; server secrets ar
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `VITE_API_BASE_URL` | `/api/v1` | Base path for Core API requests via same-origin proxy |
-| `VITE_CLOUDINARY_CLOUD_NAME` | `local-dev-cinema` | Public Cloudinary cloud name used for client poster URL validation & guidance |
+| `VITE_CLOUDINARY_CLOUD_NAME` | `local-dev-cinema` | Public Cloudinary cloud name compiled into the SPA at build time for client poster URL validation & direct upload verification (must match Core's runtime `CLOUDINARY_CLOUD_NAME`) |
 
 ## Scripts
 

@@ -63,6 +63,7 @@ import {
   pageSchema,
   paymentAttemptRequestSchema,
   paymentAttemptSchema,
+  posterUploadSignatureResponseSchema,
   simulatedPaymentEventSchema,
   priceTableDtoSchema,
   priceTableIdParamSchema,
@@ -1704,6 +1705,41 @@ export function buildCoreOpenApiDocument() {
 
   const noStoreHeaders = z.object({
     "Cache-Control": z.literal("no-store"),
+  });
+
+  const PosterUploadSignature = registerSharedSchema(
+    registry,
+    "PosterUploadSignature",
+    posterUploadSignatureResponseSchema,
+  );
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/admin/movies/poster-upload-signature",
+    operationId: "createAdminMoviePosterUploadSignature",
+    tags: ["Admin Catalog"],
+    summary: "Issue a signed Cloudinary movie poster upload payload (ADM-16B, #83)",
+    description:
+      "Generates short-lived SHA-1 signed Cloudinary upload parameters bound to the configured preset (cinema_posters), folder (cinema/posters), and allowed image formats (jpg, png, webp). Keeps CLOUDINARY_API_SECRET strictly server-side.",
+    security: [{ [bearerAuth.name]: [] }],
+    responses: {
+      200: {
+        description: "Signed Cloudinary upload parameters.",
+        headers: noStoreHeaders,
+        content: { "application/json": { schema: PosterUploadSignature } },
+      },
+      401: jsonError("Missing or invalid access token."),
+      403: jsonError("Caller does not hold the admin role (AUTH_FORBIDDEN)."),
+      429: {
+        description: "Poster upload signature rate limit exceeded.",
+        headers: z.object({
+          "Retry-After": z.string().openapi({ example: "60" }),
+        }),
+        content: { "application/json": { schema: ErrorEnvelope } },
+      },
+      500: jsonError("Unexpected internal server error."),
+      503: jsonError("Poster upload service is not configured."),
+    },
   });
 
   const examplePublicShowtime = {

@@ -202,6 +202,10 @@ function runCli() {
     EMAIL_FROM: "no-reply@cinema.local",
     CLOUDINARY_CLOUD_NAME: "cinema-test",
     VITE_CLOUDINARY_CLOUD_NAME: "cinema-test",
+    CLOUDINARY_API_KEY: "test-cloudinary-api-key",
+    CLOUDINARY_API_SECRET: secret32(),
+    CLOUDINARY_POSTER_UPLOAD_PRESET: "cinema_posters",
+    CLOUDINARY_POSTER_FOLDER: "cinema/posters",
     // Multiple Playwright suites sign in as shared demo accounts and drive high UI traffic from one IP in a single run.
     ...(mode === "e2e"
       ? {

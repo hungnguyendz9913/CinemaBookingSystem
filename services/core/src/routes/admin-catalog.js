@@ -23,6 +23,7 @@ import { createShowtimeReferenceRepository } from "../repositories/showtime-refe
 import { createUserAuthRepository } from "../repositories/user-auth-repository.js";
 import { createGenreService } from "../services/genre-service.js";
 import { createMovieService } from "../services/movie-service.js";
+import { createPosterUploadService } from "../services/poster-upload-service.js";
 
 const movieIdParamSchema = z.strictObject({
   movieId: z.uuid(),
@@ -33,13 +34,14 @@ const genreIdParamSchema = z.strictObject({
 });
 
 /**
- * Mount Admin genre & movie catalog endpoints (`ADM-11`–`ADM-16`) under `/api/v1/admin`.
+ * Mount Admin genre & movie catalog endpoints (`ADM-11`–`ADM-16B`) under `/api/v1/admin`.
  * @param {{
  *   db: import("knex").Knex,
  *   config: ReturnType<import("../config/env.js").parseEnv>,
+ *   rateLimiters?: ReturnType<import("../middlewares/rate-limit.js").createCoreRateLimiters>,
  * }} deps
  */
-export function createAdminCatalogRouter({ db, config }) {
+export function createAdminCatalogRouter({ db, config, rateLimiters }) {
   const router = Router();
   const userAuthRepository = createUserAuthRepository(db);
   const authenticate = createAuthenticate({ config, userAuthRepository });
@@ -56,10 +58,18 @@ export function createAdminCatalogRouter({ db, config }) {
     showtimeReferenceRepository,
     cloudName: config.CLOUDINARY_CLOUD_NAME,
   });
+  const posterUploadService = createPosterUploadService({
+    cloudName: config.CLOUDINARY_CLOUD_NAME,
+    apiKey: config.CLOUDINARY_API_KEY,
+    apiSecret: config.CLOUDINARY_API_SECRET,
+    uploadPreset: config.CLOUDINARY_POSTER_UPLOAD_PRESET,
+    folder: config.CLOUDINARY_POSTER_FOLDER,
+  });
 
   const controller = createAdminCatalogController({
     genreService,
     movieService,
+    posterUploadService,
   });
 
   const movieCreateSchema = createMovieCreateRequestSchema(
@@ -111,6 +121,15 @@ export function createAdminCatalogRouter({ db, config }) {
     requireJsonContentType,
     validateBody(movieCreateSchema),
     controller.createMovie,
+  );
+
+  router.post(
+    "/api/v1/admin/movies/poster-upload-signature",
+    ...requireAdmin,
+    ...(rateLimiters?.posterUploadUserLimiter
+      ? [rateLimiters.posterUploadUserLimiter]
+      : []),
+    controller.createPosterUploadSignature,
   );
 
   router.get(

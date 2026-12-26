@@ -63,6 +63,7 @@ const RATE_LIMIT_DEFAULTS = Object.freeze({
   RATE_LIMIT_CHECKIN_USER_MAX: 40,
   RATE_LIMIT_OAUTH_START_IP_MAX: 20,
   RATE_LIMIT_OAUTH_CALLBACK_IP_MAX: 30,
+  RATE_LIMIT_POSTER_UPLOAD_USER_MAX: 30,
 });
 
 /**
@@ -264,6 +265,32 @@ const coreEnvSchema = z
           "Must be 1-100 alphanumeric, underscore, or hyphen characters",
       })
       .default(CORE_DEV_DEFAULT_CREDENTIALS.CLOUDINARY_CLOUD_NAME),
+    CLOUDINARY_API_KEY: z.preprocess(
+      (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+      z.string().trim().min(1).max(128).optional(),
+    ),
+    CLOUDINARY_API_SECRET: z.preprocess(
+      (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+      z.string().trim().min(1).max(256).optional(),
+    ),
+    CLOUDINARY_POSTER_UPLOAD_PRESET: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9_-]{1,100}$/, {
+        message:
+          "Must be 1-100 alphanumeric, underscore, or hyphen characters",
+      })
+      .default("cinema_posters"),
+    CLOUDINARY_POSTER_FOLDER: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .regex(/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/, {
+        message:
+          "Must be slash-separated alphanumeric, underscore, or hyphen segments",
+      })
+      .default("cinema/posters"),
     RATE_LIMIT_GLOBAL_MAX: positiveIntWithDefault(
       RATE_LIMIT_DEFAULTS.RATE_LIMIT_GLOBAL_MAX,
     ),
@@ -318,8 +345,23 @@ const coreEnvSchema = z
     RATE_LIMIT_OAUTH_CALLBACK_IP_MAX: positiveIntWithDefault(
       RATE_LIMIT_DEFAULTS.RATE_LIMIT_OAUTH_CALLBACK_IP_MAX,
     ),
+    RATE_LIMIT_POSTER_UPLOAD_USER_MAX: positiveIntWithDefault(
+      RATE_LIMIT_DEFAULTS.RATE_LIMIT_POSTER_UPLOAD_USER_MAX,
+    ),
   })
   .superRefine((data, ctx) => {
+    if (Boolean(data.CLOUDINARY_API_KEY) !== Boolean(data.CLOUDINARY_API_SECRET)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [
+          data.CLOUDINARY_API_KEY
+            ? "CLOUDINARY_API_SECRET"
+            : "CLOUDINARY_API_KEY",
+        ],
+        message:
+          "CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET must be configured together",
+      });
+    }
     const googleCredentials = [
       data.GOOGLE_CLIENT_ID,
       data.GOOGLE_CLIENT_SECRET,
@@ -488,6 +530,26 @@ const coreEnvSchema = z
           isKnownDevTextSecret(
             data.CLOUDINARY_CLOUD_NAME,
             CORE_DEV_DEFAULT_CREDENTIALS.CLOUDINARY_CLOUD_NAME,
+          ),
+        ],
+        [
+          "CLOUDINARY_API_KEY",
+          Boolean(
+            data.CLOUDINARY_API_KEY &&
+              isKnownDevTextSecret(
+                data.CLOUDINARY_API_KEY,
+                "local-dev-cloudinary-api-key",
+              ),
+          ),
+        ],
+        [
+          "CLOUDINARY_API_SECRET",
+          Boolean(
+            data.CLOUDINARY_API_SECRET &&
+              isKnownDevTextSecret(
+                data.CLOUDINARY_API_SECRET,
+                "local-dev-cloudinary-api-secret",
+              ),
           ),
         ],
       ];

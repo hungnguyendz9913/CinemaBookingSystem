@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
 import {
+  DEFAULT_CLOUDINARY_POSTER_FOLDER,
+  DEFAULT_CLOUDINARY_POSTER_PRESET,
+  POSTER_UPLOAD_ALLOWED_FORMATS,
+  POSTER_UPLOAD_ALLOWED_MIME_TYPES,
+  POSTER_UPLOAD_MAX_BYTES,
+  POSTER_UPLOAD_TARGET_DIMENSIONS,
   adminGenreListQuerySchema,
   adminMovieListQuerySchema,
   adminMovieSchema,
@@ -13,6 +19,8 @@ import {
   genreSchema,
   isValidCloudinaryPosterUrl,
   pageSchema,
+  posterUploadSignatureResponseSchema,
+  validatePosterUploadFile,
 } from "@cinema-booking-system/shared/schemas";
 
 const CLOUD_NAME = "cinema-demo";
@@ -343,5 +351,194 @@ describe("packages/shared admin catalog schemas (ADM-11..ADM-16)", () => {
       totalItems: 1,
     });
     expect(pagedGenres.totalItems).toBe(1);
+  });
+});
+
+describe("packages/shared poster upload validation and ADM-16B signature schema (#83)", () => {
+  const VALID_SIGNATURE_RESPONSE = {
+    uploadUrl: `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`,
+    cloudName: CLOUD_NAME,
+    apiKey: "123456789012345",
+    timestamp: 1734567890,
+    signature: "a".repeat(40),
+    uploadPreset: "cinema_posters",
+    folder: "cinema/posters",
+    allowedFormats: ["jpg", "png", "webp"],
+  };
+
+  it("exports approved poster upload constants and defaults", () => {
+    expect(POSTER_UPLOAD_ALLOWED_MIME_TYPES).toEqual([
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+    ]);
+    expect(POSTER_UPLOAD_ALLOWED_FORMATS).toEqual(["jpg", "png", "webp"]);
+    expect(POSTER_UPLOAD_MAX_BYTES).toBe(10 * 1024 * 1024);
+    expect(POSTER_UPLOAD_TARGET_DIMENSIONS).toEqual({
+      width: 800,
+      height: 1200,
+    });
+    expect(DEFAULT_CLOUDINARY_POSTER_PRESET).toBe("cinema_posters");
+    expect(DEFAULT_CLOUDINARY_POSTER_FOLDER).toBe("cinema/posters");
+  });
+
+  it("accepts valid JPG, JPEG, PNG, and WebP files within size bounds", () => {
+    expect(
+      validatePosterUploadFile({
+        name: "river.jpg",
+        type: "image/jpeg",
+        size: 1,
+      }),
+    ).toEqual({ valid: true });
+    expect(
+      validatePosterUploadFile({
+        name: "RIVER.JPEG",
+        type: "image/jpeg",
+        size: 512_000,
+      }),
+    ).toEqual({ valid: true });
+    expect(
+      validatePosterUploadFile({
+        name: "poster.png",
+        type: "image/png",
+        size: POSTER_UPLOAD_MAX_BYTES,
+      }),
+    ).toEqual({ valid: true });
+    expect(
+      validatePosterUploadFile({
+        name: "poster.webp",
+        type: "image/webp",
+        size: 2_048,
+      }),
+    ).toEqual({ valid: true });
+  });
+
+  it("rejects unsupported MIME types", () => {
+    for (const file of [
+      { name: "anim.gif", type: "image/gif", size: 1024 },
+      { name: "vector.svg", type: "image/svg+xml", size: 1024 },
+      { name: "doc.pdf", type: "application/pdf", size: 1024 },
+      { name: "poster.jpg", type: "", size: 1024 },
+    ]) {
+      expect(validatePosterUploadFile(file)).toEqual({
+        valid: false,
+        code: "INVALID_TYPE",
+      });
+    }
+  });
+
+  it("rejects mismatched or unsupported file extensions", () => {
+    for (const file of [
+      { name: "fake.gif", type: "image/jpeg", size: 1024 },
+      { name: "fake.png", type: "image/jpeg", size: 1024 },
+      { name: "fake.jpg", type: "image/png", size: 1024 },
+      { name: "fake.webp", type: "image/png", size: 1024 },
+      { name: "noextension", type: "image/webp", size: 1024 },
+    ]) {
+      expect(validatePosterUploadFile(file)).toEqual({
+        valid: false,
+        code: "INVALID_TYPE",
+      });
+    }
+  });
+
+  it("rejects empty or invalid file sizes with FILE_EMPTY", () => {
+    expect(
+      validatePosterUploadFile({
+        name: "empty.jpg",
+        type: "image/jpeg",
+        size: 0,
+      }),
+    ).toEqual({ valid: false, code: "FILE_EMPTY" });
+    expect(
+      validatePosterUploadFile({
+        name: "bad.png",
+        type: "image/png",
+        size: -10,
+      }),
+    ).toEqual({ valid: false, code: "FILE_EMPTY" });
+    expect(
+      validatePosterUploadFile({
+        name: "nan.webp",
+        type: "image/webp",
+        size: Number.NaN,
+      }),
+    ).toEqual({ valid: false, code: "FILE_EMPTY" });
+  });
+
+  it("rejects files exceeding 10 MB with FILE_TOO_LARGE", () => {
+    expect(
+      validatePosterUploadFile({
+        name: "huge.jpg",
+        type: "image/jpeg",
+        size: POSTER_UPLOAD_MAX_BYTES + 1,
+      }),
+    ).toEqual({ valid: false, code: "FILE_TOO_LARGE" });
+  });
+
+  it("posterUploadSignatureResponseSchema accepts a valid ADM-16B signed payload", () => {
+    expect(
+      posterUploadSignatureResponseSchema.parse(VALID_SIGNATURE_RESPONSE),
+    ).toEqual(VALID_SIGNATURE_RESPONSE);
+  });
+
+  it("posterUploadSignatureResponseSchema rejects non-HTTPS uploadUrl, wrong host, cloudName mismatch, or malformed signature", () => {
+    expect(
+      posterUploadSignatureResponseSchema.safeParse({
+        ...VALID_SIGNATURE_RESPONSE,
+        uploadUrl: `http://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`,
+      }).success,
+    ).toBe(false);
+    expect(
+      posterUploadSignatureResponseSchema.safeParse({
+        ...VALID_SIGNATURE_RESPONSE,
+        uploadUrl: `https://evil.example.com/v1_1/${CLOUD_NAME}/image/upload`,
+      }).success,
+    ).toBe(false);
+    expect(
+      posterUploadSignatureResponseSchema.safeParse({
+        ...VALID_SIGNATURE_RESPONSE,
+        uploadUrl: "https://api.cloudinary.com/v1_1/other-cloud/image/upload",
+      }).success,
+    ).toBe(false);
+    expect(
+      posterUploadSignatureResponseSchema.safeParse({
+        ...VALID_SIGNATURE_RESPONSE,
+        signature: "not-a-40-char-sha1",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("posterUploadSignatureResponseSchema rejects invalid preset/folder/formats/timestamp and unknown fields", () => {
+    expect(
+      posterUploadSignatureResponseSchema.safeParse({
+        ...VALID_SIGNATURE_RESPONSE,
+        uploadPreset: "",
+      }).success,
+    ).toBe(false);
+    expect(
+      posterUploadSignatureResponseSchema.safeParse({
+        ...VALID_SIGNATURE_RESPONSE,
+        folder: "../escape",
+      }).success,
+    ).toBe(false);
+    expect(
+      posterUploadSignatureResponseSchema.safeParse({
+        ...VALID_SIGNATURE_RESPONSE,
+        allowedFormats: ["gif"],
+      }).success,
+    ).toBe(false);
+    expect(
+      posterUploadSignatureResponseSchema.safeParse({
+        ...VALID_SIGNATURE_RESPONSE,
+        timestamp: 0,
+      }).success,
+    ).toBe(false);
+    expect(
+      posterUploadSignatureResponseSchema.safeParse({
+        ...VALID_SIGNATURE_RESPONSE,
+        apiSecret: "must-never-exist",
+      }).success,
+    ).toBe(false);
   });
 });

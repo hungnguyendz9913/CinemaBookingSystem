@@ -16,6 +16,7 @@ import { Label } from "../ui/label.jsx";
 import { Textarea } from "../ui/textarea.jsx";
 import { GenreMultiSelect } from "./genre-multi-select.jsx";
 import { PosterPreview } from "./poster-preview.jsx";
+import { PosterUploadControl } from "./poster-upload-control.jsx";
 
 function areIdArraysEqual(a, b) {
   if (a.length !== b.length) return false;
@@ -55,6 +56,11 @@ export function MovieForm({
       null
     ),
   );
+  const [isUploadingPoster, setIsUploadingPoster] = useState(false);
+  const [lastUploadedPosterUrl, setLastUploadedPosterUrl] = useState(
+    /** @type {string | null} */ (null),
+  );
+  const [manualUrlOpen, setManualUrlOpen] = useState(false);
 
   const initialValues = useMemo(
     () => ({
@@ -78,6 +84,8 @@ export function MovieForm({
     handleSubmit,
     reset,
     setError,
+    setValue,
+    clearErrors,
     formState: { errors, isSubmitting, isDirty },
   } = useForm({
     resolver: async (rawValues, context, options) => {
@@ -119,6 +127,10 @@ export function MovieForm({
 
   const watchedTitle = useWatch({ control, name: "title" });
   const watchedPosterUrl = useWatch({ control, name: "posterUrl" });
+  const watchedGenreIds = useWatch({ control, name: "genreIds" }) ?? [];
+  const showManualUrlInput = manualUrlOpen || Boolean(errors.posterUrl);
+  const hasPoster =
+    typeof watchedPosterUrl === "string" && watchedPosterUrl.trim() !== "";
 
   const titleId = useId();
   const titleErrorId = useId();
@@ -133,8 +145,10 @@ export function MovieForm({
   const genreErrorId = useId();
 
   const submitting = isSubmitting || isBusy;
+  const formLocked = submitting || isUploadingPoster;
 
   async function onSubmit(values) {
+    if (isUploadingPoster) return;
     setFormAlert(null);
     const normalizedPoster =
       typeof values.posterUrl === "string" && values.posterUrl.trim() !== ""
@@ -289,20 +303,25 @@ export function MovieForm({
               step={1}
               invalid={Boolean(errors.durationMinutes)}
               aria-describedby={
-                errors.durationMinutes
-                  ? `${durationHelpId} ${durationErrorId}`
-                  : durationHelpId
+                [
+                  mode === "edit" ? durationHelpId : null,
+                  errors.durationMinutes ? durationErrorId : null,
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined
               }
               disabled={submitting}
               {...register("durationMinutes")}
             />
-            <p
-              id={durationHelpId}
-              className="text-xs text-[var(--muted-foreground)]"
-            >
-              BR-107: Thay đổi thời lượng chỉ áp dụng cho các suất chiếu tạo mới;
-              suất chiếu đã xếp lịch giữ nguyên khoảng thời gian cũ.
-            </p>
+            {mode === "edit" && (
+              <p
+                id={durationHelpId}
+                className="text-xs text-[var(--muted-foreground)]"
+              >
+                Thay đổi thời lượng chỉ áp dụng cho các suất chiếu tạo mới;
+                suất chiếu đã xếp lịch giữ nguyên khoảng thời gian cũ.
+              </p>
+            )}
             {errors.durationMinutes && (
               <p
                 id={durationErrorId}
@@ -318,7 +337,14 @@ export function MovieForm({
           </div>
 
           <div className="space-y-1.5">
-            <Label>Thể loại có sẵn (Chọn nhiều)</Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label>Thể loại</Label>
+              {watchedGenreIds.length > 0 && (
+                <span className="text-xs font-medium text-[var(--muted-foreground)]">
+                  Đã chọn: {watchedGenreIds.length}
+                </span>
+              )}
+            </div>
             <Controller
               control={control}
               name="genreIds"
@@ -344,40 +370,84 @@ export function MovieForm({
             )}
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor={posterId}>URL poster Cloudinary</Label>
-            <Input
-              id={posterId}
-              invalid={Boolean(errors.posterUrl)}
-              aria-describedby={
-                errors.posterUrl
-                  ? `${posterHelpId} ${posterErrorId}`
-                  : posterHelpId
+          <div className="space-y-2">
+            <PosterUploadControl
+              cloudName={cloudName}
+              isPosterSynced={
+                lastUploadedPosterUrl !== null &&
+                (watchedPosterUrl ?? "") === lastUploadedPosterUrl
               }
-              placeholder={`https://res.cloudinary.com/${cloudName}/image/upload/v1734567890/posters/ten-phim.jpg`}
+              hasPoster={hasPoster}
               disabled={submitting}
-              {...register("posterUrl")}
+              onUploadingChange={setIsUploadingPoster}
+              onRemovePoster={() => {
+                setLastUploadedPosterUrl(null);
+                setValue("posterUrl", "", {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+                clearErrors("posterUrl");
+              }}
+              onUploaded={(secureUrl) => {
+                setLastUploadedPosterUrl(secureUrl);
+                setValue("posterUrl", secureUrl, {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+                clearErrors("posterUrl");
+              }}
             />
-            <p
-              id={posterHelpId}
-              className="text-xs text-[var(--muted-foreground)]"
-            >
-              Tải ảnh lên Cloudinary Media Library và dán URL HTTPS dạng chuẩn{" "}
-              <code>{`https://res.cloudinary.com/${cloudName}/image/upload/v<số>/<public_id>`}</code>{" "}
-              (tối đa 500 ký tự, không transformation). Để trống nếu muốn xóa
-              poster.
-            </p>
-            {errors.posterUrl && (
-              <p
-                id={posterErrorId}
-                role="alert"
-                className="text-xs font-medium text-[var(--error-fg)]"
+
+            <div>
+              <button
+                type="button"
+                aria-expanded={showManualUrlInput}
+                onClick={() => setManualUrlOpen((prev) => !prev)}
+                className="text-xs font-medium text-[var(--muted-foreground)] underline underline-offset-2 hover:text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
               >
-                {localizeCatalogFieldError(
-                  "posterUrl",
-                  errors.posterUrl.message,
+                {showManualUrlInput
+                  ? "Ẩn nhập URL thủ công"
+                  : "Nhập URL poster thủ công"}
+              </button>
+            </div>
+
+            {showManualUrlInput && (
+              <div className="space-y-1.5">
+                <Label htmlFor={posterId}>URL poster Cloudinary</Label>
+                <Input
+                  id={posterId}
+                  invalid={Boolean(errors.posterUrl)}
+                  aria-describedby={
+                    errors.posterUrl
+                      ? `${posterHelpId} ${posterErrorId}`
+                      : posterHelpId
+                  }
+                  placeholder={`https://res.cloudinary.com/${cloudName}/image/upload/v1734567890/cinema/posters/ten-phim.jpg`}
+                  disabled={formLocked}
+                  {...register("posterUrl", {
+                    onChange: () => setLastUploadedPosterUrl(null),
+                  })}
+                />
+                <p
+                  id={posterHelpId}
+                  className="text-xs text-[var(--muted-foreground)]"
+                >
+                  Dán URL HTTPS Cloudinary hợp lệ hoặc bỏ trống để không hiển
+                  thị poster.
+                </p>
+                {errors.posterUrl && (
+                  <p
+                    id={posterErrorId}
+                    role="alert"
+                    className="text-xs font-medium text-[var(--error-fg)]"
+                  >
+                    {localizeCatalogFieldError(
+                      "posterUrl",
+                      errors.posterUrl.message,
+                    )}
+                  </p>
                 )}
-              </p>
+              </div>
             )}
           </div>
 
@@ -385,7 +455,7 @@ export function MovieForm({
             <Button
               type="button"
               variant="outline"
-              disabled={submitting}
+              disabled={formLocked}
               onClick={onBackToList}
               className="w-full sm:w-auto"
             >
@@ -393,6 +463,7 @@ export function MovieForm({
             </Button>
             <Button
               type="submit"
+              disabled={isUploadingPoster}
               loading={submitting}
               loadingLabel={mode === "create" ? "Đang tạo..." : "Đang lưu..."}
               className="w-full sm:w-auto"
@@ -404,19 +475,16 @@ export function MovieForm({
       </Card>
 
       <aside aria-label="Xem trước poster phim" className="space-y-3">
-        <Card className="flex items-center gap-4 lg:block lg:space-y-3">
+        <Card className="flex items-center gap-4 lg:sticky lg:top-6 lg:block lg:space-y-3">
           <PosterPreview
             posterUrl={watchedPosterUrl}
             title={watchedTitle}
             className="w-24 shrink-0 lg:mx-auto lg:w-full lg:max-w-[220px]"
           />
-          <div className="min-w-0 space-y-1 lg:text-center">
+          <div className="min-w-0 lg:text-center">
             <h2 className="text-sm font-bold text-[var(--foreground)]">
-              Xem trước poster (tỉ lệ 2:3)
+              Xem trước poster (2:3)
             </h2>
-            <p className="text-xs text-[var(--muted-foreground)]">
-              Khung xem trước tự cập nhật khi nhập URL Cloudinary hợp lệ.
-            </p>
           </div>
         </Card>
       </aside>

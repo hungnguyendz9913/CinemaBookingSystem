@@ -1840,6 +1840,53 @@ components:
         - "expectedVersion"
         - "seats"
       additionalProperties: false
+    PosterUploadSignature:
+      type: "object"
+      properties:
+        uploadUrl:
+          type: "string"
+          minLength: 1
+          maxLength: 300
+        cloudName:
+          type: "string"
+          pattern: "^[A-Za-z0-9_-]{1,100}$"
+        apiKey:
+          type: "string"
+          minLength: 1
+          maxLength: 128
+        timestamp:
+          type: "integer"
+          exclusiveMinimum: 0
+        signature:
+          type: "string"
+          pattern: "^[a-f0-9]{40}$"
+        uploadPreset:
+          type: "string"
+          pattern: "^[A-Za-z0-9_-]{1,100}$"
+        folder:
+          type: "string"
+          minLength: 1
+          maxLength: 200
+          pattern: "^[A-Za-z0-9_-]+(?:\\/[A-Za-z0-9_-]+)*$"
+        allowedFormats:
+          type: "array"
+          items:
+            type: "string"
+            enum:
+              - "jpg"
+              - "png"
+              - "webp"
+          minItems: 1
+      required:
+        - "uploadUrl"
+        - "cloudName"
+        - "apiKey"
+        - "timestamp"
+        - "signature"
+        - "uploadPreset"
+        - "folder"
+        - "allowedFormats"
+      additionalProperties: false
     PriceTableWrite:
       type: "object"
       properties:
@@ -8027,6 +8074,65 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         500:
           description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/admin/movies/poster-upload-signature":
+    post:
+      operationId: "createAdminMoviePosterUploadSignature"
+      tags:
+        - "Admin Catalog"
+      summary: "Issue a signed Cloudinary movie poster upload payload (ADM-16B, #83)"
+      description: "Generates short-lived SHA-1 signed Cloudinary upload parameters bound to the configured preset (cinema_posters), folder (cinema/posters), and allowed image formats (jpg, png, webp). Keeps CLOUDINARY_API_SECRET strictly server-side."
+      security:
+        - BearerAuth: []
+      responses:
+        200:
+          description: "Signed Cloudinary upload parameters."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/PosterUploadSignature"
+        401:
+          description: "Missing or invalid access token."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Caller does not hold the admin role (AUTH_FORBIDDEN)."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Poster upload signature rate limit exceeded."
+          headers:
+            Retry-After:
+              schema:
+                type: "string"
+                example: "60"
+              required: true
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        503:
+          description: "Poster upload service is not configured."
           content:
             "application/json":
               schema:
