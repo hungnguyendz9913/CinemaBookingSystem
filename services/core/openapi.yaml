@@ -20,6 +20,8 @@ tags:
     description: "Service health and readiness endpoints."
   - name: "Showtime operations"
     description: "Scoped showtime reads and scheduling options."
+  - name: "Ticket check-in"
+    description: "Scoped showtime audience lists and atomic QR ticket check-in (OPS-10..OPS-11)."
   - name: "Seat reservations"
     description: "Public seat inventory, Guest and Customer holds, and committed availability updates."
   - name: "Authentication"
@@ -131,6 +133,10 @@ components:
             - "PRICE_TABLE_UNAVAILABLE"
             - "PRICE_TABLE_CONFLICT"
             - "COMBO_UNAVAILABLE"
+            - "TICKET_INVALID"
+            - "TICKET_WRONG_SHOWTIME"
+            - "TICKET_ALREADY_CHECKED_IN"
+            - "TICKET_CANCELLED"
             - "PAYLOAD_TOO_LARGE"
             - "RATE_LIMIT_EXCEEDED"
             - "INTERNAL_ERROR"
@@ -3355,6 +3361,173 @@ components:
         status: "cancelled"
         cancelledAt: "2026-12-26T10:04:00Z"
         refundStatus: "required"
+    AudienceTicket:
+      type: "object"
+      properties:
+        ticketId:
+          type: "string"
+          format: "uuid"
+        bookingId:
+          type: "string"
+          format: "uuid"
+        seatLabels:
+          type: "array"
+          items:
+            type: "string"
+            minLength: 1
+            maxLength: 20
+          minItems: 1
+          maxItems: 2
+        seatType:
+          type: "string"
+          enum:
+            - "regular"
+            - "vip"
+            - "couple"
+        status:
+          type: "string"
+          enum:
+            - "valid"
+            - "checked_in"
+            - "cancelled"
+        maskedName:
+          type:
+            - "string"
+            - "null"
+          minLength: 1
+        maskedEmail:
+          type:
+            - "string"
+            - "null"
+          minLength: 1
+        issuedAt:
+          type: "string"
+          format: "date-time"
+        checkedInAt:
+          type:
+            - "string"
+            - "null"
+          format: "date-time"
+        checkedInBy:
+          type:
+            - "object"
+            - "null"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            fullName:
+              type: "string"
+              minLength: 1
+              maxLength: 150
+          required:
+            - "id"
+            - "fullName"
+          additionalProperties: false
+      required:
+        - "ticketId"
+        - "bookingId"
+        - "seatLabels"
+        - "seatType"
+        - "status"
+        - "maskedName"
+        - "maskedEmail"
+        - "issuedAt"
+        - "checkedInAt"
+        - "checkedInBy"
+      additionalProperties: false
+    AudienceTicketPage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/AudienceTicket"
+        page:
+          type: "integer"
+          minimum: 1
+        pageSize:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: "integer"
+          minimum: 0
+      required:
+        - "items"
+        - "page"
+        - "pageSize"
+        - "totalItems"
+    CheckInRequest:
+      type: "object"
+      properties:
+        qrPayload:
+          type: "string"
+          minLength: 1
+          maxLength: 128
+      required:
+        - "qrPayload"
+      additionalProperties: false
+    CheckInResult:
+      type: "object"
+      properties:
+        ticketId:
+          type: "string"
+          format: "uuid"
+        bookingId:
+          type: "string"
+          format: "uuid"
+        showtimeId:
+          type: "string"
+          format: "uuid"
+        seatLabels:
+          type: "array"
+          items:
+            type: "string"
+            minLength: 1
+            maxLength: 20
+          minItems: 1
+          maxItems: 2
+        seatType:
+          type: "string"
+          enum:
+            - "regular"
+            - "vip"
+            - "couple"
+        status:
+          type: "string"
+          enum:
+            - "checked_in"
+        checkedInAt:
+          type: "string"
+          format: "date-time"
+        checkedInBy:
+          type: "object"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            fullName:
+              type: "string"
+              minLength: 1
+              maxLength: 150
+          required:
+            - "id"
+            - "fullName"
+          additionalProperties: false
+        replayed:
+          type: "boolean"
+      required:
+        - "ticketId"
+        - "bookingId"
+        - "showtimeId"
+        - "seatLabels"
+        - "seatType"
+        - "status"
+        - "checkedInAt"
+        - "checkedInBy"
+        - "replayed"
+      additionalProperties: false
     PaymentAttempt:
       type: "object"
       properties:
@@ -8329,6 +8502,261 @@ paths:
               schema:
                 type: "string"
                 example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/operations/showtimes/{showtimeId}/audience":
+    get:
+      tags:
+        - "Ticket check-in"
+      security:
+        - BearerAuth: []
+      operationId: "listShowtimeAudience"
+      summary: "List scoped showtime audience tickets (OPS-10)"
+      description: "Returns paginated, privacy-restricted audience tickets for Staff and Manager within their assigned cinema cluster. Never exposes QR tokens or unmasked PII."
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "showtimeId"
+          in: "path"
+        - schema:
+            type: "integer"
+            minimum: 1
+          required: false
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+          required: false
+          name: "pageSize"
+          in: "query"
+        - schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
+          required: false
+          name: "q"
+          in: "query"
+        - schema:
+            type: "string"
+            enum:
+              - "valid"
+              - "checked_in"
+              - "cancelled"
+          required: false
+          name: "status"
+          in: "query"
+      responses:
+        200:
+          description: "Paginated audience ticket page."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AudienceTicketPage"
+        401:
+          description: "Missing or invalid bearer session."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Caller role is not permitted for audience inspection."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Showtime is missing or outside the assigned cluster."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid showtime ID or query parameters."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected server error."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/operations/showtimes/{showtimeId}/check-in":
+    post:
+      tags:
+        - "Ticket check-in"
+      security:
+        - BearerAuth: []
+      operationId: "checkInTicket"
+      summary: "Atomically admit a ticket by QR payload (OPS-11)"
+      description: "Verifies QR payload, selected showtime, cluster scope, booking confirmation, unused status, and showtime cutoff atomically inside Core."
+      parameters:
+        - schema:
+            type: "string"
+            format: "uuid"
+          required: true
+          name: "showtimeId"
+          in: "path"
+        - schema:
+            type: "string"
+            pattern: "^[A-Za-z0-9_-]{16,128}$"
+          required: true
+          name: "Idempotency-Key"
+          in: "header"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/CheckInRequest"
+      responses:
+        200:
+          description: "Ticket admitted or safely replayed."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/CheckInResult"
+        400:
+          description: "Invalid JSON, Content-Type, or Idempotency-Key."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        401:
+          description: "Missing, invalid, or revoked bearer session."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Caller role is not permitted for check-in."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Showtime is missing or outside the assigned cluster."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        409:
+          description: "TICKET_WRONG_SHOWTIME, TICKET_ALREADY_CHECKED_IN, TICKET_CANCELLED, SHOWTIME_CLOSED, or IDEMPOTENCY_CONFLICT."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        413:
+          description: "Request body exceeds the configured limit."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "VALIDATION_ERROR or TICKET_INVALID."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Rate limit exceeded."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                example: "no-store"
+            Retry-After:
+              description: "Seconds until retry."
+              schema:
+                type: "integer"
           content:
             "application/json":
               schema:

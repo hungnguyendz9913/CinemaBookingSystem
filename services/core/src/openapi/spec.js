@@ -13,10 +13,14 @@ import {
   adminUserResendSchema,
   adminUserParamsSchema,
   adminUserSchema,
+  audienceListQuerySchema,
+  audienceTicketSchema,
   authMessageResponseSchema,
   authSessionResponseSchema,
   bookingLookupOtpJobDataSchema,
   catalogStatusSchema,
+  checkInRequestSchema,
+  checkInResponseSchema,
   cinemaClusterCreateSchema,
   cinemaClusterListQuerySchema,
   cinemaClusterPageSchema,
@@ -2164,6 +2168,60 @@ export function buildCoreOpenApiDocument() {
       413: lookupError("Request body exceeds the configured limit."),
     },
   });
+
+  const AudienceTicket = registerSharedSchema(registry, "AudienceTicket", audienceTicketSchema);
+  const AudienceTicketPage = registerSharedSchema(registry, "AudienceTicketPage", pageSchema(AudienceTicket));
+  const CheckInRequest = registerSharedSchema(registry, "CheckInRequest", checkInRequestSchema);
+  const CheckInResult = registerSharedSchema(registry, "CheckInResult", checkInResponseSchema);
+  const checkInSecurity = {
+    tags: ["Ticket check-in"],
+    security: [{ [bearerAuth.name]: [] }],
+  };
+  registry.registerPath({
+    ...checkInSecurity,
+    method: "get",
+    path: "/api/v1/operations/showtimes/{showtimeId}/audience",
+    operationId: "listShowtimeAudience",
+    summary: "List scoped showtime audience tickets (OPS-10)",
+    description: "Returns paginated, privacy-restricted audience tickets for Staff and Manager within their assigned cinema cluster. Never exposes QR tokens or unmasked PII.",
+    request: {
+      params: showtimeParamsSchema,
+      query: audienceListQuerySchema,
+    },
+    responses: {
+      200: lookupResponse("Paginated audience ticket page.", AudienceTicketPage),
+      401: lookupError("Missing or invalid bearer session."),
+      403: lookupError("Caller role is not permitted for audience inspection."),
+      404: lookupError("Showtime is missing or outside the assigned cluster."),
+      422: lookupError("Invalid showtime ID or query parameters."),
+      500: lookupError("Unexpected server error."),
+    },
+  });
+  registry.registerPath({
+    ...checkInSecurity,
+    method: "post",
+    path: "/api/v1/operations/showtimes/{showtimeId}/check-in",
+    operationId: "checkInTicket",
+    summary: "Atomically admit a ticket by QR payload (OPS-11)",
+    description: "Verifies QR payload, selected showtime, cluster scope, booking confirmation, unused status, and showtime cutoff atomically inside Core.",
+    request: {
+      params: showtimeParamsSchema,
+      headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }),
+      body: requiredShowtimeBody(CheckInRequest),
+    },
+    responses: {
+      200: lookupResponse("Ticket admitted or safely replayed.", CheckInResult),
+      400: lookupError("Invalid JSON, Content-Type, or Idempotency-Key."),
+      401: lookupError("Missing, invalid, or revoked bearer session."),
+      403: lookupError("Caller role is not permitted for check-in."),
+      404: lookupError("Showtime is missing or outside the assigned cluster."),
+      409: lookupError("TICKET_WRONG_SHOWTIME, TICKET_ALREADY_CHECKED_IN, TICKET_CANCELLED, SHOWTIME_CLOSED, or IDEMPOTENCY_CONFLICT."),
+      413: lookupError("Request body exceeds the configured limit."),
+      422: lookupError("VALIDATION_ERROR or TICKET_INVALID."),
+      429: lookupRateLimit,
+      500: lookupError("Unexpected server error."),
+    },
+  });
   registry.registerPath({
     method: "post", path: basePath + "/cancel", operationId: "cancelBooking",
     tags: lookupTag, summary: "Cancel a whole booking (BKG-13)",
@@ -2331,6 +2389,10 @@ export function buildCoreOpenApiDocument() {
       {
         name: "Showtime operations",
         description: "Scoped showtime reads and scheduling options.",
+      },
+      {
+        name: "Ticket check-in",
+        description: "Scoped showtime audience lists and atomic QR ticket check-in (OPS-10..OPS-11).",
       },
       {
         name: "Seat reservations",

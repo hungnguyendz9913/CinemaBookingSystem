@@ -157,7 +157,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
       : undefined);
   app.use(createBookingLookupRouter({ db, config, rateLimiters, authenticate, notificationClient: notification, logger }));
   app.use(createOperationalBookingsRouter({ db, authenticate }));
-  app.use(createCheckInRouter({ db, authenticate }));
+  app.use(createCheckInRouter({ db, authenticate, rateLimiters }));
   app.use(createShowtimeRouter({ db, config, logger, rateLimiters, authenticate, resolveSeatPrices, payment, notificationClient: notification, writeTicketIntent: ticketIntentWriter }));
 
   if (typeof extraRoutes === "function") {
