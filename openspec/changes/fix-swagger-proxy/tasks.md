@@ -4,7 +4,7 @@
 - [x] 1.2 GREEN Forward Core docs and record passing rerun including PUB-01.
 - [x] 1.3 REFACTOR Review route boundaries and record local Playwright regression and static checks.
 - [x] 1.4 Verify README and deployment guide URLs and smoke commands agree.
-- [ ] 1.5 Run Compose E2E including SPA, sharing and seat updates and record results.
+- [x] 1.5 Run Compose E2E including SPA, sharing and seat updates and record results.
 
 ## 2. Azure after review
 
@@ -21,7 +21,7 @@ cd e2e && BASE_URL=http://127.0.0.1:19095 node_modules/.bin/playwright test test
 
 RED at 2aaab7f. Direct Core returned 200 application/json. Through Web, “Core serves the OpenAPI contract through Web” and “Swagger assets load through Web” received text/html for JSON and CSS. “Swagger executes PUB-01 on the Web origin” received SPA HTML without the Swagger mount. “documentation lookalikes retain the SPA fallback” passed.
 
-Compose remains open. `node scripts/isolated.js e2e` reported missing WSL integration and `docker.exe info --format '{{.ServerVersion}}'` reported a missing Linux engine pipe.
+The initial Compose attempt was blocked. `node scripts/isolated.js e2e` reported missing WSL integration and `docker.exe info --format '{{.ServerVersion}}'` reported a missing Linux engine pipe.
 
 GREEN. The same command passed all four checks after narrowing the response locator to the 200 cell because Swagger also marks the column heading as a status cell. Chromium executed PUB-01 on the same origin and displayed 200.
 
@@ -36,3 +36,5 @@ cd e2e && ../node_modules/.bin/eslint tests/swagger.spec.js && ../node_modules/.
 ```
 
 Compared both Azure links and the BASE_URL command in README.md and doc/deployment-azure.md. All three matched. No Azure results are claimed.
+
+Compose rerun on e0c16c3 after starting Docker Desktop (Engine 28.5.1, Compose v2.40.3). `node scripts/isolated.js e2e` exited 0 with 59/59 Playwright tests passing. All seven services were healthy. The four Swagger checks passed alongside SPA discovery, SSR sharing and cross-browser seat updates. The runner removed the isolated stack and test volume.
