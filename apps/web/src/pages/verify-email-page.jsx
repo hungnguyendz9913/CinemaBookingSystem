@@ -58,6 +58,7 @@ export function VerifyEmailPage() {
     ),
   );
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   /** @type {[{ variant: "error" | "warning" | "info", title: string, message: string } | null, import("react").Dispatch<any>]} */
   const [formAlert, setFormAlert] = useState(null);
 
@@ -277,19 +278,40 @@ export function VerifyEmailPage() {
                 <Label htmlFor="verify-confirm-password" required>
                   Xác nhận mật khẩu
                 </Label>
-                <Input
-                  id="verify-confirm-password"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="new-password"
-                  placeholder="Nhập lại mật khẩu mới"
-                  invalid={Boolean(errors.confirmPassword)}
-                  aria-describedby={
-                    errors.confirmPassword
-                      ? "verify-confirm-password-error"
-                      : undefined
-                  }
-                  {...register("confirmPassword")}
-                />
+                <div className="relative flex items-center">
+                  <Input
+                    id="verify-confirm-password"
+                    type={showConfirmPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    placeholder="Nhập lại mật khẩu mới"
+                    className="pr-12"
+                    invalid={Boolean(errors.confirmPassword)}
+                    aria-describedby={
+                      errors.confirmPassword
+                        ? "verify-confirm-password-error"
+                        : undefined
+                    }
+                    {...register("confirmPassword")}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="absolute right-0.5"
+                    aria-label={
+                      showConfirmPassword
+                        ? "Ẩn mật khẩu xác nhận"
+                        : "Hiện mật khẩu xác nhận"
+                    }
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  >
+                    {showConfirmPassword ? (
+                      <EyeOff aria-hidden="true" className="h-5 w-5" />
+                    ) : (
+                      <Eye aria-hidden="true" className="h-5 w-5" />
+                    )}
+                  </Button>
+                </div>
                 {errors.confirmPassword && (
                   <p
                     id="verify-confirm-password-error"

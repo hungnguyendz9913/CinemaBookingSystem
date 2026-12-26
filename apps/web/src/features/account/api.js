@@ -69,3 +69,16 @@ export async function fetchAccountBookings(authorizedRequest, filters) {
   }
   return data;
 }
+
+/**
+ * Start explicit Google account linking (`OAU-02`, `POST /api/v1/auth/google/link/start`).
+ * Requires current password re-authentication and same-origin `refresh_token` cookie.
+ * @param {(path: string, options?: Record<string, any>) => Promise<any>} authorizedRequest
+ * @param {{ currentPassword: string }} payload
+ */
+export async function startGoogleAccountLink(authorizedRequest, payload) {
+  return authorizedRequest("/auth/google/link/start", {
+    method: "POST",
+    body: payload,
+  });
+}

@@ -11,6 +11,7 @@ import { Card } from "../components/ui/card.jsx";
 import { Input } from "../components/ui/input.jsx";
 import { Label } from "../components/ui/label.jsx";
 import { useAuthSession } from "../features/auth/auth-context.jsx";
+import { GoogleSignInButton } from "../features/auth/google-sign-in-button.jsx";
 import { resolvePostLoginDestination } from "../features/auth/redirect.js";
 import {
   localizeFieldError,
@@ -259,6 +260,8 @@ export function SignInPage() {
             Đăng nhập
           </Button>
         </form>
+
+        <GoogleSignInButton disabled={isSubmitting} />
 
         <div className="border-t border-[var(--border-subtle)] pt-4 text-sm text-[var(--muted-foreground)]">
           Chưa có tài khoản khách hàng?{" "}

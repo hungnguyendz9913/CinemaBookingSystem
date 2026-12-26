@@ -18,6 +18,7 @@ import {
 import { clearPendingEmailChangeProof } from "../../src/features/account/proof-store.js";
 import { useExpired } from "../../src/features/account/queries.js";
 import { createAppRoutes } from "../../src/routes/router.jsx";
+import * as redirectHelpers from "../../src/features/auth/redirect.js";
 
 const CUSTOMER_USER = {
   id: "aaaa1111-1111-4111-8111-111111111111",
@@ -1835,5 +1836,184 @@ describe("SCR-ACC-01 & SCR-ACC-02 read recovery (COMMON-03, COMMON-05, COMMON-11
       0,
     );
     expect(req).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("SCR-ACC-01 — Google account status and explicit linking (EXT-04)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows unlinked status, opens password confirmation form on Liên kết Google, validates/handles wrong password preserving session, guards dirty navigation (COMMON-09), and redirects on valid OAU-02 start", async () => {
+    const user = userEvent.setup();
+    const redirectSpy = vi
+      .spyOn(/** @type {any} */ (redirectHelpers), "navigateBrowserExternal")
+      .mockImplementation(() => {});
+
+    const requestAuthorized = vi.fn(async (path, opts) => {
+      if (path === "/account/profile") {
+        return {
+          fullName: "Nguyễn Khách Hàng",
+          email: "customer@cinema.local",
+          emailVerified: true,
+          phone: null,
+          canChangeEmail: true,
+          pendingEmailChange: null,
+          googleAccount: {
+            linked: false,
+            linkedAt: null,
+            canLink: true,
+          },
+        };
+      }
+      if (path === "/auth/google/link/start" && opts?.method === "POST") {
+        if (opts?.body?.currentPassword === "WrongPass123!") {
+          throw {
+            status: 401,
+            code: ERROR_CODES.AUTH_INVALID_CREDENTIALS,
+            message: "Current password is incorrect",
+          };
+        }
+        return {
+          authorizationUrl:
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&state=link_state",
+        };
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const { router } = renderAccountApp({
+      initialEntries: ["/account/profile"],
+      authApi: { requestAuthorized },
+    });
+
+    expect(
+      await screen.findByText(/chưa liên kết google/i),
+    ).toBeInTheDocument();
+
+    const linkBtn = screen.getByRole("button", { name: /^liên kết google$/i });
+    await user.click(linkBtn);
+
+    const pwdInput = screen.getByLabelText(/mật khẩu hiện tại/i);
+    const submitBtn = screen.getByRole("button", {
+      name: /tiếp tục xác nhận với google/i,
+    });
+
+    // Empty submit triggers client validation
+    await user.click(submitBtn);
+    expect(
+      await screen.findByText(/vui lòng nhập mật khẩu hiện tại/i),
+    ).toBeInTheDocument();
+
+    // Typing password marks form dirty -> COMMON-09 blocks SPA navigation
+    await user.type(pwdInput, "WrongPass123!");
+    await user.click(screen.getByRole("link", { name: /lịch sử đặt vé/i }));
+    expect(
+      await screen.findByText(/bạn có thay đổi chưa lưu/i),
+    ).toBeInTheDocument();
+    const leaveDialog = screen.getByRole("dialog");
+    await user.click(
+      within(leaveDialog).getByRole("button", { name: /ở lại|hủy/i }),
+    );
+    expect(router.state.location.pathname).toBe("/account/profile");
+
+    // Wrong password returns 401 AUTH_INVALID_CREDENTIALS while preserving signed-in session
+    await user.click(submitBtn);
+    expect(
+      await screen.findByText(/mật khẩu hiện tại không đúng/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /đăng xuất/i }),
+    ).toBeInTheDocument();
+
+    // Valid password calls OAU-02 and navigates to safe authorizationUrl
+    await user.clear(pwdInput);
+    await user.type(pwdInput, "DemoPassword123!");
+    await user.click(submitBtn);
+
+    await waitFor(() => {
+      expect(redirectSpy).toHaveBeenCalledWith(
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&state=link_state",
+      );
+    });
+  });
+
+  it("shows linked Google badge + ICT timestamp when linked, and hides Liên kết Google for Google-only, already-linked, or disabled accounts", async () => {
+    // 1. Already linked local + Google account
+    const linkedView = renderAccountApp({
+      initialEntries: ["/account/profile"],
+      authApi: {
+        requestAuthorized: vi.fn().mockResolvedValue({
+          fullName: "Nguyễn Khách Hàng",
+          email: "customer@cinema.local",
+          emailVerified: true,
+          phone: null,
+          canChangeEmail: true,
+          pendingEmailChange: null,
+          googleAccount: {
+            linked: true,
+            linkedAt: "2026-12-26T10:30:00.000Z",
+            canLink: false,
+          },
+        }),
+      },
+    });
+    expect(await screen.findByText(/đã liên kết google/i)).toBeInTheDocument();
+    expect(screen.getByText(/26\/12\/2026 17:30/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^liên kết google$/i }),
+    ).toBeNull();
+    linkedView.unmount();
+
+    // 2. Google-only account (linked: true, canLink: false, canChangeEmail: false)
+    const googleOnlyView = renderAccountApp({
+      initialEntries: ["/account/profile"],
+      authApi: {
+        requestAuthorized: vi.fn().mockResolvedValue({
+          fullName: "Nguyễn Google",
+          email: "google@gmail.com",
+          emailVerified: true,
+          phone: null,
+          canChangeEmail: false,
+          pendingEmailChange: null,
+          googleAccount: {
+            linked: true,
+            linkedAt: "2026-12-26T08:00:00.000Z",
+            canLink: false,
+          },
+        }),
+      },
+    });
+    expect(await screen.findByText(/đã liên kết google/i)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^liên kết google$/i }),
+    ).toBeNull();
+    googleOnlyView.unmount();
+
+    // 3. Google OAuth disabled at runtime (linked: false, canLink: false)
+    renderAccountApp({
+      initialEntries: ["/account/profile"],
+      authApi: {
+        requestAuthorized: vi.fn().mockResolvedValue({
+          fullName: "Nguyễn Khách Hàng",
+          email: "customer@cinema.local",
+          emailVerified: true,
+          phone: null,
+          canChangeEmail: true,
+          pendingEmailChange: null,
+          googleAccount: {
+            linked: false,
+            linkedAt: null,
+            canLink: false,
+          },
+        }),
+      },
+    });
+    expect(
+      await screen.findByText(/chưa liên kết google/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^liên kết google$/i }),
+    ).toBeNull();
   });
 });

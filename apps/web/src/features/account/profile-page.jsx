@@ -8,18 +8,20 @@ import {
   History,
   Info,
   KeyRound,
+  Link2,
   Mail,
   RefreshCw,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
-import { Link, useBlocker } from "react-router";
+import { Link, useBlocker, useLocation, useNavigate } from "react-router";
 import { z } from "zod";
 import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
 import {
   contactFullNameSchema,
   contactPhoneSchema,
   emailChangeRequestSchema,
+  googleLinkStartRequestSchema,
 } from "@cinema-booking-system/shared/schemas";
 import { Alert } from "../../components/ui/alert.jsx";
 import { Badge } from "../../components/ui/badge.jsx";
@@ -32,7 +34,16 @@ import { Skeleton } from "../../components/ui/skeleton.jsx";
 import { Toast } from "../../components/ui/toast.jsx";
 import { useAuthSession } from "../auth/auth-context.jsx";
 import { ChangePasswordForm } from "../auth/change-password-form.jsx";
-import { patchAccountProfile, requestAccountEmailChange } from "./api.js";
+import {
+  isSafeGoogleAuthorizationUrl,
+  navigateBrowserExternal,
+} from "../auth/redirect.js";
+import { mapAuthApiError } from "../auth/validation-messages.js";
+import {
+  patchAccountProfile,
+  requestAccountEmailChange,
+  startGoogleAccountLink,
+} from "./api.js";
 import {
   formatBookingShowtime,
   localizeAccountFieldError,
@@ -125,6 +136,8 @@ function ProfileEditor() {
     };
   }, []);
   const queryClient = useQueryClient();
+  const location = useLocation();
+  const navigate = useNavigate();
   const { user, authorizedRequest, updateUserProfile, captureSession } =
     useAuthSession();
   const profileQuery = useAccountProfileQuery();
@@ -149,7 +162,11 @@ function ProfileEditor() {
   );
 
   const [toastMessage, setToastMessage] = useState(
-    /** @type {string | null} */ (null),
+    /** @type {string | null} */ (
+      location.state?.googleLinkedNotice
+        ? "Đã liên kết tài khoản Google thành công."
+        : null
+    ),
   );
   const [localProfileAlert, setProfileAlert] = useState(
     /** @type {any} */ (null),
@@ -159,11 +176,27 @@ function ProfileEditor() {
   const [localEmailAlert, setEmailChangeAlert] = useState(
     /** @type {any} */ (null),
   );
+  const [showGoogleLinkForm, setShowGoogleLinkForm] = useState(false);
+  const [showGoogleLinkPassword, setShowGoogleLinkPassword] = useState(false);
+  const [googleLinkAlert, setGoogleLinkAlert] = useState(
+    /** @type {any} */ (null),
+  );
 
   const profileAlert = localProfileAlert ?? save.alert;
   const emailChangeAlert = localEmailAlert ?? retry.alert;
   const canChangeLocalPassword =
     Boolean(profile?.canChangeEmail) && user?.hasLocalPassword !== false;
+  const googleAccount = profile?.googleAccount ?? {
+    linked: false,
+    linkedAt: null,
+    canLink: false,
+  };
+
+  useEffect(() => {
+    if (location.state?.googleLinkedNotice) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.pathname, location.state, navigate]);
 
   const {
     register,
@@ -187,6 +220,13 @@ function ProfileEditor() {
     },
   });
 
+  const googleLinkForm = useForm({
+    resolver: zodResolver(googleLinkStartRequestSchema),
+    defaultValues: {
+      currentPassword: "",
+    },
+  });
+
   useEffect(() => {
     if (!profile) return;
     reset(
@@ -199,7 +239,10 @@ function ProfileEditor() {
   }, [profile, reset]);
 
   // `COMMON-09`: protect unsaved edits against accidental SPA or browser exit
-  const hasUnsavedChanges = isDirty || emailForm.formState.isDirty;
+  const hasUnsavedChanges =
+    isDirty ||
+    emailForm.formState.isDirty ||
+    googleLinkForm.formState.isDirty;
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
       hasUnsavedChanges && currentLocation.pathname !== nextLocation.pathname,
@@ -361,6 +404,56 @@ function ProfileEditor() {
       setEmailChangeAlert(
         alert.unknownOutcome || alert.retryAfterSeconds ? null : alert,
       );
+    }
+  }
+
+  async function onSubmitGoogleLink(values) {
+    if (
+      save.sending ||
+      retry.sending ||
+      profileQuery.isFetching ||
+      profileQuery.isError
+    ) {
+      return;
+    }
+    setGoogleLinkAlert(null);
+    setToastMessage(null);
+    const isCurrent = captureSession();
+    try {
+      const result = await startGoogleAccountLink(authorizedRequest, {
+        currentPassword: values.currentPassword,
+      });
+      if (!isCurrent() || !mounted.current) return;
+      const authorizationUrl = result?.authorizationUrl;
+      if (!isSafeGoogleAuthorizationUrl(authorizationUrl)) {
+        setGoogleLinkAlert(
+          mapAuthApiError(
+            { status: 401, code: ERROR_CODES.AUTH_OAUTH_INVALID },
+            "google_link",
+          ),
+        );
+        return;
+      }
+      // Clear dirty password form before external redirect so beforeunload guard does not block consent navigation.
+      googleLinkForm.reset({ currentPassword: "" });
+      navigateBrowserExternal(authorizationUrl);
+    } catch (err) {
+      if (!isCurrent() || !mounted.current) return;
+      if (
+        err?.code === ERROR_CODES.VALIDATION_ERROR &&
+        Array.isArray(err.details)
+      ) {
+        for (const item of err.details) {
+          if (item.field === "currentPassword") {
+            googleLinkForm.setError("currentPassword", {
+              type: "server",
+              message: item.message,
+            });
+          }
+        }
+        return;
+      }
+      setGoogleLinkAlert(mapAuthApiError(err, "google_link"));
     }
   }
 
@@ -689,6 +782,9 @@ function ProfileEditor() {
                 type="button"
                 variant="outline"
                 onClick={() => {
+                  googleLinkForm.reset({ currentPassword: "" });
+                  setGoogleLinkAlert(null);
+                  setShowGoogleLinkForm(false);
                   setEmailChangeAlert(null);
                   setShowEmailChangeForm(true);
                 }}
@@ -885,6 +981,176 @@ function ProfileEditor() {
       {profile && (
         <Card className="space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="flex items-center gap-2 text-lg font-bold text-[var(--foreground)]">
+                  <Link2
+                    aria-hidden="true"
+                    className="h-5 w-5 text-[var(--primary)]"
+                  />
+                  Tài khoản Google
+                </h2>
+                <Badge
+                  variant={googleAccount.linked ? "success" : "neutral"}
+                  className="shrink-0 whitespace-nowrap"
+                >
+                  {googleAccount.linked && (
+                    <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" />
+                  )}
+                  {googleAccount.linked
+                    ? "Đã liên kết Google"
+                    : "Chưa liên kết Google"}
+                </Badge>
+              </div>
+              <p className="text-sm text-[var(--muted-foreground)]">
+                {googleAccount.linked
+                  ? "Bạn có thể dùng tài khoản Google đã liên kết để đăng nhập. Thay đổi email trên Google không làm thay đổi email đăng nhập tại hệ thống và hiện chưa hỗ trợ hủy liên kết."
+                  : googleAccount.canLink
+                    ? "Liên kết tài khoản Google có cùng địa chỉ email đã xác thực để đăng nhập nhanh hơn. Bạn cần xác nhận mật khẩu hiện tại trước khi chuyển sang Google."
+                    : "Liên kết tài khoản Google hiện chưa khả dụng cho tài khoản này."}
+              </p>
+              {googleAccount.linked && googleAccount.linkedAt && (
+                <p className="text-xs text-[var(--muted-foreground)]">
+                  Thời điểm liên kết (giờ Việt Nam):{" "}
+                  <strong className="font-semibold text-[var(--foreground)]">
+                    {formatBookingShowtime(googleAccount.linkedAt)}
+                  </strong>
+                </p>
+              )}
+            </div>
+
+            {googleAccount.canLink && !showGoogleLinkForm && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  emailForm.reset({ newEmail: "", currentPassword: "" });
+                  setEmailChangeAlert(null);
+                  setShowEmailChangeForm(false);
+                  setGoogleLinkAlert(null);
+                  setShowGoogleLinkForm(true);
+                }}
+              >
+                Liên kết Google
+              </Button>
+            )}
+          </div>
+
+          {googleAccount.canLink && showGoogleLinkForm && (
+            <div className="space-y-4 border-t border-[var(--border-subtle)] pt-4">
+              {googleLinkAlert && (
+                <Alert
+                  variant={googleLinkAlert.variant}
+                  title={googleLinkAlert.title}
+                >
+                  <p>{googleLinkAlert.message}</p>
+                </Alert>
+              )}
+
+              <form
+                onSubmit={(event) =>
+                  googleLinkForm.handleSubmit(onSubmitGoogleLink)(event)
+                }
+                noValidate
+                className="space-y-4"
+              >
+                <div className="space-y-2">
+                  <Label htmlFor="google-link-password" required>
+                    Mật khẩu hiện tại
+                  </Label>
+                  <div className="relative flex items-center">
+                    <Input
+                      id="google-link-password"
+                      type={showGoogleLinkPassword ? "text" : "password"}
+                      autoComplete="current-password"
+                      placeholder="Nhập mật khẩu hiện tại để xác nhận liên kết"
+                      className="pr-12"
+                      invalid={Boolean(
+                        googleLinkForm.formState.errors.currentPassword,
+                      )}
+                      aria-describedby={
+                        googleLinkForm.formState.errors.currentPassword
+                          ? "google-link-password-error"
+                          : undefined
+                      }
+                      {...googleLinkForm.register("currentPassword")}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="absolute right-0.5"
+                      aria-label={
+                        showGoogleLinkPassword
+                          ? "Ẩn mật khẩu"
+                          : "Hiện mật khẩu"
+                      }
+                      onClick={() =>
+                        setShowGoogleLinkPassword((prev) => !prev)
+                      }
+                    >
+                      {showGoogleLinkPassword ? (
+                        <EyeOff aria-hidden="true" className="h-5 w-5" />
+                      ) : (
+                        <Eye aria-hidden="true" className="h-5 w-5" />
+                      )}
+                    </Button>
+                  </div>
+                  {googleLinkForm.formState.errors.currentPassword && (
+                    <p
+                      id="google-link-password-error"
+                      role="alert"
+                      className="text-sm font-medium text-[var(--error-fg)]"
+                    >
+                      {localizeAccountFieldError(
+                        "currentPassword",
+                        googleLinkForm.formState.errors.currentPassword.message,
+                      )}
+                    </p>
+                  )}
+                </div>
+
+                <p className="text-xs text-[var(--muted-foreground)]">
+                  Tài khoản Google được chọn phải có email đã xác thực trùng
+                  khớp với email hiện tại ({profile.email}).
+                </p>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button
+                    type="submit"
+                    disabled={
+                      save.sending ||
+                      retry.sending ||
+                      profileQuery.isFetching ||
+                      profileQuery.isError
+                    }
+                    loading={googleLinkForm.formState.isSubmitting}
+                    loadingLabel="Đang chuyển sang Google..."
+                  >
+                    Tiếp tục xác nhận với Google
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={googleLinkForm.formState.isSubmitting}
+                    onClick={() => {
+                      googleLinkForm.reset({ currentPassword: "" });
+                      setGoogleLinkAlert(null);
+                      setShowGoogleLinkForm(false);
+                    }}
+                  >
+                    Hủy
+                  </Button>
+                </div>
+              </form>
+            </div>
+          )}
+        </Card>
+      )}
+
+      {profile && (
+        <Card className="space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1">
               <h2 className="flex items-center gap-2 text-lg font-bold text-[var(--foreground)]">
                 <KeyRound
@@ -902,11 +1168,12 @@ function ProfileEditor() {
 
           <div className="border-t border-[var(--border-subtle)] pt-4">
             {canChangeLocalPassword ? (
-              showEmailChangeForm ? (
+              showEmailChangeForm || showGoogleLinkForm ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--muted)] px-4 py-3 text-sm text-[var(--muted-foreground)]">
                   <p>
-                    Hoàn tất hoặc hủy biểu mẫu đổi email trước khi cập nhật mật
-                    khẩu.
+                    {showEmailChangeForm
+                      ? "Hoàn tất hoặc hủy biểu mẫu đổi email trước khi cập nhật mật khẩu."
+                      : "Hoàn tất hoặc hủy biểu mẫu liên kết Google trước khi cập nhật mật khẩu."}
                   </p>
                   <Button
                     type="button"
@@ -916,6 +1183,9 @@ function ProfileEditor() {
                       emailForm.reset({ newEmail: "", currentPassword: "" });
                       setEmailChangeAlert(null);
                       setShowEmailChangeForm(false);
+                      googleLinkForm.reset({ currentPassword: "" });
+                      setGoogleLinkAlert(null);
+                      setShowGoogleLinkForm(false);
                     }}
                   >
                     Chuyển sang đổi mật khẩu

@@ -18,6 +18,10 @@ Customer routes include /account/profile, /account/confirm-email and /account/bo
   - `/sign-in` (`SCR-AUTH-01`): role-free sign-in, open-redirect sanitizer, `AUTH-06` and `COMMON-11` feedback.
   - `/register` (`SCR-AUTH-02`): `fullName` + `email` only (no password field), generic `AUTH-02` feedback, and 60-second resend cooldown.
   - `/verify-email` (`SCR-AUTH-03`): reads `#token=` from URL fragment into RAM, immediately strips fragment from URL/history, performs zero mutations on GET, preserves token on `422` validation retry, and transitions to `AUTH-04` without auto-login.
+- **Google Sign-in & Explicit Customer Linking (`EXT-04`, `BR-104`):**
+  - Runtime availability probe `GET /api/v1/auth/google/config` (`OAU-00`) controls visibility of `Tiếp tục với Google` on `/sign-in` and `/register` without build-time `VITE_*` flags or secrets.
+  - `/auth/google/callback` (served via `apps/web/nginx.conf` with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`) immediately strips `?code`/`?state`/`?error` via `history.replaceState` before posting `OAU-03`, submits once under React 19 StrictMode after auth bootstrap settles, coordinates cross-tab sign-in via `BroadcastChannel` with empty Web Storage, and renders safe Vietnamese recovery guidance for cancellation, ineligible/email collisions, and link conflicts.
+  - `/account/profile` (`SCR-ACC-01`) renders the `Tài khoản Google` status card (`Đã liên kết Google` + ICT timestamp / `Chưa liên kết Google`) and an inline current-password confirmation form (`Liên kết Google`, integrated with `COMMON-09` unsaved-edit guard and hidden when Google-only, already linked, or disabled).
 - **Role-scoped shells & `SCR-SYS-01`:**
   - `PublicShell` (`360`/`768`/`1280 px`) adapts navigation for Guest (`Phim`, `Tra cứu vé`, `Đăng nhập`) vs Customer (`Phim`, `Hồ sơ`, `Lịch sử vé`, `Đăng xuất`).
   - `OpsAdminShell` (`768`/`1280 px`) scopes sidebar entries strictly to Staff (1 item), Manager (3 items), and Admin (9 items, zero check-in links).

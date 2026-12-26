@@ -461,6 +461,39 @@ describe("SCR-AUTH-03 (/verify-email — BR-98 & DEC-03)", () => {
     ).toHaveAttribute("href", "/register");
   });
 
+  it("masks Mật khẩu mới and Xác nhận mật khẩu independently with separate visibility toggles", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(
+      null,
+      "",
+      "/verify-email#token=mask_verify_token_123",
+    );
+
+    renderAuthRoute({
+      initialEntries: ["/verify-email#token=mask_verify_token_123"],
+    });
+
+    const newPwd = await screen.findByLabelText(/^mật khẩu mới/i);
+    const confirmPwd = screen.getByLabelText(/xác nhận mật khẩu/i);
+
+    expect(newPwd).toHaveAttribute("type", "password");
+    expect(confirmPwd).toHaveAttribute("type", "password");
+
+    await user.click(
+      screen.getByRole("button", { name: /^hiện mật khẩu$/i }),
+    );
+    expect(newPwd).toHaveAttribute("type", "text");
+    expect(confirmPwd).toHaveAttribute("type", "password");
+
+    await user.click(
+      screen.getByRole("button", { name: /hiện mật khẩu xác nhận/i }),
+    );
+    expect(confirmPwd).toHaveAttribute("type", "text");
+    expect(
+      screen.getByRole("button", { name: /ẩn mật khẩu xác nhận/i }),
+    ).toBeInTheDocument();
+  });
+
   it("immediately renders AUTH-05 when /verify-email is opened without a fragment token", async () => {
     renderAuthRoute({
       initialEntries: ["/verify-email"],

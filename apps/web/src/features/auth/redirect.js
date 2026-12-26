@@ -6,6 +6,7 @@ const AUTH_LOOP_PATHS = new Set([
   "/verify-email",
   "/forgot-password",
   "/reset-password",
+  "/auth/google/callback",
   "/forbidden",
 ]);
 
@@ -153,4 +154,59 @@ export function extractVerificationTokenFromHash(hash) {
 
   const trimmed = stripped.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Validate a server-issued Google OIDC `authorizationUrl` before browser navigation.
+ * Rejects non-HTTP(S) schemes (`javascript:`, `data:`, `vbscript:`, etc.), embedded credentials,
+ * relative URLs, and control characters. Requires `https:` on HTTPS origins (production) and
+ * permits `http:` only on HTTP origins (`requireHttps: false`) for local/E2E OIDC stubs.
+ * @param {unknown} rawUrl
+ * @param {{ requireHttps?: boolean }} [options]
+ * @returns {boolean}
+ */
+export function isSafeGoogleAuthorizationUrl(rawUrl, options = {}) {
+  if (typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith("//") || !trimmed.includes("://")) {
+    return false;
+  }
+
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return false;
+    }
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+
+  if (!parsed.hostname || parsed.username || parsed.password) {
+    return false;
+  }
+
+  const requireHttps =
+    options.requireHttps ??
+    (typeof window !== "undefined"
+      ? window.location.protocol === "https:"
+      : true);
+
+  if (requireHttps) {
+    return parsed.protocol === "https:";
+  }
+
+  return parsed.protocol === "https:" || parsed.protocol === "http:";
+}
+
+/**
+ * Perform a top-level browser redirect to a validated external OAuth authorization URL.
+ * @param {string} url
+ */
+export function navigateBrowserExternal(url) {
+  window.location.assign(url);
 }

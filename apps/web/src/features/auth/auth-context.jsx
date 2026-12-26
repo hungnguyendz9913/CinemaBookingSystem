@@ -216,11 +216,21 @@ export function AuthSessionProvider({
     return coordinatorRef.current;
   }, [applyAuthenticatedSession, clearPrivateState]);
 
+  const disposeScheduledRef = useRef(false);
   useEffect(() => {
+    disposeScheduledRef.current = false;
     const coordinator = getCoordinator();
     return () => {
-      coordinator.dispose();
-      coordinatorRef.current = null;
+      disposeScheduledRef.current = true;
+      queueMicrotask(() => {
+        if (
+          disposeScheduledRef.current &&
+          coordinatorRef.current === coordinator
+        ) {
+          coordinator.dispose();
+          coordinatorRef.current = null;
+        }
+      });
     };
   }, [getCoordinator]);
 
@@ -314,6 +324,35 @@ export function AuthSessionProvider({
       );
     },
     [applyAuthenticatedSession, authApi, getCoordinator],
+  );
+
+  const completeGoogleSignInSession = useCallback(
+    /** @param {any} session */
+    async (session) => {
+      sessionGenerationRef.current += 1;
+      /** @type {number | undefined} */
+      let activeLoginGeneration;
+      return getCoordinator().coordinateLogin(
+        async () => {
+          sessionGenerationRef.current += 1;
+          activeLoginGeneration = ++loginInvalidationGenerationRef.current;
+          return session;
+        },
+        (resolvedSession) => {
+          if (
+            activeLoginGeneration === undefined ||
+            activeLoginGeneration !== loginInvalidationGenerationRef.current
+          ) {
+            return false;
+          }
+          return applyAuthenticatedSession(resolvedSession, {
+            expectedLoginGeneration: activeLoginGeneration,
+            forceBumpGeneration: true,
+          });
+        },
+      );
+    },
+    [applyAuthenticatedSession, getCoordinator],
   );
 
   const logout = useCallback(
@@ -514,6 +553,7 @@ export function AuthSessionProvider({
       isAuthenticated: state.status === "authenticated" && Boolean(state.user),
       isChecking: state.status === "idle" || state.status === "checking",
       login,
+      completeGoogleSignInSession,
       logout,
       completeCredentialChange,
       refreshSession,
@@ -528,6 +568,7 @@ export function AuthSessionProvider({
       state,
       authApi,
       login,
+      completeGoogleSignInSession,
       logout,
       completeCredentialChange,
       refreshSession,

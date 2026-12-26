@@ -1,5 +1,12 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render } from "@testing-library/react";
+import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
+import {
+  AuthSessionProvider,
+  useAuthSession,
+} from "../../src/features/auth/auth-context.jsx";
 import {
   AUTH_ACTIONS,
   authReducer,
@@ -11,6 +18,7 @@ import {
   extractVerificationTokenFromHash,
   getDefaultHomeForRole,
   isPathAllowedForRole,
+  isSafeGoogleAuthorizationUrl,
   resolvePostLoginDestination,
   sanitizeReturnTo,
 } from "../../src/features/auth/redirect.js";
@@ -1688,5 +1696,239 @@ describe("open-redirect validator, role permissions & verification fragment pars
     );
     expect(reset429.variant).toBe("warning");
     expect(reset429.message).toContain("40 giây");
+  });
+
+  it("blocks /auth/google/callback in sanitizeReturnTo and validates authorizationUrl safety across HTTPS/prod vs local HTTP stub", () => {
+    expect(sanitizeReturnTo("/auth/google/callback")).toBeNull();
+    expect(
+      sanitizeReturnTo("/auth/google/callback?code=secret&state=opaque"),
+    ).toBeNull();
+
+    expect(typeof isSafeGoogleAuthorizationUrl).toBe("function");
+
+    // Production / HTTPS page: strictly requires https:
+    expect(
+      isSafeGoogleAuthorizationUrl(
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&state=abc",
+        { requireHttps: true },
+      ),
+    ).toBe(true);
+    expect(
+      isSafeGoogleAuthorizationUrl(
+        "http://google-oidc-stub:4099/o/oauth2/v2/auth?state=abc",
+        { requireHttps: true },
+      ),
+    ).toBe(false);
+    expect(
+      isSafeGoogleAuthorizationUrl("http://accounts.google.com/o/oauth2/v2/auth", {
+        requireHttps: true,
+      }),
+    ).toBe(false);
+
+    // Local dev / Docker E2E HTTP page: permits http: stub and https:, still rejects unsafe schemes
+    expect(
+      isSafeGoogleAuthorizationUrl(
+        "http://google-oidc-stub:4099/o/oauth2/v2/auth?state=abc",
+        { requireHttps: false },
+      ),
+    ).toBe(true);
+    expect(
+      isSafeGoogleAuthorizationUrl(
+        "https://accounts.google.com/o/oauth2/v2/auth?state=abc",
+        { requireHttps: false },
+      ),
+    ).toBe(true);
+
+    // Dangerous schemes, credentials, relative paths, control chars always rejected
+    for (const unsafeUrl of [
+      "javascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "vbscript:msgbox(1)",
+      "blob:https://accounts.google.com/123",
+      "ftp://accounts.google.com/auth",
+      "//accounts.google.com/o/oauth2/v2/auth",
+      "/o/oauth2/v2/auth",
+      "https://user:pass@accounts.google.com/o/oauth2/v2/auth",
+      "https://accounts.google.com/o/oauth2/v2/auth\r\nSet-Cookie: a=1",
+      "",
+      null,
+      undefined,
+    ]) {
+      expect(
+        isSafeGoogleAuthorizationUrl(unsafeUrl, { requireHttps: true }),
+      ).toBe(false);
+      expect(
+        isSafeGoogleAuthorizationUrl(unsafeUrl, { requireHttps: false }),
+      ).toBe(false);
+    }
+  });
+
+  it("maps all five AUTH_OAUTH_* error codes and rate limits into safe Vietnamese UI alerts", () => {
+    const invalid = mapAuthApiError(
+      { status: 401, code: ERROR_CODES.AUTH_OAUTH_INVALID },
+      "google_oauth",
+    );
+    expect(invalid.variant).toBe("error");
+    expect(invalid.title).toMatch(/google/i);
+    expect(invalid.message).toMatch(/không hợp lệ|hết hạn/i);
+
+    const cancelled = mapAuthApiError(
+      { status: 400, code: ERROR_CODES.AUTH_OAUTH_CANCELLED },
+      "google_oauth",
+    );
+    expect(cancelled.variant).toBe("info");
+    expect(cancelled.title).toMatch(/đã hủy/i);
+    expect(cancelled.message).toMatch(/google/i);
+
+    const ineligible = mapAuthApiError(
+      { status: 403, code: ERROR_CODES.AUTH_OAUTH_INELIGIBLE },
+      "google_oauth",
+    );
+    expect(ineligible.variant).toBe("error");
+    expect(ineligible.title).toMatch(/không thể đăng nhập bằng google/i);
+    expect(ineligible.message).toMatch(/đăng nhập|đăng ký/i);
+    expect(ineligible.message).not.toMatch(/admin|staff|manager|locked|bị khóa/i);
+
+    const linkConflict = mapAuthApiError(
+      { status: 409, code: ERROR_CODES.AUTH_OAUTH_LINK_CONFLICT },
+      "google_link",
+    );
+    expect(linkConflict.variant).toBe("error");
+    expect(linkConflict.title).toMatch(/không thể liên kết/i);
+    expect(linkConflict.message).toMatch(/khớp|được liên kết|giữ nguyên/i);
+
+    const unavailable = mapAuthApiError(
+      { status: 503, code: ERROR_CODES.AUTH_OAUTH_UNAVAILABLE },
+      "google_oauth",
+    );
+    expect(unavailable.variant).toBe("warning");
+    expect(unavailable.title).toMatch(/tạm thời không khả dụng/i);
+    expect(unavailable.message).toMatch(/email và mật khẩu|thử lại/i);
+
+    const rateLimited = mapAuthApiError(
+      { status: 429, code: ERROR_CODES.RATE_LIMIT_EXCEEDED, retryAfterSeconds: 30 },
+      "google_oauth",
+    );
+    expect(rateLimited.variant).toBe("warning");
+    expect(rateLimited.message).toContain("30 giây");
+
+    const wrongLinkPwd = mapAuthApiError(
+      { status: 401, code: ERROR_CODES.AUTH_INVALID_CREDENTIALS },
+      "google_link",
+    );
+    expect(wrongLinkPwd.variant).toBe("error");
+    expect(wrongLinkPwd.title).toMatch(/mật khẩu hiện tại không đúng/i);
+
+    const revokedLink = mapAuthApiError(
+      { status: 401, code: ERROR_CODES.AUTH_SESSION_REVOKED },
+      "google_link",
+    );
+    expect(revokedLink.variant).toBe("error");
+    expect(revokedLink.title).toMatch(/phiên đăng nhập/i);
+  });
+
+  it("coordinates completeGoogleSignInSession across tabs via BroadcastChannel without writing Web Storage", async () => {
+    const localSetSpy = vi.spyOn(Storage.prototype, "setItem");
+    const origBroadcastChannel = globalThis.BroadcastChannel;
+    /** @type {Set<(event: { data: any }) => void>} */
+    const bus = new Set();
+    class FakeChannel {
+      constructor() {
+        /** @type {((event: { data: any }) => void) | null} */
+        this.onmessage = null;
+        this._handler = (event) => {
+          this.onmessage?.(event);
+        };
+        bus.add(this._handler);
+      }
+      postMessage(data) {
+        for (const fn of bus) {
+          if (fn !== this._handler) fn({ data });
+        }
+      }
+      close() {
+        bus.delete(this._handler);
+      }
+    }
+    globalThis.BroadcastChannel = /** @type {any} */ (FakeChannel);
+
+    const siblingReceived = vi.fn();
+    const siblingTab = createRefreshCoordinator({
+      locks: null,
+      BroadcastChannelImpl: /** @type {any} */ (FakeChannel),
+      onExternalAuthenticated: siblingReceived,
+    });
+
+    /** @type {any} */
+    let capturedCtx = null;
+    function Observer() {
+      capturedCtx = useAuthSession();
+      return null;
+    }
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    try {
+      render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(
+            AuthSessionProvider,
+            {
+              initialState: {
+                status: "unauthenticated",
+                accessToken: null,
+                expiresAt: null,
+                user: null,
+                lastReason: null,
+                refreshBlocked: false,
+              },
+              skipBootstrap: true,
+              authApi: {
+                login: vi.fn(),
+                refresh: vi.fn(),
+                logout: vi.fn(),
+                requestAuthorized: vi.fn(),
+              },
+            },
+            createElement(Observer),
+          ),
+        ),
+      );
+
+      expect(typeof capturedCtx?.completeGoogleSignInSession).toBe("function");
+
+      const googleSession = {
+        accessToken: "jwt-google-signin",
+        expiresInSeconds: 900,
+        user: {
+          id: "aaaa5555-5555-4555-8555-555555555555",
+          email: "google.customer@gmail.com",
+          fullName: "Nguyễn Google",
+          role: ROLES.CUSTOMER,
+          cinemaClusterId: null,
+          hasLocalPassword: false,
+        },
+      };
+
+      await act(async () => {
+        await capturedCtx.completeGoogleSignInSession(googleSession);
+      });
+
+      expect(capturedCtx.status).toBe("authenticated");
+      expect(capturedCtx.accessToken).toBe("jwt-google-signin");
+      expect(capturedCtx.user).toEqual(googleSession.user);
+      expect(siblingReceived).toHaveBeenCalledWith(googleSession);
+      expect(localSetSpy).not.toHaveBeenCalled();
+      expect(window.localStorage.length).toBe(0);
+      expect(window.sessionStorage.length).toBe(0);
+    } finally {
+      siblingTab.dispose();
+      globalThis.BroadcastChannel = origBroadcastChannel;
+      localSetSpy.mockRestore();
+    }
   });
 });

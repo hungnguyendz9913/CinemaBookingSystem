@@ -217,6 +217,23 @@ export function createAuthApi(fetchImpl = globalThis.fetch) {
         body: { token, newPassword },
         fetchImpl,
       }),
+    getGoogleOAuthConfig: () =>
+      requestJson("/auth/google/config", {
+        method: "GET",
+        fetchImpl,
+      }),
+    startGoogleSignIn: () =>
+      requestJson("/auth/google/start", {
+        method: "POST",
+        body: {},
+        fetchImpl,
+      }),
+    completeGoogleOAuth: (payload) =>
+      requestJson("/auth/google/callback", {
+        method: "POST",
+        body: payload,
+        fetchImpl,
+      }),
     requestAuthorized: (path, options, accessToken) =>
       requestJson(path, { ...options, accessToken, fetchImpl }),
   };
