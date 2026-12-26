@@ -888,4 +888,166 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("SCR-ADM-08 cancel-and-retry: keeps replacement upload busy and Save disabled when a cancelled upload settles late (#83)", async () => {
+    const user = userEvent.setup();
+    const REPLACEMENT_POSTER =
+      "https://res.cloudinary.com/local-dev-cinema/image/upload/v1734567950/cinema/posters/replacement.webp";
+
+    /** @type {Array<{ resolve: (v: any) => void, reject: (e: any) => void }>} */
+    const signatureDeferreds = [];
+    const xhrInstances = [];
+    class MockXhr {
+      constructor() {
+        this.status = 0;
+        this.responseText = "";
+        this.upload = { onprogress: null };
+        this.onload = null;
+        this.onerror = null;
+        this.onabort = null;
+        this.open = vi.fn();
+        this.send = vi.fn();
+        this.abort = vi.fn(() => {
+          this.onabort?.();
+        });
+        xhrInstances.push(this);
+      }
+    }
+    vi.stubGlobal("XMLHttpRequest", MockXhr);
+
+    let patchedPayload = null;
+    const requestAuthorized = vi.fn().mockImplementation(async (path, opts) => {
+      if (path.startsWith("/admin/genres")) {
+        return { items: [GENRE_DRAMA], page: 1, pageSize: 50, totalItems: 1 };
+      }
+      if (
+        path === `/admin/movies/${MOVIE_ID}` &&
+        (!opts?.method || opts.method === "GET")
+      ) {
+        return {
+          id: MOVIE_ID,
+          title: "River",
+          description: "A journey",
+          durationMinutes: 105,
+          posterUrl: VALID_POSTER,
+          genres: [GENRE_DRAMA],
+          status: "active",
+        };
+      }
+      if (
+        path === "/admin/movies/poster-upload-signature" &&
+        opts?.method === "POST"
+      ) {
+        return new Promise((resolve, reject) => {
+          signatureDeferreds.push({ resolve, reject });
+        });
+      }
+      if (path === `/admin/movies/${MOVIE_ID}` && opts?.method === "PATCH") {
+        patchedPayload = opts.body;
+        return {
+          id: MOVIE_ID,
+          title: "River",
+          description: "A journey",
+          durationMinutes: 105,
+          posterUrl: opts.body.posterUrl,
+          genres: [GENRE_DRAMA],
+          status: "active",
+        };
+      }
+      throw new Error(`Unexpected call: ${path}`);
+    });
+
+    try {
+      renderAdminMoviesRoute({
+        initialEntries: [`/admin/movies/${MOVIE_ID}/edit`],
+        requestAuthorized,
+      });
+
+      const fileInput = await screen.findByLabelText(/chọn tệp ảnh poster/i);
+
+      // 1. Start upload A whose ADM-16B signature request stays pending (e.g. awaiting token refresh)
+      const fileA = new File(["bytes-a"], "poster-a.png", {
+        type: "image/png",
+      });
+      fireEvent.change(fileInput, { target: { files: [fileA] } });
+
+      await waitFor(() => expect(signatureDeferreds.length).toBe(1));
+      expect(
+        await screen.findByRole("button", { name: /hủy tải lên/i }),
+      ).toBeInTheDocument();
+
+      // 2. Cancel A while its signature promise is still pending
+      await user.click(screen.getByRole("button", { name: /hủy tải lên/i }));
+
+      // 3. Start replacement upload B immediately
+      const fileB = new File(["bytes-b"], "poster-b.webp", {
+        type: "image/webp",
+      });
+      fireEvent.change(fileInput, { target: { files: [fileB] } });
+
+      await waitFor(() => expect(signatureDeferreds.length).toBe(2));
+      const saveBtn = screen.getByRole("button", { name: /lưu thay đổi/i });
+      expect(saveBtn).toBeDisabled();
+
+      // 4. Now settle cancelled upload A's pending signature request while B is still uploading
+      signatureDeferreds[0].resolve({
+        uploadUrl: "https://api.cloudinary.com/v1_1/local-dev-cinema/image/upload",
+        cloudName: "local-dev-cinema",
+        apiKey: "123456789012345",
+        timestamp: 1734567900,
+        signature: "d".repeat(40),
+        uploadPreset: "cinema_posters",
+        folder: "cinema/posters",
+        allowedFormats: ["jpg", "png", "webp"],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      // 5. Verify B remains uploading with progress/cancel visible and Save still disabled
+      expect(screen.getByRole("progressbar")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /hủy tải lên/i }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /lưu thay đổi/i }),
+      ).toBeDisabled();
+      expect(screen.getByText("poster-b.webp")).toBeInTheDocument();
+      expect(patchedPayload).toBeNull();
+
+      // 6. Settle B's signature and XHR -> replacement poster populates and saves cleanly
+      signatureDeferreds[1].resolve({
+        uploadUrl: "https://api.cloudinary.com/v1_1/local-dev-cinema/image/upload",
+        cloudName: "local-dev-cinema",
+        apiKey: "123456789012345",
+        timestamp: 1734567950,
+        signature: "e".repeat(40),
+        uploadPreset: "cinema_posters",
+        folder: "cinema/posters",
+        allowedFormats: ["jpg", "png", "webp"],
+      });
+
+      await waitFor(() => expect(xhrInstances.length).toBe(1));
+      xhrInstances[0].status = 200;
+      xhrInstances[0].responseText = JSON.stringify({
+        secure_url: REPLACEMENT_POSTER,
+      });
+      xhrInstances[0].onload?.();
+
+      const previewImg = screen.getByRole("img", { name: /poster phim river/i });
+      await waitFor(() =>
+        expect(previewImg).toHaveAttribute("src", REPLACEMENT_POSTER),
+      );
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: /lưu thay đổi/i }),
+        ).toBeEnabled(),
+      );
+
+      await user.click(screen.getByRole("button", { name: /lưu thay đổi/i }));
+      await waitFor(() =>
+        expect(patchedPayload).toEqual({ posterUrl: REPLACEMENT_POSTER }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

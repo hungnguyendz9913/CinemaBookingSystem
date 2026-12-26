@@ -52,6 +52,7 @@ export function PosterUploadControl({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      abortRef.current = null;
     };
   }, []);
 
@@ -83,19 +84,26 @@ export function PosterUploadControl({
         file,
         cloudName,
         requestSignature: (opts) => signatureMutation.mutateAsync(opts),
-        onProgress: (pct) => setProgress(pct),
+        onProgress: (pct) => {
+          if (abortRef.current === controller) {
+            setProgress(pct);
+          }
+        },
         signal: controller.signal,
       });
 
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || abortRef.current !== controller) {
+        return;
+      }
       abortRef.current = null;
       setStatus("success");
       setProgress(100);
       onUploaded(secureUrl);
     } catch (err) {
-      if (abortRef.current === controller) {
-        abortRef.current = null;
+      if (abortRef.current !== controller) {
+        return;
       }
+      abortRef.current = null;
       if (
         controller.signal.aborted ||
         err?.code === "UPLOAD_ABORTED" ||
