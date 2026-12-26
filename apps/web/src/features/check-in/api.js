@@ -74,7 +74,7 @@ export function useCheckInMutation(showtimeId) {
     mutationFn: ({ qrPayload, idempotencyKey }) =>
       authorizedRequest(`/operations/showtimes/${showtimeId}/check-in`, {
         method: "POST",
-        headers: { "Idempotency-Key": idempotencyKey },
+        idempotencyKey,
         body: { qrPayload },
       }),
     onSuccess: () => invalidateAudience(),

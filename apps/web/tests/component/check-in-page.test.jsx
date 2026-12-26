@@ -148,6 +148,7 @@ describe("SCR-OPS-04 audience list & QR check-in page", () => {
     let checkedIn = false;
     const fetchMock = vi.fn(async (url, init) => {
       if (String(url).includes("/check-in") && init?.method === "POST") {
+        expect(init.headers?.["Idempotency-Key"]).toMatch(/^[0-9a-f-]{36}$/i);
         checkedIn = true;
         return Response.json({
           ticketId: SAMPLE_AUDIENCE_ITEMS[1].ticketId,
@@ -336,6 +337,7 @@ describe("SCR-OPS-04 audience list & QR check-in page", () => {
       await screen.findByText(/Đã xác nhận vé đã được soát trước đó/i),
     ).toBeVisible();
     expect(sentKeys).toHaveLength(2);
+    expect(sentKeys[0]).toMatch(/^[0-9a-f-]{36}$/i);
     expect(sentKeys[0]).toBe(sentKeys[1]);
   });
 
