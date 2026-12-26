@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -138,27 +138,40 @@ describe("Admin user list", () => {
   });
 
   it("shows loading and lets Admin retry a failed account read", async () => {
-    let rejectRead = () => {};
-    let reads = 0;
-    const requestAuthorized = vi.fn(async (path) => {
-      if (!path.startsWith("/admin/users")) return { items: [], totalItems: 0 };
-      reads += 1;
-      if (reads === 1)
-        return new Promise((_resolve, reject) => {
-          rejectRead = () => reject(new Error("test read failure"));
-        });
-      return { items: [], page: 1, pageSize: 20, totalItems: 0 };
+    /** @type {() => void} */
+    let rejectFirstRead = () => {
+      throw new Error("The first read was not initialized.");
+    };
+    const firstRead = new Promise((_resolve, reject) => {
+      rejectFirstRead = () => reject(new Error("test read failure"));
     });
+    const emptyPage = { items: [], page: 1, pageSize: 20, totalItems: 0 };
+    const readUsers = vi
+      .fn()
+      .mockReturnValueOnce(firstRead)
+      .mockResolvedValue(emptyPage);
+    const requestAuthorized = vi.fn(async (path) =>
+      path.startsWith("/admin/users") ? readUsers() : emptyPage,
+    );
+
     renderUsersRoute({ initialEntries: ["/admin/users"], requestAuthorized });
     expect(await screen.findByText("Đang tải người dùng…")).toBeInTheDocument();
-    rejectRead();
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Không tải được danh sách.",
+    await waitFor(() => expect(readUsers).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      rejectFirstRead();
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Không tải được danh sách.");
+    expect(readUsers).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(
+      within(alert).getByRole("button", { name: "Thử lại" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Thử lại" }));
     expect(
       await screen.findByText("Không tìm thấy người dùng."),
     ).toBeInTheDocument();
+    expect(readUsers).toHaveBeenCalledTimes(2);
   });
 });
 
