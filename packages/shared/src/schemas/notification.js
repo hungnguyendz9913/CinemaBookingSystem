@@ -53,8 +53,14 @@ export const emailChangeConfirmationJobDataSchema = z.strictObject({
 });
 
 export const credentialChangeNoticeJobDataSchema = z.strictObject({
-  change: z.literal("email_changed"),
+  change: z.enum(["email_changed", "password_changed", "password_reset"]),
   changedAt: instantSchema,
+});
+
+export const passwordResetJobDataSchema = z.strictObject({
+  fullName: z.string().min(1).max(150),
+  resetUrl: z.url(),
+  expiresInMinutes: z.number().int().positive().max(60),
 });
 
 const notificationEnvelopeBase = {
@@ -103,6 +109,11 @@ export const createNotificationJobRequestSchema = z.discriminatedUnion(
         NOTIFICATION_TEMPLATE_TYPES.CREDENTIAL_CHANGE_NOTICE,
       ),
       data: credentialChangeNoticeJobDataSchema,
+    }),
+    z.strictObject({
+      ...notificationEnvelopeBase,
+      templateType: z.literal(NOTIFICATION_TEMPLATE_TYPES.PASSWORD_RESET),
+      data: passwordResetJobDataSchema,
     }),
   ],
 );

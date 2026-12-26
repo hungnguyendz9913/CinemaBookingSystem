@@ -3,6 +3,7 @@ import {
   Building2,
   CalendarClock,
   Film,
+  KeyRound,
   LogOut,
   Menu,
   Popcorn,
@@ -12,13 +13,19 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { ROLES } from "@cinema-booking-system/shared/contracts";
 import { useAuthSession } from "../../features/auth/auth-context.jsx";
 import { cn } from "../../lib/cn.js";
 import { Badge } from "../ui/badge.jsx";
 import { Button } from "../ui/button.jsx";
+
+const LazyChangePasswordDialog = lazy(() =>
+  import("../../features/auth/change-password-dialog.jsx").then((mod) => ({
+    default: mod.ChangePasswordDialog,
+  })),
+);
 
 const ROLE_META = {
   [ROLES.STAFF]: {
@@ -94,15 +101,23 @@ function sidebarLinkClasses({ isActive }) {
 }
 
 /**
- * Shared footer block displaying the authenticated operator and sign-out button.
+ * Shared footer block displaying the authenticated operator, password-change action, and sign-out button.
  * @param {{
- *   user: { fullName?: string } | null | undefined,
+ *   user: { fullName?: string, hasLocalPassword?: boolean } | null | undefined,
  *   subtitle: string,
  *   loggingOut: boolean,
+ *   onOpenChangePassword: () => void,
  *   onLogout: () => void,
  * }} props
  */
-function SidebarAccountFooter({ user, subtitle, loggingOut, onLogout }) {
+function SidebarAccountFooter({
+  user,
+  subtitle,
+  loggingOut,
+  onOpenChangePassword,
+  onLogout,
+}) {
+  const canChangeLocalPassword = Boolean(user) && user?.hasLocalPassword !== false;
   return (
     <>
       {user && (
@@ -122,6 +137,16 @@ function SidebarAccountFooter({ user, subtitle, loggingOut, onLogout }) {
             </p>
           </div>
         </div>
+      )}
+      {canChangeLocalPassword && (
+        <Button
+          variant="outline"
+          className="mb-2 w-full"
+          onClick={onOpenChangePassword}
+        >
+          <KeyRound aria-hidden="true" className="h-4 w-4 shrink-0" />
+          Đổi mật khẩu
+        </Button>
       )}
       <Button
         variant="outline"
@@ -146,6 +171,7 @@ export function OpsAdminShell({ children = undefined } = {}) {
   const navigate = useNavigate();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const toggleBtnRef = useRef(null);
   const closeBtnRef = useRef(null);
@@ -196,6 +222,11 @@ export function OpsAdminShell({ children = undefined } = {}) {
     } finally {
       setLoggingOut(false);
     }
+  }
+
+  function openChangePasswordDialog() {
+    setDrawerOpen(false);
+    setChangePasswordOpen(true);
   }
 
   function closeDrawer() {
@@ -260,6 +291,7 @@ export function OpsAdminShell({ children = undefined } = {}) {
             user={user}
             subtitle={roleMeta.subtitle}
             loggingOut={loggingOut}
+            onOpenChangePassword={openChangePasswordDialog}
             onLogout={handleLogout}
           />
         </div>
@@ -371,6 +403,7 @@ export function OpsAdminShell({ children = undefined } = {}) {
                   user={user}
                   subtitle={roleMeta.subtitle}
                   loggingOut={loggingOut}
+                  onOpenChangePassword={openChangePasswordDialog}
                   onLogout={handleLogout}
                 />
               </div>
@@ -386,6 +419,15 @@ export function OpsAdminShell({ children = undefined } = {}) {
           {children ?? <Outlet />}
         </main>
       </div>
+
+      {changePasswordOpen && (
+        <Suspense fallback={null}>
+          <LazyChangePasswordDialog
+            open={changePasswordOpen}
+            onClose={() => setChangePasswordOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

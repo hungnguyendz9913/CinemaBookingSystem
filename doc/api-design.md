@@ -15,9 +15,11 @@ are inherited. This document uses the [Core OpenAPI](https://github.com/hungnguy
 and [Notification OpenAPI](https://github.com/hungnguyendz9913/CinemaBookingSystem/blob/887735df9edc6ecbf18b252909b106d0889f6e78/services/notification/openapi.yaml)
 from [PR #25](https://github.com/hungnguyendz9913/CinemaBookingSystem/pull/25)
 at commit `887735d`. Customer email change is a profile capability in
-`SCR-ACC-01` under `BR-111`. Password change, password recovery, Google sign-in,
-booking-code/OTP lookup, cancellation, check-in,
-reports and the LLM assistant are separate contracts. This document includes the
+`SCR-ACC-01` under `BR-111`. Operational activation (Issue #39) is specified in
+[§4.3](#43-operational-activation), and password change and password recovery
+(`CRD-01`–`CRD-03`, extended in Issue #38 via OpenSpec `password-management`)
+are specified in [§4.4](#44-password-management) and [§7.2](#72-events-and-notifications).
+Google sign-in, check-in, reports and the LLM assistant remain separate contracts. This document includes the
 interfaces that the scoped screens use to enter or recover from those adjacent
 flows. Configuration of providers and implementation belong to their respective work.
 The [#44 supplement](#66-booking-lookup-ticket-detail-and-cancellation-44)
@@ -167,9 +169,10 @@ the boundary described in §9. [Screen specification](screen-specification.md#9-
 
 | Screen | Use case / requirement | Operation IDs |
 | --- | --- | --- |
+| `SCR-AUTH-01` | `UC-08`, `FR-10`, `BR-109/110`, `SEC-02/06/08` | `CRD-02/03` (recovery & one-time reset); `CRD-01` in signed-in shells for all four local roles |
 | `SCR-PUB-01` | `UC-06`, `FR-01/02`, `BR-56/106` | `PUB-01/02/03`, `PUB-05` for the full schedule |
 | `SCR-PUB-02` | `UC-06`, `FR-01/02`, `BR-56/106` | `PUB-03/04/05` |
-| `SCR-ACC-01` | `UC-09`, `FR-10`, `BR-99/111` | `ACC-01/02/04/05` |
+| `SCR-ACC-01` | `UC-09/08`, `FR-10`, `BR-99/109/111` | `ACC-01/02/04/05`, `CRD-01` (local password change) |
 | `SCR-ACC-02` | `UC-09/14`, `FR-10`, `BR-37/70` | `ACC-03`, `BKG-04` at the booking detail boundary |
 | `SCR-ADM-01` | `UC-16`, `FR-11`, `BR-106` | `ADM-01` |
 | `SCR-ADM-02` | `UC-16`, `FR-11`, `BR-106` | `ADM-02/03/04` |
@@ -204,7 +207,7 @@ the boundary described in §9. [Screen specification](screen-specification.md#9-
 | `S2S-01`, `S2S-02` | SCR-BKG-04/05 | UC-12, FR-07 | BR-28/32/35/56/64/84, AD-01 |
 | `S2S-03`, `S2S-04` | SCR-BKG-05 | UC-12, FR-07 | BR-78/79, DEC-10. UC-15 cancellation shares the refund contract outside this scope. |
 | `S2S-05` | SCR-BKG-04/05 | UC-12/13, FR-07/08 | BR-32/65/77–80, AD-08 |
-| `S2S-06`, `S2S-07` | SCR-BKG-05, SCR-ACC-01 | UC-12/13/09, FR-08/10 | BR-29/66/111, DEC-09/10. Status polling is internal. |
+| `S2S-06`, `S2S-07` | SCR-BKG-05, SCR-ACC-01, SCR-AUTH-01 | UC-12/13/08/09, FR-08/10 | BR-29/66/109/110/111, DEC-09/10. Status polling is internal. |
 | `GATEWAY-01` | SCR-BKG-04/05 | UC-12, FR-07, EXT-02 | BR-32/35/65/78–80, DEC-10 |
 
 ## 4. Core discovery and account
@@ -300,6 +303,32 @@ by POST after clearing the fragment. [BR-99 and BR-111](business-rules.md#12-pas
 ### 4.3 Operational activation
 
 Keep inherited `verifyEmailAndSetPassword` on `POST /auth/verify-email`. Request remains `{token: string, password: string}` and successful `200` remains `{message: string}`. Use SCR-AUTH-03 at the configured SPA origin with `/verify-email#token=<proof>`. Clear the fragment into memory before submitting. No activation on page load. Use the #20 8–72 UTF-8 byte password constraints and identity checks. A valid operational proof must match its pending, unlocked Staff/Manager account. Read role and scope from Core under lock. Unknown, expired, used, revoked or ineligible proof uses the inherited `400 AUTH_VERIFICATION_INVALID`. Password validation retains `422` without consuming proof. Use the existing IP limit and `429` response. Activation never issues session credentials. Keep public registration and resend on the Customer path.
+
+### 4.4 Password management
+
+Extends the inherited #20 `/api/v1/auth` surface for all four roles under
+`BR-109`, `BR-110`, `SEC-02`, `SEC-06`, `SEC-08`, and `DEC-09` (Issue #38).
+All responses under `/api/v1/auth` return `Cache-Control: no-store`, reject
+unknown write fields, and redact `currentPassword`, `newPassword`, `token`,
+`resetUrl`, and `email` in logs.
+
+```text
+ChangePasswordRequest = {currentPassword: string, newPassword: string}
+ForgotPasswordRequest = {email: string}
+ResetPasswordRequest = {token: string, newPassword: string}
+AuthMessageResponse = {message: string}
+// Additive field on inherited #20 AuthSessionResponse.user (login & refresh):
+AuthUser = {id: Id, email: string, fullName: string, role: Role,
+            cinemaClusterId: Nullable<Id>, hasLocalPassword: boolean}
+```
+
+| ID | Operation | Request | Success response | Validation and example |
+| --- | --- | --- | --- | --- |
+| `CRD-01` | `POST /auth/change-password` (`changePassword`) | Bearer (`customer`, `staff`, `manager`, `admin`) + `ChangePasswordRequest` | `200 AuthMessageResponse` + clear `refresh_token` cookie | Verify current local password (`401 AUTH_INVALID_CREDENTIALS` on mismatch; `403 AUTH_FORBIDDEN` for Google-only accounts). Validate `newPassword` (`8–72` UTF-8 bytes, distinct from email, full name, and `currentPassword` → `422 VALIDATION_ERROR`). Under `FOR UPDATE` recheck live `session_version` and lock state, store new hash, increment `session_version`, revoke all active refresh families (`password_change`), revoke open `password_reset` proofs, and enqueue `credential_change_notice` (`password_changed`). Apply per-IP and per-`userId` credential rate limits (`429`). |
+| `CRD-02` | `POST /auth/forgot-password` (`requestPasswordReset`) | Public + `ForgotPasswordRequest` | `202 AuthMessageResponse` | Enforce durable PostgreSQL rolling limits (`60s` cooldown, `5/rolling hour` per normalized email digest, `20/rolling hour` per IP digest → `429 RATE_LIMIT_EXCEEDED` with `Retry-After`) identically for known and unknown emails. Issue a 32-byte single-use `password_reset` proof (`30m` TTL, bound to `session_version` and `sha256("pwreset-email:" + normalizedEmail)`) only for active, verified, unlocked `customer`/`staff`/`manager` accounts with a local password; supersede prior unused proofs and pending reset outbox jobs; enqueue `password_reset` via `S2S-06`. Return the same `202` message for unknown, unverified, locked, Google-only, and `admin` emails. |
+| `CRD-03` | `POST /auth/reset-password` (`resetPasswordWithProof`) | Public + `ResetPasswordRequest` | `200 AuthMessageResponse` + clear `refresh_token` cookie | Validate in order: (1) schema (`token` 1–256 chars, `newPassword` 8–72 UTF-8 bytes → `422`); (2) lookup proof validity (`400 AUTH_VERIFICATION_INVALID`); (3) reject `newPassword` matching holder email/full name (`422` without consuming proof). Under `FOR UPDATE` + post-lock `clock_timestamp()` verify proof is unused, unrevoked, unexpired (`clock_timestamp() < expires_at`), and matches live `session_version`, verified email digest, unlocked status, and non-null local password (allowing operator-issued `admin` proofs). Consume proof, update password, increment `session_version`, revoke all refresh families (`password_change`) and other open `password_reset` proofs, and enqueue `credential_change_notice` (`password_reset`). Never auto-login. |
+
+Replaying any refresh token cookie revoked by `CRD-01` or `CRD-03` (`revoked_reason = 'password_change'`) preserves the inherited #20 response (`401 AUTH_TOKEN_REUSED` and cookie clear), while unexpired access JWTs with stale `session_version` fail immediately on protected endpoints with `401 AUTH_SESSION_REVOKED`. Deployment operators initiate `admin` recovery via Core's audited command (`command_id`, `operator_id`, `reason`) subject to the same per-address rolling limits; the Admin redeems the link through `CRD-03`. The SPA receives the reset proof in the `/reset-password#token=<raw>` URL fragment, strips it into memory via `history.replaceState`, never mutates on `GET`, and receives `Cache-Control: no-store` and `Referrer-Policy: no-referrer` from the web proxy. [BR-109 and BR-110](business-rules.md#12-password-and-email-changes) · [Auth UI](screen-specification.md#scr-auth-01---sign-in)
 
 ## 5. Core administration and operations
 
@@ -968,7 +997,9 @@ TicketEmail = {bookingId: Id, bookingCode: string, movieTitle: string,
                cinemaName: string, roomName: string, scheduledStart: Instant,
                tickets: {ticketId: Id, seatLabels: string[], qrPayload: string}[]}
 EmailChangeConfirmation = {confirmationUrl: string, mailbox: enum(current, proposed)}
-CredentialChangeNotice = {change: "email_changed", changedAt: Instant}
+PasswordResetEmail = {fullName?: string, resetUrl: string, expiresInMinutes: integer}
+CredentialChangeNotice = {change: enum(email_changed, password_changed, password_reset),
+                          changedAt: Instant}
 ```
 
 The #44 `booking_lookup_otp` template uses the same
@@ -980,7 +1011,8 @@ The #44 `booking_lookup_otp` template uses the same
 | `payment_compensation_result` | Payment → Core through `S2S-05` | Associate it with the original `operationId`. Only verified completion sets `completed`. A pending outcome preserves the outstanding refund or reversal; repetition preserves the verified completed result. |
 | `ticket_e_tickets` | Core → Notification through `S2S-06` | Send `NotificationEnvelope<TicketEmail>` with `sendBefore` set to scheduled start. SMTP retry reuses `deliveryId`, Message-ID and ticket identities. |
 | `email_change_confirmation` | Core → Notification through `S2S-06` | Create distinct deliveries for the current and proposed mailbox. Set `sendBefore` to proof expiry and validate the confirmation link's configured origin. |
-| `credential_change_notice` | Core → Notification through `S2S-06` | Send one notice to each address after the committed change. The notice contains no credential proof and expires after 24 hours. |
+| `password_reset` | Core → Notification through `S2S-06` | Send `NotificationEnvelope<PasswordResetEmail>` (event `password_reset.requested`) with `sendBefore` set to proof expiry (`+30m`). Validate `resetUrl` against configured `APP_ORIGIN`, exact path `/reset-password`, zero query string, and non-empty fragment token. Escape all HTML values and scrub `payload_ciphertext` immediately on terminal state (`sent` or `failed_terminal`). |
+| `credential_change_notice` | Core → Notification through `S2S-06` | Send one notice to each relevant verified address after a committed email change (`email_changed`), password change (`password_changed`), or password reset (`password_reset`). The notice contains no credential proof, expires after 24 hours (`sendBefore`), and scrubs `payload_ciphertext` on terminal state. |
 
 #### Operational invitation delivery
 
@@ -1072,15 +1104,16 @@ Count each method/path pair once even when several screens or roles reuse it.
 | --- | ---: |
 | Core browser API — Discovery | 5 |
 | Core browser API — Customer account | 5 |
+| Core browser API — Password management (`CRD-01`–`CRD-03`) | 3 |
 | Core browser API — Admin | 29 |
 | Core browser API — Showtime operations | 6 |
 | Core browser API — Reservations, checkout and result | 8 |
 | Core browser API — Booking lookup, detail and cancellation (#44) | 5 |
 | Core browser API — Operational booking management (#46) | 3 |
-| **Core browser API subtotal** | **61** |
+| **Core browser API subtotal** | **64** |
 | Private HTTP — Payment (4), Core (1), Notification (2) | 7 |
 | External HTTP inbound — Payment VNPAY IPN | 1 |
-| **HTTP inventory total** | **69** |
+| **HTTP inventory total** | **72** |
 
 The Core seat feed adds one WebSocket interface. The inherited Notification job
 intake is counted once because this contract extends it. The six reused #20
@@ -1118,7 +1151,7 @@ a verified failure and a verified but unusable capture. [Architecture verificati
 | Seat revisions | §6.3 resolves `SR-04`. [State Models §4](state-models.md#4-showtime-seat-lifecycle) still lists the choice as open. |
 | Seat transitions | Follow State Models. `SS-03` confirms seats and `SS-04` releases them. The Couple-seat paragraph in [Architecture §6.4](system-architecture.md#64-seat-synchronization-and-isolated-seat--couple-seat-concurrency) reverses those labels. |
 | Pricing and Guest access | §5.3 uses `DB-REV-01` despite its pending label in [Database Design §7](database-design.md#7-open-database-decisions-for-joint-team-review-proposed--pending-team-review). The HTTP cookie is `guest_checkout`. Database Design §2.5 calls it `guest_checkout_token`. |
-| #20 compatibility | Compare the merged OpenAPI against §2 error codes and §7 notifications. The pinned PR #25 intake supports only `email_verification`. Four additional templates, including the issue #39 invitation, and scoped job lookup are described in §7. |
+| #20 compatibility | Compare the merged OpenAPI against §2 error codes, §4.4 additive `AuthSessionResponse.user.hasLocalPassword`, and §7 notifications. The pinned PR #25 intake supports only `email_verification`. Six additional templates (`operational_invitation`, `ticket_e_tickets`, `booking_lookup_otp`, `email_change_confirmation`, `password_reset`, and `credential_change_notice` covering `email_changed`/`password_changed`/`password_reset`) and scoped job lookup are described in §7. |
 | External checks | Verify VNPAY Sandbox callbacks and the role and responsive variants in [issue #22](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/22). The UI baseline here is the repository's screen specifications and prototype records. |
 
 
@@ -1317,6 +1350,68 @@ Content-Type: application/json
 Cache-Control: no-store
 
 {"status":"completed","expiresAt":"2026-12-20T11:30:00Z","confirmed":{"current":true,"proposed":true}}
+```
+
+### 11.2A Password management
+
+#### CRD-01 — `POST /auth/change-password`
+
+**Headers** Customer, Staff, Manager or Admin (JSON write). **Applicable errors** `401 AUTH_INVALID_CREDENTIALS` for wrong `currentPassword`. `401 AUTH_TOKEN_EXPIRED` or `401 AUTH_SESSION_REVOKED` for expired/stale bearer token. `403 AUTH_FORBIDDEN` for a Google-only account without a local password. `422 VALIDATION_ERROR` for policy violations or `newPassword === currentPassword`. `429 RATE_LIMIT_EXCEEDED` on IP or `userId` throttling.
+
+```http
+POST /api/v1/auth/change-password HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <access token>
+
+{"currentPassword":"<current password>","newPassword":"<new strong password>"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+Set-Cookie: refresh_token=; Path=/api/v1/auth; HttpOnly; SameSite=Strict; Max-Age=0
+
+{"message":"Đổi mật khẩu thành công. Vui lòng đăng nhập lại."}
+```
+
+#### CRD-02 — `POST /auth/forgot-password`
+
+**Headers** Public (JSON write). **Applicable errors** `422 VALIDATION_ERROR` for malformed email or unknown fields. `429 RATE_LIMIT_EXCEEDED` with `Retry-After` when rolling 60-second, 5/hour email, or 20/hour IP limits are exceeded.
+
+```http
+POST /api/v1/auth/forgot-password HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+
+{"email":"an@example.test"}
+
+HTTP/1.1 202 Accepted
+Content-Type: application/json
+Cache-Control: no-store
+
+{"message":"Nếu địa chỉ email hợp lệ và đủ điều kiện, chúng tôi đã gửi liên kết đặt lại mật khẩu. Vui lòng kiểm tra hộp thư."}
+```
+
+#### CRD-03 — `POST /auth/reset-password`
+
+**Headers** Public (JSON write). **Applicable errors** `400 AUTH_VERIFICATION_INVALID` for invalid, expired, used, replaced, or stale-binding proof. `422 VALIDATION_ERROR` for password policy violations (preserving a valid proof unconsumed). `429 RATE_LIMIT_EXCEEDED` on IP throttling.
+
+```http
+POST /api/v1/auth/reset-password HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Content-Type: application/json
+
+{"token":"<one-time reset proof>","newPassword":"<new strong password>"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+Set-Cookie: refresh_token=; Path=/api/v1/auth; HttpOnly; SameSite=Strict; Max-Age=0
+
+{"message":"Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới."}
 ```
 
 ### 11.3 Admin configuration
@@ -2434,6 +2529,16 @@ Cache-Control: no-store
   "deliveryId": "00000000-0000-4000-8000-000000000015",
   "status": "queued"
 }
+```
+
+Example `password_reset` and `credential_change_notice` (`password_changed` / `password_reset`) payloads use the same `S2S-06` headers and `202` acknowledgement:
+
+```json
+{"deliveryId":"00000000-0000-4000-8000-000000000021","templateType":"password_reset","recipientEmail":"an@example.test","userId":"00000000-0000-4000-8000-000000000001","sendBefore":"2026-12-20T11:30:00Z","data":{"fullName":"An Nguyen","resetUrl":"https://cinema.example.test/reset-password#token=<one-time-proof>","expiresInMinutes":30}}
+```
+
+```json
+{"deliveryId":"00000000-0000-4000-8000-000000000022","templateType":"credential_change_notice","recipientEmail":"an@example.test","userId":"00000000-0000-4000-8000-000000000001","sendBefore":"2026-12-21T11:00:00Z","data":{"change":"password_changed","changedAt":"2026-12-20T11:00:00Z"}}
 ```
 
 #### S2S-07 — `GET /internal/notifications/jobs/{deliveryId}`

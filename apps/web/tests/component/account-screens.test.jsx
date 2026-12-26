@@ -16,6 +16,7 @@ import {
   AuthSessionProvider,
 } from "../../src/features/auth/auth-context.jsx";
 import { clearPendingEmailChangeProof } from "../../src/features/account/proof-store.js";
+import { useExpired } from "../../src/features/account/queries.js";
 import { createAppRoutes } from "../../src/routes/router.jsx";
 
 const CUSTOMER_USER = {
@@ -348,6 +349,59 @@ describe("SCR-ACC-01 & /account/confirm-email — Customer profile and dual-mail
       "/account/profile",
       "/account/profile",
     ]);
+  });
+
+  it("reschedules useExpired when setTimeout wakes 1ms before deadline (libuv timer jitter)", () => {
+    const startMs = 1_700_000_000_000;
+    const deadlineMs = startMs + 800;
+    let fakeNow = startMs;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
+
+    /** @type {Array<() => void>} */
+    const scheduled = [];
+    const setTimeoutSpy = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(
+        /** @type {any} */ (
+          (fn) => {
+            scheduled.push(fn);
+            return scheduled.length;
+          }
+        ),
+      );
+    const clearTimeoutSpy = vi
+      .spyOn(globalThis, "clearTimeout")
+      .mockImplementation(() => {});
+
+    function Probe({ expiresAt }) {
+      const expired = useExpired(expiresAt);
+      return <span data-testid="expired-state">{String(expired)}</span>;
+    }
+
+    try {
+      render(<Probe expiresAt={new Date(deadlineMs).toISOString()} />);
+      expect(screen.getByTestId("expired-state")).toHaveTextContent("false");
+      expect(scheduled).toHaveLength(1);
+
+      // Simulate libuv waking 1ms early (Date.now() === deadline - 1)
+      fakeNow = deadlineMs - 1;
+      act(() => {
+        scheduled.shift()?.();
+      });
+      expect(screen.getByTestId("expired-state")).toHaveTextContent("false");
+      expect(scheduled).toHaveLength(1);
+
+      // Next tick reaches deadline -> transitions to true
+      fakeNow = deadlineMs;
+      act(() => {
+        scheduled.shift()?.();
+      });
+      expect(screen.getByTestId("expired-state")).toHaveTextContent("true");
+    } finally {
+      nowSpy.mockRestore();
+      setTimeoutSpy.mockRestore();
+      clearTimeoutSpy.mockRestore();
+    }
   });
 
   it("keeps an uncertain email request locked until a fresh read shows progress", async () => {

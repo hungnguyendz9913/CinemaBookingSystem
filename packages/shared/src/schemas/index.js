@@ -131,12 +131,32 @@ export const loginRequestSchema = z.strictObject({
   password: loginPasswordSchema,
 });
 
+export const changePasswordRequestSchema = z
+  .strictObject({
+    currentPassword: loginPasswordSchema,
+    newPassword: setupPasswordSchema,
+  })
+  .refine((value) => value.newPassword !== value.currentPassword, {
+    message: "New password must be different from current password",
+    path: ["newPassword"],
+  });
+
+export const forgotPasswordRequestSchema = z.strictObject({
+  email: emailSchema,
+});
+
+export const resetPasswordRequestSchema = z.strictObject({
+  token: z.string().min(1).max(256),
+  newPassword: setupPasswordSchema,
+});
+
 export const authUserDtoSchema = z.object({
   id: z.uuid(),
   email: emailSchema,
   fullName: z.string().min(1).max(150),
   role: roleSchema,
   cinemaClusterId: z.uuid().nullable(),
+  hasLocalPassword: z.boolean(),
 });
 
 export const authMessageResponseSchema = z.object({
@@ -180,6 +200,7 @@ export {
   ticketEmailJobDataSchema,
   emailChangeConfirmationJobDataSchema,
   credentialChangeNoticeJobDataSchema,
+  passwordResetJobDataSchema,
   createNotificationJobRequestSchema,
   createNotificationJobResponseSchema,
   notificationJobStatusParamsSchema,

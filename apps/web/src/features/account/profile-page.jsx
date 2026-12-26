@@ -7,6 +7,7 @@ import {
   EyeOff,
   History,
   Info,
+  KeyRound,
   Mail,
   RefreshCw,
 } from "lucide-react";
@@ -30,6 +31,7 @@ import { Label } from "../../components/ui/label.jsx";
 import { Skeleton } from "../../components/ui/skeleton.jsx";
 import { Toast } from "../../components/ui/toast.jsx";
 import { useAuthSession } from "../auth/auth-context.jsx";
+import { ChangePasswordForm } from "../auth/change-password-form.jsx";
 import { patchAccountProfile, requestAccountEmailChange } from "./api.js";
 import {
   formatBookingShowtime,
@@ -160,6 +162,8 @@ function ProfileEditor() {
 
   const profileAlert = localProfileAlert ?? save.alert;
   const emailChangeAlert = localEmailAlert ?? retry.alert;
+  const canChangeLocalPassword =
+    Boolean(profile?.canChangeEmail) && user?.hasLocalPassword !== false;
 
   const {
     register,
@@ -875,6 +879,60 @@ function ProfileEditor() {
               </form>
             </div>
           )}
+        </Card>
+      )}
+
+      {profile && (
+        <Card className="space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="flex items-center gap-2 text-lg font-bold text-[var(--foreground)]">
+                <KeyRound
+                  aria-hidden="true"
+                  className="h-5 w-5 text-[var(--primary)]"
+                />
+                Đổi mật khẩu
+              </h2>
+              <p className="text-sm text-[var(--muted-foreground)]">
+                Sau khi đổi mật khẩu, toàn bộ phiên đăng nhập hiện tại sẽ kết
+                thúc để bảo vệ tài khoản.
+              </p>
+            </div>
+          </div>
+
+          <div className="border-t border-[var(--border-subtle)] pt-4">
+            {canChangeLocalPassword ? (
+              showEmailChangeForm ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--muted)] px-4 py-3 text-sm text-[var(--muted-foreground)]">
+                  <p>
+                    Hoàn tất hoặc hủy biểu mẫu đổi email trước khi cập nhật mật
+                    khẩu.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="compact"
+                    onClick={() => {
+                      emailForm.reset({ newEmail: "", currentPassword: "" });
+                      setEmailChangeAlert(null);
+                      setShowEmailChangeForm(false);
+                    }}
+                  >
+                    Chuyển sang đổi mật khẩu
+                  </Button>
+                </div>
+              ) : (
+                <ChangePasswordForm idPrefix="profile-change-password" />
+              )
+            ) : (
+              <Alert variant="info" title="Đăng nhập bằng Google">
+                <p>
+                  Tài khoản này đang sử dụng đăng nhập bằng Google và không hỗ
+                  trợ đổi mật khẩu trực tiếp.
+                </p>
+              </Alert>
+            )}
+          </div>
         </Card>
       )}
     </section>

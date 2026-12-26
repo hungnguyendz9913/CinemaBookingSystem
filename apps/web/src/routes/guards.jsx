@@ -67,7 +67,10 @@ export function RequireAuth({ allowedRoles = undefined, children = undefined } =
       return <RouteLoadingFallback />;
     }
     if (
-      (lastReason === "logout" || lastReason === "logout_failed") &&
+      (lastReason === "logout" ||
+        lastReason === "logout_failed" ||
+        lastReason === "password_changed" ||
+        lastReason === "password_reset") &&
       !preserveReturnTo
     ) {
       return <Navigate to="/sign-in" replace />;

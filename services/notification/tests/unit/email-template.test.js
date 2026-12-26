@@ -227,8 +227,8 @@ describe("Notification HTML escaping & email_verification template unit tests", 
     ).rejects.toThrow(/APP_ORIGIN/i);
   });
 
-  it("renders credential_change_notice with localized Asia/Ho_Chi_Minh timestamp and zero credential proofs", async () => {
-    const notice = await emailTemplate.renderNotificationTemplate({
+  it("renders credential_change_notice with localized Asia/Ho_Chi_Minh timestamp and zero credential proofs for email_changed, password_changed, and password_reset", async () => {
+    const emailNotice = await emailTemplate.renderNotificationTemplate({
       templateType: NOTIFICATION_TEMPLATE_TYPES.CREDENTIAL_CHANGE_NOTICE,
       appOrigin: APP_ORIGIN,
       data: {
@@ -237,15 +237,118 @@ describe("Notification HTML escaping & email_verification template unit tests", 
       },
     });
 
-    expect(notice.subject).toMatch(/thay đổi email|cập nhật email/i);
+    expect(emailNotice.subject).toMatch(/thay đổi email|cập nhật email/i);
     // 14:05 UTC -> 21:05 ICT
-    expect(notice.html).toContain("25/12/2026");
-    expect(notice.html).toContain("21:05");
-    expect(notice.text).toContain("25/12/2026");
-    expect(notice.text).toContain("21:05");
-    expect(notice.html).not.toContain("href=");
-    expect(notice.text).not.toContain("http://");
-    expect(notice.attachments ?? []).toHaveLength(0);
+    expect(emailNotice.html).toContain("25/12/2026");
+    expect(emailNotice.html).toContain("21:05");
+    expect(emailNotice.text).toContain("25/12/2026");
+    expect(emailNotice.text).toContain("21:05");
+    expect(emailNotice.html).not.toContain("href=");
+    expect(emailNotice.text).not.toContain("http://");
+    expect(emailNotice.attachments ?? []).toHaveLength(0);
+
+    const passwordChangedNotice = await emailTemplate.renderNotificationTemplate({
+      templateType: NOTIFICATION_TEMPLATE_TYPES.CREDENTIAL_CHANGE_NOTICE,
+      appOrigin: APP_ORIGIN,
+      data: {
+        change: "password_changed",
+        changedAt: "2026-12-25T14:05:00.000Z",
+      },
+    });
+    expect(passwordChangedNotice.subject).toMatch(/thay đổi mật khẩu|đổi mật khẩu/i);
+    expect(passwordChangedNotice.html).toMatch(/mật khẩu.*thay đổi/i);
+    expect(passwordChangedNotice.text).toMatch(/mật khẩu.*thay đổi/i);
+    expect(passwordChangedNotice.html).toContain("25/12/2026");
+    expect(passwordChangedNotice.html).toContain("21:05");
+    expect(passwordChangedNotice.html).not.toContain("href=");
+    expect(passwordChangedNotice.text).not.toContain("http://");
+    expect(passwordChangedNotice.attachments ?? []).toHaveLength(0);
+
+    const passwordResetNotice = await emailTemplate.renderNotificationTemplate({
+      templateType: NOTIFICATION_TEMPLATE_TYPES.CREDENTIAL_CHANGE_NOTICE,
+      appOrigin: APP_ORIGIN,
+      data: {
+        change: "password_reset",
+        changedAt: "2026-12-25T14:05:00.000Z",
+      },
+    });
+    expect(passwordResetNotice.subject).toMatch(/đặt lại mật khẩu/i);
+    expect(passwordResetNotice.html).toMatch(/đặt lại/i);
+    expect(passwordResetNotice.text).toMatch(/đặt lại/i);
+    expect(passwordResetNotice.html).toContain("25/12/2026");
+    expect(passwordResetNotice.html).toContain("21:05");
+    expect(passwordResetNotice.html).not.toContain("href=");
+    expect(passwordResetNotice.text).not.toContain("http://");
+    expect(passwordResetNotice.attachments ?? []).toHaveLength(0);
+  });
+
+  it("validates password_reset URLs against APP_ORIGIN, exact /reset-password path, zero query params, and non-empty fragment", () => {
+    expect(typeof emailTemplate.validatePasswordResetUrl).toBe("function");
+    expect(
+      emailTemplate.validatePasswordResetUrl(
+        "http://localhost:3000/reset-password#token=resetProof_123",
+        APP_ORIGIN,
+      ),
+    ).toBe("http://localhost:3000/reset-password#token=resetProof_123");
+
+    expect(() =>
+      emailTemplate.validatePasswordResetUrl(
+        "https://evil.example/reset-password#token=abc",
+        APP_ORIGIN,
+      ),
+    ).toThrow(/origin/i);
+    expect(() =>
+      emailTemplate.validatePasswordResetUrl(
+        "http://localhost:3000/verify-email#token=abc",
+        APP_ORIGIN,
+      ),
+    ).toThrow(/path/i);
+    expect(() =>
+      emailTemplate.validatePasswordResetUrl(
+        "http://localhost:3000/reset-password?token=abc#token=abc",
+        APP_ORIGIN,
+      ),
+    ).toThrow(/query/i);
+    expect(() =>
+      emailTemplate.validatePasswordResetUrl(
+        "http://localhost:3000/reset-password",
+        APP_ORIGIN,
+      ),
+    ).toThrow(/fragment/i);
+    expect(() =>
+      emailTemplate.validatePasswordResetUrl(
+        "http://localhost:3000/reset-password#",
+        APP_ORIGIN,
+      ),
+    ).toThrow(/fragment/i);
+  });
+
+  it("renders HTML-escaped Vietnamese password_reset email with 30-minute expiry copy, plain-text fallback, and zero attachments", async () => {
+    const rendered = await emailTemplate.renderNotificationTemplate({
+      templateType: NOTIFICATION_TEMPLATE_TYPES.PASSWORD_RESET,
+      appOrigin: APP_ORIGIN,
+      data: {
+        fullName: `Trần <script>alert("x")</script> & 'Bình'`,
+        resetUrl: "http://localhost:3000/reset-password#token=reset-proof-77",
+        expiresInMinutes: 30,
+      },
+    });
+
+    expect(rendered.subject).not.toMatch(/[\r\n]/);
+    expect(rendered.subject).toMatch(/đặt lại mật khẩu/i);
+    expect(rendered.html).not.toContain("<script>");
+    expect(rendered.html).toContain(
+      "Trần &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;Bình&#39;",
+    );
+    expect(rendered.html).toContain(
+      "http://localhost:3000/reset-password#token=reset-proof-77",
+    );
+    expect(rendered.html).toContain("30 phút");
+    expect(rendered.text).toContain(
+      "http://localhost:3000/reset-password#token=reset-proof-77",
+    );
+    expect(rendered.text).toContain("30 phút");
+    expect(rendered.attachments ?? []).toHaveLength(0);
   });
 
   it("exposes extensible TEMPLATE_RENDERERS registry and rejects unapproved template types cleanly", async () => {
@@ -255,11 +358,12 @@ describe("Notification HTML escaping & email_verification template unit tests", 
       "email_change_confirmation",
       "email_verification",
       "operational_invitation",
+      "password_reset",
       "ticket_e_tickets",
     ]);
     await expect(
       emailTemplate.renderNotificationTemplate({
-        templateType: "password_reset",
+        templateType: "unknown_template",
         appOrigin: APP_ORIGIN,
         data: {},
       }),

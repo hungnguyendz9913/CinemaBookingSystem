@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as sharedSchemas from "@cinema-booking-system/shared/schemas";
 import {
   authSessionResponseSchema,
   authUserDtoSchema,
@@ -107,15 +108,24 @@ describe("packages/shared Zod 4 schemas", () => {
     ).toBe(false);
   });
 
-  it("authUserDtoSchema and authSessionResponseSchema enforce allowlisted camelCase shape", () => {
+  it("authUserDtoSchema and authSessionResponseSchema enforce allowlisted camelCase shape with hasLocalPassword", () => {
     const dto = {
       id: "550e8400-e29b-41d4-a716-446655440000",
       email: "manager@cinema.vn",
       fullName: "Trần Quản Lý",
       role: "manager",
       cinemaClusterId: "660e8400-e29b-41d4-a716-446655440000",
+      hasLocalPassword: true,
     };
     expect(authUserDtoSchema.parse(dto)).toEqual(dto);
+
+    const googleOnlyDto = {
+      ...dto,
+      role: "customer",
+      cinemaClusterId: null,
+      hasLocalPassword: false,
+    };
+    expect(authUserDtoSchema.parse(googleOnlyDto).hasLocalPassword).toBe(false);
 
     const session = authSessionResponseSchema.parse({
       accessToken: "eyJhbGciOiJIUzI1NiJ9.payload.sig",
@@ -123,10 +133,112 @@ describe("packages/shared Zod 4 schemas", () => {
       user: { ...dto, cinemaClusterId: null, role: "admin" },
     });
     expect(session.expiresInSeconds).toBe(900);
+    expect(session.user.hasLocalPassword).toBe(true);
 
     expect(
       authUserDtoSchema.safeParse({ ...dto, role: "guest" }).success,
     ).toBe(false);
+    expect(
+      authUserDtoSchema.safeParse({
+        id: dto.id,
+        email: dto.email,
+        fullName: dto.fullName,
+        role: dto.role,
+        cinemaClusterId: dto.cinemaClusterId,
+      }).success,
+    ).toBe(false);
+  });
+
+  describe("changePasswordRequestSchema (CRD-01, D-05)", () => {
+    it("accepts valid currentPassword and newPassword and preserves untrimmed spaces", () => {
+      expect(sharedSchemas.changePasswordRequestSchema).toBeDefined();
+      const parsed = sharedSchemas.changePasswordRequestSchema.parse({
+        currentPassword: " oldPass ",
+        newPassword: "  newPass1  ",
+      });
+      expect(parsed).toEqual({
+        currentPassword: " oldPass ",
+        newPassword: "  newPass1  ",
+      });
+    });
+
+    it("accepts exact 8-byte and 72-byte UTF-8 Vietnamese passwords", () => {
+      expect(sharedSchemas.changePasswordRequestSchema).toBeDefined();
+      // "ế" is 3 UTF-8 bytes -> 2 * 3 + 2 = 8 bytes; 24 * 3 = 72 bytes
+      const minUtf8 = sharedSchemas.changePasswordRequestSchema.safeParse({
+        currentPassword: "OldPassword1!",
+        newPassword: "ếếab",
+      });
+      expect(minUtf8.success).toBe(true);
+
+      const maxUtf8 = sharedSchemas.changePasswordRequestSchema.safeParse({
+        currentPassword: "OldPassword1!",
+        newPassword: "ế".repeat(24),
+      });
+      expect(maxUtf8.success).toBe(true);
+    });
+
+    it("rejects newPassword shorter than 8 UTF-8 bytes", () => {
+      expect(sharedSchemas.changePasswordRequestSchema).toBeDefined();
+      const result = sharedSchemas.changePasswordRequestSchema.safeParse({
+        currentPassword: "OldPassword1!",
+        newPassword: "1234567",
+      });
+      expect(result.success).toBe(false);
+    });
+
+    it("rejects newPassword longer than 72 UTF-8 bytes", () => {
+      expect(sharedSchemas.changePasswordRequestSchema).toBeDefined();
+      const result = sharedSchemas.changePasswordRequestSchema.safeParse({
+        currentPassword: "OldPassword1!",
+        newPassword: "ế".repeat(25),
+      });
+      expect(result.success).toBe(false);
+    });
+
+    it("rejects empty currentPassword", () => {
+      expect(sharedSchemas.changePasswordRequestSchema).toBeDefined();
+      const result = sharedSchemas.changePasswordRequestSchema.safeParse({
+        currentPassword: "",
+        newPassword: "NewStrongPassword1!",
+      });
+      expect(result.success).toBe(false);
+    });
+
+    it("rejects currentPassword longer than 72 UTF-8 bytes", () => {
+      expect(sharedSchemas.changePasswordRequestSchema).toBeDefined();
+      const result = sharedSchemas.changePasswordRequestSchema.safeParse({
+        currentPassword: "a".repeat(73),
+        newPassword: "NewStrongPassword1!",
+      });
+      expect(result.success).toBe(false);
+    });
+
+    it("rejects newPassword identical to currentPassword on newPassword field", () => {
+      expect(sharedSchemas.changePasswordRequestSchema).toBeDefined();
+      const result = sharedSchemas.changePasswordRequestSchema.safeParse({
+        currentPassword: "SamePassword123!",
+        newPassword: "SamePassword123!",
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(
+          result.error.issues.some((issue) =>
+            issue.path.includes("newPassword"),
+          ),
+        ).toBe(true);
+      }
+    });
+
+    it("rejects unknown extra fields strictly", () => {
+      expect(sharedSchemas.changePasswordRequestSchema).toBeDefined();
+      const result = sharedSchemas.changePasswordRequestSchema.safeParse({
+        currentPassword: "OldPassword1!",
+        newPassword: "NewStrongPassword1!",
+        confirmPassword: "NewStrongPassword1!",
+      });
+      expect(result.success).toBe(false);
+    });
   });
 
   it("errorEnvelopeSchema validates uniform error payloads with optional details", () => {
@@ -176,7 +288,78 @@ describe("packages/shared Zod 4 schemas", () => {
     expect(
       createNotificationJobRequestSchema.safeParse({
         ...payload,
-        templateType: "password_reset",
+        templateType: "operational_invitation",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("forgotPasswordRequestSchema and resetPasswordRequestSchema validate CRD-02 and CRD-03 strictly", () => {
+    expect(sharedSchemas.forgotPasswordRequestSchema).toBeDefined();
+    expect(sharedSchemas.resetPasswordRequestSchema).toBeDefined();
+
+    // CRD-02: normalizes email, rejects malformed email & unknown fields
+    expect(
+      sharedSchemas.forgotPasswordRequestSchema.parse({
+        email: "  Customer@Cinema.Local  ",
+      }),
+    ).toEqual({ email: "customer@cinema.local" });
+    expect(
+      sharedSchemas.forgotPasswordRequestSchema.safeParse({
+        email: "not-an-email",
+      }).success,
+    ).toBe(false);
+    expect(
+      sharedSchemas.forgotPasswordRequestSchema.safeParse({
+        email: "customer@cinema.local",
+        role: "admin",
+      }).success,
+    ).toBe(false);
+
+    // CRD-03: accepts valid token (1..256) and untrimmed 8..72 UTF-8 byte newPassword
+    expect(
+      sharedSchemas.resetPasswordRequestSchema.parse({
+        token: "opaque-reset-token-123",
+        newPassword: "  ResetPass#2026  ",
+      }),
+    ).toEqual({
+      token: "opaque-reset-token-123",
+      newPassword: "  ResetPass#2026  ",
+    });
+
+    // Rejects empty token and token > 256 chars
+    expect(
+      sharedSchemas.resetPasswordRequestSchema.safeParse({
+        token: "",
+        newPassword: "ValidPassword1!",
+      }).success,
+    ).toBe(false);
+    expect(
+      sharedSchemas.resetPasswordRequestSchema.safeParse({
+        token: "t".repeat(257),
+        newPassword: "ValidPassword1!",
+      }).success,
+    ).toBe(false);
+
+    // Rejects newPassword < 8 bytes and > 72 UTF-8 bytes
+    expect(
+      sharedSchemas.resetPasswordRequestSchema.safeParse({
+        token: "valid-token",
+        newPassword: "short7",
+      }).success,
+    ).toBe(false);
+    expect(
+      sharedSchemas.resetPasswordRequestSchema.safeParse({
+        token: "valid-token",
+        newPassword: "ă".repeat(37), // 74 UTF-8 bytes
+      }).success,
+    ).toBe(false);
+
+    // Rejects unknown fields
+    expect(
+      sharedSchemas.resetPasswordRequestSchema.safeParse({
+        token: "valid-token",
+        newPassword: "ValidPassword1!",
+        confirmPassword: "ValidPassword1!",
       }).success,
     ).toBe(false);
   });
