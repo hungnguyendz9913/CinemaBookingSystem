@@ -4,7 +4,7 @@
 
 ## 1. Scope and sources
 
-This document covers the 24 screens listed in issue #22 and the approved user administration and Staff/Manager activation flows from [issue #39](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/39). Core owns the browser API.
+This document covers the 24 screens listed in issue #22, the approved user administration and Staff/Manager activation flows from [issue #39](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/39), and the proposed business reporting endpoints from [issue #47](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/47). Core owns the browser API.
 Payment owns payment attempts, provider evidence and compensation execution.
 Notification owns email submission. The browser reaches Payment outcomes and
 ticket status through Core. Services communicate through authenticated interfaces
@@ -23,11 +23,15 @@ and Customer Google sign-in and explicit account linking (`OAU-00`–`OAU-03`,
 extended in Issue #75 / `EXT-04` via OpenSpec `google-oauth-and-linking`) are
 specified in [§4.5](#45-google-oauth-sign-in-and-account-linking-ext-04) along
 with the additive `Profile.googleAccount` status in [§4.2](#42-customer-account).
-Reports and the LLM assistant remain separate contracts. This document includes the
+The LLM assistant remains a separate contract. This document includes the
 interfaces that the scoped screens use to enter or recover from those adjacent
 flows. Configuration of providers and implementation belong to their respective work.
 The [#44 supplement](#66-booking-lookup-ticket-detail-and-cancellation-44)
-records the approved self-service booking contracts for implementation.
+records the approved self-service booking contracts,
+[§5.7](#57-audience-list-and-qr-check-in-45) records the approved #45 check-in
+contracts (`OPS-10`, `OPS-11`), and
+[§5.8](#58-business-reports-and-statistics-47) records the proposed Manager/Admin
+reporting contracts (`OPS-12`, `OPS-13`) pending review.
 
 | Source | Application |
 | --- | --- |
@@ -208,6 +212,7 @@ the boundary described in §9. [Screen specification](screen-specification.md#9-
 | `SCR-OPS-04` | `UC-22/05`, `FR-17`, `BR-43–50/68/71/92`, `DEC-07` | `OPS-10/11` plus `OPS-03` for selected showtime header |
 | `SCR-OPS-05` | `UC-20`, `FR-15`, `BR-75/76/92` | `OPS-07` plus `OPS-01` and Admin `ADM-01` for filter options |
 | `SCR-OPS-06` | `UC-20`, `FR-15`, `BR-38–42/93` | `OPS-08/09` plus `OPS-03` for related showtime |
+| `SCR-OPS-07` | `UC-23`, `FR-18`, `BR-89/90/92/94–97/106` | `OPS-12/13` |
 | `SCR-BKG-01` | `UC-10`, `FR-03–05`, `BR-01–17/56/61/62/85–88` | `BKG-01/02/04`, seat WebSocket |
 | `SCR-BKG-02` | `UC-11`, `FR-05`, `BR-21–24/84/108` | `BKG-03/04/05` |
 | `SCR-BKG-03` | `UC-11`, `FR-05/06`, `BR-23/73/74/81–84/108` | `BKG-04/05/06` |
@@ -726,6 +731,43 @@ CheckInResult = {
   - Evaluate `showtimes.status === "on_sale"` and PostgreSQL `clock_timestamp() < showtimes.scheduled_start` under lock (`409 SHOWTIME_CLOSED` if false). Reject cancelled tickets or non-confirmed bookings with `409 TICKET_CANCELLED`. Reject already `checked_in` tickets (with a new `Idempotency-Key`) with `409 TICKET_ALREADY_CHECKED_IN` and safe `ErrorEnvelope.details` entries (`checkedInAt`, `checkedInBy`, `seatLabels`) when available; never return `200` for a duplicate scan with a fresh key.
   - On admission (`replayed: false`), update `tickets.status` to `checked_in`, insert one `check_ins` row (`ticket_id UNIQUE`, `showtime_id`, `checked_in_by`, `checked_in_at`), and persist the `200` response in `check_in_replays`. The parent booking stays `confirmed` and its seats stay `booked`. Check-in has no undo operation.
 
+### 5.8 Business reports and statistics (#47)
+
+Aligned with `FR-18`, `UC-23`, `BR-89`–`BR-90`, `BR-92`, `BR-94`–`BR-97`, `BR-106`, `DEC-08`, `SCR-OPS-07`, [System Architecture §6.5](system-architecture.md#65-operational-report-calculation), and [Database Design §5.3](database-design.md#53-performance-considerations-required-perf-01-perf-06-perf-07-ext-05). The reporting identifiers `OPS-12` and `OPS-13` are proposed for review under #47. Use §§2–2.1 for common error envelopes, UUIDs, `YYYY-MM-DD` dates, integer VND, bearer authorization, and `Cache-Control: no-store`.
+
+```text
+ReportGroupBy = enum(movie, cinema, date, cinema_movie)
+ReportCinemaRef = {id: Id, name: string, status: CatalogStatus}
+ReportMovieRef = {id: Id, title: string, status: CatalogStatus}
+ReportScope = {role: enum(manager, admin), isSystemWide: boolean, cinema: Nullable<ReportCinemaRef>}
+ReportFilters = {dateFrom: Date, dateTo: Date, timezone: "Asia/Ho_Chi_Minh",
+                 movieId: Nullable<Id>, cinemaId: Nullable<Id>, groupBy: ReportGroupBy}
+ReportMetrics = {showtimeCount: integer, grossRevenueVnd: integer, completedRefundsVnd: integer,
+                 pendingRefundsVnd: integer, netRevenueVnd: integer, netTicketsSold: integer,
+                 bookedPhysicalSeats: integer, sellablePhysicalSeats: integer,
+                 occupancyPercent: Nullable<number>}
+ReportBreakdownRow = ReportMetrics + {key: string, label: string, date: Nullable<Date>,
+                                      movie: Nullable<ReportMovieRef>,
+                                      cinema: Nullable<ReportCinemaRef>}
+ReportResponse = {filters: ReportFilters, scope: ReportScope, totals: ReportMetrics,
+                  breakdown: Page<ReportBreakdownRow>}
+ReportFilterOptions = {scope: ReportScope, cinemas: Page<ReportCinemaRef>, movies: Page<ReportMovieRef>}
+```
+
+| ID | Operation | Access and request | Success response | Validation and notes |
+| --- | --- | --- | --- | --- |
+| `OPS-12` | `GET /operations/reports` | Manager or Admin. Query: required `dateFrom: Date`, `dateTo: Date`; optional `movieId: Id`, `cinemaId: Id`, `groupBy: ReportGroupBy` (default `movie`), `page: integer` (default `1`), `pageSize: integer` (default `20`, max `100`). | `200 ReportResponse` | Inclusive local showtime calendar range in `Asia/Ho_Chi_Minh` evaluated as half-open `[dateFrom 00:00+07, (dateTo + 1 day) 00:00+07)`. Includes `on_sale`, `started`, and `completed` showtimes (excluding `draft`). |
+| `OPS-13` | `GET /operations/reports/options` | Manager or Admin. Query: optional `cinemaId: Id`, `q: string` (1–100 chars), `page: integer` (default `1`), `pageSize: integer` (default `20`, max `100`). | `200 ReportFilterOptions` | Returns the caller's authorized scope plus paginated selectable cinemas (`Page<ReportCinemaRef>`) and movies (`Page<ReportMovieRef>`) using `page`/`pageSize` with independent `totalItems` (`PERF-01`, including archived records with historical scope under `BR-106`). Manager receives only their assigned cluster (`totalItems: 1`, empty `items` on `page > 1`) and only movies that have at least one qualifying (`on_sale`, `started`, `completed`) showtime in that cluster; passing a foreign `cinemaId` returns `404 RESOURCE_NOT_FOUND`. Admin receives all clusters and all movies (or movies with qualifying showtimes in `cinemaId` when supplied). |
+
+- **Authorization and cinema scoping (`BR-89`–`BR-90`, `BR-92`, `SEC-03`, `AVS-07`):** Guests receive `401`; Customers and Staff receive `403 AUTH_FORBIDDEN`. `cinemaId` identifies a `Cinema Cluster` via `screening_rooms.cinema_cluster_id`. For Manager, Core derives the cluster strictly from the live session record before reading or aggregating data. If a Manager explicitly passes a `cinemaId` other than their assigned cluster, Core returns `404 RESOURCE_NOT_FOUND` without disclosing the foreign cluster. Admin may query all clusters or filter by any valid `cinemaId`.
+- **Consistent calculation (`BR-94`–`BR-97`, `DEC-08`):** Core runs `OPS-12` inside a single consistent `core_db` snapshot (`REPEATABLE READ READ ONLY`) and aggregates bookings/refunds, tickets, and physical seat rows independently per showtime before joining so totals are never multiplied.
+  - `grossRevenueVnd`: sum of locked `bookings.total_amount_vnd` (tickets + concessions) for ever-confirmed bookings (`confirmed_at IS NOT NULL`) in scoped showtimes, retaining later cancellations.
+  - `completedRefundsVnd` / `pendingRefundsVnd`: sum of `collected_amount_vnd` from the single confirming `booking_payments` attempt (`booking_payments.payment_id = bookings.confirming_payment_id`) for cancelled bookings with `refund_status = 'completed'` or `'required'`, respectively. Unused-payment reversals (`late_payment`, `duplicate_payment`, `amount_mismatch`) are excluded from gross revenue, refunds, and net revenue.
+  - `netRevenueVnd`: `grossRevenueVnd - completedRefundsVnd` (pending refunds are displayed separately until verified completion).
+  - `netTicketsSold`: count of `tickets` in `valid` or `checked_in` state (1 Couple `SeatSelection` = 1 Ticket; `cancelled` = 0).
+  - `bookedPhysicalSeats` / `sellablePhysicalSeats` / `occupancyPercent`: count of `booked` versus all instantiated sellable `showtime_seats` rows (1 sold Couple pair = 2 physical seats; held seats count only toward capacity; cancelled sales leave the numerator once seats release). Sum seat counts across showtimes before dividing, then round to at most 2 decimal places. Return `null` when `sellablePhysicalSeats === 0` and `0` when `sellablePhysicalSeats > 0` and `bookedPhysicalSeats === 0`.
+- **Grouping, pagination and validation:** `totals` always spans the entire matching authorized showtime cohort regardless of `page`/`pageSize`. `breakdown` is deterministically ordered (`date ASC` for `date`; `netRevenueVnd DESC, grossRevenueVnd DESC, label ASC, key ASC` for `movie`, `cinema`, and `cinema_movie`). Reject missing/malformed calendar dates, `dateTo < dateFrom`, invalid UUIDs, unsupported `groupBy`, `pageSize > 100`, or unknown query keys with `422 VALIDATION_ERROR`.
+
 ## 6. Core reservation, checkout and booking result
 
 ### 6.1 Data shapes
@@ -1225,14 +1267,15 @@ Count each method/path pair once even when several screens or roles reuse it.
 | Core browser API — Google OAuth and linking (`OAU-00`–`OAU-03`, #75) | 4 |
 | Core browser API — Admin | 29 |
 | Core browser API — Showtime operations | 6 |
+| Core browser API — Business reports (#47) | 2 |
 | Core browser API — Reservations, checkout and result | 8 |
 | Core browser API — Booking lookup, detail and cancellation (#44) | 5 |
 | Core browser API — Operational booking management (#46) | 3 |
 | Core browser API — Audience list and QR check-in (#45) | 2 |
-| **Core browser API subtotal** | **70** |
+| **Core browser API subtotal** | **72** |
 | Private HTTP — Payment (4), Core (1), Notification (2) | 7 |
 | External HTTP inbound — Payment VNPAY IPN | 1 |
-| **HTTP inventory total** | **78** |
+| **HTTP inventory total** | **80** |
 
 The Core seat feed adds one WebSocket interface. The inherited Notification job
 intake is counted once because this contract extends it. The six reused #20
@@ -3033,3 +3076,41 @@ Idempotency-Key: 00000000-0000-4000-8000-000000000041
 ```
 
 Replaying the same `Idempotency-Key` and `qrPayload` after an uncertain response returns `200 OK` with `"replayed": true`. Reusing that key with a different `qrPayload` returns `409 IDEMPOTENCY_CONFLICT`. Scanning an already-admitted ticket with a new key returns `409 TICKET_ALREADY_CHECKED_IN` with `ErrorEnvelope.details` (`checkedInAt`, `checkedInBy`, `seatLabels`). An unknown QR returns `422 TICKET_INVALID`; a ticket from another showtime returns `409 TICKET_WRONG_SHOWTIME`; a cancelled ticket returns `409 TICKET_CANCELLED`; a closed or past-cutoff showtime returns `409 SHOWTIME_CLOSED`.
+
+### 11.12 Business reports and statistics examples (#47)
+
+#### OPS-12 — `GET /operations/reports`
+
+**Headers** Manager or Admin (`Authorization: Bearer <access-token>`). **Applicable errors** `401` on invalid/revoked session, `403 AUTH_FORBIDDEN` for Customer or Staff, `404 RESOURCE_NOT_FOUND` when a Manager requests a `cinemaId` outside their assigned cluster, `422 VALIDATION_ERROR` for missing/malformed dates, `dateTo < dateFrom`, unknown query keys, or `pageSize > 100`.
+
+```http
+GET /api/v1/operations/reports?dateFrom=2026-12-01&dateTo=2026-12-20&groupBy=movie&page=1&pageSize=20 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <manager access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"filters":{"dateFrom":"2026-12-01","dateTo":"2026-12-20","timezone":"Asia/Ho_Chi_Minh","movieId":null,"cinemaId":"11111111-1111-4111-8111-111111111111","groupBy":"movie"},"scope":{"role":"manager","isSystemWide":false,"cinema":{"id":"11111111-1111-4111-8111-111111111111","name":"Cinema Quận 1","status":"active"}},"totals":{"showtimeCount":2,"grossRevenueVnd":300000,"completedRefundsVnd":100000,"pendingRefundsVnd":0,"netRevenueVnd":200000,"netTicketsSold":1,"bookedPhysicalSeats":2,"sellablePhysicalSeats":30,"occupancyPercent":6.67},"breakdown":{"items":[{"key":"cccc1111-1111-4111-8111-111111111111","label":"Dòng Sông Ký Ức","date":null,"movie":{"id":"cccc1111-1111-4111-8111-111111111111","title":"Dòng Sông Ký Ức","status":"active"},"cinema":null,"showtimeCount":2,"grossRevenueVnd":300000,"completedRefundsVnd":100000,"pendingRefundsVnd":0,"netRevenueVnd":200000,"netTicketsSold":1,"bookedPhysicalSeats":2,"sellablePhysicalSeats":30,"occupancyPercent":6.67}],"page":1,"pageSize":20,"totalItems":1}}
+```
+
+When no qualifying showtimes match (`sellablePhysicalSeats: 0`), `totals.occupancyPercent` is `null` and `breakdown.items` is `[]`.
+
+#### OPS-13 — `GET /operations/reports/options`
+
+**Headers** Manager or Admin (`Authorization: Bearer <access-token>`). **Scope & Pagination (`PERF-01`)** Both `cinemas` and `movies` are paginated with `page` (default `1`) and `pageSize` (default `20`, max `100`) and separate `totalItems`. Manager receives only their assigned cinema cluster in `cinemas` (`totalItems: 1`, empty on `page > 1`) and only movies with at least one qualifying (`on_sale`, `started`, `completed`) showtime in that cluster (retaining archived historical records per `BR-106`); Admin receives all clusters and all catalog movies (or cluster-scoped movies when `cinemaId` is supplied). **Applicable errors** `401`, `403 AUTH_FORBIDDEN` for Customer or Staff, `404 RESOURCE_NOT_FOUND` for Manager requesting a foreign `cinemaId` or Admin requesting a nonexistent `cinemaId`, `422 VALIDATION_ERROR` for invalid query parameters or pagination bounds.
+
+```http
+GET /api/v1/operations/reports/options?page=1&pageSize=20 HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+Authorization: Bearer <manager access token>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"scope":{"role":"manager","isSystemWide":false,"cinema":{"id":"11111111-1111-4111-8111-111111111111","name":"Cinema Quận 1","status":"active"}},"cinemas":{"items":[{"id":"11111111-1111-4111-8111-111111111111","name":"Cinema Quận 1","status":"active"}],"page":1,"pageSize":20,"totalItems":1},"movies":{"items":[{"id":"cccc1111-1111-4111-8111-111111111111","title":"Dòng Sông Ký Ức","status":"active"}],"page":1,"pageSize":20,"totalItems":1}}
+```
