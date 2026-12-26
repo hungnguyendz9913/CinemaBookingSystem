@@ -238,3 +238,119 @@ export const adminMovieListQuerySchema = createListQuerySchema({
   genreId: z.uuid().optional(),
   status: catalogStatusSchema.optional(),
 });
+
+/** @type {readonly ["image/jpeg", "image/png", "image/webp"]} */
+export const POSTER_UPLOAD_ALLOWED_MIME_TYPES = Object.freeze([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+
+/** @type {readonly ["jpg", "png", "webp"]} */
+export const POSTER_UPLOAD_ALLOWED_FORMATS = Object.freeze([
+  "jpg",
+  "png",
+  "webp",
+]);
+
+export const POSTER_UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+
+export const POSTER_UPLOAD_TARGET_DIMENSIONS = Object.freeze({
+  width: 800,
+  height: 1200,
+});
+
+export const DEFAULT_CLOUDINARY_POSTER_PRESET = "cinema_posters";
+export const DEFAULT_CLOUDINARY_POSTER_FOLDER = "cinema/posters";
+
+/** @type {Readonly<Record<string, readonly string[]>>} */
+const POSTER_MIME_TO_EXTENSIONS = Object.freeze({
+  "image/jpeg": [".jpg", ".jpeg"],
+  "image/png": [".png"],
+  "image/webp": [".webp"],
+});
+
+const CLOUDINARY_CLOUD_NAME_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
+const CLOUDINARY_PRESET_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
+const CLOUDINARY_FOLDER_PATTERN = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
+const SHA1_HEX_PATTERN = /^[a-f0-9]{40}$/;
+
+/**
+ * Validate a local poster image file before requesting a Cloudinary upload signature (#83).
+ * @param {{ name?: unknown, type?: unknown, size?: unknown } | null | undefined} file
+ * @returns {{ valid: true } | { valid: false, code: "INVALID_TYPE" | "FILE_EMPTY" | "FILE_TOO_LARGE" }}
+ */
+export function validatePosterUploadFile(file) {
+  if (!file || typeof file !== "object") {
+    return { valid: false, code: "INVALID_TYPE" };
+  }
+
+  const mime = typeof file.type === "string" ? file.type.trim().toLowerCase() : "";
+  const allowedExtensions = POSTER_MIME_TO_EXTENSIONS[mime];
+  if (!allowedExtensions) {
+    return { valid: false, code: "INVALID_TYPE" };
+  }
+
+  const name = typeof file.name === "string" ? file.name.trim().toLowerCase() : "";
+  const hasMatchingExtension = allowedExtensions.some((ext) => name.endsWith(ext));
+  if (!hasMatchingExtension) {
+    return { valid: false, code: "INVALID_TYPE" };
+  }
+
+  const size = file.size;
+  if (typeof size !== "number" || !Number.isFinite(size) || size <= 0) {
+    return { valid: false, code: "FILE_EMPTY" };
+  }
+
+  if (size > POSTER_UPLOAD_MAX_BYTES) {
+    return { valid: false, code: "FILE_TOO_LARGE" };
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Signed Cloudinary poster upload response schema (`ADM-16B`, #83).
+ */
+export const posterUploadSignatureResponseSchema = z
+  .strictObject({
+    uploadUrl: z.string().min(1).max(300),
+    cloudName: z.string().regex(CLOUDINARY_CLOUD_NAME_PATTERN),
+    apiKey: z.string().trim().min(1).max(128),
+    timestamp: z.number().int().positive(),
+    signature: z.string().regex(SHA1_HEX_PATTERN),
+    uploadPreset: z.string().regex(CLOUDINARY_PRESET_PATTERN),
+    folder: z.string().min(1).max(200).regex(CLOUDINARY_FOLDER_PATTERN),
+    allowedFormats: z.array(z.enum(POSTER_UPLOAD_ALLOWED_FORMATS)).min(1),
+  })
+  .superRefine((data, ctx) => {
+    let parsed;
+    try {
+      parsed = new URL(data.uploadUrl);
+    } catch {
+      ctx.addIssue({
+        code: "custom",
+        path: ["uploadUrl"],
+        message: "uploadUrl must be a valid HTTPS Cloudinary upload URL",
+      });
+      return;
+    }
+
+    const expectedPath = `/v1_1/${data.cloudName}/image/upload`;
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.hostname !== "api.cloudinary.com" ||
+      parsed.port !== "" ||
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      parsed.search !== "" ||
+      parsed.hash !== "" ||
+      parsed.pathname !== expectedPath
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["uploadUrl"],
+        message: "uploadUrl must target https://api.cloudinary.com/v1_1/<cloudName>/image/upload",
+      });
+    }
+  });
