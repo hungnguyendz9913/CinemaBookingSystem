@@ -3,6 +3,24 @@
  * Never writes proofs to Web Storage (`localStorage`/`sessionStorage`), cookies, or URL query strings.
  */
 
+/**
+ * Auth session-end reasons that must clear any held email-change proof from RAM
+ * when an authenticated session terminates (`BR-111`, `AUTH-08`, `AUTH-12`).
+ */
+export const EMAIL_CHANGE_PROOF_CLEARING_REASONS = Object.freeze(
+  new Set([
+    "logout",
+    "logout_failed",
+    "session_revoked",
+    "auth_session_revoked",
+    "token_reused",
+    "auth_token_reused",
+    "password_changed",
+    "password_reset",
+    "email_changed",
+  ]),
+);
+
 /** @type {string | null} */
 let pendingEmailChangeProof = null;
 

@@ -146,6 +146,13 @@ describe("Customer account helpers & RAM-only proof store (DEV-03-01, QA-01)", (
     );
     expect(invalidProof.message).toMatch(/không hợp lệ/i);
 
+    const malformedProof = mapAccountApiError(
+      { status: 422, code: ERROR_CODES.VALIDATION_ERROR },
+      "email-confirm",
+    );
+    expect(malformedProof.title).toMatch(/liên kết xác nhận không hợp lệ/i);
+    expect(malformedProof.message).toMatch(/không hợp lệ/i);
+
     const unknownNet = mapAccountApiError(
       { status: 0, code: "NETWORK_ERROR" },
       "profile-save",

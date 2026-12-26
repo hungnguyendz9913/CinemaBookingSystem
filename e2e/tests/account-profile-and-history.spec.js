@@ -11,6 +11,58 @@ import {
 } from "./helpers/account-mailpit.js";
 import { waitForVerificationEmail } from "./helpers/mailpit.js";
 
+/**
+ * Register a fresh Customer, verify via Mailpit, sign in, and initiate a dual-mailbox email change.
+ * @param {import("@playwright/test").Page} page
+ * @param {string} tag
+ */
+async function registerAndStartEmailChange(page, tag) {
+  const uniqueId = `${tag}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+  const oldEmail = `e2e.acc.old.${uniqueId}@example.com`;
+  const newEmail = `e2e.acc.new.${uniqueId}@example.com`;
+  const password = "AccountE2ePassword!2026";
+
+  await page.goto("/register");
+  await page.getByLabel(/họ tên/i).fill("Khách Hàng Thử Nghiệm");
+  await page.getByLabel(/email/i).fill(oldEmail);
+  await page.getByRole("button", { name: /^đăng ký$/i }).click();
+  await expect(page.getByRole("status")).toContainText(/kiểm tra email/i);
+
+  const verifyMail = await waitForVerificationEmail({
+    recipientEmail: oldEmail,
+  });
+  await page.goto(verifyMail.verificationUrl);
+  await page.getByLabel(/^mật khẩu mới/i).fill(password);
+  await page.getByLabel(/xác nhận mật khẩu/i).fill(password);
+  await page.getByRole("button", { name: /kích hoạt tài khoản/i }).click();
+  await expect(page.getByRole("status")).toContainText(/xác thực thành công/i);
+
+  await signInViaUi(page, { email: oldEmail, password });
+  await expect(page).toHaveURL(/\/$/);
+
+  await page.goto("/account/profile");
+  await page.getByRole("button", { name: /đổi email/i }).click();
+  await page.getByLabel(/email mới/i).fill(newEmail);
+  await page.getByLabel(/mật khẩu hiện tại/i).fill(password);
+  await page.getByRole("button", { name: /gửi liên kết xác nhận/i }).click();
+  await expect(
+    page.getByText(/đang chờ xác nhận cả hai hộp thư/i),
+  ).toBeVisible();
+
+  const [currentMail, proposedMail] = await Promise.all([
+    waitForEmailChangeConfirmationEmail({ recipientEmail: oldEmail }),
+    waitForEmailChangeConfirmationEmail({ recipientEmail: newEmail }),
+  ]);
+
+  return {
+    oldEmail,
+    newEmail,
+    password,
+    currentParsed: new URL(currentMail.confirmationUrl),
+    proposedParsed: new URL(proposedMail.confirmationUrl),
+  };
+}
+
 test.describe("Customer Profile, Dual-Mailbox Email Change & Booking History (DEV-03-01, UC-09)", () => {
   test("SCR-ACC-02: demo Customer sees owned seeded bookings, filters by status/date without bookingCode, and stays overflow-free at 1280/768/360px", async ({
     page,
@@ -346,5 +398,198 @@ test.describe("Customer Profile, Dual-Mailbox Email Change & Booking History (DE
     // 7. Original tab's old session is revoked on reload
     await page.goto("/account/profile");
     await expect(page).toHaveURL(/\/sign-in\?returnTo=%2Faccount%2Fprofile$/);
+  });
+
+  for (const order of [
+    {
+      name: "current → proposed",
+      firstKey: "currentParsed",
+      secondKey: "proposedParsed",
+      confirmedBadge: /Hộp thư hiện tại: Đã xác nhận/i,
+      waitingBadge: /Hộp thư mới: Chờ xác nhận/i,
+    },
+    {
+      name: "proposed → current",
+      firstKey: "proposedParsed",
+      secondKey: "currentParsed",
+      confirmedBadge: /Hộp thư mới: Đã xác nhận/i,
+      waitingBadge: /Hộp thư hiện tại: Chờ xác nhận/i,
+    },
+  ]) {
+    test(`FIX-ACCOUNT-01 (${order.name}): preserves unused second-mailbox proof after network failure before Core and completes on retry without reopening email`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const ctx = await registerAndStartEmailChange(
+        page,
+        order.firstKey === "currentParsed" ? "fix86-cp" : "fix86-pc",
+      );
+      const firstLink = ctx[order.firstKey];
+      const secondLink = ctx[order.secondKey];
+
+      // 1. Confirm first mailbox cleanly
+      await page.goto(`${firstLink.pathname}${firstLink.hash}`);
+      await expect(page).not.toHaveURL(/#proof=/);
+      await page.getByRole("button", { name: /xác nhận đổi email/i }).click();
+      await expect(
+        page.getByRole("heading", { name: /đã xác nhận 1 trong 2 hộp thư/i }),
+      ).toBeVisible();
+
+      // 2. Open second mailbox link and abort its first POST before reaching Core
+      await page.goto(`${secondLink.pathname}${secondLink.hash}`);
+      await expect(page).not.toHaveURL(/#proof=/);
+      await expectEmptyWebStorage(page);
+
+      const confirmUrl = "**/api/v1/account/email-changes/confirm";
+      let abortedFirst = false;
+      await page.route(confirmUrl, async (route) => {
+        if (route.request().method() === "POST" && !abortedFirst) {
+          abortedFirst = true;
+          await route.abort("failed");
+          return;
+        }
+        await route.continue();
+      });
+
+      await page.getByRole("button", { name: /xác nhận đổi email/i }).click();
+      const checkBtn = page.getByRole("button", {
+        name: /kiểm tra trạng thái mới nhất/i,
+      });
+      await expect(checkBtn).toBeVisible();
+      expect(abortedFirst).toBe(true);
+
+      // 3. Reconcile via real ACC-01 -> unused proof stays in RAM and confirm CTA returns
+      await checkBtn.click();
+      await expect(page.getByText(order.confirmedBadge)).toBeVisible();
+      await expect(page.getByText(order.waitingBadge)).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: /đổi email thành công/i }),
+      ).toHaveCount(0);
+      await expectEmptyWebStorage(page);
+
+      const retryConfirmBtn = page.getByRole("button", {
+        name: /xác nhận đổi email/i,
+      });
+      await expect(retryConfirmBtn).toBeEnabled();
+
+      // Responsive overflow verification on reconciled recovery state
+      for (const width of [768, 360, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await expectNoHorizontalOverflow(page);
+      }
+
+      // 4. Retry directly without reopening email -> real Core completes & revokes sessions
+      await page.unroute(confirmUrl);
+      await retryConfirmBtn.click();
+      await expect(
+        page.getByRole("heading", { name: /đổi email thành công/i }),
+      ).toBeVisible();
+      await expectEmptyWebStorage(page);
+
+      // 5. Reauthenticate with new email (old email rejected)
+      await page
+        .getByRole("link", { name: /đăng nhập bằng email mới/i })
+        .click();
+      await expect(page).toHaveURL(/\/sign-in$/);
+      await page.getByRole("textbox", { name: /^email/i }).fill(ctx.oldEmail);
+      await page.getByLabel(/^mật khẩu/i).fill(ctx.password);
+      await page.getByRole("button", { name: /^đăng nhập$/i }).click();
+      await expect(page.getByRole("alert")).toContainText(
+        /không thể đăng nhập/i,
+      );
+
+      await page.getByRole("textbox", { name: /^email/i }).fill(ctx.newEmail);
+      await page.getByLabel(/^mật khẩu/i).fill(ctx.password);
+      await page.getByRole("button", { name: /^đăng nhập$/i }).click();
+      await expect(page).toHaveURL(/\/$/);
+      await page.goto("/account/profile");
+      await expect(page.getByLabel(/^email$/i)).toHaveValue(ctx.newEmail);
+    });
+  }
+
+  test("FIX-ACCOUNT-01 (lost responses after Core consumption): handles consumed first-mailbox proof and completed second-mailbox revocation safely without claiming completion", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const ctx = await registerAndStartEmailChange(page, "fix86-lost");
+    const confirmUrl = "**/api/v1/account/email-changes/confirm";
+
+    // Part A: Core consumes first-mailbox proof (200 pending), then response is lost
+    await page.goto(`${ctx.currentParsed.pathname}${ctx.currentParsed.hash}`);
+    await expect(page).not.toHaveURL(/#proof=/);
+
+    let droppedFirst = false;
+    await page.route(confirmUrl, async (route) => {
+      if (route.request().method() === "POST" && !droppedFirst) {
+        droppedFirst = true;
+        const response = await route.fetch();
+        expect(response.status()).toBe(200);
+        await route.abort("failed");
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.getByRole("button", { name: /xác nhận đổi email/i }).click();
+    const checkFirst = page.getByRole("button", {
+      name: /kiểm tra trạng thái mới nhất/i,
+    });
+    await expect(checkFirst).toBeVisible();
+    await checkFirst.click();
+
+    await expect(page.getByText(/Hộp thư hiện tại: Đã xác nhận/i)).toBeVisible();
+    await expect(page.getByText(/Hộp thư mới: Chờ xác nhận/i)).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /đổi email thành công/i }),
+    ).toHaveCount(0);
+
+    // Retrying the already-consumed first proof is safely rejected by Core (422) without breaking the pending request
+    await page.unroute(confirmUrl);
+    await page.getByRole("button", { name: /xác nhận đổi email/i }).click();
+    await expect(
+      page.getByRole("heading", { name: /liên kết xác nhận không hợp lệ/i }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /đổi email thành công/i }),
+    ).toHaveCount(0);
+
+    // Part B: Core consumes second-mailbox proof (200 completed + revokes session), then response is lost
+    await page.goto(`${ctx.proposedParsed.pathname}${ctx.proposedParsed.hash}`);
+    await expect(page).not.toHaveURL(/#proof=/);
+
+    let droppedSecond = false;
+    await page.route(confirmUrl, async (route) => {
+      if (route.request().method() === "POST" && !droppedSecond) {
+        droppedSecond = true;
+        const response = await route.fetch();
+        expect(response.status()).toBe(200);
+        await route.abort("failed");
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.getByRole("button", { name: /xác nhận đổi email/i }).click();
+    const checkSecond = page.getByRole("button", {
+      name: /kiểm tra trạng thái mới nhất/i,
+    });
+    await expect(checkSecond).toBeVisible();
+
+    // Real ACC-01 returns 401 AUTH_SESSION_REVOKED -> clears session & proof, routes to sign-in without false completion claim
+    await page.unroute(confirmUrl);
+    await checkSecond.click();
+    await expect(page).toHaveURL(/\/sign-in\?returnTo=%2Faccount%2Fprofile$/);
+    await expect(
+      page.getByText(/phiên đăng nhập trước đã kết thúc để bảo vệ tài khoản/i),
+    ).toBeVisible();
+    await expect(page.getByText(/đổi email thành công/i)).toHaveCount(0);
+    await expectEmptyWebStorage(page);
+
+    // Signing in with new email lands directly on /account/profile showing the updated email
+    await page.getByRole("textbox", { name: /^email/i }).fill(ctx.newEmail);
+    await page.getByLabel(/^mật khẩu/i).fill(ctx.password);
+    await page.getByRole("button", { name: /^đăng nhập$/i }).click();
+    await expect(page).toHaveURL(/\/account\/profile$/);
+    await expect(page.getByLabel(/^email$/i)).toHaveValue(ctx.newEmail);
   });
 });

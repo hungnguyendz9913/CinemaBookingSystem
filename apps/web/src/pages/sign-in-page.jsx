@@ -54,7 +54,10 @@ export function SignInPage() {
   const sessionNotice =
     lastReason === "email_changed"
       ? "Email tài khoản đã được cập nhật và toàn bộ phiên đăng nhập trước đã kết thúc. Vui lòng đăng nhập lại bằng địa chỉ email mới."
-      : lastReason === "session_revoked" || lastReason === "token_reused"
+      : lastReason === "session_revoked" ||
+          lastReason === "auth_session_revoked" ||
+          lastReason === "token_reused" ||
+          lastReason === "auth_token_reused"
         ? "Phiên đăng nhập trước đã kết thúc để bảo vệ tài khoản. Vui lòng đăng nhập lại."
         : lastReason === "logout"
           ? "Bạn đã đăng xuất khỏi hệ thống."
