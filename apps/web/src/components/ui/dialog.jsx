@@ -34,67 +34,61 @@ export function Dialog({
 }) {
   const titleId = useId();
   const descriptionId = useId();
-  const panelRef = useRef(null);
-  const previousFocusRef = useRef(/** @type {HTMLElement | null} */ (null));
+  const panelRef = useRef(/** @type {HTMLDivElement | null} */ (null));
 
   useEffect(() => {
-    if (!open) return undefined;
-
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-
     const panel = panelRef.current;
-    const focusables = panel
-      ? Array.from(panel.querySelectorAll(FOCUSABLE_SELECTOR))
-      : [];
-    if (initialFocusRef?.current) {
-      initialFocusRef.current.focus();
-    } else if (focusables[0] instanceof HTMLElement) {
-      focusables[0].focus();
-    } else if (panel instanceof HTMLElement) {
+    if (!open || !panel) return undefined;
+
+    const previousFocus = document.activeElement;
+    const first = panel.querySelector(FOCUSABLE_SELECTOR);
+    const initial = initialFocusRef?.current ?? first;
+    if (initial instanceof HTMLElement && !initial.matches(":disabled")) {
+      initial.focus();
+    } else {
       panel.focus();
     }
 
+    return () => {
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected
+          && previousFocus !== document.body && !previousFocus.matches(":disabled")) {
+        previousFocus.focus();
+      }
+    };
+  }, [open, initialFocusRef]);
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel) return undefined;
+
+    if (disableClose) panel.focus();
+
     function onKeyDown(event) {
-      if (event.key === "Escape") {
-        if (!disableClose) {
-          event.preventDefault();
-          onClose();
-        }
+      if (event.key === "Escape" && !disableClose) {
+        event.preventDefault();
+        onClose();
         return;
       }
+      if (event.key !== "Tab") return;
 
-      if (event.key === "Tab" && panel) {
-        const items = Array.from(panel.querySelectorAll(FOCUSABLE_SELECTOR));
-        if (items.length === 0) {
-          event.preventDefault();
-          return;
-        }
-        const first = /** @type {HTMLElement} */ (items[0]);
-        const last = /** @type {HTMLElement} */ (items[items.length - 1]);
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
+      const items = Array.from(panel.querySelectorAll(FOCUSABLE_SELECTOR));
+      const first = /** @type {HTMLElement | undefined} */ (items[0]);
+      const last = /** @type {HTMLElement | undefined} */ (items.at(-1));
+      if (!first || !last) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      const focused = document.activeElement;
+      if (!items.includes(focused) || (event.shiftKey ? focused === first : focused === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
       }
     }
 
     window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      if (
-        previousFocusRef.current &&
-        typeof previousFocusRef.current.focus === "function"
-      ) {
-        previousFocusRef.current.focus();
-      }
-    };
-  }, [open, disableClose, initialFocusRef, onClose]);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, disableClose, onClose]);
 
   if (!open) {
     return null;

@@ -39,8 +39,8 @@ Business rules and architecture decisions govern policy. See
 - All paths in the endpoint tables are relative to `/api/v1`. Use plural
   resource names, camelCase JSON, and Vietnamese UI text. Responses contain a
   resource directly or a `Page<T>` object. Requests with JSON bodies send
-  `Content-Type: application/json`. Reject unknown write fields. Reads have
-  no request body. Sources: `ARC-05`, `ARC-07` and `SEC-04`.
+  `Content-Type: application/json`. Reject unknown write fields. GET reads have
+  no request body. The read-only booking-code searches in §§5.6 and 6.6 use JSON POST bodies. Sources: `ARC-05`, `ARC-07` and `SEC-04`.
 - `Id` is a UUID string. `Date` is `YYYY-MM-DD`. `Instant` is an RFC 3339
   timestamp with an explicit offset, emitted in UTC. Calendar filters and
   local time windows use `Asia/Ho_Chi_Minh`. Date ranges are inclusive and
@@ -189,6 +189,8 @@ the boundary described in §9. [Screen specification](screen-specification.md#9-
 | `SCR-OPS-01` | `UC-19/22`, `FR-14/17`, `BR-43–45/51–60` | `OPS-01` |
 | `SCR-OPS-02` | `UC-19`, `FR-14`, `BR-57–59/106/107` | `OPS-02/03/04/05` |
 | `SCR-OPS-03` | `UC-19/22`, `FR-14/17`, `BR-54–60/72` | `OPS-03/06` |
+| `SCR-OPS-05` | `UC-20`, `FR-15`, `BR-75/76/92` | `OPS-07` plus `OPS-01` and Admin `ADM-01` for filter options |
+| `SCR-OPS-06` | `UC-20`, `FR-15`, `BR-38–42/93` | `OPS-08/09` plus `OPS-03` for related showtime |
 | `SCR-BKG-01` | `UC-10`, `FR-03–05`, `BR-01–17/56/61/62/85–88` | `BKG-01/02/04`, seat WebSocket |
 | `SCR-BKG-02` | `UC-11`, `FR-05`, `BR-21–24/84/108` | `BKG-03/04/05` |
 | `SCR-BKG-03` | `UC-11`, `FR-05/06`, `BR-23/73/74/81–84/108` | `BKG-04/05/06` |
@@ -542,6 +544,41 @@ Detail returns the same object as an item from the list. Derive status with prio
 | `422 VALIDATION_ERROR` | Invalid param, field, query, key, role/cluster tuple, missing/inactive cluster for a new assignment or required local credential absent. Use safe field details. |
 | `429 RATE_LIMIT_EXCEEDED` | Issuance cooldown, rolling budget or IP limit with `Retry-After` |
 | `500` | Sanitized error. Client refetches or retries with the same key if outcome is uncertain. |
+
+### 5.6 Operational booking management (#46)
+
+Approved for implementation in the OpenSpec review for #46. This contract follows `FR-15`, `UC-20`, `BR-38–42/75/76/92/93` and `SCR-OPS-05/06`. Use §§2–2.1 for common transport, privacy and validation.
+
+| ID | Core operation under `/api/v1` | Request | Success |
+| --- | --- | --- | --- |
+| `OPS-07` | `POST /operations/bookings/search` | Admin or Manager. Strict JSON `OpsBookingSearch`. Read-only search whose explicit body carries the optional booking code. | `200 Page<OpsBookingSummary>` |
+| `OPS-08` | `GET /operations/bookings/{bookingId}` | Admin or Manager. UUID path, no body or filters. | `200 OpsBookingDetail` |
+| `OPS-09` | `POST /operations/bookings/{bookingId}/cancel` | Admin. UUID path, §2.1 `Idempotency-Key`, strict JSON `{reason: string}`. | `200 BookingCancellation` after commit or authorized replay, with the shape from the #44 supplement |
+
+```text
+OpsBookingSearch = {page?: integer, pageSize?: integer, bookingCode?: string,
+                    showtimeId?: Id, status?: BookingStatus, cinemaClusterId?: Id}
+OpsBookingSummary = {bookingId: Id, bookingCode: string, status: BookingStatus,
+                     showtime: OpsShowtime, totalVnd: VND,
+                     maskedName: Nullable<string>, maskedEmail: Nullable<string>,
+                     refundStatus: RefundStatus}
+OpsBookingDetail = OpsBookingSummary + {
+  seats: {seatLabels: string[], seatType: enum(regular, vip, couple), amountVnd: VND}[],
+  concessions: {name: string, quantity: integer, unitPriceVnd: VND}[],
+  tickets: {ticketId: Id, seatLabels: string[], seatType: enum(regular, vip, couple),
+            status: enum(valid, checked_in, cancelled), checkedInAt: Nullable<Instant>}[],
+  cancellation?: CancellationEligibility, cancelledAt: Nullable<Instant>
+}
+```
+
+Use existing `OpsShowtime`, `BookingStatus`, `RefundStatus` and `CancellationEligibility` from API design §§5.4, 6.1 and the #44 supplement. Only Admin detail includes `cancellation`. Build seat, concession, admission and amount fields from the stored showtime and booking records, retaining locked snapshots for confirmed and cancelled bookings. Missing contact values return null. Ticket status records admission. `checkedInAt` is null when the admission timestamp is unavailable. Keep the cancellation actor and reason in the audit record. The operation DTOs include neither value and have no raw contact, QR, OTP, payment identifiers or provider data.
+
+- `OPS-07` matches the trimmed booking code exactly using the #44 1–32 ASCII letter, digit or hyphen validation. Apply the other optional filters conjunctively. `cinemaClusterId` is Admin-only. Scope the row query and total to the Manager's server-derived cluster and page in `created_at DESC, id DESC` order. Page defaults to 1 and size to 20, capped at 100. Unknown fields, unknown enum values and malformed filter values return `422`. A valid filter that matches no rows returns an empty page. A Manager supplying `cinemaClusterId` receives `403`, matching the existing showtime query guard.
+- `OPS-08` resolves the booking inside the authorized scope through the booking's showtime. Missing and out-of-scope IDs return the same `404`. This endpoint uses a separate read model because `BKG-04` and `BKG-12` carry checkout or self-service grants and fields.
+- `OPS-09` trims the reason to 1–255 characters and rejects missing, blank or overlong values and unknown fields with `422`. The UI confirmation submits this command. For blocked writes return `409 SHOWTIME_CLOSED` at the time/lifecycle boundary and `409 CONFLICT` for the ineligible booking, payment or admission state. An already-cancelled booking with a valid cancellation snapshot follows the existing #44 behavior and returns the current result without another effect. Return `422` for invalid UUIDs, `400 BAD_REQUEST` for malformed JSON or an invalid or missing command key, `401 AUTH_UNAUTHORIZED` for invalid credentials, `403 AUTH_FORBIDDEN` for disallowed roles, and `404 RESOURCE_NOT_FOUND` for a missing target. Honor common payload, rate and error conventions in §§2–2.1.
+- Search has no side effects and requires no idempotency key. Carry the booking code only in the JSON body, redact it from logs and keep it out of URLs and analytics under `BR-103` and Architecture §6.3.
+
+Use the existing whole-booking transaction from §6.6. Authorize the Admin on each request before resource access or replay. Scope the command key to Admin principal and booking, and compare the normalized reason. Reject a changed reason under the same key with `409 IDEMPOTENCY_CONFLICT`. Follow §2.1 for an in-flight replay. The first successful write records the actor, reason and time. Use `payment_compensation.required`, `S2S-03/04/05` and `payment_compensation_result` as in §§6.6 and 7. No new notification is sent.
 
 ## 6. Core reservation, checkout and booking result
 
@@ -1039,10 +1076,11 @@ Count each method/path pair once even when several screens or roles reuse it.
 | Core browser API — Showtime operations | 6 |
 | Core browser API — Reservations, checkout and result | 8 |
 | Core browser API — Booking lookup, detail and cancellation (#44) | 5 |
-| **Core browser API subtotal** | **58** |
+| Core browser API — Operational booking management (#46) | 3 |
+| **Core browser API subtotal** | **61** |
 | Private HTTP — Payment (4), Core (1), Notification (2) | 7 |
 | External HTTP inbound — Payment VNPAY IPN | 1 |
-| **HTTP inventory total** | **66** |
+| **HTTP inventory total** | **69** |
 
 The Core seat feed adds one WebSocket interface. The inherited Notification job
 intake is counted once because this contract extends it. The six reused #20
@@ -1057,6 +1095,7 @@ operations in §6.6 reuse `S2S-03/04/05/06`, which are counted once.
 | --- | --- |
 | #20 authentication and authorization | Use the authenticated Customer or operational role from Core. Preserve protected routes, live cluster checks, the existing token contract and the common error envelope. |
 | `SCR-BKG-06/07/08` and `UC-14/15` | History/result link to authorized booking detail. Use the separately scoped code/OTP route when the Guest checkout grant is unavailable. QR disclosure and cancellation keep their own grants and eligibility checks. |
+| `SCR-OPS-05/06` and `UC-20` | Verify Manager cluster checks on rows and counts, Admin scope and idempotency, Staff denial, and verified refund reads through the shared #44 service. |
 | `SCR-OPS-04` and `UC-22` | The Staff showtime list/detail supplies a scoped showtime ID. Audience and check-in APIs remain separate. |
 | Posters and email | Admin supplies a configured Cloudinary URL. Notification controls SMTP submission, while Core owns booking and ticket state. |
 | Storefront assistant (`EXT-03`) | The discovery screens consume the public catalog contracts in §4.1. The assistant extension has its own conversation API and review scope. |
@@ -2554,3 +2593,48 @@ the same key returns `409 IDEMPOTENCY_CONFLICT`. If check-in wins the race,
 return `409 CONFLICT` and leave the booking, seats and refund unchanged.
 If the time reaches the scheduled start or sales close, return
 `409 SHOWTIME_CLOSED`.
+
+### 11.10 Operational booking management examples (#46)
+
+#### OPS-07 — Search bookings
+
+```http
+POST /api/v1/operations/bookings/search HTTP/1.1
+Authorization: Bearer <access-token>
+Content-Type: application/json
+
+{"status":"confirmed","page":1,"pageSize":20}
+```
+
+`200 OK` with `Cache-Control: no-store` and
+`{"items":[],"page":1,"pageSize":20,"totalItems":0}` if no authorized rows match.
+A Manager sending `cinemaClusterId` receives `403 AUTH_FORBIDDEN`.
+A noninteger page or an unknown field gives `422 VALIDATION_ERROR`.
+
+#### OPS-08 — Read booking detail
+
+```http
+GET /api/v1/operations/bookings/00000000-0000-4000-8000-000000000006 HTTP/1.1
+Authorization: Bearer <access-token>
+```
+
+`200 OK` with `Cache-Control: no-store` and an `OpsBookingDetail`. For an eligible Admin its `cancellation` is `{"eligible":true,"reason":null}`. A Manager receives the detail without `cancellation` or receives `404 RESOURCE_NOT_FOUND` if outside the assigned cluster.
+
+#### OPS-09 — Cancel an operational booking
+
+```http
+POST /api/v1/operations/bookings/00000000-0000-4000-8000-000000000006/cancel HTTP/1.1
+Authorization: Bearer <access-token>
+Content-Type: application/json
+Idempotency-Key: 00000000-0000-4000-8000-000000000032
+
+{"reason":"Khách yêu cầu hủy"}
+```
+
+`200 OK` with `Cache-Control: no-store` after the cancellation commits.
+
+```json
+{"bookingId":"00000000-0000-4000-8000-000000000006","status":"cancelled","cancelledAt":"2026-12-20T11:30:00Z","refundStatus":"required"}
+```
+
+An authorized replay returns `completed` once Core has verified completion. A blank reason gives `422 VALIDATION_ERROR`. A showtime at its start gives `409 SHOWTIME_CLOSED`. A checked-in ticket gives `409 CONFLICT`.

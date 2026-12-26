@@ -10,16 +10,6 @@ export function OpsCheckInRoute() {
   );
 }
 
-export function OpsBookingsRoute() {
-  return (
-    <WorkspacePlaceholderPage
-      screenId="SCR-OPS-05"
-      title="Danh sách đặt chỗ vận hành"
-      description="Quản lý và theo dõi đặt chỗ theo phạm vi được cấp quyền."
-    />
-  );
-}
-
 export function OpsReportsRoute() {
   return (
     <WorkspacePlaceholderPage

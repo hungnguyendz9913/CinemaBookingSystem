@@ -335,7 +335,7 @@ async function confirmBooking(client, fixture) {
     .first();
 }
 
-async function deliverPaymentEvent(client, event) {
+async function deliverPaymentEvent(client, event, status = 204) {
   const now = Math.floor(Date.now() / 1000);
   const payload = JSON.stringify(event);
   const proof = createHmac("sha256", resultHmac)
@@ -360,7 +360,7 @@ async function deliverPaymentEvent(client, event) {
     .set("X-Event-Id", event.eventId)
     .set("X-Signature", `sha256=${proof}`)
     .send(payload)
-    .expect(204);
+    .expect(status);
 }
 
 describe("Core BKG-04 TicketSummary projection and post-commit S2S-07 lookup", () => {
@@ -1176,4 +1176,265 @@ describe("Core BKG-13 whole-booking cancellation", () => {
     const after = await db("showtimes").where({ id: fixture.showtimeId }).first("seat_version");
     expect(BigInt(after.seat_version) - BigInt(before.seat_version)).toBe(1n);
   });
+});
+
+describe("Operational booking reads (OPS-07/08)", () => {
+  const path = "/api/v1/operations/bookings";
+  const otherCluster = randomUUID();
+  /** @type {ReturnType<typeof request>} */
+  let client;
+  /** @type {Awaited<ReturnType<typeof createBookingFixture>>} */
+  let confirmed;
+  const secondary = randomUUID();
+  const operator = {
+    admin: { id: randomUUID(), role_code: "admin", cinema_cluster_id: null },
+    manager: { id: randomUUID(), role_code: "manager", cinema_cluster_id: cinemaId },
+    staff: { id: randomUUID(), role_code: "staff", cinema_cluster_id: cinemaId },
+  };
+  /** @type {Record<string, {Authorization: string}>} */
+  const headers = {};
+
+  beforeAll(async () => {
+    await db("cinema_clusters").insert({ id: otherCluster, name: "Other cluster", location: "Quận 4" });
+    for (const [role, account] of Object.entries(operator)) {
+      await db("roles").insert({ code: role, name: role }).onConflict("code").ignore();
+      const row = { ...account, email: `ops-${role}@example.test`, full_name: role, password_hash: "test-fixture", session_version: 1, email_verified_at: new Date() };
+      await db("users").insert(row);
+      headers[role] = { Authorization: `Bearer ${await signAccessToken({ config, user: row })}` };
+    }
+    headers.customer = { Authorization: `Bearer ${await signAccessToken({ config, user })}` };
+    client = request(createApp({ db, config, logger }));
+    confirmed = await createBookingFixture();
+    await confirmBooking(client, confirmed);
+    await db("bookings").insert({
+      id: secondary, booking_code: "OPS-SECOND", showtime_id: confirmed.showtimeId, user_id: user.id,
+      created_at: db("bookings").where({ id: confirmed.bookingId }).select("created_at"),
+    });
+  });
+
+  function search(role, body) {
+    return client.post(path + "/search").set(headers[role] ?? {}).send(body);
+  }
+
+  it("enforces both read routes for every role before querying", async () => {
+    for (const role of ["staff", "customer", "anonymous"]) {
+      const status = role === "anonymous" ? 401 : 403;
+      await search(role, {}).expect(status).expect("Cache-Control", "no-store");
+      await client.get(`${path}/${confirmed.bookingId}`).set(headers[role] ?? {}).expect(status);
+    }
+  });
+
+  it("returns stable scoped pages and applies Admin filter intersections", async () => {
+    const result = await search("manager", { showtimeId: confirmed.showtimeId, pageSize: 1 }).expect(200);
+    const next = await search("manager", { showtimeId: confirmed.showtimeId, pageSize: 1, page: 2 }).expect(200);
+    expect(result.body.totalItems).toBe(2);
+    expect(next.body.totalItems).toBe(2);
+    expect([result.body.items[0].bookingId, next.body.items[0].bookingId]).toEqual([confirmed.bookingId, secondary].sort().reverse());
+    const filtered = await search("admin", { cinemaClusterId: cinemaId, status: "confirmed", bookingCode: ` ${confirmed.bookingCode} ` }).expect(200);
+    expect(filtered.body.items.map(({ bookingId }) => bookingId)).toEqual([confirmed.bookingId]);
+    const empty = await search("admin", { cinemaClusterId: otherCluster, showtimeId: confirmed.showtimeId }).expect(200);
+    expect(empty.body).toEqual({ items: [], totalItems: 0, page: 1, pageSize: 20 });
+  });
+
+  it("uses live Manager scope and conceals a booking after reassignment", async () => {
+    await search("manager", { cinemaClusterId: otherCluster }).expect(403);
+    await db("users").where({ id: operator.manager.id }).update({ cinema_cluster_id: otherCluster });
+    try {
+      const result = await search("manager", { showtimeId: confirmed.showtimeId }).expect(200);
+      expect(result.body.totalItems).toBe(0);
+      const outside = await client.get(`${path}/${confirmed.bookingId}`).set(headers.manager).expect(404);
+      const missing = await client.get(`${path}/${randomUUID()}`).set(headers.manager).expect(404);
+      expect(outside.body.code).toBe(missing.body.code);
+    } finally {
+      await db("users").where({ id: operator.manager.id }).update({ cinema_cluster_id: cinemaId });
+    }
+  });
+
+  it("returns historical prices and tickets without exposing private fields", async () => {
+    const response = await client.get(`${path}/${confirmed.bookingId}`).set(headers.manager).expect(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.body).toMatchObject({
+      bookingId: confirmed.bookingId, maskedName: "T*** T*** ***", maskedEmail: "***@example.test",
+      refundStatus: "none", totalVnd: 290000,
+      seats: [{ seatLabels: ["A1"], amountVnd: 90000 }, { seatLabels: ["H1", "H2"], amountVnd: 200000 }],
+    });
+    expect(response.body.tickets).toHaveLength(2);
+    expect(response.body).not.toHaveProperty("cancellation");
+    for (const ticket of response.body.tickets) {
+      expect(ticket).not.toHaveProperty("qrPayload");
+      expect(ticket.checkedInAt).toBeNull();
+    }
+    expect(JSON.stringify(response.body)).not.toContain("b@example.test");
+    const admin = await client.get(`${path}/${confirmed.bookingId}`).set(headers.admin).expect(200);
+    expect(admin.body.cancellation).toEqual({ eligible: true, reason: null });
+    const pending = await client.get(`${path}/${secondary}`).set(headers.admin).expect(200);
+    expect(pending.body).toMatchObject({ maskedName: null, maskedEmail: null, tickets: [], seats: [], totalVnd: 0 });
+  });
+
+  it.each([
+    { page: 0 }, { page: 1.5 }, { page: "1" }, { pageSize: 101 },
+    { bookingCode: " " }, { bookingCode: "<invalid>" }, { status: "unknown" },
+    { showtimeId: "not-a-uuid" }, { sort: "status" },
+  ])("rejects invalid search %j", async (body) => {
+    await search("admin", body).expect(422);
+  });
+  /** @param {string} bookingId @param {unknown} reason @param {string} [key] @param {string} [role] */
+  function adminCancel(bookingId, reason, key = randomUUID(), role = "admin") {
+    return client.post(`${path}/${bookingId}/cancel`).set(headers[role] ?? {})
+      .set("Idempotency-Key", key).send({ reason });
+  }
+
+  it("requires Admin authority, a valid reason and a key for OPS-09", async () => {
+    for (const role of ["manager", "staff", "customer", "anonymous"]) {
+      await adminCancel(confirmed.bookingId, "Khách yêu cầu", randomUUID(), role)
+        .expect(role === "anonymous" ? 401 : 403);
+    }
+    for (const reason of [undefined, "", "   ", "a".repeat(256), 1]) {
+      await adminCancel(confirmed.bookingId, reason).expect(422);
+    }
+    await adminCancel(confirmed.bookingId, "Khách yêu cầu", "invalid").expect(400);
+    await adminCancel(randomUUID(), "Khách yêu cầu").expect(404);
+  });
+
+  it("cancels once and preserves the first Admin audit and locked amounts under replay and races", async () => {
+    const fixture = await createBookingFixture();
+    await confirmBooking(client, fixture);
+    const key = randomUUID();
+    const [first, repeat] = await Promise.all([
+      adminCancel(fixture.bookingId, "  Khách yêu cầu  ", key),
+      adminCancel(fixture.bookingId, "Khách yêu cầu", key),
+    ]);
+    expect(first.status).toBe(200);
+    expect(repeat.status).toBe(200);
+    expect(first.body).toEqual(repeat.body);
+    expect(first.body).toMatchObject({ bookingId: fixture.bookingId, status: "cancelled", refundStatus: "required" });
+    await adminCancel(fixture.bookingId, "Lý do khác", key).expect(409)
+      .expect(({ body }) => expect(body.code).toBe("IDEMPOTENCY_CONFLICT"));
+    await adminCancel(fixture.bookingId, "Lý do khác").expect(200);
+    const booking = await db("bookings").where({ id: fixture.bookingId }).first();
+    expect(booking).toMatchObject({
+      cancellation_source: "admin", cancelled_by_user_id: operator.admin.id,
+      cancellation_reason: "Khách yêu cầu", total_amount_vnd: "290000",
+    });
+    expect(await db("tickets").where({ booking_id: fixture.bookingId }).pluck("status"))
+      .toEqual(["cancelled", "cancelled"]);
+    expect(await db("showtime_seats").where({ showtime_id: fixture.showtimeId }).pluck("status"))
+      .toEqual(["available", "available", "available"]);
+    expect(await db("core_outbox_events").where({ event_type: "payment_compensation.required" })
+      .whereRaw("payload->>'bookingId' = ?", [fixture.bookingId]))
+      .toHaveLength(1);
+  });
+
+  it("rejects pending, closed and checked-in bookings without a refund obligation", async () => {
+    await adminCancel(secondary, "Pending").expect(409).expect(({ body }) => expect(body.code).toBe("CONFLICT"));
+    const closed = await createBookingFixture();
+    await confirmBooking(client, closed);
+    await db("showtimes").where({ id: closed.showtimeId })
+      .update({ scheduled_start: new Date("2000-01-01T00:00:00Z"), scheduled_end: new Date("2000-01-01T01:00:00Z") });
+    await adminCancel(closed.bookingId, "Closed").expect(409)
+      .expect(({ body }) => expect(body.code).toBe("SHOWTIME_CLOSED"));
+
+    const admitted = await createBookingFixture();
+    await confirmBooking(client, admitted);
+    await db("tickets").where({ booking_id: admitted.bookingId }).update({ status: "checked_in" });
+    await adminCancel(admitted.bookingId, "Admitted").expect(409)
+      .expect(({ body }) => expect(body.code).toBe("CONFLICT"));
+    for (const { bookingId } of [closed, admitted]) {
+      const booking = await db("bookings").where({ id: bookingId }).first();
+      expect(booking).toMatchObject({ status: "confirmed", refund_status: "none", cancellation_reason: null });
+    }
+  });
+
+  it("rolls back Admin audit and replay when refund outbox insertion fails", async () => {
+    const fixture = await createBookingFixture();
+    await confirmBooking(client, fixture);
+    await db.raw("alter table core_outbox_events add constraint reject_admin_refund_test check (event_type <> 'payment_compensation.required') not valid");
+    try {
+      await adminCancel(fixture.bookingId, "Lỗi giao dịch").expect(500);
+      const booking = await db("bookings").where({ id: fixture.bookingId }).first();
+      expect(booking).toMatchObject({ status: "confirmed", refund_status: "none", cancellation_reason: null });
+      expect(await db("booking_cancellation_replays").where({ booking_id: fixture.bookingId })).toHaveLength(0);
+      expect(await db("tickets").where({ booking_id: fixture.bookingId }).pluck("status")).toEqual(["valid", "valid"]);
+    } finally {
+      await db.raw("alter table core_outbox_events drop constraint reject_admin_refund_test");
+    }
+  });
+
+  it("serializes Admin cancellation behind a concurrent ticket admission", async () => {
+    const fixture = await createBookingFixture();
+    await confirmBooking(client, fixture);
+    const checker = await db.transaction();
+    let submitted;
+    try {
+      await checker("showtimes").where({ id: fixture.showtimeId }).forUpdate().first();
+      await checker("bookings").where({ id: fixture.bookingId }).forUpdate().first();
+      const ticket = await checker("tickets").where({ booking_id: fixture.bookingId }).forUpdate().first();
+      await checker("tickets").where({ id: ticket.id }).update({ status: "checked_in" });
+      const { rows: [session] } = await checker.raw("select pg_backend_pid() as pid");
+      submitted = adminCancel(fixture.bookingId, "Yêu cầu đồng thời").then((response) => response);
+      await vi.waitFor(async () => {
+        const { rows } = await db.raw("select pid from pg_stat_activity where ? = any(pg_blocking_pids(pid))", [session.pid]);
+        expect(rows).toHaveLength(1);
+      }, { timeout: 4000 });
+    } finally {
+      await checker.commit();
+    }
+    expect((await submitted).status).toBe(409);
+    expect(await db("bookings").where({ id: fixture.bookingId }).first()).toMatchObject({
+      status: "confirmed", refund_status: "none", cancellation_reason: null,
+    });
+  });
+
+  it("requires a correlated verified refund and preserves completion on duplicate delivery", async () => {
+    const fixture = await createBookingFixture();
+    await confirmBooking(client, fixture);
+    const key = randomUUID();
+    await adminCancel(fixture.bookingId, "Hoàn tiền", key).expect(200);
+    const detailPath = `${path}/${fixture.bookingId}`;
+    const awaiting = await client.get(detailPath).set(headers.admin).expect(200);
+    expect(awaiting.body).toMatchObject({ status: "cancelled", refundStatus: "required" });
+
+    const jobs = () => db("core_outbox_events").where({ event_type: "payment_compensation.required" })
+      .whereRaw("payload->>'bookingId' = ?", [fixture.bookingId]);
+    const job = await jobs().first();
+    await db("core_outbox_events").where({ id: job.id }).update({ next_retry_at: new Date(0) });
+    const submitCompensation = vi.fn();
+    const lookupCompensation = vi.fn().mockResolvedValue({ kind: "missing" });
+    submitCompensation.mockResolvedValueOnce({ kind: "retry", code: "timeout" })
+      .mockResolvedValueOnce({ kind: "found", value: { ...job.payload, status: "required", completedAt: null } });
+    const dispatcher = createCompensationDispatcher({
+      db, logger, client: { submitCompensation, lookupCompensation },
+    });
+    expect(await dispatcher.processNext()).toBe(true);
+    expect(submitCompensation).toHaveBeenCalledExactlyOnceWith(job.payload, job.request_id);
+    const stillPending = await client.get(detailPath).set(headers.admin).expect(200);
+    expect(stillPending.body.refundStatus).toBe("required");
+
+    await db("core_outbox_events").where({ id: job.id }).update({ next_retry_at: new Date(0) });
+    expect(await dispatcher.processNext()).toBe(true);
+    expect(lookupCompensation).toHaveBeenCalledExactlyOnceWith(job.operation_id, job.request_id);
+    expect(submitCompensation.mock.calls).toEqual([[job.payload, job.request_id], [job.payload, job.request_id]]);
+    expect(await jobs().first()).toMatchObject({ status: "delivered", attempts: 2 });
+    expect((await client.get(detailPath).set(headers.admin).expect(200)).body.refundStatus).toBe("required");
+
+    const completedAt = new Date().toISOString();
+    const verified = {
+      type: "payment_compensation_result", eventId: randomUUID(), occurredAt: completedAt,
+      operationId: job.operation_id, paymentId: job.payload.paymentId, bookingId: fixture.bookingId,
+      kind: "refund", status: "completed", completedAt,
+    };
+    await deliverPaymentEvent(client, { ...verified, eventId: randomUUID(), paymentId: randomUUID() }, 409);
+    expect((await client.get(detailPath).set(headers.admin).expect(200)).body.refundStatus).toBe("required");
+    await deliverPaymentEvent(client, verified);
+    await deliverPaymentEvent(client, verified);
+    await deliverPaymentEvent(client, {
+      ...verified, eventId: randomUUID(), status: "required", completedAt: null,
+    });
+    const replay = await adminCancel(fixture.bookingId, "Hoàn tiền", key).expect(200);
+    expect(replay.body.refundStatus).toBe("completed");
+    expect((await client.get(detailPath).set(headers.admin).expect(200)).body.refundStatus).toBe("completed");
+    expect((await search("admin", { bookingCode: fixture.bookingCode }).expect(200)).body.items[0].refundStatus).toBe("completed");
+    expect(await jobs()).toHaveLength(1);
+  });
+
 });
