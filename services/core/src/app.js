@@ -19,6 +19,7 @@ import { createAdminScreeningRoomRouter } from "./routes/admin-screening-rooms.j
 import { createAdminUsersRouter } from "./routes/admin-users.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createBookingLookupRouter } from "./routes/booking-lookup.js";
+import { createCheckInRouter } from "./routes/check-in.js";
 import { createOperationalBookingsRouter } from "./routes/operational-bookings.js";
 import { createHealthRouter } from "./routes/health.js";
 import { createPaymentEventRouter } from "./routes/payment-events.js";
@@ -158,6 +159,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
   app.use(createAccountRouter({ db, config, rateLimiters, authenticate }));
   app.use(createBookingLookupRouter({ db, config, rateLimiters, authenticate, notificationClient: notification, logger }));
   app.use(createOperationalBookingsRouter({ db, authenticate }));
+  app.use(createCheckInRouter({ db, authenticate, rateLimiters }));
   app.use(createShowtimeRouter({ db, config, logger, rateLimiters, authenticate, resolveSeatPrices, payment, notificationClient: notification, writeTicketIntent: ticketIntentWriter }));
 
   if (typeof extraRoutes === "function") {

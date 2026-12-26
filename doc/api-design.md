@@ -97,6 +97,8 @@ The following codes extend the #20 error enum without changing the envelope.
 | `SHOWTIME_SEAT_HISTORY` | `409` | A room change would break historical references. Preserve the original schedule. |
 | `OPERATION_PENDING` | `409` | Wait for `Retry-After` and replay the original key. |
 | `IDEMPOTENCY_CONFLICT` | `409` | An existing operation key was reused with changed input. Reconcile the original operation before issuing a new intent. |
+| `TICKET_INVALID` | `422` | Submitted QR payload does not match any valid issued ticket. Prompt the operator to rescan without disclosing private data. |
+| `TICKET_WRONG_SHOWTIME`, `TICKET_ALREADY_CHECKED_IN`, `TICKET_CANCELLED` | `409` | Ticket belongs to another showtime, was already checked in, or belongs to a cancelled/unconfirmed booking. Render the specific Vietnamese rejection state; never treat duplicate scans as success. |
 
 ```json
 {
@@ -192,6 +194,7 @@ the boundary described in §9. [Screen specification](screen-specification.md#9-
 | `SCR-OPS-01` | `UC-19/22`, `FR-14/17`, `BR-43–45/51–60` | `OPS-01` |
 | `SCR-OPS-02` | `UC-19`, `FR-14`, `BR-57–59/106/107` | `OPS-02/03/04/05` |
 | `SCR-OPS-03` | `UC-19/22`, `FR-14/17`, `BR-54–60/72` | `OPS-03/06` |
+| `SCR-OPS-04` | `UC-22/05`, `FR-17`, `BR-43–50/68/71/92`, `DEC-07` | `OPS-10/11` plus `OPS-03` for selected showtime header |
 | `SCR-OPS-05` | `UC-20`, `FR-15`, `BR-75/76/92` | `OPS-07` plus `OPS-01` and Admin `ADM-01` for filter options |
 | `SCR-OPS-06` | `UC-20`, `FR-15`, `BR-38–42/93` | `OPS-08/09` plus `OPS-03` for related showtime |
 | `SCR-BKG-01` | `UC-10`, `FR-03–05`, `BR-01–17/56/61/62/85–88` | `BKG-01/02/04`, seat WebSocket |
@@ -616,6 +619,53 @@ Use existing `OpsShowtime`, `BookingStatus`, `RefundStatus` and `CancellationEli
 - Search has no side effects and requires no idempotency key. Carry the booking code only in the JSON body, redact it from logs and keep it out of URLs and analytics under `BR-103` and Architecture §6.3.
 
 Use the existing whole-booking transaction from §6.6. Authorize the Admin on each request before resource access or replay. Scope the command key to Admin principal and booking, and compare the normalized reason. Reject a changed reason under the same key with `409 IDEMPOTENCY_CONFLICT`. Follow §2.1 for an in-flight replay. The first successful write records the actor, reason and time. Use `payment_compensation.required`, `S2S-03/04/05` and `payment_compensation_result` as in §§6.6 and 7. No new notification is sent.
+
+### 5.7 Audience list and QR check-in (#45)
+
+**Approved for implementation in the OpenSpec review for #45.** This contract follows `FR-17`, `UC-22`, `UC-05`, `BP-08`, `BR-43–50/68/71/92/101`, `DEC-07`, `G-08`, `TK-02`, and `SCR-OPS-04`. Use §§2–2.1 for common transport, privacy, rate-limiting, and validation rules.
+
+| ID | Core operation under `/api/v1` | Request | Success |
+| --- | --- | --- | --- |
+| `OPS-10` | `GET /operations/showtimes/{showtimeId}/audience` | `Staff` or `Manager` (assigned cluster only). UUID path; query `page?`, `pageSize?`, `status?`, `q?`. | `200 Page<AudienceTicket>` |
+| `OPS-11` | `POST /operations/showtimes/{showtimeId}/check-in` | `Staff` or `Manager` (assigned cluster only). UUID path, `Content-Type: application/json`, §2.1 `Idempotency-Key`, strict JSON `CheckInRequest`. | `200 CheckInResult` |
+
+```text
+TicketStatus = enum(valid, checked_in, cancelled)
+CheckInActor = {id: Id, fullName: string}
+AudienceTicket = {
+  ticketId: Id,
+  bookingId: Id,
+  seatLabels: string[],
+  seatType: enum(regular, vip, couple),
+  status: TicketStatus,
+  maskedName: Nullable<string>,
+  maskedEmail: Nullable<string>,
+  issuedAt: Instant,
+  checkedInAt: Nullable<Instant>,
+  checkedInBy: Nullable<CheckInActor>
+}
+CheckInRequest = {qrPayload: string}
+CheckInResult = {
+  ticketId: Id,
+  bookingId: Id,
+  showtimeId: Id,
+  seatLabels: string[],
+  seatType: enum(regular, vip, couple),
+  status: "checked_in",
+  checkedInAt: Instant,
+  checkedInBy: CheckInActor,
+  replayed: boolean
+}
+```
+
+- **Authorization, cluster scope, and privacy (`BR-43–45/92/101`, `SEC-03/08`):** Both `OPS-10` and `OPS-11` permit only authenticated `Staff` and `Manager` callers and recheck live account role, session version, lock/verification status, and assigned cinema cluster on each request. `Admin` and `Customer` receive `403 AUTH_FORBIDDEN`. Missing showtimes and showtimes outside the caller's derived cluster return the identical `404 RESOURCE_NOT_FOUND`. Responses carry `Cache-Control: no-store`. Neither endpoint exposes `qrToken`/`qrPayload`, unmasked contact values, payment identifiers, or OTP data; application logs redact `qrPayload`, `qr_token`, and personal contact values (`SEC-09`).
+- **`OPS-10` audience list rules (`UC-22`, `BP-08`, `DEC-07`):** Query accepts `page` (default `1`), `pageSize` (default `20`, max `100`), optional `status: TicketStatus`, and optional `q` (trimmed `1–100` characters matching seat label, masked contact, or ticket ID). Reject unknown query parameters or malformed values with `422 VALIDATION_ERROR`. Sort deterministically by `issuedAt ASC, ticketId ASC`. Each Couple pair is represented as one `AudienceTicket` row with two `seatLabels` under `DEC-07`. Reading the audience list succeeds regardless of showtime lifecycle (`draft`, `on_sale`, `started`, `completed`) or admission cutoff.
+- **`OPS-11` atomic check-in & replay rules (`BR-46–50/68/71/80`, `G-08`, `TK-02`, `AD-02`):**
+  - Require `Idempotency-Key` (`^[A-Za-z0-9_-]{16,128}$`) and `Content-Type: application/json` (`400 BAD_REQUEST` if missing/malformed or wrong content type). `qrPayload` trims to `1–128` characters in a strict JSON object (`422 VALIDATION_ERROR` for invalid `showtimeId` UUID, blank/overlong `qrPayload`, or unknown fields).
+  - Rate-limit per authenticated user and per client IP (`429 RATE_LIMIT_EXCEEDED` + `Retry-After`).
+  - Inside one Core transaction, lock `showtimes` (`FOR UPDATE`, verifying cluster ownership) → check `(showtimeId, principal, key)` replay store (matching digest replays `200` with `replayed: true`; differing `qrPayload` returns `409 IDEMPOTENCY_CONFLICT`) → resolve `tickets` by `qr_token` (`422 TICKET_INVALID` if unknown; `409 TICKET_WRONG_SHOWTIME` if `ticket.showtime_id !== showtimeId`, without locking foreign rows or disclosing foreign showtime/cluster data) → lock `bookings` (`FOR UPDATE`) → lock `tickets` (`FOR UPDATE`). This canonical `showtimes → bookings → tickets` order serializes cleanly with `BKG-13` and `OPS-09` cancellations.
+  - Evaluate `showtimes.status === "on_sale"` and PostgreSQL `clock_timestamp() < showtimes.scheduled_start` under lock (`409 SHOWTIME_CLOSED` if false). Reject cancelled tickets or non-confirmed bookings with `409 TICKET_CANCELLED`. Reject already `checked_in` tickets (with a new `Idempotency-Key`) with `409 TICKET_ALREADY_CHECKED_IN` and safe `ErrorEnvelope.details` entries (`checkedInAt`, `checkedInBy`, `seatLabels`) when available; never return `200` for a duplicate scan with a fresh key.
+  - On admission (`replayed: false`), update `tickets.status` to `checked_in`, insert one `check_ins` row (`ticket_id UNIQUE`, `showtime_id`, `checked_in_by`, `checked_in_at`), and persist the `200` response in `check_in_replays`. The parent booking stays `confirmed` and its seats stay `booked`. Check-in has no undo operation.
 
 ## 6. Core reservation, checkout and booking result
 
@@ -1118,10 +1168,11 @@ Count each method/path pair once even when several screens or roles reuse it.
 | Core browser API — Reservations, checkout and result | 8 |
 | Core browser API — Booking lookup, detail and cancellation (#44) | 5 |
 | Core browser API — Operational booking management (#46) | 3 |
-| **Core browser API subtotal** | **64** |
+| Core browser API — Audience list and QR check-in (#45) | 2 |
+| **Core browser API subtotal** | **66** |
 | Private HTTP — Payment (4), Core (1), Notification (2) | 7 |
 | External HTTP inbound — Payment VNPAY IPN | 1 |
-| **HTTP inventory total** | **72** |
+| **HTTP inventory total** | **74** |
 
 The Core seat feed adds one WebSocket interface. The inherited Notification job
 intake is counted once because this contract extends it. The six reused #20
@@ -1137,7 +1188,7 @@ operations in §6.6 reuse `S2S-03/04/05/06`, which are counted once.
 | #20 authentication and authorization | Use the authenticated Customer or operational role from Core. Preserve protected routes, live cluster checks, the existing token contract and the common error envelope. |
 | `SCR-BKG-06/07/08` and `UC-14/15` | History/result link to authorized booking detail. Use the separately scoped code/OTP route when the Guest checkout grant is unavailable. QR disclosure and cancellation keep their own grants and eligibility checks. |
 | `SCR-OPS-05/06` and `UC-20` | Verify Manager cluster checks on rows and counts, Admin scope and idempotency, Staff denial, and verified refund reads through the shared #44 service. |
-| `SCR-OPS-04` and `UC-22` | The Staff showtime list/detail supplies a scoped showtime ID. Audience and check-in APIs remain separate. |
+| `SCR-OPS-04` and `UC-22` | The Staff/Manager showtime list/detail (`OPS-01`/`OPS-03`) supplies a scoped showtime ID. `OPS-10` and `OPS-11` remain dedicated Staff/Manager endpoints (`Admin` excluded) and serialize with `BKG-13`/`OPS-09` cancellations. |
 | Posters and email | Admin supplies a configured Cloudinary URL. Notification controls SMTP submission, while Core owns booking and ticket state. |
 | Storefront assistant (`EXT-03`) | The discovery screens consume the public catalog contracts in §4.1. The assistant extension has its own conversation API and review scope. |
 | `EXT-01`, `EXT-02` and #21 | The seat feed has REST fallback. Sandbox payment is optional. Compose and CI are verification dependencies and keep the approved isolation and coverage gates. |
@@ -2751,3 +2802,70 @@ Idempotency-Key: 00000000-0000-4000-8000-000000000032
 ```
 
 An authorized replay returns `completed` once Core has verified completion. A blank reason gives `422 VALIDATION_ERROR`. A showtime at its start gives `409 SHOWTIME_CLOSED`. A checked-in ticket gives `409 CONFLICT`.
+
+### 11.11 Audience list and QR check-in examples (#45)
+
+#### OPS-10 — List showtime audience tickets
+
+```http
+GET /api/v1/operations/showtimes/00000000-0000-4000-8000-000000000021/audience?page=1&pageSize=20&status=valid HTTP/1.1
+Authorization: Bearer <access-token>
+```
+
+`200 OK` with `Cache-Control: no-store`:
+
+```json
+{
+  "items": [
+    {
+      "ticketId": "00000000-0000-4000-8000-000000000051",
+      "bookingId": "00000000-0000-4000-8000-000000000006",
+      "seatLabels": ["E05", "E06"],
+      "seatType": "couple",
+      "status": "valid",
+      "maskedName": "N*** A***",
+      "maskedEmail": "n***@example.com",
+      "issuedAt": "2026-12-20T09:00:00Z",
+      "checkedInAt": null,
+      "checkedInBy": null
+    }
+  ],
+  "page": 1,
+  "pageSize": 20,
+  "totalItems": 1
+}
+```
+
+An `Admin` or `Customer` caller receives `403 AUTH_FORBIDDEN`. A showtime outside the caller's assigned cluster returns `404 RESOURCE_NOT_FOUND`. Unsupported filter values return `422 VALIDATION_ERROR`.
+
+#### OPS-11 — Admit a ticket by QR payload
+
+```http
+POST /api/v1/operations/showtimes/00000000-0000-4000-8000-000000000021/check-in HTTP/1.1
+Authorization: Bearer <access-token>
+Content-Type: application/json
+Idempotency-Key: 00000000-0000-4000-8000-000000000041
+
+{"qrPayload":"tkt_demoOpaqueToken123"}
+```
+
+`200 OK` with `Cache-Control: no-store`:
+
+```json
+{
+  "ticketId": "00000000-0000-4000-8000-000000000051",
+  "bookingId": "00000000-0000-4000-8000-000000000006",
+  "showtimeId": "00000000-0000-4000-8000-000000000021",
+  "seatLabels": ["E05", "E06"],
+  "seatType": "couple",
+  "status": "checked_in",
+  "checkedInAt": "2026-12-20T11:45:00Z",
+  "checkedInBy": {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "fullName": "Nhân viên Quầy 1"
+  },
+  "replayed": false
+}
+```
+
+Replaying the same `Idempotency-Key` and `qrPayload` after an uncertain response returns `200 OK` with `"replayed": true`. Reusing that key with a different `qrPayload` returns `409 IDEMPOTENCY_CONFLICT`. Scanning an already-admitted ticket with a new key returns `409 TICKET_ALREADY_CHECKED_IN` with `ErrorEnvelope.details` (`checkedInAt`, `checkedInBy`, `seatLabels`). An unknown QR returns `422 TICKET_INVALID`; a ticket from another showtime returns `409 TICKET_WRONG_SHOWTIME`; a cancelled ticket returns `409 TICKET_CANCELLED`; a closed or past-cutoff showtime returns `409 SHOWTIME_CLOSED`.

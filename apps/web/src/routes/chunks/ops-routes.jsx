@@ -1,13 +1,8 @@
+import { CheckInPage } from "../../features/check-in/check-in-page.jsx";
 import { WorkspacePlaceholderPage } from "../../pages/workspace-placeholder-page.jsx";
 
 export function OpsCheckInRoute() {
-  return (
-    <WorkspacePlaceholderPage
-      screenId="SCR-OPS-04"
-      title="Soát vé & danh sách khán giả"
-      description="Chỉ Nhân viên và Quản lý thuộc cụm rạp được phép soát vé QR."
-    />
-  );
+  return <CheckInPage />;
 }
 
 export function OpsReportsRoute() {
