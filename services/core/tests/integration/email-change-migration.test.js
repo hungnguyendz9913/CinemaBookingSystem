@@ -251,6 +251,24 @@ describe("Core DB migration: email_change_requests, refresh reason, and booking 
         expect(row.user_id).toBe(customerId);
       }
 
+      // BR-95 reads the confirming attempt, including for pre-existing demo bookings.
+      const cancelledSpec = DEMO_CUSTOMER_BOOKINGS[1];
+      const readAttempts = () =>
+        db("booking_payments").where({ booking_id: cancelledSpec.id });
+      const [attempt] = await readAttempts();
+      expect(attempt).toMatchObject({
+        payment_id: cancelledSpec.confirmingPaymentId,
+        compensation_status: "completed",
+        attempt_status: "succeeded",
+      });
+      expect(Number(attempt.collected_amount_vnd)).toBe(
+        cancelledSpec.totalAmountVnd,
+      );
+      await readAttempts().del();
+      await seedCustomerBookings(db);
+      await seedCustomerBookings(db);
+      expect(await readAttempts()).toHaveLength(1);
+
       // Edit a demo booking contact snapshot and verify rerun preserves it
       await db("bookings")
         .where({ id: seededIds[0] })
