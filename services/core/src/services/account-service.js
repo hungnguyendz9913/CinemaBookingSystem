@@ -108,8 +108,17 @@ export function canCustomerChangeEmail(user) {
  *   proposed_proof_hash?: string | null,
  * } | null | undefined} openEmailChange
  * @param {Date} [now]
+ * @param {{
+ *   googleIdentity?: { created_at: Date | string } | null,
+ *   googleOAuthEnabled?: boolean,
+ * }} [options]
  */
-export function toProfileDto(user, openEmailChange = null, now = new Date()) {
+export function toProfileDto(
+  user,
+  openEmailChange = null,
+  now = new Date(),
+  options = {},
+) {
   let pendingEmailChange = null;
   if (
     openEmailChange &&
@@ -127,6 +136,17 @@ export function toProfileDto(user, openEmailChange = null, now = new Date()) {
     };
   }
 
+  const googleIdentity = options.googleIdentity ?? null;
+  const linked = Boolean(googleIdentity);
+  const linkedAt =
+    linked && googleIdentity?.created_at
+      ? new Date(googleIdentity.created_at).toISOString()
+      : null;
+  const canLink =
+    Boolean(options.googleOAuthEnabled) &&
+    !linked &&
+    canCustomerChangeEmail(user);
+
   return {
     fullName: user.full_name,
     email: user.email,
@@ -135,6 +155,11 @@ export function toProfileDto(user, openEmailChange = null, now = new Date()) {
     phone: user.phone ?? null,
     canChangeEmail: canCustomerChangeEmail(user),
     pendingEmailChange,
+    googleAccount: {
+      linked,
+      linkedAt,
+      canLink,
+    },
   };
 }
 
@@ -357,8 +382,14 @@ export function createAccountService({
         throw sessionRevokedError();
       }
       const openReq = await repo.findOpenEmailChangeByUserId(db, userId);
+      const googleIdentity = repo.findGoogleIdentityByUserId
+        ? await repo.findGoogleIdentityByUserId(db, userId)
+        : null;
       const dbNow = openReq?.db_now ? new Date(openReq.db_now) : new Date();
-      return toProfileDto(user, openReq, dbNow);
+      return toProfileDto(user, openReq, dbNow, {
+        googleIdentity,
+        googleOAuthEnabled: Boolean(config.GOOGLE_OAUTH_ENABLED),
+      });
     },
 
     /**
@@ -389,8 +420,14 @@ export function createAccountService({
 
         const updatedUser = await repo.updateUserProfile(trx, userId, patch);
         const openReq = await repo.findOpenEmailChangeByUserId(trx, userId);
+        const googleIdentity = repo.findGoogleIdentityByUserId
+          ? await repo.findGoogleIdentityByUserId(trx, userId)
+          : null;
         const dbNow = openReq?.db_now ? new Date(openReq.db_now) : new Date();
-        return toProfileDto(updatedUser, openReq, dbNow);
+        return toProfileDto(updatedUser, openReq, dbNow, {
+          googleIdentity,
+          googleOAuthEnabled: Boolean(config.GOOGLE_OAUTH_ENABLED),
+        });
       });
     },
 

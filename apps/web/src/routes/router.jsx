@@ -109,6 +109,13 @@ export function createAppRoutes({ extraRoutes = [], bookingDetailRoute = {
           },
         },
         {
+          path: "auth/google/callback",
+          lazy: async () => {
+            const mod = await import("../pages/google-callback-page.jsx");
+            return { Component: mod.GoogleCallbackPage };
+          },
+        },
+        {
           path: "account",
           element: <RequireAuth allowedRoles={[ROLES.CUSTOMER]} />,
           children: [

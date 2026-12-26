@@ -1090,7 +1090,12 @@ describe("Core CRD-02 public password recovery, migration 202612240002 & rolling
       intervalMs: 60_000,
     });
     const summary = await worker.runOnce();
-    expect(summary).toEqual({ deletedResetTokens: 2, deletedRateEvents: 1 });
+    expect(summary).toEqual({
+      deletedResetTokens: 2,
+      deletedRateEvents: 1,
+      scrubbedOauthFlows: 0,
+      deletedOauthFlows: 0,
+    });
 
     const remainingTokenIds = (await db("account_tokens").select("id")).map(
       (r) => r.id,

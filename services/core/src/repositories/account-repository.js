@@ -82,6 +82,20 @@ export function createAccountRepository(db) {
     },
 
     /**
+     * Read the Customer's linked Google identity metadata (`ACC-01`/`ACC-02`).
+     * Never selects or returns `provider_subject` (`SEC-08`).
+     * @param {import("knex").Knex | import("knex").Knex.Transaction} conn
+     * @param {string} userId
+     */
+    async findGoogleIdentityByUserId(conn, userId) {
+      const row = await conn("oauth_identities")
+        .select(["id", "provider", "created_at"])
+        .where({ user_id: userId, provider: "google" })
+        .first();
+      return row ?? null;
+    },
+
+    /**
      * Check whether a normalized email is already owned by another account.
      * @param {import("knex").Knex | import("knex").Knex.Transaction} conn
      * @param {string} email

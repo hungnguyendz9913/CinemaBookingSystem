@@ -193,6 +193,9 @@ describe("api-error mapper & safe recovery helpers", () => {
     expect(buildSafeSignInTarget("/forbidden")).toBe("/sign-in");
     expect(buildSafeSignInTarget("/register")).toBe("/sign-in");
     expect(buildSafeSignInTarget("/verify-email")).toBe("/sign-in");
+    expect(
+      buildSafeSignInTarget("/auth/google/callback?code=secret&state=opaque"),
+    ).toBe("/sign-in");
     expect(buildSafeSignInTarget(undefined)).toBe("/sign-in");
   });
 

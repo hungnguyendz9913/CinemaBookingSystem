@@ -1,0 +1,27 @@
+services:
+  google-oidc-stub:
+    image: node:22-bookworm-slim
+    command: [node, /fixtures/google-oidc-stub.mjs]
+    networks: [cinema_net]
+    environment:
+      PORT: "4099"
+      GOOGLE_OIDC_ISSUER: http://google-oidc-stub:4099
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-e2e-google-client-id}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-e2e-google-client-secret}
+    volumes:
+      - ./e2e/fixtures/google-oidc-stub.js:/fixtures/google-oidc-stub.mjs:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4099/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  e2e:
+    environment:
+      GOOGLE_OIDC_STUB_URL: http://google-oidc-stub:4099

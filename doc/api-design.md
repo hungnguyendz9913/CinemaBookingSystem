@@ -16,10 +16,14 @@ and [Notification OpenAPI](https://github.com/hungnguyendz9913/CinemaBookingSyst
 from [PR #25](https://github.com/hungnguyendz9913/CinemaBookingSystem/pull/25)
 at commit `887735d`. Customer email change is a profile capability in
 `SCR-ACC-01` under `BR-111`. Operational activation (Issue #39) is specified in
-[§4.3](#43-operational-activation), and password change and password recovery
+[§4.3](#43-operational-activation), password change and password recovery
 (`CRD-01`–`CRD-03`, extended in Issue #38 via OpenSpec `password-management`)
-are specified in [§4.4](#44-password-management) and [§7.2](#72-events-and-notifications).
-Google sign-in, check-in, reports and the LLM assistant remain separate contracts. This document includes the
+are specified in [§4.4](#44-password-management) and [§7.2](#72-events-and-notifications),
+and Customer Google sign-in and explicit account linking (`OAU-00`–`OAU-03`,
+extended in Issue #75 / `EXT-04` via OpenSpec `google-oauth-and-linking`) are
+specified in [§4.5](#45-google-oauth-sign-in-and-account-linking-ext-04) along
+with the additive `Profile.googleAccount` status in [§4.2](#42-customer-account).
+Reports and the LLM assistant remain separate contracts. This document includes the
 interfaces that the scoped screens use to enter or recover from those adjacent
 flows. Configuration of providers and implementation belong to their respective work.
 The [#44 supplement](#66-booking-lookup-ticket-detail-and-cancellation-44)
@@ -80,7 +84,7 @@ Business rules and architecture decisions govern policy. See
 | `401`, `403`, `404` | Missing or invalid credential, wrong role or untrusted Origin, or missing resource including wrong owner or cinema cluster (`BR-70`, `BR-92`) |
 | `409` | Resource or command conflict. Refetch after a stale write or disputed seat. |
 | `413`, `429` | Payload cap or rate limit. Return `Retry-After` when known. |
-| `500`, `502`, `504` | Safe unexpected error or unresolved transport failure. Status reads keep the last verified outcome and preserve uncertainty. |
+| `500`, `502`, `503`, `504` | Safe unexpected error, disabled/temporarily unavailable optional extension provider (`503`), or unresolved transport failure. Status reads keep the last verified outcome and preserve uncertainty. |
 
 The following codes extend the #20 error enum without changing the envelope.
 
@@ -99,6 +103,11 @@ The following codes extend the #20 error enum without changing the envelope.
 | `IDEMPOTENCY_CONFLICT` | `409` | An existing operation key was reused with changed input. Reconcile the original operation before issuing a new intent. |
 | `TICKET_INVALID` | `422` | Submitted QR payload does not match any valid issued ticket. Prompt the operator to rescan without disclosing private data. |
 | `TICKET_WRONG_SHOWTIME`, `TICKET_ALREADY_CHECKED_IN`, `TICKET_CANCELLED` | `409` | Ticket belongs to another showtime, was already checked in, or belongs to a cancelled/unconfirmed booking. Render the specific Vietnamese rejection state; never treat duplicate scans as success. |
+| `AUTH_OAUTH_INVALID` | `401` | Missing, expired, replayed, or browser-mismatched OAuth `state`/`nonce`/cookie, invalid Google ID token (`sig`/`iss`/`aud`/`exp`), or non-boolean/`false` `email_verified` (`QAS-22`). Issue zero sessions; prompt the user to retry cleanly. |
+| `AUTH_OAUTH_CANCELLED` | `400` | User cancelled consent on Google (`error=access_denied`). Core consumes and scrubs the flow without touching any existing `refresh_token`; return safely to sign-in or profile. |
+| `AUTH_OAUTH_INELIGIBLE` | `403` | Uniform non-enumerating rejection for Google sign-in (`BR-104`): linked user locked/unverified/non-Customer, local email collision (never auto-links), or unlinked non-authoritative email requiring `BR-98` local verification. Offer generic existing-sign-in or registration guidance. |
+| `AUTH_OAUTH_LINK_CONFLICT` | `409` | Explicit Google linking failed because verified emails do not match, Google `sub` is already linked to another account, or Customer already has a linked Google identity (`BR-104`). Preserve both accounts and the active session. |
+| `AUTH_OAUTH_UNAVAILABLE` | `503` | Google OAuth is not configured on Core or Google's OIDC endpoints timed out/failed (`AD-11`, `QAS-23`). Local auth and profile flows remain usable. |
 
 ```json
 {
@@ -171,10 +180,12 @@ the boundary described in §9. [Screen specification](screen-specification.md#9-
 
 | Screen | Use case / requirement | Operation IDs |
 | --- | --- | --- |
-| `SCR-AUTH-01` | `UC-08`, `FR-10`, `BR-109/110`, `SEC-02/06/08` | `CRD-02/03` (recovery & one-time reset); `CRD-01` in signed-in shells for all four local roles |
+| `SCR-AUTH-01` | `UC-08`, `FR-10`, `EXT-04`, `BR-104/109/110`, `SEC-02/06/08` | `CRD-02/03` (recovery & one-time reset); `CRD-01` in signed-in shells for all four local roles; `OAU-00/01` (Google sign-in when enabled) |
+| `SCR-AUTH-02` | `UC-07`, `FR-10`, `EXT-04`, `BR-98/104` | Inherited `register` / `resendVerification`; `OAU-00/01` (Google sign-in when enabled) |
+| `/auth/google/callback` | `UC-08/09`, `EXT-04`, `BR-104`, `QAS-22` | `OAU-03` (sign-in & explicit link completion or cancellation) |
 | `SCR-PUB-01` | `UC-06`, `FR-01/02`, `BR-56/106` | `PUB-01/02/03`, `PUB-05` for the full schedule |
 | `SCR-PUB-02` | `UC-06`, `FR-01/02`, `BR-56/106` | `PUB-03/04/05` |
-| `SCR-ACC-01` | `UC-09/08`, `FR-10`, `BR-99/109/111` | `ACC-01/02/04/05`, `CRD-01` (local password change) |
+| `SCR-ACC-01` | `UC-09/08`, `FR-10`, `EXT-04`, `BR-99/104/109/111` | `ACC-01/02/04/05`, `CRD-01` (local password change), `OAU-02` (explicit Google linking) |
 | `SCR-ACC-02` | `UC-09/14`, `FR-10`, `BR-37/70` | `ACC-03`, `BKG-04` at the booking detail boundary |
 | `SCR-ADM-01` | `UC-16`, `FR-11`, `BR-106` | `ADM-01` |
 | `SCR-ADM-02` | `UC-16`, `FR-11`, `BR-106` | `ADM-02/03/04` |
@@ -259,8 +270,10 @@ Discovery never exposes guest grants or QR data. [FR-01/02 and UC-06](use-cases.
 ### 4.2 Customer account
 
 ```text
+GoogleAccountStatus = {linked: boolean, linkedAt: Nullable<Instant>, canLink: boolean}
 Profile = {fullName: string, email: string, emailVerified: boolean, phone: Nullable<string>,
-           canChangeEmail: boolean, pendingEmailChange: Nullable<EmailChangeProgress>}
+           canChangeEmail: boolean, pendingEmailChange: Nullable<EmailChangeProgress>,
+           googleAccount: GoogleAccountStatus}
 ProfilePatch = {fullName?: string, phone?: Nullable<string>}
 BookingHistoryItem = {id: Id, movieTitle: string, cinemaName: string, scheduledStart: Instant,
                       seatLabels: string[], totalVnd: Nullable<integer>, status: BookingStatus}
@@ -275,14 +288,19 @@ mailbox proof. Password and proof fields follow the same redaction rules as #20.
 
 | ID | Operation | Request | Success response | Validation and example |
 | --- | --- | --- | --- | --- |
-| `ACC-01` | `GET /account/profile` | Session only | `200 Profile` | Return current account fields. Example `GET /account/profile` → `{fullName:"An Nguyen",email:"an@example.test",emailVerified:true,phone:null,canChangeEmail:true,pendingEmailChange:null}`. |
+| `ACC-01` | `GET /account/profile` | Session only | `200 Profile` | Return current account fields including `googleAccount`. Example `GET /account/profile` → `{fullName:"An Nguyen",email:"an@example.test",emailVerified:true,phone:null,canChangeEmail:true,pendingEmailChange:null,googleAccount:{linked:false,linkedAt:null,canLink:true}}`. |
 | `ACC-02` | `PATCH /account/profile` | `ProfilePatch` | `200 Profile` | Trim and require a nonempty name, max 150 characters. Optional phone max 30 characters under the shared contact rules below. Example `{phone:null}` clears the phone. |
 | `ACC-03` | `GET /account/bookings` | Page, `status?: BookingStatus`, `dateFrom?: Date`, `dateTo?: Date` | `200 Page<BookingHistoryItem>` | Sort by showtime descending with a stable tie-breaker. Scope to owned bookings. Example `?status=confirmed` → owned confirmed rows. |
 | `ACC-04` | `POST /account/email-changes` | `EmailChangeRequest` | `202 EmailChangeProgress` | Verify the current local password, normalize the proposed address and require an unused value. Send independent 30-minute proofs to both mailboxes. Enforce one pending request, 60-second replacement cooldown and five requests per hour. Example `{newEmail:"new@example.test",currentPassword:"<user input>"}` → both confirmations pending. |
 | `ACC-05` | `POST /account/email-changes/confirm` | `{proof: string}` | `200 EmailChangeProgress` | Accept each proof once and in either order. A replaced or invalid proof returns safe `422`. On second valid proof recheck uniqueness (`409` on conflict), commit the new email and revoke sessions/proofs atomically. Example `{proof:"<one-time proof>"}` → completed when both mailboxes are confirmed. |
 
 `canChangeEmail` indicates an eligible active Customer
-with a local password. A Google-only account receives `false`. Return only
+with a local password. A Google-only account receives `false`. `googleAccount`
+reports whether a Google identity is currently linked (`linked`, `linkedAt` UTC
+timestamp or `null`) and whether explicit linking is currently eligible and
+enabled (`canLink` is `true` only for an active, verified Customer with a local
+password, no existing Google link, and Google OAuth configured on Core); never
+expose `provider_subject` (`SEC-08`). Return only
 live pending confirmation flags and expiry in `pendingEmailChange`, else
 `null`. Never return proofs. Recheck eligibility, account binding and
 session version for both links. Completion revokes sessions and invalidates
@@ -332,6 +350,47 @@ AuthUser = {id: Id, email: string, fullName: string, role: Role,
 | `CRD-03` | `POST /auth/reset-password` (`resetPasswordWithProof`) | Public + `ResetPasswordRequest` | `200 AuthMessageResponse` + clear `refresh_token` cookie | Validate in order: (1) schema (`token` 1–256 chars, `newPassword` 8–72 UTF-8 bytes → `422`); (2) lookup proof validity (`400 AUTH_VERIFICATION_INVALID`); (3) reject `newPassword` matching holder email/full name (`422` without consuming proof). Under `FOR UPDATE` + post-lock `clock_timestamp()` verify proof is unused, unrevoked, unexpired (`clock_timestamp() < expires_at`), and matches live `session_version`, verified email digest, unlocked status, and non-null local password (allowing operator-issued `admin` proofs). Consume proof, update password, increment `session_version`, revoke all refresh families (`password_change`) and other open `password_reset` proofs, and enqueue `credential_change_notice` (`password_reset`). Never auto-login. |
 
 Replaying any refresh token cookie revoked by `CRD-01` or `CRD-03` (`revoked_reason = 'password_change'`) preserves the inherited #20 response (`401 AUTH_TOKEN_REUSED` and cookie clear), while unexpired access JWTs with stale `session_version` fail immediately on protected endpoints with `401 AUTH_SESSION_REVOKED`. Deployment operators initiate `admin` recovery via Core's audited command (`command_id`, `operator_id`, `reason`) subject to the same per-address rolling limits; the Admin redeems the link through `CRD-03`. The SPA receives the reset proof in the `/reset-password#token=<raw>` URL fragment, strips it into memory via `history.replaceState`, never mutates on `GET`, and receives `Cache-Control: no-store` and `Referrer-Policy: no-referrer` from the web proxy. [BR-109 and BR-110](business-rules.md#12-password-and-email-changes) · [Auth UI](screen-specification.md#scr-auth-01---sign-in)
+
+### 4.5 Google OAuth sign-in and account linking (`EXT-04`)
+
+Extends the `/api/v1/auth` surface for Customer Google OpenID Connect sign-in and
+explicit password-reauthenticated account linking under `EXT-04`, `BR-98`,
+`BR-101`, `BR-104`, `AD-11`, `QAS-22`, `QAS-23`, and `SEC-01`–`SEC-09` (Issue #75 /
+`T-EXT-04-01`, OpenSpec `google-oauth-and-linking`). All four operations return
+`Cache-Control: no-store`, reject unknown JSON fields, redact OAuth artifacts
+(`code`, `state`, `nonce`, `codeVerifier`, `idToken`, `authorizationUrl`,
+`googleClientSecret`, `browserBinding`, `currentPassword`) in logs, and never
+persist or expose Google access, refresh, or ID tokens.
+
+Both `OAU-02` and `OAU-03` are intentionally mounted under `/api/v1/auth/google/*`
+so same-origin browser requests automatically attach both the `google_oauth_flow`
+flow-binding cookie (`HttpOnly`, `SameSite=Strict`, `Path=/api/v1/auth`,
+`Max-Age=600`, `Secure` per `COOKIE_SECURE`) and the existing restricted
+`refresh_token` cookie (`Path=/api/v1/auth`) needed to bind and reverify
+`refresh_family_id` during explicit linking.
+
+```text
+GoogleOAuthConfigResponse = {enabled: boolean}
+GoogleSignInStartRequest = {}
+GoogleLinkStartRequest = {currentPassword: string}
+GoogleAuthorizationResponse = {authorizationUrl: string}
+GoogleCallbackRequest = {state: string, code: string, iss?: string} | {state: string, error: string, iss?: string}
+GoogleSignInCompleteResponse = {purpose: "sign_in", session: AuthSessionResponse}
+GoogleLinkCompleteResponse = {purpose: "link", linked: true, provider: "google", linkedAt: Instant}
+```
+
+| ID | Operation | Request | Success response | Validation and behavior |
+| --- | --- | --- | --- | --- |
+| `OAU-00` | `GET /auth/google/config` (`getGoogleOAuthConfig`) | Public (no body) | `200 GoogleOAuthConfigResponse` | Return `{enabled: true}` only when `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`, and `OAUTH_FLOW_ENCRYPTION_KEY` are all validly configured, else `{enabled: false}`. Never return client IDs or secrets. |
+| `OAU-01` | `POST /auth/google/start` (`startGoogleSignIn`) | Public + trusted `Origin` + `GoogleSignInStartRequest` | `200 GoogleAuthorizationResponse` + `Set-Cookie: google_oauth_flow` | Return `503 AUTH_OAUTH_UNAVAILABLE` if disabled. Enforce per-IP rate limits (`429`). Persist a 10-minute `purpose = 'sign_in'` `oauth_flows` row (`state_hash`, `browser_binding_hash`, `nonce_hash` from deterministic HMAC nonce, AES-256-GCM encrypted PKCE `S256` verifier only; `target_user_id`/`refresh_family_id`/`session_version` all `NULL`). Return Google OIDC `authorizationUrl`. |
+| `OAU-02` | `POST /auth/google/link/start` (`startGoogleAccountLink`) | Bearer (`customer`) + trusted `Origin` + active `refresh_token` cookie + `GoogleLinkStartRequest` | `200 GoogleAuthorizationResponse` + `Set-Cookie: google_oauth_flow` (preserves `refresh_token`) | Return `503 AUTH_OAUTH_UNAVAILABLE` if disabled. Reject non-Customer or Google-only accounts (`403 AUTH_FORBIDDEN`). Verify `currentPassword` (`401 AUTH_INVALID_CREDENTIALS` on mismatch without ending the active session; apply IP + user credential rate limits with `skipSuccessfulRequests: true`). Under `users FOR UPDATE` then `lockRefreshFamily`, recheck active verified unlocked Customer, `session_version`, live unrevoked `refresh_token` belonging to the caller, and no existing Google link (`409 AUTH_OAUTH_LINK_CONFLICT`). Persist a 10-minute `purpose = 'link'` `oauth_flows` row bound to `target_user_id`, `refresh_family_id`, and `session_version`. |
+| `OAU-03` | `POST /auth/google/callback` (`completeGoogleOAuth`) | Trusted `Origin` + `google_oauth_flow` cookie (+ `refresh_token` cookie for `link`) + `GoogleCallbackRequest` | `sign_in`: `200 GoogleSignInCompleteResponse` + `Set-Cookie: refresh_token` + clear `google_oauth_flow`<br>`link`: `200 GoogleLinkCompleteResponse` + clear `google_oauth_flow` (preserves `refresh_token`) | Enforce per-IP rate limits (`429`). Atomically claim the live unconsumed `oauth_flows` row (`SELECT ... FOR UPDATE`, verify expiry and constant-time `browser_binding_hash`) and immediately set `consumed_at` and `pkce_verifier_ciphertext = NULL` before outbound Google I/O (`401 AUTH_OAUTH_INVALID` on unknown/expired/replayed/mismatched flow). For `{state, error: "access_denied"}` return `400 AUTH_OAUTH_CANCELLED` preserving any active `refresh_token`. Otherwise exchange `code` + PKCE `S256` and verify ID token signature/JWKS, `iss`, `aud`, `exp`, `nonce`, and strict boolean `email_verified === true` via OIDC library (`401 AUTH_OAUTH_INVALID` on invalid token; `503 AUTH_OAUTH_UNAVAILABLE` on provider outage/timeout). Discard Google tokens immediately. |
+
+**`OAU-03` resolution rules (`BR-104`):**
+- **`purpose = 'sign_in'`:** Resolve `(google, sub)` first. If linked to an active, verified, unlocked `Customer`, issue a standard Core session (new `refresh_token` family + 15-minute access JWT) without changing `users.email` even if the provider email changed. If linked to a locked, unverified, or non-Customer user, return `403 AUTH_OAUTH_INELIGIBLE`. If unlinked and any local `users.email` matches (Customer, pending, locked, or operational), never sign in or auto-link — return the same `403 AUTH_OAUTH_INELIGIBLE`. If unlinked with no email match, create a verified Google-only Customer (`password_hash = NULL`) + `oauth_identities` row atomically **only** when Google is authoritative (`@gmail.com` or non-empty `hd` matching the email domain); otherwise return `403 AUTH_OAUTH_INELIGIBLE` directing the user to local sign-in or `BR-98` registration.
+- **`purpose = 'link'`:** Lock `users` (`FOR UPDATE`) then `lockRefreshFamily(trx, flow.refresh_family_id)`. Verify live Customer role, unlocked/verified status, non-null local password, matching `session_version`, and a live unrevoked `refresh_token` cookie belonging to `target_user_id` and `refresh_family_id` (allowing normal token rotation within the same family; `401 AUTH_SESSION_REVOKED` otherwise). Require verified Google email equal to `users.email` (any `BR-98`-verified address is permitted) and atomically insert `oauth_identities` under `uq_oauth_provider_sub` and `uq_oauth_user_provider` (`409 AUTH_OAUTH_LINK_CONFLICT` on email mismatch or unique conflict, preserving both accounts and the active session).
+
+The web proxy serves `/auth/google/callback` with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. The SPA strips `code`/`state`/`error`/`iss` from the address via `history.replaceState` before calling `OAU-03` (forwarding optional RFC 9207 `iss` when present), waits for initial session bootstrap to settle before posting, and keeps `localStorage` and `sessionStorage` empty. [BR-104](business-rules.md#10-account-provisioning-email-verification-and-booking-code-access) · [Architecture §6.6](system-architecture.md#ext-04--google-identity-and-explicit-linking) · [Extension UI states](ui-states.md#16-extension-ui-states-ext-01ext-04)
 
 ## 5. Core administration and operations
 
@@ -1163,16 +1222,17 @@ Count each method/path pair once even when several screens or roles reuse it.
 | Core browser API — Discovery | 5 |
 | Core browser API — Customer account | 5 |
 | Core browser API — Password management (`CRD-01`–`CRD-03`) | 3 |
+| Core browser API — Google OAuth and linking (`OAU-00`–`OAU-03`, #75) | 4 |
 | Core browser API — Admin | 29 |
 | Core browser API — Showtime operations | 6 |
 | Core browser API — Reservations, checkout and result | 8 |
 | Core browser API — Booking lookup, detail and cancellation (#44) | 5 |
 | Core browser API — Operational booking management (#46) | 3 |
 | Core browser API — Audience list and QR check-in (#45) | 2 |
-| **Core browser API subtotal** | **66** |
+| **Core browser API subtotal** | **70** |
 | Private HTTP — Payment (4), Core (1), Notification (2) | 7 |
 | External HTTP inbound — Payment VNPAY IPN | 1 |
-| **HTTP inventory total** | **74** |
+| **HTTP inventory total** | **78** |
 
 The Core seat feed adds one WebSocket interface. The inherited Notification job
 intake is counted once because this contract extends it. The six reused #20
@@ -1192,6 +1252,7 @@ operations in §6.6 reuse `S2S-03/04/05/06`, which are counted once.
 | Posters and email | Admin supplies a configured Cloudinary URL. Notification controls SMTP submission, while Core owns booking and ticket state. |
 | Storefront assistant (`EXT-03`) | The discovery screens consume the public catalog contracts in §4.1. The assistant extension has its own conversation API and review scope. |
 | `EXT-01`, `EXT-02` and #21 | The seat feed has REST fallback. Sandbox payment is optional. Compose and CI are verification dependencies and keep the approved isolation and coverage gates. |
+| Google OAuth (`EXT-04`, #75) | Core embeds OIDC sign-in and explicit linking (`OAU-00`–`OAU-03`) and disables them cleanly when unconfigured (`QAS-23`). `OAU-02` and `OAU-03` share the `/api/v1/auth` cookie path with `refresh_token`. Local/CI and Compose E2E use OIDC stubs; dev demo exercises real Google OAuth. |
 
 Review contract scenarios for malformed and oversize requests, cross-cluster
 lookups, private booking disclosure, duplicate mutation keys, expired guest
@@ -1210,7 +1271,7 @@ a verified failure and a verified but unusable capture. [Architecture verificati
 | Seat revisions | §6.3 resolves `SR-04`. [State Models §4](state-models.md#4-showtime-seat-lifecycle) still lists the choice as open. |
 | Seat transitions | Follow State Models. `SS-03` confirms seats and `SS-04` releases them. The Couple-seat paragraph in [Architecture §6.4](system-architecture.md#64-seat-synchronization-and-isolated-seat--couple-seat-concurrency) reverses those labels. |
 | Pricing and Guest access | §5.3 uses `DB-REV-01` despite its pending label in [Database Design §7](database-design.md#7-open-database-decisions-for-joint-team-review-proposed--pending-team-review). The HTTP cookie is `guest_checkout`. Database Design §2.5 calls it `guest_checkout_token`. |
-| #20 compatibility | Compare the merged OpenAPI against §2 error codes, §4.4 additive `AuthSessionResponse.user.hasLocalPassword`, and §7 notifications. The pinned PR #25 intake supports only `email_verification`. Six additional templates (`operational_invitation`, `ticket_e_tickets`, `booking_lookup_otp`, `email_change_confirmation`, `password_reset`, and `credential_change_notice` covering `email_changed`/`password_changed`/`password_reset`) and scoped job lookup are described in §7. |
+| #20 compatibility | Compare the merged OpenAPI against §2 error codes, §4.2 additive `Profile.googleAccount`, §4.4 additive `AuthSessionResponse.user.hasLocalPassword`, §4.5 `OAU-00`–`OAU-03`, and §7 notifications. The pinned PR #25 intake supports only `email_verification`. Six additional templates (`operational_invitation`, `ticket_e_tickets`, `booking_lookup_otp`, `email_change_confirmation`, `password_reset`, and `credential_change_notice` covering `email_changed`/`password_changed`/`password_reset`) and scoped job lookup are described in §7. |
 | External checks | Verify VNPAY Sandbox callbacks and the role and responsive variants in [issue #22](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/22). The UI baseline here is the repository's screen specifications and prototype records. |
 
 
@@ -1331,7 +1392,7 @@ HTTP/1.1 200 OK
 Content-Type: application/json
 Cache-Control: no-store
 
-{"fullName":"An Nguyen","email":"an@example.test","emailVerified":true,"phone":null,"canChangeEmail":true,"pendingEmailChange":null}
+{"fullName":"An Nguyen","email":"an@example.test","emailVerified":true,"phone":null,"canChangeEmail":true,"pendingEmailChange":null,"googleAccount":{"linked":false,"linkedAt":null,"canLink":true}}
 ```
 
 #### ACC-02 — `PATCH /account/profile`
@@ -1351,7 +1412,7 @@ HTTP/1.1 200 OK
 Content-Type: application/json
 Cache-Control: no-store
 
-{"fullName":"An Nguyen","email":"an@example.test","emailVerified":true,"phone":null,"canChangeEmail":true,"pendingEmailChange":null}
+{"fullName":"An Nguyen","email":"an@example.test","emailVerified":true,"phone":null,"canChangeEmail":true,"pendingEmailChange":null,"googleAccount":{"linked":false,"linkedAt":null,"canLink":true}}
 ```
 
 #### ACC-03 — `GET /account/bookings`
@@ -1471,6 +1532,109 @@ Cache-Control: no-store
 Set-Cookie: refresh_token=; Path=/api/v1/auth; HttpOnly; SameSite=Strict; Max-Age=0
 
 {"message":"Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới."}
+```
+
+### 11.2B Google OAuth sign-in and account linking (`EXT-04`)
+
+#### OAU-00 — `GET /auth/google/config`
+
+**Headers** Public. **Applicable errors** `429 RATE_LIMIT_EXCEEDED`.
+
+```http
+GET /api/v1/auth/google/config HTTP/1.1
+Host: cinema.example.test
+Accept: application/json
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+
+{"enabled":true}
+```
+
+#### OAU-01 — `POST /auth/google/start`
+
+**Headers** Public (JSON write, trusted `Origin`). **Applicable errors** `403 AUTH_ORIGIN_FORBIDDEN` for untrusted `Origin`. `422 VALIDATION_ERROR` for unknown fields. `429 RATE_LIMIT_EXCEEDED` on per-IP throttling. `503 AUTH_OAUTH_UNAVAILABLE` when Google OAuth is unconfigured or discovery fails.
+
+```http
+POST /api/v1/auth/google/start HTTP/1.1
+Host: cinema.example.test
+Origin: https://cinema.example.test
+Accept: application/json
+Content-Type: application/json
+
+{}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+Set-Cookie: google_oauth_flow=<opaque binding>; Path=/api/v1/auth; HttpOnly; Secure; SameSite=Strict; Max-Age=600
+
+{"authorizationUrl":"https://accounts.google.com/o/oauth2/v2/auth?client_id=...&redirect_uri=...&response_type=code&scope=openid+email+profile&state=...&nonce=...&code_challenge=...&code_challenge_method=S256&prompt=select_account"}
+```
+
+#### OAU-02 — `POST /auth/google/link/start`
+
+**Headers** Customer Bearer + trusted `Origin` + active `refresh_token` cookie (JSON write). **Applicable errors** `401 AUTH_INVALID_CREDENTIALS` for wrong `currentPassword` (preserves active session). `401 AUTH_SESSION_REVOKED` for expired/revoked/mismatched session or cookie. `403 AUTH_FORBIDDEN` for Google-only or operational roles. `403 AUTH_ORIGIN_FORBIDDEN` for untrusted `Origin`. `409 AUTH_OAUTH_LINK_CONFLICT` when Customer already has a linked Google identity. `429 RATE_LIMIT_EXCEEDED` on failed reauthentication throttling. `503 AUTH_OAUTH_UNAVAILABLE` when Google OAuth is disabled.
+
+```http
+POST /api/v1/auth/google/link/start HTTP/1.1
+Host: cinema.example.test
+Origin: https://cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Authorization: Bearer <customer access token>
+Cookie: refresh_token=<active refresh token>
+
+{"currentPassword":"<current password>"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+Set-Cookie: google_oauth_flow=<opaque binding>; Path=/api/v1/auth; HttpOnly; Secure; SameSite=Strict; Max-Age=600
+
+{"authorizationUrl":"https://accounts.google.com/o/oauth2/v2/auth?client_id=...&redirect_uri=...&response_type=code&scope=openid+email+profile&state=...&nonce=...&code_challenge=...&code_challenge_method=S256&prompt=select_account"}
+```
+
+#### OAU-03 — `POST /auth/google/callback`
+
+**Headers** Trusted `Origin` + `google_oauth_flow` cookie (+ `refresh_token` cookie when completing `link`; JSON write). **Applicable errors** `400 AUTH_OAUTH_CANCELLED` for `{state, error: "access_denied"}`. `401 AUTH_OAUTH_INVALID` for unknown/expired/replayed/mismatched state or invalid ID token / unverified email. `401 AUTH_SESSION_REVOKED` when the bound linking session, version, or Customer role changed during consent. `403 AUTH_OAUTH_INELIGIBLE` for local email collision, non-authoritative email, or locked/unverified/non-Customer account on `sign_in`. `403 AUTH_ORIGIN_FORBIDDEN` for untrusted `Origin`. `409 AUTH_OAUTH_LINK_CONFLICT` for mismatched verified email or duplicate `(google, sub)` / `(user_id, 'google')` on `link`. `429 RATE_LIMIT_EXCEEDED`. `503 AUTH_OAUTH_UNAVAILABLE`.
+
+```http
+POST /api/v1/auth/google/callback HTTP/1.1
+Host: cinema.example.test
+Origin: https://cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Cookie: google_oauth_flow=<opaque binding>
+
+{"state":"<one-time state>","code":"<google auth code>","iss":"https://accounts.google.com"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+Set-Cookie: google_oauth_flow=; Path=/api/v1/auth; HttpOnly; Secure; SameSite=Strict; Max-Age=0
+Set-Cookie: refresh_token=<new refresh token>; Path=/api/v1/auth; HttpOnly; Secure; SameSite=Strict; Max-Age=604800
+
+{"purpose":"sign_in","session":{"accessToken":"<15m jwt>","expiresInSeconds":900,"user":{"id":"00000000-0000-4000-8000-000000000011","email":"customer@gmail.com","fullName":"An Nguyen","role":"customer","cinemaClusterId":null,"hasLocalPassword":false}}}
+```
+
+```http
+POST /api/v1/auth/google/callback HTTP/1.1
+Host: cinema.example.test
+Origin: https://cinema.example.test
+Accept: application/json
+Content-Type: application/json
+Cookie: google_oauth_flow=<opaque binding>; refresh_token=<active refresh token>
+
+{"state":"<one-time state>","code":"<google auth code>","iss":"https://accounts.google.com"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+Set-Cookie: google_oauth_flow=; Path=/api/v1/auth; HttpOnly; Secure; SameSite=Strict; Max-Age=0
+
+{"purpose":"link","linked":true,"provider":"google","linkedAt":"2026-12-26T12:00:00Z"}
 ```
 
 ### 11.3 Admin configuration

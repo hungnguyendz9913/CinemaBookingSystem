@@ -50,6 +50,13 @@ import {
   genreCreateRequestSchema,
   genrePatchRequestSchema,
   genreSchema,
+  googleAccountStatusSchema,
+  googleAuthorizationResponseSchema,
+  googleCallbackRequestSchema,
+  googleCallbackResponseSchema,
+  googleLinkStartRequestSchema,
+  googleOAuthConfigResponseSchema,
+  googleSignInStartRequestSchema,
   healthResponseSchema,
   loginRequestSchema,
   movieDetailSchema,
@@ -145,6 +152,18 @@ export function buildCoreOpenApiDocument() {
       name: "refresh_token",
       description:
         "Single-use opaque refresh token in HttpOnly, SameSite=Strict, Path=/api/v1/auth cookie (SEC-02).",
+    },
+  );
+
+  const oauthFlowCookieAuth = registry.registerComponent(
+    "securitySchemes",
+    "OAuthFlowCookieAuth",
+    {
+      type: "apiKey",
+      in: "cookie",
+      name: "google_oauth_flow",
+      description:
+        "Single-use browser-binding token in HttpOnly, SameSite=Strict, Path=/api/v1/auth, Max-Age=600 cookie (EXT-04, SEC-02).",
     },
   );
 
@@ -352,10 +371,15 @@ export function buildCoreOpenApiDocument() {
     "EmailChangeProgress",
     emailChangeProgressSchema,
   );
+  const GoogleAccountStatus = registerSharedSchema(
+    registry,
+    "GoogleAccountStatus",
+    googleAccountStatusSchema,
+  );
   const AccountProfile = registerSharedSchema(
     registry,
     "AccountProfile",
-    accountProfileSchema,
+    accountProfileSchema.extend({ googleAccount: GoogleAccountStatus }),
   );
   const AccountProfilePatch = registerSharedSchema(
     registry,
@@ -458,6 +482,11 @@ export function buildCoreOpenApiDocument() {
               phone: null,
               canChangeEmail: true,
               pendingEmailChange: null,
+              googleAccount: {
+                linked: false,
+                linkedAt: null,
+                canLink: true,
+              },
             },
           },
         },
@@ -904,6 +933,197 @@ export function buildCoreOpenApiDocument() {
       422: jsonError("Token bounds or newPassword policy/identity-match validation failed (valid proof left unconsumed)."),
       429: jsonError("Per-IP password reset redemption rate limit exceeded."),
       500: jsonError("Unexpected internal server error."),
+    },
+  });
+
+  const GoogleOAuthConfigResponse = registerSharedSchema(
+    registry,
+    "GoogleOAuthConfigResponse",
+    googleOAuthConfigResponseSchema,
+  );
+  const GoogleSignInStartRequest = registerSharedSchema(
+    registry,
+    "GoogleSignInStartRequest",
+    googleSignInStartRequestSchema,
+  );
+  const GoogleLinkStartRequest = registerSharedSchema(
+    registry,
+    "GoogleLinkStartRequest",
+    googleLinkStartRequestSchema,
+  );
+  const GoogleAuthorizationResponse = registerSharedSchema(
+    registry,
+    "GoogleAuthorizationResponse",
+    googleAuthorizationResponseSchema,
+  );
+  const GoogleCallbackRequest = registerSharedSchema(
+    registry,
+    "GoogleCallbackRequest",
+    googleCallbackRequestSchema,
+  );
+  const GoogleCallbackResponse = registerSharedSchema(
+    registry,
+    "GoogleCallbackResponse",
+    googleCallbackResponseSchema,
+  );
+
+  const oauthSetFlowCookieHeaders = {
+    ...accountNoStore,
+    "Set-Cookie": {
+      description:
+        "Sets HttpOnly, SameSite=Strict, Path=/api/v1/auth, Max-Age=600 google_oauth_flow browser-binding cookie.",
+      schema: { type: /** @type {const} */ ("string") },
+    },
+  };
+  const oauthCallbackHeaders = {
+    ...accountNoStore,
+    "Set-Cookie": {
+      description:
+        "Always clears google_oauth_flow (Max-Age=0). Also issues refresh_token on sign_in success; preserves refresh_token untouched on link.",
+      schema: { type: /** @type {const} */ ("string") },
+    },
+  };
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/auth/google/config",
+    operationId: "getGoogleOAuthConfig",
+    tags: ["Authentication"],
+    summary: "Check runtime Google OAuth availability (OAU-00, EXT-04, AD-11)",
+    description:
+      "Returns { enabled: boolean } reflecting Core's runtime Google OAuth configuration with Cache-Control: no-store and zero secrets or client identifiers.",
+    security: [],
+    responses: {
+      200: {
+        description: "Runtime Google OAuth availability flag.",
+        headers: accountNoStore,
+        content: {
+          "application/json": { schema: GoogleOAuthConfigResponse },
+        },
+      },
+      429: accountRateLimit,
+      500: accountError("Unexpected internal server error."),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/auth/google/start",
+    operationId: "startGoogleSignIn",
+    tags: ["Authentication"],
+    summary: "Initiate Customer Google OIDC sign-in with PKCE S256 (OAU-01, EXT-04)",
+    description:
+      "Validates trusted Origin and strict empty JSON body, persists a 10-minute browser-bound PKCE S256 oauth_flows row, sets google_oauth_flow cookie, and returns Google's authorizationUrl.",
+    security: [],
+    request: {
+      headers: originHeadersSchema,
+      body: {
+        required: true,
+        description: "Strict empty JSON object {}.",
+        content: {
+          "application/json": { schema: GoogleSignInStartRequest },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "Google OIDC authorization URL issued with google_oauth_flow cookie.",
+        headers: oauthSetFlowCookieHeaders,
+        content: {
+          "application/json": { schema: GoogleAuthorizationResponse },
+        },
+      },
+      400: accountError("Invalid Content-Type or malformed JSON."),
+      403: accountError("Untrusted or missing Origin/Referer header (AUTH_ORIGIN_FORBIDDEN)."),
+      413: accountError("Request payload exceeds configured limit."),
+      422: accountError("Unexpected request fields rejected."),
+      429: accountRateLimit,
+      500: accountError("Unexpected internal server error."),
+      503: accountError("Google OAuth is disabled or discovery is unavailable (AUTH_OAUTH_UNAVAILABLE)."),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/auth/google/link/start",
+    operationId: "startGoogleAccountLink",
+    tags: ["Authentication"],
+    summary: "Initiate explicit Customer Google account linking after current-password confirmation (OAU-02, BR-104)",
+    description:
+      "Requires an authenticated verified Customer with a local password, trusted Origin, verified currentPassword, and live unrevoked refresh_token cookie. Persists a 10-minute link oauth_flows row bound to target_user_id, session_version, and refresh_family_id while preserving refresh_token.",
+    security: [
+      { [bearerAuth.name]: [], [refreshCookieAuth.name]: [] },
+    ],
+    request: {
+      headers: originHeadersSchema,
+      body: {
+        required: true,
+        description: "Current local password confirmation.",
+        content: {
+          "application/json": { schema: GoogleLinkStartRequest },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "Google OIDC authorization URL issued with google_oauth_flow cookie while preserving refresh_token.",
+        headers: oauthSetFlowCookieHeaders,
+        content: {
+          "application/json": { schema: GoogleAuthorizationResponse },
+        },
+      },
+      400: accountError("Invalid Content-Type or malformed JSON."),
+      401: accountError("Wrong currentPassword (AUTH_INVALID_CREDENTIALS) or revoked/missing refresh session (AUTH_SESSION_REVOKED)."),
+      403: accountError("Customer with local password required (AUTH_FORBIDDEN) or untrusted Origin (AUTH_ORIGIN_FORBIDDEN)."),
+      409: accountError("Customer already has a linked Google identity (AUTH_OAUTH_LINK_CONFLICT)."),
+      413: accountError("Request payload exceeds configured limit."),
+      422: accountError("Invalid currentPassword bounds or unknown fields."),
+      429: accountRateLimit,
+      500: accountError("Unexpected internal server error."),
+      503: accountError("Google OAuth is disabled or discovery is unavailable (AUTH_OAUTH_UNAVAILABLE)."),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/auth/google/callback",
+    operationId: "completeGoogleOAuth",
+    tags: ["Authentication"],
+    summary: "Complete single-use Google OIDC sign-in or explicit account linking (OAU-03, BR-104, QAS-22)",
+    description:
+      "Validates trusted Origin, atomically consumes and scrubs the single-use browser-bound oauth_flows row before token exchange, verifies ID-token signature/JWKS, iss, aud, exp, nonce, and boolean email_verified === true, discards Google tokens, and completes sign_in or explicit link.",
+    security: [
+      { [oauthFlowCookieAuth.name]: [] },
+      { [oauthFlowCookieAuth.name]: [], [refreshCookieAuth.name]: [] },
+    ],
+    request: {
+      headers: originHeadersSchema,
+      body: {
+        required: true,
+        description:
+          "Either { state, code, iss? } on consent success or { state, error, iss? } on cancellation/provider error (optional RFC 9207 iss forwarded when returned by Google).",
+        content: {
+          "application/json": { schema: GoogleCallbackRequest },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "Google sign-in session issued (sign_in) or Google identity linked preserving active session (link).",
+        headers: oauthCallbackHeaders,
+        content: {
+          "application/json": { schema: GoogleCallbackResponse },
+        },
+      },
+      400: accountError("User cancelled Google consent (AUTH_OAUTH_CANCELLED) or malformed JSON."),
+      401: accountError("Invalid/expired/replayed OAuth flow or ID token (AUTH_OAUTH_INVALID), or revoked linking session (AUTH_SESSION_REVOKED)."),
+      403: accountError("Ineligible sign-in, local email collision, non-authoritative email (AUTH_OAUTH_INELIGIBLE), or untrusted Origin (AUTH_ORIGIN_FORBIDDEN)."),
+      409: accountError("Mismatched verified email, duplicate Google subject, or already-linked Customer (AUTH_OAUTH_LINK_CONFLICT)."),
+      413: accountError("Request payload exceeds configured limit."),
+      422: accountError("Invalid callback payload shape or unknown fields."),
+      429: accountRateLimit,
+      500: accountError("Unexpected internal server error."),
+      503: accountError("Google OAuth disabled or upstream timeout/outage (AUTH_OAUTH_UNAVAILABLE)."),
     },
   });
 

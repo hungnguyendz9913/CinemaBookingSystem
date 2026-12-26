@@ -6,6 +6,37 @@ import { pathToFileURL } from "node:url";
 import { backend as services, plan } from "./workspace-plan.js";
 
 /**
+ * Resolve optional local Google OIDC stub Compose overlay and runtime environment overrides.
+ * Activated strictly for `mode === "e2e"` so `infra`, `integration`, and `coverage` stay unchanged.
+ * @param {{ mode: string | undefined, secret32?: () => string }} options
+ */
+export function resolveE2eGoogleOAuthConfig({
+  mode,
+  secret32 = () => randomBytes(32).toString("hex"),
+}) {
+  if (mode !== "e2e") {
+    return {
+      composeFiles: /** @type {string[]} */ ([]),
+      extraServices: /** @type {string[]} */ ([]),
+      env: /** @type {Record<string, string>} */ ({}),
+    };
+  }
+  return {
+    composeFiles: ["-f", "e2e/compose-google-oauth.yml"],
+    extraServices: ["google-oidc-stub"],
+    env: {
+      GOOGLE_CLIENT_ID: "e2e-google-client-id",
+      GOOGLE_CLIENT_SECRET: "e2e-google-client-secret",
+      GOOGLE_CALLBACK_URL: "http://localhost:3000/auth/google/callback",
+      OAUTH_FLOW_ENCRYPTION_KEY: "g1:" + secret32(),
+      GOOGLE_OIDC_ISSUER: "http://google-oidc-stub:4099",
+      RATE_LIMIT_OAUTH_START_IP_MAX: "200",
+      RATE_LIMIT_OAUTH_CALLBACK_IP_MAX: "200",
+    },
+  };
+}
+
+/**
  * Wrap Playwright execution so any failure prints retained `error-context.md`
  * snapshots before the `--rm` container exits.
  * @returns {string}
@@ -128,6 +159,7 @@ function runCli() {
   }
   const token = () => randomBytes(16).toString("hex");
   const secret32 = () => randomBytes(32).toString("hex");
+  const googleOAuth = resolveE2eGoogleOAuthConfig({ mode, secret32 });
   const s2sApiKey = secret32();
   const paymentApiKey = secret32();
   const paymentEventsApiKey = secret32();
@@ -186,13 +218,14 @@ function runCli() {
           PAYMENT_WEBHOOK_HMAC_SECRET: secret32(),
           PAYMENT_EVENTS_SIGNING_KEY: paymentEventsKey.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64"),
           PAYMENT_EVENTS_PUBLIC_KEY: paymentEventsKey.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+          ...googleOAuth.env,
         }
       : {}),
   };
   for (const name of services)
     env[name.toUpperCase() + "_DB_PASSWORD"] = token();
 
-  const composeFiles = ["-f", "docker-compose.yml"];
+  const composeFiles = ["-f", "docker-compose.yml", ...googleOAuth.composeFiles];
   if (refundJourney) composeFiles.push("-f", "e2e/compose-refund.yml");
 
   function compose(...args) {
@@ -340,7 +373,9 @@ function runCli() {
     } else if (stack) {
       runE2eWithDiagnostics({
         compose,
-        services: refundJourney ? [...stack.services, "refund-transport"] : stack.services,
+        services: refundJourney
+          ? [...stack.services, ...googleOAuth.extraServices, "refund-transport"]
+          : [...stack.services, ...googleOAuth.extraServices],
         command: refundJourney ? "pnpm exec playwright test tests/electronic-tickets.spec.js" : undefined,
       });
       if (refundJourney) verifyRefundLedgers(sql);

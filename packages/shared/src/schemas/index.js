@@ -1,14 +1,20 @@
 import { contactFullNameSchema, contactPhoneSchema } from "./account.js";
 import { z } from "zod";
-import { ERROR_CODES, ROLE_LIST } from "../contracts/index.js";
-import { emailSchema, instantSchema } from "./primitives.js";
+import { ERROR_CODES } from "../contracts/index.js";
+import {
+  authSessionResponseSchema,
+  authUserDtoSchema,
+  emailSchema,
+  instantSchema,
+  loginPasswordSchema,
+  roleSchema,
+} from "./primitives.js";
 import {
   hasControlCharacters,
-  validateLoginPasswordBytes,
   validateSetupPasswordBytes,
 } from "../formatters/index.js";
 
-export const roleSchema = z.enum(ROLE_LIST);
+export { roleSchema };
 
 const catalogStatusSchema = z.enum(["active", "archived"]);
 const cinemaClusterNameSchema = z.string().trim().min(1).max(150);
@@ -107,10 +113,7 @@ export const setupPasswordSchema = createPasswordByteSchema(
   "Password must be at least 8 UTF-8 bytes",
 );
 
-export const loginPasswordSchema = createPasswordByteSchema(
-  validateLoginPasswordBytes,
-  "Password is required",
-);
+export { loginPasswordSchema };
 
 export const registerRequestSchema = z.strictObject({
   fullName: fullNameSchema,
@@ -150,24 +153,13 @@ export const resetPasswordRequestSchema = z.strictObject({
   newPassword: setupPasswordSchema,
 });
 
-export const authUserDtoSchema = z.object({
-  id: z.uuid(),
-  email: emailSchema,
-  fullName: z.string().min(1).max(150),
-  role: roleSchema,
-  cinemaClusterId: z.uuid().nullable(),
-  hasLocalPassword: z.boolean(),
-});
+export { authUserDtoSchema };
 
 export const authMessageResponseSchema = z.object({
   message: z.string().min(1),
 });
 
-export const authSessionResponseSchema = z.object({
-  accessToken: z.string().min(1),
-  expiresInSeconds: z.number().int().positive(),
-  user: authUserDtoSchema,
-});
+export { authSessionResponseSchema };
 
 export const errorCodeSchema = z.enum(ERROR_CODES);
 
@@ -209,6 +201,7 @@ export {
 
 export { publishSeatMapSchema, seatMapLayoutSchema, seatMapIdempotencyKeySchema } from "./seat-map.js";
 export * from "./account.js";
+export * from "./google-oauth.js";
 export * from "./catalog.js";
 export * from "./discovery.js";
 export * from "./pricing.js";

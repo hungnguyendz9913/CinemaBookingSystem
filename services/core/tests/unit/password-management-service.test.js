@@ -1186,7 +1186,12 @@ describe("Core password-management unit tests (CRD-01, SEC-09)", () => {
     });
 
     const summary = await worker.runOnce();
-    expect(summary).toEqual({ deletedResetTokens: 3, deletedRateEvents: 12 });
+    expect(summary).toEqual({
+      deletedResetTokens: 3,
+      deletedRateEvents: 12,
+      scrubbedOauthFlows: 0,
+      deletedOauthFlows: 0,
+    });
     worker.start();
     await worker.stop();
   });

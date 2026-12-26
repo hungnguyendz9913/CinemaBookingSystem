@@ -192,7 +192,36 @@ export function createSessionService({
     };
   }
 
+  /**
+   * Issue a fresh refresh token family and signed access JWT for an already-verified active user
+   * inside an existing transaction (`AVS-04`, `SEC-01`, `SEC-02`).
+   * @param {import("knex").Knex.Transaction} trx
+   * @param {{
+   *   id: string,
+   *   email: string,
+   *   full_name: string,
+   *   role_code: string,
+   *   cinema_cluster_id?: string | null,
+   *   password_hash?: string | null,
+   *   session_version: number,
+   * }} user
+   */
+  async function issueSessionForUser(trx, user) {
+    const familyId = randomUUID();
+    const { refreshToken, tokenHash } = createRefreshTokenPair(
+      config.REFRESH_TOKEN_PEPPER,
+    );
+    await repo.insertRefreshToken(trx, {
+      userId: user.id,
+      familyId,
+      tokenHash,
+    });
+    return buildSessionResult({ user, refreshToken });
+  }
+
   return {
+    issueSessionForUser,
+
     /**
      * Authenticate verified unlocked users with timing-consistent bcrypt verification.
      * Discloses `403 AUTH_ACCOUNT_LOCKED` ONLY after a verified password match.
@@ -216,22 +245,18 @@ export function createSessionService({
         throw accountLockedError();
       }
 
-      const familyId = randomUUID();
-      const { refreshToken, tokenHash } = createRefreshTokenPair(
-        config.REFRESH_TOKEN_PEPPER,
-      );
-
-      const liveUser = await db.transaction(async (trx) => {
+      return db.transaction(async (trx) => {
         const current = await repo.findUserById(trx, user.id, true);
-        if (!current?.email_verified_at || current.password_hash !== user.password_hash || current.email !== user.email) {
+        if (
+          !current?.email_verified_at ||
+          current.password_hash !== user.password_hash ||
+          current.email !== user.email
+        ) {
           throw invalidCredentialsError();
         }
         if (current.is_locked) throw accountLockedError();
-        await repo.insertRefreshToken(trx, { userId: current.id, familyId, tokenHash });
-        return current;
+        return issueSessionForUser(trx, current);
       });
-
-      return buildSessionResult({ user: liveUser, refreshToken });
     },
 
     /**

@@ -77,9 +77,9 @@ export function formatRateLimitMessage(retryAfterSeconds, actionLabel) {
 }
 
 /**
- * Map Core auth API errors into safe Vietnamese UI alerts (SEC-08, ui-states.md AUTH-*).
+ * Map Core auth API errors into safe Vietnamese UI alerts (SEC-08, ui-states.md AUTH-*, EXT-AUTH-*).
  * @param {any} err
- * @param {"login" | "register" | "resend" | "verify" | "change_password" | "forgot_password" | "reset_password"} context
+ * @param {"login" | "register" | "resend" | "verify" | "change_password" | "forgot_password" | "reset_password" | "google_oauth" | "google_link"} context
  */
 export function mapAuthApiError(err, context) {
   const code = err?.code;
@@ -97,13 +97,94 @@ export function mapAuthApiError(err, context) {
               ? "gửi yêu cầu khôi phục mật khẩu"
               : context === "reset_password"
                 ? "thử đặt lại mật khẩu"
-                : "gửi yêu cầu";
+                : context === "google_oauth"
+                  ? "thử xác thực Google"
+                  : context === "google_link"
+                    ? "thử liên kết tài khoản Google"
+                    : "gửi yêu cầu";
     return {
       variant: /** @type {"warning"} */ ("warning"),
       title: "Tạm thời giới hạn thao tác",
       message: formatRateLimitMessage(err?.retryAfterSeconds, actionLabel),
       retryAfterSeconds: err?.retryAfterSeconds ?? 60,
     };
+  }
+
+  if (code === ERROR_CODES.AUTH_OAUTH_CANCELLED) {
+    return {
+      variant: /** @type {"info"} */ ("info"),
+      title: "Đã hủy xác thực Google",
+      message:
+        "Bạn đã hủy quá trình xác thực với Google. Tài khoản và phiên hiện tại không có thay đổi nào.",
+    };
+  }
+
+  if (code === ERROR_CODES.AUTH_OAUTH_INVALID) {
+    return {
+      variant: /** @type {"error"} */ ("error"),
+      title: "Phiên xác thực Google không hợp lệ",
+      message:
+        "Yêu cầu xác thực Google không hợp lệ, đã hết hạn hoặc đã được sử dụng. Vui lòng thử lại từ đầu.",
+    };
+  }
+
+  if (code === ERROR_CODES.AUTH_OAUTH_INELIGIBLE) {
+    return {
+      variant: /** @type {"error"} */ ("error"),
+      title: "Không thể đăng nhập bằng Google",
+      message:
+        "Không thể đăng nhập bằng tài khoản Google này. Vui lòng đăng nhập bằng email và mật khẩu hiện có hoặc đăng ký tài khoản bằng xác thực email.",
+    };
+  }
+
+  if (code === ERROR_CODES.AUTH_OAUTH_LINK_CONFLICT) {
+    return {
+      variant: /** @type {"error"} */ ("error"),
+      title: "Không thể liên kết tài khoản Google",
+      message:
+        "Tài khoản Google này không khớp với email tài khoản hiện tại hoặc đã được liên kết trước đó. Tài khoản và phiên đăng nhập hiện tại của bạn vẫn được giữ nguyên.",
+    };
+  }
+
+  if (code === ERROR_CODES.AUTH_OAUTH_UNAVAILABLE) {
+    return {
+      variant: /** @type {"warning"} */ ("warning"),
+      title: "Đăng nhập Google tạm thời không khả dụng",
+      message:
+        "Dịch vụ xác thực Google hiện tạm thời không khả dụng. Vui lòng thử lại sau hoặc sử dụng email và mật khẩu.",
+    };
+  }
+
+  if (context === "google_link") {
+    if (
+      code === ERROR_CODES.AUTH_SESSION_REVOKED ||
+      code === ERROR_CODES.AUTH_UNAUTHORIZED ||
+      code === ERROR_CODES.AUTH_TOKEN_EXPIRED ||
+      code === ERROR_CODES.AUTH_TOKEN_REUSED
+    ) {
+      return {
+        variant: /** @type {"error"} */ ("error"),
+        title: "Phiên đăng nhập đã thay đổi hoặc hết hiệu lực",
+        message:
+          "Phiên đăng nhập của bạn đã kết thúc trước khi hoàn tất liên kết Google. Vui lòng đăng nhập lại và thử lại.",
+      };
+    }
+    if (code === ERROR_CODES.AUTH_INVALID_CREDENTIALS || status === 401) {
+      return {
+        variant: /** @type {"error"} */ ("error"),
+        title: "Mật khẩu hiện tại không đúng",
+        message:
+          "Mật khẩu hiện tại bạn nhập không chính xác. Phiên đăng nhập hiện tại của bạn vẫn được giữ nguyên.",
+      };
+    }
+    if (code === ERROR_CODES.AUTH_FORBIDDEN || status === 403) {
+      return {
+        variant: /** @type {"error"} */ ("error"),
+        title: "Không thể liên kết tài khoản Google",
+        message:
+          "Tài khoản hiện tại không đủ điều kiện để liên kết thêm tài khoản Google.",
+      };
+    }
   }
 
   if (context === "change_password") {

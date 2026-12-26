@@ -113,9 +113,47 @@ describe("Customer account and notification S2S contracts/schemas (DEV-03-01)", 
       phone: null,
       canChangeEmail: true,
       pendingEmailChange: progress,
+      googleAccount: {
+        linked: false,
+        linkedAt: null,
+        canLink: true,
+      },
     });
     expect(profile.canChangeEmail).toBe(true);
     expect(profile.pendingEmailChange?.status).toBe("pending");
+    expect(profile.googleAccount).toEqual({
+      linked: false,
+      linkedAt: null,
+      canLink: true,
+    });
+
+    // Reject missing googleAccount or leaked providerSubject on ACC-01 profile DTO
+    expect(
+      accountProfileSchema.safeParse({
+        fullName: "An Nguyen",
+        email: "an@example.test",
+        emailVerified: true,
+        phone: null,
+        canChangeEmail: true,
+        pendingEmailChange: null,
+      }).success,
+    ).toBe(false);
+    expect(
+      accountProfileSchema.safeParse({
+        fullName: "An Nguyen",
+        email: "an@example.test",
+        emailVerified: true,
+        phone: null,
+        canChangeEmail: false,
+        pendingEmailChange: null,
+        googleAccount: {
+          linked: true,
+          linkedAt: "2026-12-26T10:30:00Z",
+          canLink: false,
+          providerSubject: "sub-123",
+        },
+      }).success,
+    ).toBe(false);
   });
 
   it("validates ACC-03 booking history query defaults, ICT dates, and rejects reversed/invalid/unknown filters", () => {

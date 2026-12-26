@@ -403,6 +403,64 @@ describe("Core Origin/Referer check, session helpers & OpenAPI unit tests", () =
     ]);
   });
 
+  it("issueSessionForUser inserts a new refresh family with peppered hash and returns signed access JWT + user DTO with hasLocalPassword", async () => {
+    const fakeTrx = /** @type {any} */ ({ isTrx: true });
+    const fakeRepo = /** @type {any} */ ({
+      insertRefreshToken: vi.fn(async () => ({ id: "rt-1" })),
+    });
+    const config = /** @type {any} */ ({
+      NODE_ENV: "test",
+      JWT_ACCESS_SECRET: "1".repeat(48),
+      JWT_ISSUER: "cinema-core",
+      JWT_AUDIENCE: "cinema-web",
+      JWT_ACCESS_TTL_SECONDS: 900,
+      REFRESH_TOKEN_PEPPER: "2".repeat(48),
+    });
+
+    const service = /** @type {any} */ (
+      createSessionService({
+        db: /** @type {any} */ ({}),
+        config,
+        repository: fakeRepo,
+      })
+    );
+
+    expect(typeof service.issueSessionForUser).toBe("function");
+
+    const googleOnlyUser = {
+      id: "cccc1111-1111-4111-8111-111111111111",
+      email: "google.customer@gmail.com",
+      full_name: "Nguyễn Google",
+      role_code: ROLES.CUSTOMER,
+      cinema_cluster_id: null,
+      password_hash: null,
+      session_version: 2,
+    };
+
+    const result = await service.issueSessionForUser(fakeTrx, googleOnlyUser);
+    expect(fakeRepo.insertRefreshToken).toHaveBeenCalledTimes(1);
+    const [calledTrx, insertArg] = fakeRepo.insertRefreshToken.mock.calls[0];
+    expect(calledTrx).toBe(fakeTrx);
+    expect(insertArg.userId).toBe(googleOnlyUser.id);
+    expect(insertArg.familyId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+    expect(insertArg.tokenHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(insertArg.tokenHash).not.toBe(result.refreshToken);
+
+    expect(result.refreshToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(result.expiresInSeconds).toBe(900);
+    expect(result.accessToken.split(".")).toHaveLength(3);
+    expect(result.user).toEqual({
+      id: googleOnlyUser.id,
+      email: googleOnlyUser.email,
+      fullName: googleOnlyUser.full_name,
+      role: ROLES.CUSTOMER,
+      cinemaClusterId: null,
+      hasLocalPassword: false,
+    });
+  });
+
   it("builds a complete Core OpenAPI 3.1.0 document and deterministic YAML covering all Auth endpoints", () => {
     const doc = buildCoreOpenApiDocument();
     expect(doc.openapi).toBe("3.1.0");

@@ -92,10 +92,68 @@ describe("Core account-service unit logic & outbox payload shaping (DEV-03-01, Q
         expiresAt: "2026-12-20T11:30:00.000Z",
         confirmed: { current: true, proposed: false },
       },
+      googleAccount: {
+        linked: false,
+        linkedAt: null,
+        canLink: false,
+      },
     });
     expect("password_hash" in dto).toBe(false);
     expect("session_version" in dto).toBe(false);
     expect("proposedEmail" in (dto.pendingEmailChange ?? {})).toBe(false);
+    expect("providerSubject" in (dto.googleAccount ?? {})).toBe(false);
+
+    const linkedDto = toProfileDto(
+      {
+        id: "u-1",
+        full_name: "An Nguyen",
+        email: "an@example.test",
+        email_verified_at: new Date("2026-12-01T00:00:00Z"),
+        phone: null,
+        password_hash: "secret-bcrypt-hash",
+        role_code: ROLES.CUSTOMER,
+        is_locked: false,
+        session_version: 2,
+      },
+      null,
+      now,
+      {
+        googleIdentity: /** @type {any} */ ({
+          created_at: new Date("2026-12-10T09:00:00Z"),
+          provider_subject: "sub-must-never-leak",
+        }),
+        googleOAuthEnabled: true,
+      },
+    );
+    expect(linkedDto.googleAccount).toEqual({
+      linked: true,
+      linkedAt: "2026-12-10T09:00:00.000Z",
+      canLink: false,
+    });
+    expect("providerSubject" in linkedDto.googleAccount).toBe(false);
+    expect("provider_subject" in linkedDto.googleAccount).toBe(false);
+
+    const eligibleUnlinkedDto = toProfileDto(
+      {
+        id: "u-1",
+        full_name: "An Nguyen",
+        email: "an@example.test",
+        email_verified_at: new Date("2026-12-01T00:00:00Z"),
+        phone: null,
+        password_hash: "secret-bcrypt-hash",
+        role_code: ROLES.CUSTOMER,
+        is_locked: false,
+        session_version: 2,
+      },
+      null,
+      now,
+      { googleIdentity: null, googleOAuthEnabled: true },
+    );
+    expect(eligibleUnlinkedDto.googleAccount).toEqual({
+      linked: false,
+      linkedAt: null,
+      canLink: true,
+    });
   });
 
   it("suppresses expired or stale-session pendingEmailChange in Profile DTO", () => {

@@ -44,9 +44,10 @@ import { createTicketIntentWriter } from "./services/ticket-issuance.js";
  *   applyPaymentResult?: import("./routes/payment-events.js").ApplyPaymentResult,
  *   paymentEventClock?: () => Date,
  *   writeTicketIntent?: import("./services/payment-disposition.js").WriteTicketIntent,
+ *   googleOidcClient?: import("./services/google-oidc-client.js").GoogleOidcClient,
  * }} deps
  */
-export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, paymentClient, notificationClient, applyPaymentResult, paymentEventClock, writeTicketIntent }) {
+export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, paymentClient, notificationClient, applyPaymentResult, paymentEventClock, writeTicketIntent, googleOidcClient }) {
   const app = express();
   const ticketIntentWriter =
     writeTicketIntent === undefined
@@ -82,7 +83,11 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
       serializers: {
         req(req) {
           const path = req.url?.split("?")[0];
-          if (path === "/api/v1/admin/users" || path?.startsWith("/api/v1/admin/users/")) {
+          if (
+            path === "/api/v1/admin/users" ||
+            path?.startsWith("/api/v1/admin/users/") ||
+            path?.startsWith("/api/v1/auth/google")
+          ) {
             return { id: req.id, method: req.method, url: path };
           }
           return req;
@@ -114,7 +119,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
     }),
   );
   app.use(cookieParser());
-  app.use(["/api/v1/account", "/api/v1/booking-lookup", "/api/v1/bookings/:bookingId/detail", "/api/v1/bookings/:bookingId/cancel"], (_req, res, next) => {
+  app.use(["/api/v1/auth", "/api/v1/account", "/api/v1/booking-lookup", "/api/v1/bookings/:bookingId/detail", "/api/v1/bookings/:bookingId/cancel"], (_req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     next();
   });
@@ -142,7 +147,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
   app.use("/docs", swaggerUi.serve, swaggerUi.setup(openApiDocument));
   app.use(rateLimiters.globalIpLimiter);
   const authenticate = createAuthenticate({ config, userAuthRepository: createUserAuthRepository(db) });
-  app.use(createAuthRouter({ db, config, rateLimiters, authenticate }));
+  app.use(createAuthRouter({ db, config, rateLimiters, authenticate, googleOidcClient }));
   app.use(createPublicDiscoveryRouter({ db, rateLimiters }));
   app.use(createPublicShareRouter({ db, config }));
   app.use("/api/v1/admin", createAdminScreeningRoomRouter({ db, config }));

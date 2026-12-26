@@ -10,6 +10,7 @@ import { Card } from "../components/ui/card.jsx";
 import { Input } from "../components/ui/input.jsx";
 import { Label } from "../components/ui/label.jsx";
 import { useAuthSession } from "../features/auth/auth-context.jsx";
+import { GoogleSignInButton } from "../features/auth/google-sign-in-button.jsx";
 import {
   localizeFieldError,
   mapAuthApiError,
@@ -234,6 +235,8 @@ export function RegisterPage() {
             </Button>
           </form>
         )}
+
+        {!submittedEmail && <GoogleSignInButton disabled={isSubmitting} />}
 
         <div className="border-t border-[var(--border-subtle)] pt-4 text-sm text-[var(--muted-foreground)]">
           Đã có tài khoản?{" "}

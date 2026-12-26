@@ -60,6 +60,9 @@ For manual updates to the existing Azure demo, see the
 | `PAYMENT_DB_PASSWORD` | `payment_role` on `payment_db` |
 | `NOTIFICATION_DB_PASSWORD` | `notification_role` on `notification_db` |
 | `WEB_PORT`, `CORE_PORT`, `MAILPIT_PORT` | Loopback ports 3000, 4000 and 8025 |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`, `OAUTH_FLOW_ENCRYPTION_KEY` | Optional all-or-nothing Google OIDC sign-in & linking (`EXT-04`); leave all four unset to disable cleanly at runtime (`OAU-00` returns `{ enabled: false }`) |
+
+To exercise live Google sign-in and linking locally (`EXT-04`), create a **Web application** OAuth 2.0 Client in Google Cloud Console with Authorized JavaScript origin `http://localhost:3000` and Authorized redirect URI `http://localhost:3000/auth/google/callback`, then populate the four optional Google variables in your local gitignored `.env` (never place provider secrets in `VITE_*` or commit `.env`). Automated Playwright runs (`pnpm run test:e2e`) automatically boot the disposable local OIDC stub (`e2e/compose-google-oauth.yml`) and require no Google credentials.
 
 [First-boot SQL](docker/postgres/init.sql) runs only on an empty volume. Changing
 passwords in `.env` does not update existing roles. Readiness requires all three

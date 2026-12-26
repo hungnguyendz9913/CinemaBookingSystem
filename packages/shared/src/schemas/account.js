@@ -3,24 +3,13 @@ import { BOOKING_STATUS_LIST } from "../contracts/index.js";
 import {
   hasControlCharacters,
   isValidCalendarDate,
-  validateLoginPasswordBytes,
 } from "../formatters/index.js";
+import {
+  emailSchema,
+  instantSchema,
+  loginPasswordSchema,
+} from "./primitives.js";
 import { createIntQuerySchema } from "./query-helpers.js";
-
-const accountEmailSchema = z.string().trim().toLowerCase().email().max(255);
-
-const accountLoginPasswordSchema = z.string().superRefine((value, ctx) => {
-  const result = validateLoginPasswordBytes(value);
-  if (!result.valid) {
-    ctx.addIssue({
-      code: "custom",
-      message:
-        result.reason === "too_long"
-          ? "Password must be at most 72 UTF-8 bytes"
-          : "Password is required",
-    });
-  }
-});
 
 /**
  * Shared contact full-name validation for ACC-02 and BKG-05/06 (`doc/api-design.md` §4.2):
@@ -58,20 +47,36 @@ export const bookingStatusSchema = z.enum(BOOKING_STATUS_LIST);
 
 export const emailChangeProgressSchema = z.strictObject({
   status: z.enum(["pending", "completed"]),
-  expiresAt: z.iso.datetime({ offset: true }),
+  expiresAt: instantSchema,
   confirmed: z.strictObject({
     current: z.boolean(),
     proposed: z.boolean(),
   }),
 });
 
+export const googleAccountStatusSchema = z
+  .strictObject({
+    linked: z.boolean(),
+    linkedAt: instantSchema.nullable(),
+    canLink: z.boolean(),
+  })
+  .refine((value) => value.linked === (value.linkedAt !== null), {
+    message: "linkedAt must be non-null if and only if linked is true",
+    path: ["linkedAt"],
+  })
+  .refine((value) => !(value.linked && value.canLink), {
+    message: "canLink must be false when Google account is already linked",
+    path: ["canLink"],
+  });
+
 export const accountProfileSchema = z.strictObject({
   fullName: z.string().min(1).max(150),
-  email: accountEmailSchema,
+  email: emailSchema,
   emailVerified: z.boolean(),
   phone: z.string().max(30).nullable(),
   canChangeEmail: z.boolean(),
   pendingEmailChange: emailChangeProgressSchema.nullable(),
+  googleAccount: googleAccountStatusSchema,
 });
 
 export const accountProfilePatchSchema = z
@@ -123,8 +128,8 @@ export const bookingHistoryPageSchema = z.strictObject({
 });
 
 export const emailChangeRequestSchema = z.strictObject({
-  newEmail: accountEmailSchema,
-  currentPassword: accountLoginPasswordSchema,
+  newEmail: emailSchema,
+  currentPassword: loginPasswordSchema,
 });
 
 export const emailChangeConfirmRequestSchema = z.strictObject({
