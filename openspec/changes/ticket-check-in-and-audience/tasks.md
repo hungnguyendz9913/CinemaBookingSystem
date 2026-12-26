@@ -68,7 +68,7 @@ For each RED, GREEN, and REFACTOR phase, record test names, exact commands, and 
   - Sandbox (`pnpm run lint`, `pnpm run typecheck`, `pnpm run test:unit`, `pnpm run test:tooling` `3 passed | 1 skipped` / `87 passed | 1 skipped`, `pnpm -r --if-present run check:openapi`, `pnpm run build` + `apps/web check:bundle` `145.74 KB / 250.00 KB max` / `0` secrets, `pnpm run audit:ci` `0 vulnerabilities` across 528 packages, `./.tools/bin/openspec validate ticket-check-in-and-audience --strict` `valid`, plus post-`08a2fe6` `apps/web` tests `16/16`, `lint`, `typecheck`, `build`, `check:bundle`).
   - Host Docker integration (`vitest run tests/integration` across all 3 services after latest code changes): `services/core` **28/28 files, 363/363 tests** (`42.70s`), `services/notification` **5/5 files, 21/21 tests** (`2.65s`), `services/payment` **4/4 files, 44/44 tests** (`5.94s`).
   - Host Docker Core coverage (`vitest run --coverage`): **58/58 files, 774/774 tests** (`All files`: **91.87% Stmts | 86.88% Branch | 95.7% Funcs | 93.48% Lines**).
-  - Host Docker E2E (`node scripts/isolated.js e2e`): initial run 42/44 passed / 2 failed (`check-in.spec.js`), fixed in `08a2fe6`, user confirmed rerun `"passed"`.
+  - Host Docker E2E (`node scripts/isolated.js e2e`): **46/46 passed** (`2.9m`) after merging `origin/main` (`b185bdc`), UI refinement (`76792c5`), and guest-owned check-in demo seed fix (`c6af156`), verifying both `check-in.spec.js` (`3/3`) and `account-profile-and-history.spec.js` (`2/2`) with zero cross-feature seed collisions.
 
 ## Workflow follow-up
 
