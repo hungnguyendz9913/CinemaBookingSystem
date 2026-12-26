@@ -57,6 +57,9 @@ export function MovieForm({
     ),
   );
   const [isUploadingPoster, setIsUploadingPoster] = useState(false);
+  const [lastUploadedPosterUrl, setLastUploadedPosterUrl] = useState(
+    /** @type {string | null} */ (null),
+  );
 
   const initialValues = useMemo(
     () => ({
@@ -140,6 +143,7 @@ export function MovieForm({
   const formLocked = submitting || isUploadingPoster;
 
   async function onSubmit(values) {
+    if (isUploadingPoster) return;
     setFormAlert(null);
     const normalizedPoster =
       typeof values.posterUrl === "string" && values.posterUrl.trim() !== ""
@@ -353,9 +357,14 @@ export function MovieForm({
             <Label htmlFor={posterId}>URL poster Cloudinary</Label>
             <PosterUploadControl
               cloudName={cloudName}
+              isPosterSynced={
+                lastUploadedPosterUrl !== null &&
+                (watchedPosterUrl ?? "") === lastUploadedPosterUrl
+              }
               disabled={submitting}
               onUploadingChange={setIsUploadingPoster}
               onUploaded={(secureUrl) => {
+                setLastUploadedPosterUrl(secureUrl);
                 setValue("posterUrl", secureUrl, {
                   shouldDirty: true,
                   shouldValidate: true,
@@ -373,7 +382,9 @@ export function MovieForm({
               }
               placeholder={`https://res.cloudinary.com/${cloudName}/image/upload/v1734567890/cinema/posters/ten-phim.jpg`}
               disabled={formLocked}
-              {...register("posterUrl")}
+              {...register("posterUrl", {
+                onChange: () => setLastUploadedPosterUrl(null),
+              })}
             />
             <p
               id={posterHelpId}

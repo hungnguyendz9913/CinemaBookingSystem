@@ -241,6 +241,40 @@ describe("apps/web poster-upload helper (#83)", () => {
     });
   });
 
+  it("normalizes requestSignature rejections to UPLOAD_ABORTED when AbortSignal aborts in flight", async () => {
+    const controller = new AbortController();
+    const requestSignature = vi.fn().mockImplementation(
+      ({ signal }) =>
+        new Promise((_, reject) => {
+          signal.addEventListener("abort", () => {
+            reject(
+              Object.assign(new Error("Network error"), {
+                code: "NETWORK_ERROR",
+                status: 0,
+              }),
+            );
+          });
+        }),
+    );
+    const createXhr = vi.fn();
+
+    const uploadPromise = uploadPosterToCloudinary({
+      file: makeFile(),
+      requestSignature,
+      cloudName: CLOUD_NAME,
+      signal: controller.signal,
+      createXhr,
+    });
+
+    controller.abort();
+
+    await expect(uploadPromise).rejects.toMatchObject({
+      name: "PosterUploadError",
+      code: "UPLOAD_ABORTED",
+    });
+    expect(createXhr).not.toHaveBeenCalled();
+  });
+
   it("propagates signature endpoint errors (e.g. 503/403) without starting XHR", async () => {
     const sigErr = Object.assign(new Error("Service unavailable"), {
       status: 503,

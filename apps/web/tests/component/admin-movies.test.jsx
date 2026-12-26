@@ -667,12 +667,27 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
       expect(progressBar).toHaveAttribute("aria-valuenow", "50");
       expect(screen.getByRole("button", { name: /tạo phim/i })).toBeDisabled();
 
+      // Programmatic submit while upload is active must be ignored
+      const formEl = /** @type {HTMLFormElement} */ (
+        screen.getByLabelText(/tên phim/i).closest("form")
+      );
+      fireEvent.submit(formEl);
+      await Promise.resolve();
+      expect(createdPayload).toBeNull();
+      expect(requestAuthorized).not.toHaveBeenCalledWith(
+        "/admin/movies",
+        expect.anything(),
+      );
+
       firstXhr.status = 200;
       firstXhr.responseText = JSON.stringify({ secure_url: UPLOADED_POSTER_1 });
       firstXhr.onload?.();
 
       const posterInput = screen.getByLabelText(/url poster cloudinary/i);
       await waitFor(() => expect(posterInput).toHaveValue(UPLOADED_POSTER_1));
+      expect(
+        screen.getByText(/đã tải ảnh poster lên cloudinary và tự động điền url/i),
+      ).toBeInTheDocument();
       expect(
         screen.getByRole("img", { name: /poster phim uploaded film/i }),
       ).toHaveAttribute("src", UPLOADED_POSTER_1);
@@ -694,11 +709,24 @@ describe("SCR-ADM-07 & SCR-ADM-08 Movie management UI (RTL)", () => {
       secondXhr.responseText = JSON.stringify({ secure_url: UPLOADED_POSTER_2 });
       secondXhr.onload?.();
 
+      const editPosterInput = screen.getByLabelText(/url poster cloudinary/i);
+      await waitFor(() => expect(editPosterInput).toHaveValue(UPLOADED_POSTER_2));
+      await waitFor(() => expect(editPosterInput).toBeEnabled());
+      expect(
+        screen.getByText(/đã tải ảnh poster lên cloudinary và tự động điền url/i),
+      ).toBeInTheDocument();
+
+      // Manual edit/clear hides stale upload success banner; re-entering URL keeps it hidden
+      await user.clear(editPosterInput);
       await waitFor(() =>
-        expect(screen.getByLabelText(/url poster cloudinary/i)).toHaveValue(
-          UPLOADED_POSTER_2,
-        ),
+        expect(
+          screen.queryByText(
+            /đã tải ảnh poster lên cloudinary và tự động điền url/i,
+          ),
+        ).not.toBeInTheDocument(),
       );
+      await user.type(editPosterInput, UPLOADED_POSTER_2);
+
       await user.click(screen.getByRole("button", { name: /lưu thay đổi/i }));
       await waitFor(() =>
         expect(patchedPayload).toEqual({ posterUrl: UPLOADED_POSTER_2 }),

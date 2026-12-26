@@ -56,7 +56,19 @@ export async function uploadPosterToCloudinary({
     });
   }
 
-  const rawSignature = await requestSignature({ signal });
+  let rawSignature;
+  try {
+    rawSignature = await requestSignature({ signal });
+  } catch (err) {
+    if (signal?.aborted || err?.name === "AbortError") {
+      throw new PosterUploadError({
+        code: "UPLOAD_ABORTED",
+        message: "Poster upload was cancelled",
+      });
+    }
+    throw err;
+  }
+
   const parsedSignature = posterUploadSignatureResponseSchema.safeParse(rawSignature);
   if (!parsedSignature.success) {
     throw new PosterUploadError({

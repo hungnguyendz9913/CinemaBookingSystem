@@ -12,6 +12,7 @@ const ACCEPTED_MIME_STRING = POSTER_UPLOAD_ALLOWED_MIME_TYPES.join(",");
  * Direct signed Cloudinary poster upload control for `SCR-ADM-08` (#83).
  * @param {{
  *   cloudName: string,
+ *   isPosterSynced?: boolean,
  *   disabled?: boolean,
  *   onUploaded: (secureUrl: string) => void,
  *   onUploadingChange?: (uploading: boolean) => void,
@@ -19,6 +20,7 @@ const ACCEPTED_MIME_STRING = POSTER_UPLOAD_ALLOWED_MIME_TYPES.join(",");
  */
 export function PosterUploadControl({
   cloudName,
+  isPosterSynced = true,
   disabled = false,
   onUploaded,
   onUploadingChange,
@@ -178,7 +180,7 @@ export function PosterUploadControl({
         </div>
       )}
 
-      {status === "success" && (
+      {status === "success" && isPosterSynced && (
         <p
           role="status"
           className="flex items-center gap-1.5 text-xs font-medium text-[var(--success-fg)]"
