@@ -321,6 +321,105 @@ describe("Core perimeter config validation & pino redaction", () => {
     ).toThrow(/CLOUDINARY_CLOUD_NAME/);
   });
 
+  it("validates Cloudinary poster upload env defaults, pairing, format, rate limit, and prod placeholder guards (#83)", () => {
+    const defaults = parseEnv(makeValidCoreEnv());
+    expect(defaults.CLOUDINARY_POSTER_UPLOAD_PRESET).toBe("cinema_posters");
+    expect(defaults.CLOUDINARY_POSTER_FOLDER).toBe("cinema/posters");
+    expect(defaults.CLOUDINARY_API_KEY).toBeUndefined();
+    expect(defaults.CLOUDINARY_API_SECRET).toBeUndefined();
+    expect(defaults.RATE_LIMIT_POSTER_UPLOAD_USER_MAX).toBe(30);
+
+    const paired = parseEnv(
+      makeValidCoreEnv({
+        CLOUDINARY_API_KEY: "123456789012345",
+        CLOUDINARY_API_SECRET: "super-secret-signing-material-01",
+        CLOUDINARY_POSTER_UPLOAD_PRESET: "cinema_posters_v2",
+        CLOUDINARY_POSTER_FOLDER: "cinema/posters/hd",
+      }),
+    );
+    expect(paired.CLOUDINARY_API_KEY).toBe("123456789012345");
+    expect(paired.CLOUDINARY_API_SECRET).toBe("super-secret-signing-material-01");
+    expect(paired.CLOUDINARY_POSTER_UPLOAD_PRESET).toBe("cinema_posters_v2");
+    expect(paired.CLOUDINARY_POSTER_FOLDER).toBe("cinema/posters/hd");
+
+    expect(() =>
+      parseEnv(
+        makeValidCoreEnv({
+          CLOUDINARY_API_KEY: "123456789012345",
+          CLOUDINARY_API_SECRET: "",
+        }),
+      ),
+    ).toThrow(/CLOUDINARY_API_SECRET/);
+
+    expect(() =>
+      parseEnv(
+        makeValidCoreEnv({
+          CLOUDINARY_API_KEY: "",
+          CLOUDINARY_API_SECRET: "super-secret-signing-material-01",
+        }),
+      ),
+    ).toThrow(/CLOUDINARY_API_KEY/);
+
+    expect(() =>
+      parseEnv(
+        makeValidCoreEnv({ CLOUDINARY_POSTER_UPLOAD_PRESET: "bad/preset" }),
+      ),
+    ).toThrow(/CLOUDINARY_POSTER_UPLOAD_PRESET/);
+
+    expect(() =>
+      parseEnv(makeValidCoreEnv({ CLOUDINARY_POSTER_FOLDER: "../escape" })),
+    ).toThrow(/CLOUDINARY_POSTER_FOLDER/);
+
+    const prodBase = {
+      NODE_ENV: "production",
+      COOKIE_SECURE: "true",
+      DEMO_SEED_ENABLED: "false",
+    };
+
+    let keyErr;
+    try {
+      parseEnv(
+        makeValidCoreEnv({
+          ...prodBase,
+          CLOUDINARY_API_KEY: "local-dev-cloudinary-key",
+          CLOUDINARY_API_SECRET: "real-prod-secret-value-99",
+        }),
+      );
+    } catch (err) {
+      keyErr = err;
+    }
+    expect(keyErr).toBeInstanceOf(Error);
+    expect(keyErr.message).toContain("CLOUDINARY_API_KEY");
+    expect(keyErr.message).not.toContain("local-dev-cloudinary-key");
+
+    let secretErr;
+    try {
+      parseEnv(
+        makeValidCoreEnv({
+          ...prodBase,
+          CLOUDINARY_API_KEY: "987654321098765",
+          CLOUDINARY_API_SECRET: "do-not-use-in-prod-cloudinary-secret",
+        }),
+      );
+    } catch (err) {
+      secretErr = err;
+    }
+    expect(secretErr).toBeInstanceOf(Error);
+    expect(secretErr.message).toContain("CLOUDINARY_API_SECRET");
+    expect(secretErr.message).not.toContain(
+      "do-not-use-in-prod-cloudinary-secret",
+    );
+
+    expect(() =>
+      parseEnv(
+        makeValidCoreEnv({
+          ...prodBase,
+          RATE_LIMIT_POSTER_UPLOAD_USER_MAX: "100",
+        }),
+      ),
+    ).toThrow(/RATE_LIMIT_POSTER_UPLOAD_USER_MAX/);
+  });
+
   it("validateQuery parses req.query and forwards ZodError on invalid params", () => {
     expect(typeof validateModule.validateQuery).toBe("function");
     const middleware = validateModule.validateQuery(
