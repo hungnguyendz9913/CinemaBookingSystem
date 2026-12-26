@@ -236,11 +236,20 @@ export function useExpired(expiresAt) {
   const [now, setNow] = useState(Date.now);
   const deadline = expiresAt ? Date.parse(expiresAt) : Infinity;
   useEffect(() => {
-    if (!Number.isFinite(deadline)) return;
-    const timer = setTimeout(
-      () => setNow(Date.now()),
-      Math.max(0, deadline - Date.now()),
-    );
+    if (!Number.isFinite(deadline)) return undefined;
+    let timer;
+    function schedule() {
+      const remaining = Math.max(0, deadline - Date.now());
+      timer = setTimeout(() => {
+        const current = Date.now();
+        if (current < deadline) {
+          schedule();
+        } else {
+          setNow(current);
+        }
+      }, Math.min(remaining, 2147483647));
+    }
+    schedule();
     return () => clearTimeout(timer);
   }, [deadline]);
   return deadline <= now;
