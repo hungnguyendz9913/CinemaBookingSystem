@@ -87,18 +87,13 @@ export async function queryAudiencePage(
           [likePattern],
         )
         .orWhereRaw(
-          `b.contact_name IS NOT NULL AND btrim(b.contact_name) <> '' AND
-            regexp_replace(
-              regexp_replace(
-                regexp_replace(btrim(b.contact_name), '\\s+', ' ', 'g'),
-                '([^\\s])[^\\s]+',
-                '\\1***',
-                'g'
-              ),
-              '(^| )[^\\s](?= |$)',
-              '\\1***',
-              'g'
-            ) ILIKE ? ESCAPE '\\'`,
+          `b.contact_name IS NOT NULL AND btrim(b.contact_name) <> '' AND (
+            SELECT string_agg(
+              CASE WHEN char_length(w) > 1 THEN left(w, 1) || '***' ELSE '***' END,
+              ' '
+            )
+            FROM regexp_split_to_table(btrim(b.contact_name), '\\s+') AS w
+          ) ILIKE ? ESCAPE '\\'`,
           [likePattern],
         );
     });

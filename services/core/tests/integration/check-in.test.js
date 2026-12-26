@@ -117,14 +117,6 @@ describe("OPS-11 atomic QR ticket check-in integration", () => {
         couple_group_key: null,
       })
       .returning("id");
-    const [showtimeSeat] = await db("showtime_seats")
-      .insert({
-        showtime_id: showtimeId,
-        seat_id: seat.id,
-        status: bookingStatus === "confirmed" ? "booked" : "available",
-        confirmed_booking_id: bookingStatus === "confirmed" ? bookingId : null,
-      })
-      .returning("id");
     created.bookingIds.push(bookingId);
     await db("bookings").insert({
       id: bookingId,
@@ -144,6 +136,14 @@ describe("OPS-11 atomic QR ticket check-in integration", () => {
       concession_total_vnd: 0,
       total_amount_vnd: 90000,
     });
+    const [showtimeSeat] = await db("showtime_seats")
+      .insert({
+        showtime_id: showtimeId,
+        seat_id: seat.id,
+        status: bookingStatus === "confirmed" ? "booked" : "available",
+        confirmed_booking_id: bookingStatus === "confirmed" ? bookingId : null,
+      })
+      .returning("id");
     if (bookingStatus === "confirmed") {
       await db("booking_payments").insert({
         booking_id: bookingId,

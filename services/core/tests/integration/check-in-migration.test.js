@@ -195,6 +195,24 @@ describe("check-in migrations", () => {
           response_body: { ticketId: ticket.id },
         },
       ]);
+
+      // Clean up test fixtures so subsequent rollback tests find empty check-in tables
+      await trx("check_in_replays").where({ showtime_id: showtime.id }).del();
+      await trx("check_ins").where({ ticket_id: ticket.id }).del();
+      await trx("tickets").where({ id: ticket.id }).del();
+      await trx("seat_selections").where({ id: selection.id }).del();
+      await trx("showtime_seats").where({ id: showtimeSeat.id }).del();
+      await trx("bookings").where({ id: booking.id }).del();
+      await trx("showtimes").where({ id: showtime.id }).del();
+      await trx("users").where({ id: staff.id }).del();
+      await trx("movie_genres").where({ movie_id: movie.id }).del();
+      await trx("movies").where({ id: movie.id }).del();
+      await trx("genres").where({ id: genre.id }).del();
+      await trx("seats").where({ id: seat.id }).del();
+      await trx("seat_map_versions").where({ id: version.id }).del();
+      await trx("seat_maps").where({ id: map.id }).del();
+      await trx("screening_rooms").where({ id: room.id }).del();
+      await trx("cinema_clusters").where({ id: cluster.id }).del();
     });
   });
 
