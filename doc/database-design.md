@@ -1131,8 +1131,8 @@ erDiagram
 - **N+1 prevention (`PERF-01`):** Public movie discovery (`FR-01`), audience lists (`FR-17`), and `SCR-BKG-07` ticket views fetch related `genres`, `seat_selections`, and `showtime_seats` via SQL `JOIN`s or single `WHERE ... IN (...)` batch queries rather than per-row loops.
 - **Partial & search indexing (`FR-01`, `PERF-06`, `PERF-07`):**
   - Partial indexes (`uq_seat_map_current_version WHERE is_current = TRUE`, `uq_active_hold_per_booking WHERE status = 'active'`, `uq_booking_payments_active_attempt WHERE attempt_status = 'pending'`, `uq_payments_gateway_ref WHERE gateway_tx_ref IS NOT NULL`, `uq_ipn_valid_event WHERE signature_valid = TRUE`) keep hot active index working sets small while eliminating spoof/stale collisions.
-  - `[Proposed]` Add PostgreSQL `pg_trgm` GIN index on `movies (title gin_trgm_ops)` if autocomplete (`FR-01`) `ILIKE '%q%'` latency approaches the `200 ms` threshold under `EXPLAIN ANALYZE` / `autocannon` (`EXT-05`).
-- **Benchmark targets:** `EXPLAIN ANALYZE` + `autocannon` (`EXT-05`) validate `p95 < 200 ms` on list/report endpoints (`QAS-01`) and `p95 < 100 ms` on `showtime_seats` seat-map reads (`QAS-02`).
+  - `[Proposed]` Add PostgreSQL `pg_trgm` GIN index on `movies (title gin_trgm_ops)` if autocomplete (`FR-01`) `ILIKE '%q%'` latency approaches the `200 ms` threshold. Use `EXPLAIN ANALYZE` for query-plan evidence.
+- **Benchmark targets:** `EXPLAIN ANALYZE` provides query-plan evidence. The `k6` EXT-05 run measures client-observed `p95 < 200 ms` on the `PUB-05` list API (`QAS-01`) and `p95 < 100 ms` on the `BKG-01` seat-status API (`QAS-02`).
 
 ---
 

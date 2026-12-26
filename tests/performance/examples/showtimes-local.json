@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "operation": "PUB-05",
+  "endpoint": "showtimes",
+  "revision": "16f4e8e29eab7280d1a894915a3e994587308a11",
+  "environment": "local-compose",
+  "runnerVersion": "2.3.0",
+  "exportedAt": "2026-12-26T06:00:41.958Z",
+  "dataset": {
+    "timezone": "Asia/Ho_Chi_Minh",
+    "counts": {
+      "cinemas": 2,
+      "movies": 15,
+      "showtimes": 37,
+      "seatUnits": 80
+    },
+    "query": {
+      "movieId": "cccc1111-1111-4111-8111-111111111111",
+      "date": "2027-01-01",
+      "page": 1,
+      "pageSize": 20
+    }
+  },
+  "profile": {
+    "name": "staged",
+    "scenario": {
+      "executor": "ramping-vus",
+      "startVUs": 1,
+      "stages": [
+        {
+          "duration": "15s",
+          "target": 2
+        },
+        {
+          "duration": "15s",
+          "target": 3
+        },
+        {
+          "duration": "60s",
+          "target": 3
+        }
+      ]
+    },
+    "paceSeconds": 2,
+    "p95LimitMs": 200,
+    "maxHttpFailureRate": 0
+  },
+  "totals": {
+    "elapsedMs": 91517.0541,
+    "requests": 113,
+    "requestsPerSecond": 1.2347425418275129,
+    "validResponses": 113,
+    "httpFailures": 0,
+    "httpFailureRate": 0,
+    "contentFailures": 0,
+    "contentFailureRate": 0,
+    "rateLimitedRequests": 0,
+    "validLatencyMs": {
+      "p50": 11.4158,
+      "p95": 23.19489999999999,
+      "p99": 35.033063999999996
+    }
+  },
+  "measurement": {
+    "phase": "steady",
+    "windowSeconds": 60,
+    "requests": 90,
+    "requestsPerSecond": 1.5,
+    "validResponses": 90,
+    "validLatencyMs": {
+      "p50": 10.650500000000001,
+      "p95": 18.014449999999997,
+      "p99": 21.424179
+    }
+  },
+  "comparison": {
+    "requirement": "PERF-06",
+    "limitMs": 200,
+    "observedP95Ms": 18.014449999999997,
+    "passed": true
+  },
+  "thresholds": {
+    "http_req_failed": {
+      "rate<=0": true
+    },
+    "content_failed": {
+      "rate==0": true
+    },
+    "valid_responses": {
+      "count>0": true
+    },
+    "measured_valid_responses": {
+      "count>0": true
+    },
+    "measured_http_duration": {
+      "p(95)<200": true
+    }
+  }
+}

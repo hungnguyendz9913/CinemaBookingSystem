@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "operation": "BKG-01",
+  "endpoint": "seats",
+  "revision": "16f4e8e29eab7280d1a894915a3e994587308a11",
+  "environment": "local-compose",
+  "runnerVersion": "2.3.0",
+  "exportedAt": "2026-12-26T06:03:14.804Z",
+  "dataset": {
+    "timezone": "Asia/Ho_Chi_Minh",
+    "counts": {
+      "cinemas": 2,
+      "movies": 15,
+      "showtimes": 37,
+      "seatUnits": 80
+    },
+    "showtimeIds": [
+      "73bc9747-6eb5-42bf-af44-fb872dd4422f"
+    ]
+  },
+  "profile": {
+    "name": "staged",
+    "scenario": {
+      "executor": "ramping-vus",
+      "startVUs": 1,
+      "stages": [
+        {
+          "duration": "15s",
+          "target": 2
+        },
+        {
+          "duration": "15s",
+          "target": 3
+        },
+        {
+          "duration": "60s",
+          "target": 3
+        }
+      ]
+    },
+    "paceSeconds": 2,
+    "p95LimitMs": 100,
+    "maxHttpFailureRate": 0
+  },
+  "totals": {
+    "elapsedMs": 91890.6804,
+    "requests": 113,
+    "requestsPerSecond": 1.2297220948643668,
+    "validResponses": 113,
+    "httpFailures": 0,
+    "httpFailureRate": 0,
+    "contentFailures": 0,
+    "contentFailureRate": 0,
+    "rateLimitedRequests": 0,
+    "validLatencyMs": {
+      "p50": 18.6701,
+      "p95": 49.506899999999995,
+      "p99": 106.11753599999983
+    }
+  },
+  "measurement": {
+    "phase": "steady",
+    "windowSeconds": 60,
+    "requests": 90,
+    "requestsPerSecond": 1.5,
+    "validResponses": 90,
+    "validLatencyMs": {
+      "p50": 18.107950000000002,
+      "p95": 39.054435,
+      "p99": 60.56796399999997
+    }
+  },
+  "comparison": {
+    "requirement": "PERF-07",
+    "limitMs": 100,
+    "observedP95Ms": 39.054435,
+    "passed": true
+  },
+  "thresholds": {
+    "http_req_failed": {
+      "rate<=0": true
+    },
+    "content_failed": {
+      "rate==0": true
+    },
+    "valid_responses": {
+      "count>0": true
+    },
+    "measured_valid_responses": {
+      "count>0": true
+    },
+    "measured_http_duration": {
+      "p(95)<100": true
+    }
+  }
+}
