@@ -857,9 +857,12 @@ poster reference follows the storage and delivery decision in
 [System Architecture §9.2](system-architecture.md#92-cloud-topology-and-samesitestrict-compatibility).
 
 **Inputs and available actions.** Edit movie information, select existing genres,
-and optionally paste a Cloudinary poster URL from the team account. Upload the
-poster through the Media Library. The form saves a poster URL and can preview
-it in a fixed `2:3` slot with a placeholder when the URL is missing or fails.
+and either upload a local `JPG`, `PNG`, or `WebP` poster directly from the form
+(via signed Cloudinary upload `ADM-16B` targeting preset `cinema_posters` and
+folder `cinema/posters` at `800 × 1200` px, with upload progress, cancel, and
+error recovery) or optionally paste/clear a Cloudinary poster URL from the team
+account. The form automatically populates and previews the returned poster URL
+in a fixed `2:3` slot with a placeholder when the URL is missing or fails.
 Admin can archive or restore a saved movie under BR-106. Duration edits preserve
 existing scheduled intervals (BR-107).
 

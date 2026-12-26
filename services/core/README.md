@@ -26,13 +26,14 @@ Primary public backend service for authentication, session lifecycle, RBAC/singl
 - **Electronic Ticket Issuance & Post-Commit `S2S-07` Projection (`src/services/ticket-issuance.js`, `src/services/notification-client.js`, `src/services/checkout.js`, `FR-08`, `BR-46`, `DEC-07`, `DEC-10`):**
   - Atomically issues one `valid` ticket with a unique opaque `tkt_<base64url>` QR token per active `SeatSelection` (1 QR per Couple pair) inside booking confirmation and inserts one encrypted `ticket_e_tickets.requested` outbox row in the same transaction.
   - `BKG-04` (`GET /api/v1/bookings/:bookingId`) projects authoritative `tickets: { available, count, emailStatus }` without exposing QR payloads or booking codes, executing at most one post-commit `S2S-07` (`GET /api/v1/internal/notifications/jobs/:deliveryId`, `notification:read` scope, `5s` timeout) when the outbox row is `delivered` and degrading errors safely to `emailStatus: "unknown"`.
-- **Admin Movie Catalog API (`/api/v1/admin/*`, `ADM-11`–`ADM-16`, `BR-105`–`BR-107`):**
+- **Admin Movie Catalog API (`/api/v1/admin/*`, `ADM-11`–`ADM-16B`, `BR-105`–`BR-107`):**
   - `GET /api/v1/admin/genres` — Admin-only paginated genre list (`name ASC, id ASC`) with escaped case-insensitive `q` filter and `Cache-Control: no-store`.
   - `POST /api/v1/admin/genres` — Admin-only genre creation preserving trimmed display casing while enforcing case-insensitive uniqueness (`uq_genres_lower_name`, `409 CONFLICT`).
   - `GET /api/v1/admin/movies` — Admin-only paginated movie list (`title ASC, id ASC`) with `q`, `genreId`, `status` filters and batched genre loading (`PERF-01`).
   - `POST /api/v1/admin/movies` — Admin-only movie creation validating `description` (`trim().min(1)`), positive int32 duration, unique existing `genreIds`, and versioned HTTPS Cloudinary `posterUrl` (`CLOUDINARY_CLOUD_NAME`, no transformation segments).
   - `GET /api/v1/admin/movies/:movieId` — Admin-only movie detail for active or archived movies (`404 RESOURCE_NOT_FOUND` when absent).
   - `PATCH /api/v1/admin/movies/:movieId` — Admin-only partial updates, `posterUrl: null` clearing, `genreIds` replacement, idempotent repeated archive/restore (`200 OK`), and `409 CATALOG_IN_USE` guard against live `on_sale`/`started` rows in `showtimes` (allowing `draft`/`completed`-only movies to archive).
+  - `POST /api/v1/admin/movies/poster-upload-signature` (`ADM-16B`) — Admin-only signed Cloudinary upload payload issuer (`uploadPreset=cinema_posters`, `folder=cinema/posters`, `allowedFormats=["jpg","png","webp"]`) with `Cache-Control: no-store`, per-user rate limiting (`RATE_LIMIT_POSTER_UPLOAD_USER_MAX`), `503` when credentials are unset, and strict server-side `CLOUDINARY_API_SECRET` isolation.
 - **Admin Pricing & Concession Combo API (`/api/v1/admin/*`, `ADM-17`–`ADM-24`, `BR-18`–`BR-24`, `BR-81`–`BR-84`, `BR-106`, `BR-108`):**
   - `GET/POST/GET/:id/PATCH/:id /api/v1/admin/price-tables` — Admin-only ticket price-table configuration with `DB-REV-01` applicability criteria, integer VND seat prices (`regular`/`vip`/`couple` per pair), equal-priority conflict warnings (`conflictingTableIds`), and server-authoritative `previewShowtimeId` resolution (`resolved`/`no_match`/`ambiguous`) over all active tables.
   - `GET/POST/GET/:id/PATCH/:id /api/v1/admin/concession-combos` — Admin-only concession combo catalog supporting create, edit, archive, and restore without hard deletion while preserving historical locked/confirmed booking snapshots.
@@ -71,7 +72,10 @@ Validated fail-fast on startup in `src/config/env.js`:
 | `OUTBOX_ENCRYPTION_KEY` | Distinct 256-bit hex AES-GCM key (`<keyId>:<64-hex>`) for `core_outbox_events` |
 | `S2S_ED25519_KEY_ID`, `S2S_ED25519_PRIVATE_KEY` | Core S2S Ed25519 signing identity |
 | `NOTIFICATION_SERVICE_URL`, `NOTIFICATION_S2S_API_KEY` | Internal Notification service base URL and shared API key |
-| `CLOUDINARY_CLOUD_NAME` | Configured Cloudinary cloud name for Admin movie poster URL validation (defaults to `local-dev-cinema` outside production) |
+| `CLOUDINARY_CLOUD_NAME` | Configured Cloudinary cloud name for Admin movie poster URL validation (defaults to `local-dev-cinema` outside production; must match `VITE_CLOUDINARY_CLOUD_NAME`) |
+| `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Paired server-only Cloudinary credentials used by `ADM-16B` to sign direct poster uploads (`CLOUDINARY_API_SECRET` must never be exposed to clients; production rejects `local-dev-*` placeholders) |
+| `CLOUDINARY_POSTER_UPLOAD_PRESET`, `CLOUDINARY_POSTER_FOLDER` | Signed Cloudinary upload preset (default `cinema_posters`) and target folder (default `cinema/posters`) |
+| `RATE_LIMIT_POSTER_UPLOAD_USER_MAX` | Per-user 60s signature issuance cap for `ADM-16B` (default `30`) |
 
 ## Scripts
 

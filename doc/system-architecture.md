@@ -2284,12 +2284,18 @@ cannot replay the operation, then clear the temporary configuration.
 
 #### Poster storage and delivery
 
-Use Cloudinary Free for the team's public poster images. Upload through the
-Media Library and paste a versioned HTTPS delivery URL into SCR-ADM-08.
-Core validates the configured account and image path before storing only
-`movies.poster_url`. Browsers and crawlers fetch directly from Cloudinary.
-Keep `2:3` dimensions, lazy loading and a packaged SPA placeholder for
-missing or failed images. Share metadata uses an absolute approved URL.
+Use Cloudinary Free for the team's public poster images. Administrators may
+upload `JPG`, `PNG`, or `WebP` poster files directly from `SCR-ADM-08` using a
+short-lived SHA-1 signature issued by Core (`ADM-16B`,
+`POST /api/v1/admin/movies/poster-upload-signature`), targeting the signed
+`cinema_posters` upload preset (storing assets in `cinema/posters` with
+incoming `800 × 1200` normalization), or paste a versioned HTTPS delivery URL
+uploaded through the Media Library. `CLOUDINARY_API_SECRET` stays strictly on
+Core (`ARC-06`, `SEC-09`). Core validates the configured account and image path
+before storing only `movies.poster_url`. Browsers and crawlers fetch directly
+from Cloudinary. Keep `2:3` dimensions, lazy loading and a packaged SPA
+placeholder for missing or failed images. Share metadata uses an absolute
+approved URL.
 
 [Cloudinary Free plan](https://cloudinary.com/pricing).
 
@@ -2337,7 +2343,7 @@ final keys are frozen in `.env.example` during implementation.
 | Component | `local` / `test` / `prod` Differences | Public Variables (`VITE_*` Allowed) | Server-Only Secrets & Config (Strict `0` Exposure in Browser / `dist/`) |
 | --- | --- | --- | --- |
 | **`apps/web` (`Web`)** | `local`/`test`: Compose origin; cloud demo: Vercel Hobby with a relative `/api/v1` base and direct Render `wss` URL (`AD-06`) | `VITE_API_BASE_URL`, `VITE_WS_URL` (`EXT-01`), non-secret availability loaded from Core | **None permitted** (`ARC-06`: all `VITE_*` variables are compiled into static client JS chunks) |
-| **`services/core` (`Core`)** | Separate DB (`core_db` / `core_db_test` / managed PostgreSQL), separate signing keys per env; `DEMO_SEED_ENABLED` off in `prod` | N/A | `PORT`, `NODE_ENV`, `CORE_DATABASE_URL`, `CORS_ALLOWED_ORIGINS`, `APP_ORIGIN`, `CORE_PUBLIC_ORIGIN`, `JWT_ACCESS_SECRET` (`≥ 32 B`), `JWT_ISSUER`, `JWT_AUDIENCE`, `REFRESH_TOKEN_PEPPER`, `COOKIE_SECURE`, `CLOUDINARY_CLOUD_NAME`, `PAYMENT_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `S2S_ED25519_PRIVATE_KEY`, `PAYMENT_S2S_API_KEY`, `NOTIFICATION_S2S_API_KEY`, `PAYMENT_WEBHOOK_HMAC_SECRET`, `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_CALLBACK_URL` (`EXT-04`), `LLM_API_KEY`, `LLM_MODEL=gemini-3.1-flash-lite` (`EXT-03`) |
+| **`services/core` (`Core`)** | Separate DB (`core_db` / `core_db_test` / managed PostgreSQL), separate signing keys per env; `DEMO_SEED_ENABLED` off in `prod` | N/A | `PORT`, `NODE_ENV`, `CORE_DATABASE_URL`, `CORS_ALLOWED_ORIGINS`, `APP_ORIGIN`, `CORE_PUBLIC_ORIGIN`, `JWT_ACCESS_SECRET` (`≥ 32 B`), `JWT_ISSUER`, `JWT_AUDIENCE`, `REFRESH_TOKEN_PEPPER`, `COOKIE_SECURE`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, `CLOUDINARY_POSTER_UPLOAD_PRESET`, `CLOUDINARY_POSTER_FOLDER`, `PAYMENT_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `S2S_ED25519_PRIVATE_KEY`, `PAYMENT_S2S_API_KEY`, `NOTIFICATION_S2S_API_KEY`, `PAYMENT_WEBHOOK_HMAC_SECRET`, `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_CALLBACK_URL` (`EXT-04`), `LLM_API_KEY`, `LLM_MODEL=gemini-3.1-flash-lite` (`EXT-03`) |
 | **`services/payment` (`Payment`)** | Separate DB (`payment_db` / `payment_db_test` / managed PostgreSQL); simulation default in local/test, optionally enable VNPAY Sandbox in the demo | N/A | `PORT`, `NODE_ENV`, `PAYMENT_DATABASE_URL`, `CORE_WEBHOOK_URL` (fixed config destination), `CORE_S2S_ED25519_PUBLIC_KEY`, `CORE_S2S_API_KEY_HASH`, `CORE_WEBHOOK_HMAC_SECRET`, `VNPAY_SANDBOX_ENABLED`, `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_RETURN_URL` (`EXT-02`; fixed Sandbox provider endpoints) |
 | **`services/notification` (`Notification`)** | Separate DB (`notification_db` / `notification_db_test` / managed PostgreSQL); `mailpit:1025` in `local`/`test`; Brevo STARTTLS on port `2525` in the cloud demo | N/A | `PORT`, `NODE_ENV`, `NOTIFICATION_DATABASE_URL`, `CORE_S2S_ED25519_PUBLIC_KEY`, `CORE_S2S_API_KEY_HASH`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_REQUIRE_TLS`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` |
 

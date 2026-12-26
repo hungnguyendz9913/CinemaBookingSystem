@@ -149,7 +149,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
   app.use("/api/v1/admin/cinema-clusters", createAdminCinemaClusterRouter({ db, config }));
   app.use("/api/v1/admin/users", createAdminUsersRouter({ db, config, rateLimiters }));
   app.use(createAdminPricingRouter({ db, config }));
-  app.use(createAdminCatalogRouter({ db, config }));
+  app.use(createAdminCatalogRouter({ db, config, rateLimiters }));
   const payment = paymentClient ?? (config.PAYMENT_SERVICE_URL && config.PAYMENT_S2S_API_KEY ? createPaymentClient(config) : undefined);
   const notification =
     notificationClient ??
