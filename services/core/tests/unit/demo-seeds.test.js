@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEMO_CLUSTERS, DEMO_USERS } from "../../src/db/seeds/01_roles_and_demo_users.js";
 import { DEMO_GENRES, DEMO_MOVIES } from "../../src/db/seeds/02_catalog.js";
 import {
   DEMO_ARCHIVED_CLUSTER,
@@ -6,6 +7,11 @@ import {
   DEMO_SHOWTIME_IDS,
   buildDemoShowtimes,
 } from "../../src/db/seeds/03_venue_and_showtimes.js";
+import {
+  DEMO_CHECKIN_SEATS,
+  DEMO_CHECKIN_SHOWTIME_IDS,
+  buildDemoCheckInFixtures,
+} from "../../src/db/seeds/04_demo_bookings_and_tickets.js";
 
 const UUID_V4_LIKE_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -130,5 +136,46 @@ describe("Demo seed data pagination & overlap invariants", () => {
       );
       expect(hasYesterdayCompleted).toBe(true);
     }
+  });
+
+  it("seeds Cluster 2 operational accounts and deterministic check-in tickets outside DEMO_SHOWTIME_IDS[1]", () => {
+    const emails = DEMO_USERS.map((u) => u.email);
+    expect(emails).toContain("staff.q1@cinema.local");
+    expect(emails).toContain("manager.q1@cinema.local");
+    expect(emails).toContain("staff.td@cinema.local");
+    expect(emails).toContain("manager.td@cinema.local");
+    const staffTd = DEMO_USERS.find((u) => u.email === "staff.td@cinema.local");
+    const managerTd = DEMO_USERS.find((u) => u.email === "manager.td@cinema.local");
+    expect(staffTd?.cinema_cluster_id).toBe(DEMO_CLUSTERS[1].id);
+    expect(managerTd?.cinema_cluster_id).toBe(DEMO_CLUSTERS[1].id);
+
+    // Must never collide with DEMO_SHOWTIME_IDS[1] (used by public discovery & share E2E)
+    expect(Object.values(DEMO_CHECKIN_SHOWTIME_IDS)).not.toContain(
+      DEMO_SHOWTIME_IDS[1],
+    );
+    expect(DEMO_CHECKIN_SEATS.length).toBeGreaterThanOrEqual(5);
+
+    const fixtures = buildDemoCheckInFixtures(new Date("2026-12-20T05:00:00.000Z"));
+    expect(fixtures.bookings.length).toBeGreaterThanOrEqual(4);
+    expect(fixtures.tickets.length).toBeGreaterThanOrEqual(5);
+
+    const qrTokens = fixtures.tickets.map((t) => t.qr_token);
+    expect(new Set(qrTokens).size).toBe(qrTokens.length);
+    for (const token of qrTokens) {
+      expect(token.length).toBeLessThanOrEqual(128);
+      expect(token.startsWith("tkt_")).toBe(true);
+    }
+
+    // Verify Regular, VIP, Couple (2 seats -> 1 ticket), and cancelled tickets are present
+    const seatTypes = new Set(fixtures.seatSelections.map((s) => s.seat_type));
+    expect(seatTypes).toEqual(new Set(["regular", "vip", "couple"]));
+    const statuses = new Set(fixtures.tickets.map((t) => t.status));
+    expect(statuses).toEqual(new Set(["valid", "cancelled"]));
+    const coupleSelection = fixtures.seatSelections.find((s) => s.seat_type === "couple");
+    expect(
+      fixtures.seatSelectionItems.filter(
+        (item) => item.seat_selection_id === coupleSelection?.id,
+      ),
+    ).toHaveLength(2);
   });
 });
