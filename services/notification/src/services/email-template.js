@@ -92,9 +92,14 @@ export function validateActivationUrl(rawUrl, appOrigin) {
  * @returns {string}
  */
 export function validateEmailChangeConfirmationUrl(rawUrl, appOrigin) {
-  return validateOriginFragmentUrl(rawUrl, appOrigin, {
+  const url = validateOriginFragmentUrl(rawUrl, appOrigin, {
     fieldLabel: "confirmationUrl",
+    exactPath: "/account/confirm-email",
   });
+  if (!/^#proof=[A-Za-z0-9_-]+$/.test(new URL(url).hash)) {
+    throw new Error("confirmationUrl must contain a single proof fragment");
+  }
+  return url;
 }
 
 /**
@@ -322,11 +327,12 @@ export function renderEmailChangeConfirmationTemplate({
   const isCurrent = mailbox === "current";
   const subject = isCurrent
     ? "Xác nhận yêu cầu đổi email từ hộp thư hiện tại"
-    : "Xác nhận địa chỉ email mới cho tài khoản của bạn";
-  const description = isCurrent
+    : "Xác nhận đổi email từ hộp thư mới";
+  const instructions = isCurrent
     ? "Bạn đã yêu cầu thay đổi địa chỉ email cho tài khoản Cinema Booking System. Vui lòng xác nhận từ địa chỉ email hiện tại bằng liên kết dùng một lần bên dưới."
     : "Tài khoản Cinema Booking System đã đăng ký sử dụng địa chỉ email mới này. Vui lòng xác nhận sở hữu hộp thư mới bằng liên kết dùng một lần bên dưới.";
 
+  const description = instructions + " Liên kết có hiệu lực 30 phút từ khi yêu cầu được tạo.";
   const text = [
     subject,
     "",
@@ -362,7 +368,7 @@ export function renderCredentialChangeNoticeTemplate(data) {
     "Thông báo bảo mật tài khoản",
     "",
     `Địa chỉ email của tài khoản Cinema Booking System đã được cập nhật vào ${localized.date} lúc ${localized.time} (giờ Việt Nam).`,
-    "Tất cả các phiên đăng nhập trước đó đã được thu hồi để bảo vệ tài khoản của bạn.",
+    "Tất cả các phiên đăng nhập trước đó đã được thu hồi. Vui lòng đăng nhập lại bằng email mới.",
     "",
     "Nếu bạn không thực hiện thay đổi này, vui lòng liên hệ bộ phận hỗ trợ rạp ngay lập tức.",
   ].join("\n");
@@ -371,7 +377,7 @@ export function renderCredentialChangeNoticeTemplate(data) {
     heading: "Thông báo bảo mật tài khoản",
     contentHtml: [
       `    <p style="margin: 0 0 12px;">Địa chỉ email của tài khoản Cinema Booking System đã được cập nhật vào <strong>${escapeHtml(localized.date)}</strong> lúc <strong>${escapeHtml(localized.time)}</strong> (giờ Việt Nam).</p>`,
-      '    <p style="margin: 0 0 12px;">Tất cả các phiên đăng nhập trước đó đã được thu hồi để đảm bảo an toàn cho tài khoản.</p>',
+      '    <p style="margin: 0 0 12px;">Tất cả các phiên đăng nhập trước đó đã được thu hồi. Vui lòng đăng nhập lại bằng email mới.</p>',
     ].join("\n"),
     footerHtml:
       '    <p style="margin: 0; font-size: 12px; color: #64748B;">Nếu bạn không thực hiện thay đổi này, vui lòng liên hệ bộ phận hỗ trợ ngay lập tức.</p>',

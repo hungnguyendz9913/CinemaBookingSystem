@@ -27,6 +27,7 @@ export const AUTH_ACTIONS = Object.freeze({
   ORIGIN_FORBIDDEN: "ORIGIN_FORBIDDEN",
   LOGGED_OUT: "LOGGED_OUT",
   LOGOUT_FAILED: "LOGOUT_FAILED",
+  UPDATE_USER_PROFILE: "UPDATE_USER_PROFILE",
   CLEAR_REASON: "CLEAR_REASON",
 });
 
@@ -130,6 +131,17 @@ export function authReducer(state, action) {
         lastReason: "logout_failed",
         refreshBlocked: true,
         ...(action.payload?.preserveReturnTo ? { preserveReturnTo: true } : {}),
+      };
+    }
+
+    case AUTH_ACTIONS.UPDATE_USER_PROFILE: {
+      if (!state.user) return state;
+      return {
+        ...state,
+        user: {
+          ...state.user,
+          ...action.payload,
+        },
       };
     }
 

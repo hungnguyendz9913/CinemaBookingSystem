@@ -193,7 +193,7 @@ describe("Notification HTML escaping & email_verification template unit tests", 
       appOrigin: APP_ORIGIN,
       data: {
         confirmationUrl:
-          "http://localhost:3000/account/email-change/confirm#curProof1",
+          "http://localhost:3000/account/confirm-email#proof=curProof1",
         mailbox: "current",
       },
     });
@@ -202,15 +202,15 @@ describe("Notification HTML escaping & email_verification template unit tests", 
       appOrigin: APP_ORIGIN,
       data: {
         confirmationUrl:
-          "http://localhost:3000/account/email-change/confirm#newProof2",
+          "http://localhost:3000/account/confirm-email#proof=newProof2",
         mailbox: "proposed",
       },
     });
 
-    expect(currentMail.html).toContain("#curProof1");
-    expect(currentMail.text).toContain("#curProof1");
+    expect(currentMail.html).toContain("#proof=curProof1");
+    expect(currentMail.text).toContain("#proof=curProof1");
     expect(currentMail.html).toMatch(/hiện tại/i);
-    expect(proposedMail.html).toContain("#newProof2");
+    expect(proposedMail.html).toContain("#proof=newProof2");
     expect(proposedMail.html).toMatch(/mới/i);
     expect(currentMail.attachments ?? []).toHaveLength(0);
 
@@ -220,7 +220,7 @@ describe("Notification HTML escaping & email_verification template unit tests", 
         appOrigin: APP_ORIGIN,
         data: {
           confirmationUrl:
-            "https://evil.example/account/email-change/confirm#bad",
+            "https://evil.example/account/confirm-email#proof=bad",
           mailbox: "current",
         },
       }),

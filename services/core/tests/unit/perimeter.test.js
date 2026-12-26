@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { parseEnv } from "../../src/config/env.js";
 import { createApp } from "../../src/app.js";
+import { buildCoreOpenApiDocument } from "../../src/openapi/spec.js";
 import { createLogger } from "../../src/config/logger.js";
 import { errorHandler } from "../../src/middlewares/error-handler.js";
 import { createCoreRateLimiters } from "../../src/middlewares/rate-limit.js";
@@ -17,6 +18,61 @@ import {
   buildCatalogSearchParams,
   escapeLikePattern,
 } from "../../src/services/catalog-search.js";
+
+describe("ACC private response headers", () => {
+  function accountClient() {
+    const db = /** @type {any} */ (() => { throw new Error("Unexpected database access"); });
+    return request(createApp({
+      db,
+      config: parseEnv(makeValidCoreEnv({ RATE_LIMIT_GLOBAL_MAX: "1" })),
+      logger: createLogger({ level: "silent" }),
+    }));
+  }
+
+  it("prevents caching account errors before JSON parsing succeeds", async () => {
+    await accountClient().patch("/api/v1/account/profile").type("json").send("{")
+      .expect(400).expect("Cache-Control", "no-store");
+  });
+
+  it("prevents caching account reads and confirmation errors from the global limiter", async () => {
+    const client = accountClient();
+    await client.get("/api/v1/account/profile").expect(401).expect("Cache-Control", "no-store");
+    await client.get("/api/v1/account/profile").expect(429).expect("Cache-Control", "no-store");
+    await client.post("/api/v1/account/email-changes/confirm").send({}).expect(429).expect("Cache-Control", "no-store");
+  });
+
+  it("declares Cache-Control no-store and 429 Retry-After headers on ACC-01..05 in OpenAPI", () => {
+    const doc = buildCoreOpenApiDocument();
+    const accountOps = [
+      ["/api/v1/account/profile", "get"],
+      ["/api/v1/account/profile", "patch"],
+      ["/api/v1/account/bookings", "get"],
+      ["/api/v1/account/email-changes", "post"],
+      ["/api/v1/account/email-changes/confirm", "post"],
+    ];
+    for (const [path, method] of accountOps) {
+      const op = /** @type {any} */ (doc.paths?.[path]?.[method]);
+      expect(op, `${method.toUpperCase()} ${path}`).toBeDefined();
+      for (const [status, response] of Object.entries(op.responses ?? {})) {
+        const cacheHeader = /** @type {any} */ (response)?.headers?.[
+          "Cache-Control"
+        ];
+        expect(
+          cacheHeader,
+          `${method.toUpperCase()} ${path} ${status} Cache-Control`,
+        ).toBeDefined();
+        expect(cacheHeader?.schema?.type).toBe("string");
+        expect(cacheHeader?.schema?.example).toBe("no-store");
+      }
+      const retryHeader = op.responses?.["429"]?.headers?.["Retry-After"];
+      expect(
+        retryHeader,
+        `${method.toUpperCase()} ${path} 429 Retry-After`,
+      ).toBeDefined();
+      expect(retryHeader?.schema?.type).toBe("integer");
+    }
+  });
+});
 
 describe("Core BKG-13 cancellation perimeter", () => {
   const path = "/api/v1/bookings/00000000-0000-4000-8000-000000000100/cancel";

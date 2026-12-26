@@ -135,6 +135,26 @@ export function hmacSha256Hex(key, value) {
 }
 
 /**
+ * Recursively sort plain object keys for deterministic JSON serialization across template types.
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+function canonicalizeValue(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalizeValue(item));
+  }
+  if (value && typeof value === "object") {
+    /** @type {Record<string, unknown>} */
+    const sorted = {};
+    for (const key of Object.keys(value).sort()) {
+      sorted[key] = canonicalizeValue(/** @type {Record<string, unknown>} */ (value)[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+/**
  * Compute a deterministic canonical SHA-256 payload digest for notification job idempotency.
  * @param {{
  *   deliveryId: string,
@@ -142,7 +162,7 @@ export function hmacSha256Hex(key, value) {
  *   recipientEmail: string,
  *   userId?: string | null,
  *   sendBefore: string,
- *   data: { fullName: string, verificationUrl?: string, activationUrl?: string, expiresInHours: number }
+ *   data: Record<string, unknown>,
  * }} jobRequest
  * @returns {string}
  */
@@ -153,12 +173,7 @@ export function computeCanonicalPayloadDigest(jobRequest) {
     recipientEmail: jobRequest.recipientEmail.trim().toLowerCase(),
     userId: jobRequest.userId ?? null,
     sendBefore: new Date(jobRequest.sendBefore).toISOString(),
-    data: {
-      activationUrl: jobRequest.data.activationUrl,
-      expiresInHours: jobRequest.data.expiresInHours,
-      fullName: jobRequest.data.fullName,
-      verificationUrl: jobRequest.data.verificationUrl,
-    },
+    data: canonicalizeValue(jobRequest.data),
   });
   return sha256Hex(canonical);
 }

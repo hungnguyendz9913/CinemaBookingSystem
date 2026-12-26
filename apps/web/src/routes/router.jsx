@@ -75,6 +75,13 @@ export function createAppRoutes({ extraRoutes = [], bookingDetailRoute = {
           ],
         },
         {
+          path: "account/confirm-email",
+          lazy: async () => {
+            const mod = await import("./chunks/account-routes.jsx");
+            return { Component: mod.AccountConfirmEmailRoute };
+          },
+        },
+        {
           path: "verify-email",
           lazy: async () => {
             const mod = await import("../pages/verify-email-page.jsx");
@@ -95,8 +102,18 @@ export function createAppRoutes({ extraRoutes = [], bookingDetailRoute = {
             {
               path: "bookings",
               lazy: async () => {
-                const mod = await import("./chunks/account-routes.jsx");
-                return { Component: mod.AccountBookingsRoute };
+                const { AccountBookingsRoute } = await import(
+                  "./chunks/account-routes.jsx"
+                );
+                return {
+                  Component: function AccountBookingsScreen() {
+                    return (
+                      <AccountBookingsRoute
+                        hasBookingDetailRoute={Boolean(bookingDetailRoute)}
+                      />
+                    );
+                  },
+                };
               },
             },
           ],
@@ -230,15 +247,28 @@ export function createAppRoutes({ extraRoutes = [], bookingDetailRoute = {
         {
           path: "bookings",
           element: <RequireAuth allowedRoles={[ROLES.MANAGER, ROLES.ADMIN]} />,
-          children: [
-            {
-              index: true,
-              lazy: async () => {
-                const mod = await import("./chunks/ops-routes.jsx");
-                return { Component: mod.OpsBookingsRoute };
-              },
+          children: [{
+            lazy: async () => {
+              const { OperationalBookingsLayout } = await import("../features/operational-bookings/layout.jsx");
+              return { Component: OperationalBookingsLayout };
             },
-          ],
+            children: [
+              {
+                index: true,
+                lazy: async () => {
+                  const { OperationalBookingsList } = await import("../features/operational-bookings/list.jsx");
+                  return { Component: OperationalBookingsList };
+                },
+              },
+              {
+                path: ":bookingId",
+                lazy: async () => {
+                  const { OperationalBookingDetail } = await import("../features/operational-bookings/detail.jsx");
+                  return { Component: OperationalBookingDetail };
+                },
+              },
+            ],
+          }],
         },
         {
           path: "reports",

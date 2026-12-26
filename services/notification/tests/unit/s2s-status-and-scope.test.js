@@ -86,7 +86,7 @@ describe("Notification S2S-06 multi-template, S2S-07 status/scope & SEC-09 redac
       sendBefore: "2026-12-25T12:00:00Z",
       data: {
         confirmationUrl:
-          "http://localhost:3000/account/email-change/confirm#proof1",
+          "http://localhost:3000/account/confirm-email#proof=proof1",
         mailbox: "current",
       },
     });
@@ -98,7 +98,7 @@ describe("Notification S2S-06 multi-template, S2S-07 status/scope & SEC-09 redac
       sendBefore: "2026-12-25T12:00:00Z",
       data: {
         confirmationUrl:
-          "http://localhost:3000/account/email-change/confirm#proof1",
+          "http://localhost:3000/account/confirm-email#proof=proof1",
         mailbox: "proposed",
       },
     });
@@ -129,26 +129,26 @@ describe("Notification S2S-06 multi-template, S2S-07 status/scope & SEC-09 redac
     );
     expect(
       emailTemplate.validateEmailChangeConfirmationUrl(
-        "http://localhost:3000/account/email-change/confirm#proofToken123",
+        "http://localhost:3000/account/confirm-email#proof=proofToken123",
         "http://localhost:3000",
       ),
-    ).toBe("http://localhost:3000/account/email-change/confirm#proofToken123");
+    ).toBe("http://localhost:3000/account/confirm-email#proof=proofToken123");
 
     expect(() =>
       emailTemplate.validateEmailChangeConfirmationUrl(
-        "https://evil.example/account/email-change/confirm#proofToken123",
+        "https://evil.example/account/confirm-email#proof=proofToken123",
         "http://localhost:3000",
       ),
     ).toThrow(/APP_ORIGIN/i);
     expect(() =>
       emailTemplate.validateEmailChangeConfirmationUrl(
-        "http://localhost:3000/account/email-change/confirm?token=abc#proof",
+        "http://localhost:3000/account/confirm-email?token=abc#proof",
         "http://localhost:3000",
       ),
     ).toThrow(/query/i);
     expect(() =>
       emailTemplate.validateEmailChangeConfirmationUrl(
-        "http://localhost:3000/account/email-change/confirm",
+        "http://localhost:3000/account/confirm-email",
         "http://localhost:3000",
       ),
     ).toThrow(/fragment/i);
@@ -280,7 +280,7 @@ describe("Notification S2S-06 multi-template, S2S-07 status/scope & SEC-09 redac
         qrPayload: "tkt_secret_qr_1",
         qr_token: "tkt_secret_qr_2",
         bookingCode: "BK-SECRET99",
-        confirmationUrl: "http://localhost:3000/account/email-change/confirm#secret",
+        confirmationUrl: "http://localhost:3000/account/confirm-email#proof=secret",
         otp: "123456",
         data: {
           bookingCode: "BK-NESTED88",
