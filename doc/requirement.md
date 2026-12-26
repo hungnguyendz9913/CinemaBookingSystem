@@ -143,7 +143,7 @@ Cần làm rõ cách áp dụng ngưỡng coverage `services/api` nếu reposito
 | PERF-07 | API trạng thái ghế | Dưới 100 ms với dữ liệu mẫu. |
 | PERF-08 | Lighthouse | Performance trang chủ desktop ≥ 80. |
 
-Báo cáo cuối phải có kết quả hiệu năng, bao gồm `EXPLAIN ANALYZE` và Lighthouse. Đo tải bằng autocannon cho API lịch chiếu và trạng thái ghế là yêu cầu mở rộng.
+Báo cáo cuối phải có kết quả hiệu năng, bao gồm `EXPLAIN ANALYZE` và Lighthouse. Đo tải bằng k6 cho API lịch chiếu và trạng thái ghế là yêu cầu mở rộng.
 
 ## 9. Giao diện và khả năng sử dụng
 
@@ -172,7 +172,7 @@ Báo cáo cuối phải có kết quả hiệu năng, bao gồm `EXPLAIN ANALYZE
 - **EXT-02:** Tích hợp cổng thanh toán thật (thay cho hoặc bổ sung dịch vụ giả lập).
 - **EXT-03:** Trợ lý ảo sử dụng LLM.
 - **EXT-04:** Đăng nhập Google.
-- **EXT-05:** Đo tải đơn giản bằng autocannon cho API lịch chiếu và trạng thái ghế, đưa kết quả vào báo cáo.
+- **EXT-05:** Đo tải đơn giản bằng k6 cho API lịch chiếu và trạng thái ghế, đưa kết quả vào báo cáo.
 
 ## 12. Sản phẩm nộp
 

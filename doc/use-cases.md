@@ -20,7 +20,7 @@ The requirements and upstream analyses remain the source of truth.
   supporting email infrastructure. Under the team's extension opt-in decision
   (`EXT-01`–`EXT-05`), Google Identity Provider (`EXT-04`), Real Payment Gateway
   (`EXT-02`), and LLM-based Assistant Service (`EXT-03`) act as external
-  secondary system actors, while WebSocket seat sync (`EXT-01`) and `autocannon`
+  secondary system actors, while WebSocket seat sync (`EXT-01`) and `k6`
   load testing (`EXT-05`) are in project scope.
 - Every scenario below is subject to the common controls in section 3.
   Numbered steps describe the main success scenario; alternatives identify
@@ -832,7 +832,7 @@ timeouts, unsupported queries or invalid model output offer normal discovery fil
 | FR-16 | UC-21 | Admin user/role management, Staff/Manager cluster assignment |
 | FR-17 | UC-22; UC-05 | Scoped audience lists, validated single check-in |
 | FR-18 | UC-23 | Scoped reporting by movie, cinema and local showtime date using BR-94–BR-97 |
-| EXT-01–EXT-05 | UC-08, UC-10, UC-12, UC-24 | WebSocket seat sync, real payment gateway, LLM virtual assistant, Google OAuth, `autocannon` load testing |
+| EXT-01–EXT-05 | UC-08, UC-10, UC-12, UC-24 | WebSocket seat sync, real payment gateway, LLM virtual assistant, Google OAuth, `k6` load testing |
 
 | Mandatory workflow from Requirements section 4 | Expansion here | E2E/demo completion evidence |
 | --- | --- | --- |
