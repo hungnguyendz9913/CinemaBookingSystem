@@ -51,6 +51,15 @@ readiness and Mailpit connectivity. Local development data survives `down`.
 For manual updates to the existing Azure demo, see the
 [Azure deployment and recovery guide](doc/deployment-azure.md).
 
+The Azure targets for Core are [Swagger UI](https://cinema-hcmus-project.malaysiawest.cloudapp.azure.com/docs) and
+[OpenAPI JSON](https://cinema-hcmus-project.malaysiawest.cloudapp.azure.com/openapi.json).
+Deployment and public verification for #95 are pending. After rollout, run
+the read-only smoke check from the repository root with Playwright Chromium installed.
+
+```sh
+BASE_URL=https://cinema-hcmus-project.malaysiawest.cloudapp.azure.com pnpm --dir e2e exec playwright test tests/swagger.spec.js
+```
+
 #### Environment and service boundaries
 
 | Variable | Purpose |
