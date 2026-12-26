@@ -12,13 +12,16 @@ const CLUSTER_Q1 = "11111111-1111-4111-8111-111111111111";
 const STAFF_ID = "aaaa2222-2222-4222-8222-222222222222";
 const CHECK_IN_PATH = `/operations/showtimes/${SHOWTIME_ID}/check-in`;
 
+const FUTURE_START = new Date(Date.now() + 2 * 3_600_000).toISOString();
+const FUTURE_END = new Date(Date.now() + 4 * 3_600_000).toISOString();
+
 const SAMPLE_SHOWTIME = {
   id: SHOWTIME_ID,
   movie: { id: "cccc1111-1111-4111-8111-111111111111", title: "Dòng Sông Ký Ức" },
   cinema: { id: CLUSTER_Q1, name: "Cinema Quận 1" },
   room: { id: "d1111111-1111-4111-8111-111111111111", name: "Phòng 01" },
-  scheduledStart: "2026-12-20T12:30:00Z",
-  scheduledEnd: "2026-12-20T14:30:00Z",
+  scheduledStart: FUTURE_START,
+  scheduledEnd: FUTURE_END,
   format: "2d",
   status: "on_sale",
   canEdit: false,
@@ -126,15 +129,23 @@ describe("SCR-OPS-04 audience list & QR check-in page", () => {
       await screen.findByRole("heading", { name: /Soát vé QR & danh sách khán giả/i }),
     ).toBeVisible();
     expect(await screen.findByText(/Dòng Sông Ký Ức/)).toBeVisible();
+    expect(screen.queryByText("SCR-OPS-04")).not.toBeInTheDocument();
     expect(await screen.findByText("D1, D2")).toBeVisible();
     expect(screen.getByText(/Ghế đôi • 1 mã QR cho cả cặp ghế/)).toBeVisible();
+    expect(screen.queryByText("Ghế thường")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Ngoài khung giờ soát vé/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Mã QR vé/i)).toHaveFocus();
     expect(screen.getAllByText("Hợp lệ").length).toBeGreaterThanOrEqual(2);
     expect(document.body.textContent).not.toContain("tkt_");
   });
 
-  it("prompts locally on incomplete QR input (ADMISSION-02) without sending OPS-11", async () => {
+  it("prompts locally on incomplete QR input (ADMISSION-02) without sending OPS-11 and clears on Escape", async () => {
     const { fetchMock } = renderCheckInRoute();
     const qrInput = await screen.findByLabelText(/Mã QR vé/i);
+    fireEvent.change(qrInput, { target: { value: "tkt_partial" } });
+    fireEvent.keyDown(qrInput, { key: "Escape" });
+    expect(qrInput).toHaveValue("");
+
     fireEvent.change(qrInput, { target: { value: "   " } });
     fireEvent.click(screen.getByRole("button", { name: /Xác nhận soát vé/i }));
 
@@ -361,12 +372,24 @@ describe("SCR-OPS-04 audience list & QR check-in page", () => {
     renderCheckInRoute({ fetchImpl: fetchMock });
     expect(await screen.findByText("B1")).toBeVisible();
 
-    fireEvent.change(screen.getByLabelText(/Trạng thái vé/i), {
-      target: { value: "cancelled" },
-    });
+    const statusGroup = screen.getByRole("group", { name: /Trạng thái vé/i });
+    fireEvent.click(within(statusGroup).getByRole("button", { name: "Đã hủy" }));
     expect(
       await screen.findByText(/Không tìm thấy vé phù hợp/i),
     ).toBeVisible();
+
+    // Outside check-in window shows proactive warning while still displaying audience list
+    const pastShowtimeFetch = vi.fn(async (url) => {
+      if (String(url).includes("/audience")) {
+        return Response.json({ items: [], page: 1, pageSize: 20, totalItems: 0 });
+      }
+      return Response.json({
+        ...SAMPLE_SHOWTIME,
+        status: "started",
+      });
+    });
+    renderCheckInRoute({ fetchImpl: pastShowtimeFetch });
+    expect(await screen.findByText(/Ngoài khung giờ soát vé/i)).toBeVisible();
 
     // Cross-cluster 404 renders safe not-found feedback
     const notFoundFetch = vi.fn(async () =>

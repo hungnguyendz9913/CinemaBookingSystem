@@ -47,7 +47,7 @@ function formatOptionalTimestamp(value) {
 
 /**
  * Accessible, non-color-only check-in result panel covering `ADMISSION-01`–`ADMISSION-11`.
- * Never renders undo/check-in-reversal controls or raw QR payload tokens.
+ * Keeps `ADMISSION-01` compact when idle and never renders undo/cancellation controls.
  * @param {{
  *   state: import("./admission-state.js").AdmissionState,
  *   onReconcile: () => void,
@@ -55,13 +55,29 @@ function formatOptionalTimestamp(value) {
  * }} props
  */
 export function AdmissionResultPanel({ state, onReconcile, onReset }) {
+  if (state.phase === ADMISSION_PHASES.READY && !state.feedback) {
+    return (
+      <section aria-label="Kết quả soát vé" aria-live="polite">
+        <Card className="flex items-center gap-3 border border-[var(--border-subtle)] bg-[var(--muted)]/40 px-4 py-3">
+          <QrCode
+            className="h-4 w-4 shrink-0 text-[var(--muted-foreground)]"
+            aria-hidden="true"
+          />
+          <Badge variant="neutral">Sẵn sàng</Badge>
+          <p className="text-sm text-[var(--muted-foreground)]">
+            Chờ quét mã QR vé.
+          </p>
+        </Card>
+      </section>
+    );
+  }
+
   const feedback = state.feedback ?? {
     code: null,
     variant: /** @type {const} */ ("neutral"),
     badgeLabel: "Sẵn sàng",
-    title: "Sẵn sàng soát vé cho suất chiếu",
-    description:
-      "Quét mã QR hoặc nhập mã vé ở biểu mẫu bên trên rồi nhấn Xác nhận soát vé.",
+    title: "Chờ quét mã QR vé",
+    description: "",
     requestId: null,
   };
 
@@ -81,25 +97,23 @@ export function AdmissionResultPanel({ state, onReconcile, onReset }) {
   return (
     <section aria-label="Kết quả soát vé" aria-live="polite">
       <Card className={`space-y-4 border ${surfaceClass}`}>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <span className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--card)] text-[var(--foreground)] shadow-xs">
-              <Icon className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant={feedback.variant}>{feedback.badgeLabel}</Badge>
-              </div>
-              <h2 className="text-lg font-bold text-[var(--foreground)]">
-                {feedback.title}
-              </h2>
-            </div>
+        <div className="flex items-start gap-3">
+          <span className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--card)] text-[var(--foreground)] shadow-xs">
+            <Icon className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div className="space-y-1">
+            <Badge variant={feedback.variant}>{feedback.badgeLabel}</Badge>
+            <h2 className="text-lg font-bold text-[var(--foreground)]">
+              {feedback.title}
+            </h2>
           </div>
         </div>
 
-        <p className="text-sm leading-relaxed text-[var(--foreground)]">
-          {feedback.description}
-        </p>
+        {feedback.description && (
+          <p className="text-sm leading-relaxed text-[var(--foreground)]">
+            {feedback.description}
+          </p>
+        )}
 
         {admittedSeat && state.result && (
           <dl className="grid grid-cols-1 gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--card)] p-3 text-sm sm:grid-cols-2">

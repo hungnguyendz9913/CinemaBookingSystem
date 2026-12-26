@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { useParams } from "react-router";
-import { QrCode } from "lucide-react";
+import { Alert } from "../../components/ui/alert.jsx";
 import { ApiErrorFeedback } from "../../components/ui/api-error-feedback.jsx";
 import { Badge } from "../../components/ui/badge.jsx";
 import { Button } from "../../components/ui/button.jsx";
@@ -9,6 +9,7 @@ import { Input } from "../../components/ui/input.jsx";
 import { Label } from "../../components/ui/label.jsx";
 import { createIdempotencyKey } from "../../lib/idempotency-key.js";
 import {
+  businessZone,
   formatBusinessTime,
   showtimesPath,
   titleClass,
@@ -27,13 +28,51 @@ import { AudienceTable } from "./audience-table.jsx";
 
 const DEFAULT_PAGE_SIZE = 20;
 
+const dateFormat = new Intl.DateTimeFormat("vi-VN", {
+  timeZone: businessZone,
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
+
+const timeFormat = new Intl.DateTimeFormat("vi-VN", {
+  timeZone: businessZone,
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/**
+ * Format a compact `Asia/Ho_Chi_Minh` time window without duplicating the date when same-day.
+ * @param {string | null | undefined} startIso
+ * @param {string | null | undefined} endIso
+ * @returns {string}
+ */
+function formatBusinessTimeRange(startIso, endIso) {
+  if (!startIso) return "—";
+  const start = new Date(startIso);
+  if (Number.isNaN(start.getTime())) return "—";
+  if (!endIso) return formatBusinessTime(startIso);
+  const end = new Date(endIso);
+  if (Number.isNaN(end.getTime())) return formatBusinessTime(startIso);
+
+  const startDate = dateFormat.format(start);
+  const endDate = dateFormat.format(end);
+  if (startDate === endDate) {
+    return `${startDate} · ${timeFormat.format(start)} – ${timeFormat.format(end)}`;
+  }
+  return `${formatBusinessTime(startIso)} – ${formatBusinessTime(endIso)}`;
+}
+
 /**
  * Staff/Manager QR Ticket Check-in & Scoped Audience List page (`SCR-OPS-04`).
  */
 export function CheckInPage() {
   const { showtimeId } = useParams();
   const qrInputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
+  const didInitialFocusRef = useRef(false);
   const [focusTick, setFocusTick] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [filters, setFilters] = useState({
     page: 1,
     pageSize: DEFAULT_PAGE_SIZE,
@@ -57,10 +96,23 @@ export function CheckInPage() {
   const checkInMutation = useCheckInMutation(showtimeId);
 
   useEffect(() => {
+    if (!showtimeQuery.data || didInitialFocusRef.current) return;
+    didInitialFocusRef.current = true;
+    qrInputRef.current?.focus();
+  }, [showtimeQuery.data]);
+
+  useEffect(() => {
     if (focusTick > 0) {
       qrInputRef.current?.focus();
     }
   }, [focusTick]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, []);
 
   if (showtimeQuery.isPending) {
     return <LoadingOrError query={showtimeQuery} target={showtimesPath} />;
@@ -85,8 +137,13 @@ export function CheckInPage() {
 
   const showtime = showtimeQuery.data;
   const isVerifying = admissionState.phase === ADMISSION_PHASES.VERIFYING;
-  const backToList = showtimesPath;
-  const backToDetail = showtimeId ? `${backToList}/${showtimeId}` : backToList;
+  const backToDetail = showtimeId
+    ? `${showtimesPath}/${showtimeId}`
+    : showtimesPath;
+  const scheduledStartMs = Date.parse(showtime.scheduledStart);
+  const outsideCheckInWindow =
+    showtime.status !== "on_sale" ||
+    (Number.isFinite(scheduledStartMs) && scheduledStartMs <= nowMs);
 
   /**
    * Dispatch `OPS-11` using the provided `Idempotency-Key` (fresh or reconciling).
@@ -146,83 +203,84 @@ export function CheckInPage() {
 
   return (
     <section aria-labelledby="check-in-page-heading" className="space-y-6">
-      <div className="flex flex-wrap items-center gap-4">
-        <ShowLink to={backToDetail} icon="previous">
-          Chi tiết suất chiếu
-        </ShowLink>
-        <ShowLink to={backToList}>Danh sách suất chiếu</ShowLink>
-      </div>
-
-      <Card className="space-y-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="info">SCR-OPS-04</Badge>
-          <ShowtimeStatus status={showtime.status} />
-          <Badge variant="neutral">
-            {String(showtime.format ?? "").toUpperCase()}
-          </Badge>
-        </div>
-
-        <div className="space-y-1">
-          <h1 id="check-in-page-heading" className={titleClass}>
-            Soát vé QR &amp; danh sách khán giả
-          </h1>
-          <p className="text-base font-semibold text-[var(--foreground)]">
-            {showtime.movie?.title}
-          </p>
-          <p className="text-sm text-[var(--muted-foreground)]">
-            {showtime.cinema?.name} · {showtime.room?.name} ·{" "}
-            {formatBusinessTime(showtime.scheduledStart)} –{" "}
-            {formatBusinessTime(showtime.scheduledEnd)}
-          </p>
-        </div>
+      <Card className="space-y-3">
+        <header className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 id="check-in-page-heading" className={titleClass}>
+                Soát vé QR &amp; danh sách khán giả
+              </h1>
+              <ShowtimeStatus status={showtime.status} />
+              <Badge variant="neutral">
+                {String(showtime.format ?? "").toUpperCase()}
+              </Badge>
+            </div>
+            <p className="text-sm text-[var(--muted-foreground)]">
+              <span className="font-semibold text-[var(--foreground)]">
+                {showtime.movie?.title}
+              </span>
+              {" · "}
+              {showtime.cinema?.name} · {showtime.room?.name} ·{" "}
+              {formatBusinessTimeRange(
+                showtime.scheduledStart,
+                showtime.scheduledEnd,
+              )}
+            </p>
+          </div>
+          <ShowLink to={backToDetail} icon="previous">
+            Quay lại suất chiếu
+          </ShowLink>
+        </header>
       </Card>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="space-y-6 lg:col-span-5">
-          <Card className="space-y-4">
-            <div className="flex items-center gap-2">
-              <QrCode
-                className="h-5 w-5 text-[var(--primary)]"
-                aria-hidden="true"
-              />
-              <h2 className="text-lg font-bold text-[var(--foreground)]">
-                Quét hoặc nhập mã QR vé
-              </h2>
-            </div>
+        <div className="space-y-4 lg:sticky lg:top-6 lg:col-span-5 lg:self-start">
+          {outsideCheckInWindow && (
+            <Alert variant="warning" title="Ngoài khung giờ soát vé">
+              <p>
+                Suất chiếu không còn mở soát vé; vẫn có thể tra cứu danh sách
+                khán giả.
+              </p>
+            </Alert>
+          )}
 
-            <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-              <div className="space-y-1.5">
-                <Label htmlFor="check-in-qr-input" required>
-                  Mã QR vé
-                </Label>
+          <Card className="space-y-3">
+            <form onSubmit={handleSubmit} className="space-y-2" noValidate>
+              <Label htmlFor="check-in-qr-input" required>
+                Mã QR vé
+              </Label>
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <Input
                   id="check-in-qr-input"
                   ref={qrInputRef}
+                  className="sm:flex-1"
                   value={admissionState.qrInput}
                   onChange={(event) =>
                     dispatch({ type: "SET_INPUT", value: event.target.value })
                   }
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape" && admissionState.qrInput) {
+                      event.preventDefault();
+                      dispatch({ type: "SET_INPUT", value: "" });
+                    }
+                  }}
                   invalid={
                     admissionState.phase === ADMISSION_PHASES.INCOMPLETE_INPUT
                   }
                   disabled={isVerifying}
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder="Quét hoặc dán chuỗi mã QR vé…"
+                  placeholder="Quét hoặc nhập mã…"
                 />
-                <p className="text-xs text-[var(--muted-foreground)]">
-                  Hệ thống chỉ chấp nhận vé thuộc cụm rạp được phân công và đúng suất chiếu này.
-                </p>
+                <Button
+                  type="submit"
+                  className="shrink-0"
+                  loading={isVerifying}
+                  loadingLabel="Đang kiểm tra…"
+                >
+                  Xác nhận soát vé
+                </Button>
               </div>
-
-              <Button
-                type="submit"
-                className="w-full"
-                loading={isVerifying}
-                loadingLabel="Đang kiểm tra…"
-              >
-                Xác nhận soát vé
-              </Button>
             </form>
           </Card>
 

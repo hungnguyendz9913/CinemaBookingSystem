@@ -1,14 +1,22 @@
+import { X } from "lucide-react";
 import { Badge } from "../../components/ui/badge.jsx";
+import { Button } from "../../components/ui/button.jsx";
 import { Card } from "../../components/ui/card.jsx";
 import { DataTable } from "../../components/ui/data-table.jsx";
 import { Input } from "../../components/ui/input.jsx";
 import { Label } from "../../components/ui/label.jsx";
-import { Select } from "../../components/ui/select.jsx";
 import { formatBusinessTime } from "../showtimes/data.js";
 import {
   formatTicketSeatPresentation,
   getTicketStatusMeta,
 } from "../tickets/ticket-formatters.js";
+
+const STATUS_FILTER_OPTIONS = [
+  { value: "", label: "Tất cả" },
+  { value: "valid", label: "Hợp lệ" },
+  { value: "checked_in", label: "Đã soát vé" },
+  { value: "cancelled", label: "Đã hủy" },
+];
 
 /**
  * Paginated, privacy-restricted showtime audience list (`OPS-10`, `DEC-07`).
@@ -41,14 +49,18 @@ export function AudienceTable({
       header: "Ghế",
       render: (item) => {
         const seat = formatTicketSeatPresentation(item);
+        const showSeatNote =
+          item.seatType === "couple" || item.seatType === "vip";
         return (
           <div className="space-y-0.5">
-            <div className="font-semibold text-[var(--foreground)]">
+            <div className="whitespace-nowrap font-semibold text-[var(--foreground)]">
               {seat.seatLabelText || "—"}
             </div>
-            <div className="text-xs text-[var(--muted-foreground)]">
-              {seat.seatTypeNote}
-            </div>
+            {showSeatNote && (
+              <div className="text-xs text-[var(--muted-foreground)]">
+                {seat.seatTypeNote}
+              </div>
+            )}
           </div>
         );
       },
@@ -72,7 +84,11 @@ export function AudienceTable({
       header: "Trạng thái",
       render: (item) => {
         const meta = getTicketStatusMeta(item.status);
-        return <Badge variant={meta.variant}>{meta.label}</Badge>;
+        return (
+          <Badge variant={meta.variant} className="whitespace-nowrap">
+            {meta.label}
+          </Badge>
+        );
       },
     },
     {
@@ -81,7 +97,7 @@ export function AudienceTable({
       render: (item) =>
         item.checkedInAt ? (
           <div className="space-y-0.5 text-xs">
-            <div className="font-medium text-[var(--foreground)]">
+            <div className="whitespace-nowrap font-medium text-[var(--foreground)]">
               {formatBusinessTime(item.checkedInAt)}
             </div>
             <div className="text-[var(--muted-foreground)]">
@@ -89,9 +105,7 @@ export function AudienceTable({
             </div>
           </div>
         ) : (
-          <span className="text-xs text-[var(--muted-foreground)]">
-            Chưa soát
-          </span>
+          <span className="text-xs text-[var(--muted-foreground)]">—</span>
         ),
     },
   ];
@@ -99,41 +113,69 @@ export function AudienceTable({
   return (
     <Card className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-bold text-[var(--foreground)]">
-            Danh sách khán giả theo vé
-          </h2>
-          <p className="text-xs text-[var(--muted-foreground)]">
-            Thông tin liên hệ được che một phần để bảo mật. Ghế đôi hiển thị trên 1 dòng.
-          </p>
-        </div>
-        <Badge variant="neutral">Tổng số vé: {totalItems}</Badge>
+        <h2 className="text-lg font-bold text-[var(--foreground)]">
+          Danh sách khán giả theo vé
+        </h2>
+        <Badge variant="neutral">
+          {hasActiveFilters
+            ? `Kết quả: ${totalItems} vé`
+            : `Tổng ${totalItems} vé`}
+        </Badge>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-        <div className="space-y-1.5 sm:col-span-5">
-          <Label htmlFor="audience-status-filter">Trạng thái vé</Label>
-          <Select
-            id="audience-status-filter"
-            value={filters.status}
-            onChange={(event) => onStatusChange(event.target.value)}
+      <div className="space-y-3">
+        <div className="space-y-1.5">
+          <span
+            id="audience-status-filter-label"
+            className="block text-sm font-semibold text-[var(--foreground)]"
           >
-            <option value="">Tất cả trạng thái</option>
-            <option value="valid">Hợp lệ</option>
-            <option value="checked_in">Đã soát vé</option>
-            <option value="cancelled">Đã hủy</option>
-          </Select>
+            Trạng thái vé
+          </span>
+          <div
+            role="group"
+            aria-labelledby="audience-status-filter-label"
+            className="flex flex-wrap gap-1.5"
+          >
+            {STATUS_FILTER_OPTIONS.map((option) => {
+              const active = filters.status === option.value;
+              return (
+                <Button
+                  key={option.value || "all"}
+                  type="button"
+                  size="compact"
+                  variant={active ? "primary" : "outline"}
+                  aria-pressed={active}
+                  onClick={() => onStatusChange(option.value)}
+                >
+                  {option.label}
+                </Button>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="space-y-1.5 sm:col-span-7">
+        <div className="space-y-1.5">
           <Label htmlFor="audience-search-input">Tìm ghế hoặc khán giả</Label>
-          <Input
-            id="audience-search-input"
-            type="search"
-            value={filters.q}
-            onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="Tìm theo mã ghế (vd: D2), tên hoặc email đã che…"
-          />
+          <div className="relative">
+            <Input
+              id="audience-search-input"
+              type="search"
+              className={filters.q ? "pr-11" : undefined}
+              value={filters.q}
+              onChange={(event) => onSearchChange(event.target.value)}
+              placeholder="Tìm theo mã ghế (vd: D2), tên hoặc email đã che…"
+            />
+            {filters.q && (
+              <button
+                type="button"
+                aria-label="Xóa từ khóa tìm kiếm"
+                onClick={() => onSearchChange("")}
+                className="absolute inset-y-0 right-1 flex min-w-9 items-center justify-center rounded-md text-[var(--muted-foreground)] hover:text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
