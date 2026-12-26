@@ -341,10 +341,10 @@ test.describe("Admin Movie Catalog E2E Journeys (UC-17, SCR-ADM-06..08)", () => 
     );
 
     // 4. Sign out and verify Customer calling ADM-16B directly is rejected with 403
-    const adminSidebar = page.getByRole("navigation", {
-      name: /điều hướng vận hành/i,
-    });
-    await adminSidebar.getByRole("button", { name: "Đăng xuất" }).click();
+    await page
+      .locator("aside")
+      .getByRole("button", { name: "Đăng xuất" })
+      .click();
     await expect(page).toHaveURL(/\/sign-in$/);
 
     await signInViaUi(page, {
