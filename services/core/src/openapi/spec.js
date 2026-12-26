@@ -82,8 +82,9 @@ import {
   showtimeTransitionSchema,
   showtimeWriteSchema,
 } from "../routes/showtimes.js";
+import { bookingSearchInput, operationalBookingsPath } from "../routes/operational-bookings.js";
 import { bookingCodeInput, bookingDetailParams } from "../routes/booking-lookup.js";
-import { cancelBookingInput } from "../services/booking-cancellation.js";
+import { adminCancellationInput, cancelBookingInput } from "../services/booking-cancellation.js";
 
 let zodExtended = false;
 
@@ -2155,6 +2156,56 @@ export function buildCoreOpenApiDocument() {
   const noStore = { "Cache-Control": checkoutHeaders["Cache-Control"] };
   const lookupError = (description) => ({ ...jsonError(description), headers: noStore });
   const lookupResponse = (description, schema) => ({ description, headers: noStore, content: { "application/json": { schema } } });
+  const operationsBookingSummary = registerSharedSchema(registry, "OpsBookingSummary", z.strictObject({
+    ...authorizedDetail.pick({
+      bookingId: true, bookingCode: true, status: true, totalVnd: true,
+      maskedName: true, maskedEmail: true, refundStatus: true,
+    }).shape,
+    showtime: showtimeSummary,
+  }));
+  const operationsBookingDetail = registerSharedSchema(registry, "OpsBookingDetail", z.strictObject({
+    ...operationsBookingSummary.shape,
+    ...authorizedDetail.pick({ seats: true, concessions: true }).shape,
+    tickets: z.array(authorizedDetail.shape.tickets.element.omit({ qrPayload: true }).extend({
+      checkedInAt: z.iso.datetime().nullable(),
+    })),
+    cancellation: authorizedDetail.shape.cancellation.optional(),
+    cancelledAt: z.iso.datetime().nullable(),
+  }));
+  const operationalBookingErrors = {
+    401: lookupError("Missing or invalid bearer session."),
+    403: lookupError("Role or cluster filter is forbidden."),
+    422: lookupError("Invalid request fields."),
+    429: lookupError("Rate limit exceeded."),
+    500: lookupError("Unexpected server error."),
+  };
+  const operationsBookingSecurity = {
+    tags: ["Operations Bookings"],
+    security: [{ [bearerAuth.name]: [] }],
+  };
+  registry.registerPath({
+    ...operationsBookingSecurity,
+    method: "post", path: operationalBookingsPath + "/search", operationId: "searchOperationalBookings",
+    summary: "Search scoped operational bookings (OPS-07)",
+    request: { body: requiredShowtimeBody(bookingSearchInput) },
+    responses: {
+      ...operationalBookingErrors,
+      200: lookupResponse("Authorized booking page.", pageSchema(operationsBookingSummary)),
+      400: lookupError("Invalid JSON or Content-Type."),
+      413: lookupError("Request body exceeds the configured limit."),
+    },
+  });
+  registry.registerPath({
+    ...operationsBookingSecurity,
+    method: "get", path: operationalBookingsPath + "/{bookingId}", operationId: "getOperationalBooking",
+    summary: "Read an authorized operational booking (OPS-08)",
+    request: { params: bookingDetailParams },
+    responses: {
+      ...operationalBookingErrors,
+      200: lookupResponse("Authorized operational booking detail.", operationsBookingDetail),
+      404: lookupError("Booking is missing or outside the authorized scope."),
+    },
+  });
   const lookupRateLimit = {
     ...lookupError("Rate limit exceeded."),
     headers: { ...noStore, "Retry-After": { description: "Seconds until retry.", schema: { type: /** @type {const} */ ("integer") } } },
@@ -2214,6 +2265,24 @@ export function buildCoreOpenApiDocument() {
     bookingId: "00000000-0000-4000-8000-000000000006", status: "cancelled",
     cancelledAt: "2026-12-26T10:04:00Z", refundStatus: "required",
   } });
+  registry.registerPath({
+    ...operationsBookingSecurity,
+    method: "post", path: operationalBookingsPath + "/{bookingId}/cancel", operationId: "cancelOperationalBooking",
+    summary: "Admin cancellation of a whole booking (OPS-09)",
+    request: {
+      params: bookingDetailParams,
+      headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }),
+      body: requiredShowtimeBody(adminCancellationInput),
+    },
+    responses: {
+      ...operationalBookingErrors,
+      200: lookupResponse("Cancellation committed or current authorized replay.", cancellation),
+      400: lookupError("Invalid JSON, Content-Type or Idempotency-Key."),
+      404: lookupError("Booking was not found."),
+      409: lookupError("Booking is ineligible, the showtime is closed, or the key conflicts."),
+      413: lookupError("Request body exceeds the configured limit."),
+    },
+  });
   registry.registerPath({
     method: "post", path: basePath + "/cancel", operationId: "cancelBooking",
     tags: lookupTag, summary: "Cancel a whole booking (BKG-13)",
