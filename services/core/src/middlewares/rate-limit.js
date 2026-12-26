@@ -172,6 +172,19 @@ export function createCoreRateLimiters(config) {
       limit: config.RATE_LIMIT_BOOKING_OTP_VERIFY_IP_MAX,
       keyGenerator: ipKey,
     }),
+    checkInIpLimiter: buildRateLimiter({
+      windowMs: 60_000,
+      limit: config.RATE_LIMIT_CHECKIN_IP_MAX,
+      keyGenerator: ipKey,
+    }),
+    checkInUserLimiter: buildRateLimiter({
+      windowMs: 60_000,
+      limit: config.RATE_LIMIT_CHECKIN_USER_MAX,
+      keyGenerator: (req) => {
+        const userId = /** @type {any} */ (req).auth?.userId;
+        return userId ? `checkin-user:${userId}` : ipKey(req);
+      },
+    }),
     emailChangeReauthIpLimiter: buildRateLimiter({
       windowMs: 15 * 60 * 1000,
       limit: config.RATE_LIMIT_LOGIN_IP_MAX,
