@@ -66,6 +66,17 @@ The SPA SHALL render `/account/profile` and `/account/confirm-email` in Vietname
 - **THEN** the application SHALL offer an ACC-01 status check and prevent another POST until successful reconciliation (COMMON-13)
 - **AND** failed checks SHALL preserve the retry guard without persisting the proof
 
+#### Scenario: Uncertain confirmation preserves unused proof when one mailbox is confirmed
+- **WHEN** an ACC-05 POST fails with an uncertain outcome (such as a network drop before reaching Core) and ACC-01 reconciliation returns a live `pendingEmailChange` with either mailbox confirmed (`{ current: true, proposed: false }` or `{ current: false, proposed: true }`) or neither mailbox confirmed
+- **THEN** the SPA SHALL preserve the held proof in RAM, display the authoritative mailbox confirmation flags and expiry, and re-enable explicit confirmation so the Customer can complete the change without reopening the email link (`BR-111`, `COMMON-13`)
+- **AND** the SPA SHALL NOT infer proof consumption from the other mailbox's confirmation or automatically replay POST during reconciliation
+
+#### Scenario: Uncertain confirmation handles consumed proofs and expiry safely
+- **WHEN** Core already consumed the submitted proof before the response was lost, or the pending request expired, was replaced, or was closed
+- **THEN** retrying a consumed first-mailbox proof SHALL be rejected safely with `422 AUTH_VERIFICATION_INVALID`, clearing the RAM proof without falsely reporting completion
+- **AND** a `401 AUTH_SESSION_REVOKED` response on ACC-01 after a lost second-mailbox completion SHALL clear private state and the held RAM proof and redirect to sign-in with generic session-ended guidance without claiming email-change completion (`AUTH-08`, `AUTH-12`)
+- **AND** `pendingEmailChange: null`, live expiry while open, authenticated logout, or cross-account switch SHALL clear the RAM proof and block submission while keeping proofs out of Web Storage
+
 #### Scenario: Rate-limited profile save
 - **WHEN** ACC-02 returns 429 with Retry-After
 - **THEN** SCR-ACC-01 SHALL identify the profile save, keep the draft and block clicks and form submissions until that deadline (COMMON-11)
