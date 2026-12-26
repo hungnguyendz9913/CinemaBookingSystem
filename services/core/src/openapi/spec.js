@@ -5,6 +5,8 @@ import {
 } from "@asteasolutions/zod-to-openapi";
 import { z } from "zod";
 import {
+  accountProfilePatchSchema,
+  accountProfileSchema,
   adminMovieSchema,
   adminUserCommandHeadersSchema,
   adminUserInviteSchema,
@@ -16,6 +18,8 @@ import {
   authMessageResponseSchema,
   authSessionResponseSchema,
   bookingLookupOtpJobDataSchema,
+  bookingHistoryItemSchema,
+  bookingStatusSchema,
   catalogStatusSchema,
   cinemaClusterCreateSchema,
   cinemaClusterListQuerySchema,
@@ -33,6 +37,9 @@ import {
   createMoviePatchRequestSchema,
   dayTypeSchema,
   discoveryMovieSchema,
+  emailChangeConfirmRequestSchema,
+  emailChangeProgressSchema,
+  emailChangeRequestSchema,
   errorEnvelopeSchema,
   genreCreateRequestSchema,
   genrePatchRequestSchema,
@@ -309,6 +316,288 @@ export function buildCoreOpenApiDocument() {
           "application/json": { schema: HealthResponse },
         },
       },
+    },
+  });
+
+  const AccountBookingStatus = registerSharedSchema(
+    registry,
+    "AccountBookingStatus",
+    bookingStatusSchema,
+  );
+  const EmailChangeProgress = registerSharedSchema(
+    registry,
+    "EmailChangeProgress",
+    emailChangeProgressSchema,
+  );
+  const AccountProfile = registerSharedSchema(
+    registry,
+    "AccountProfile",
+    accountProfileSchema,
+  );
+  const AccountProfilePatch = registerSharedSchema(
+    registry,
+    "AccountProfilePatch",
+    accountProfilePatchSchema,
+  );
+  const BookingHistoryItem = registerSharedSchema(
+    registry,
+    "BookingHistoryItem",
+    bookingHistoryItemSchema,
+  );
+  const BookingHistoryPage = registerSharedSchema(
+    registry,
+    "BookingHistoryPage",
+    pageSchema(BookingHistoryItem),
+  );
+  const EmailChangeRequest = registerSharedSchema(
+    registry,
+    "EmailChangeRequest",
+    emailChangeRequestSchema,
+  );
+  const EmailChangeConfirmRequest = registerSharedSchema(
+    registry,
+    "EmailChangeConfirmRequest",
+    emailChangeConfirmRequestSchema,
+  );
+
+  const accountCommon = {
+    tags: ["Customer Account"],
+    security: [{ [bearerAuth.name]: [] }],
+  };
+  const accountNoStore = {
+    "Cache-Control": {
+      description: "Private customer response must never be cached.",
+      schema: { type: /** @type {const} */ ("string"), example: "no-store" },
+    },
+  };
+  const accountError = (description) => ({
+    ...jsonError(description),
+    headers: accountNoStore,
+  });
+  const accountRateLimit = {
+    ...accountError("Rate limit exceeded."),
+    headers: {
+      ...accountNoStore,
+      "Retry-After": {
+        description: "Seconds until the caller may retry.",
+        schema: { type: /** @type {const} */ ("integer") },
+      },
+    },
+  };
+  const accountBaseErrors = {
+    401: accountError("Missing, expired, or revoked Customer credentials."),
+    403: accountError("Customer role required (or email change unavailable for Google-only accounts)."),
+    429: accountRateLimit,
+    500: accountError("Unexpected internal server error."),
+  };
+  const accountWriteErrors = {
+    ...accountBaseErrors,
+    400: accountError("Invalid Content-Type or malformed JSON."),
+    413: accountError("Request payload exceeds configured limit."),
+    422: accountError("Request validation failed."),
+  };
+  const accountBookingsOpenApiQuery = z.object({
+    page: z.number().int().min(1).default(1).optional(),
+    pageSize: z.number().int().min(1).max(100).default(20).optional(),
+    status: AccountBookingStatus.optional(),
+    dateFrom: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional()
+      .describe("Inclusive Asia/Ho_Chi_Minh start calendar date (YYYY-MM-DD)."),
+    dateTo: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional()
+      .describe("Inclusive Asia/Ho_Chi_Minh end calendar date (YYYY-MM-DD)."),
+  });
+
+  registry.registerPath({
+    ...accountCommon,
+    method: "get",
+    path: "/api/v1/account/profile",
+    operationId: "getCustomerProfile",
+    summary: "Read current Customer profile (ACC-01)",
+    description:
+      "Returns the authenticated Customer's allowlisted profile fields and any live unexpired pending email-change progress for the current session version with Cache-Control: no-store.",
+    responses: {
+      ...accountBaseErrors,
+      200: {
+        description: "Authenticated Customer profile.",
+        headers: accountNoStore,
+        content: {
+          "application/json": {
+            schema: AccountProfile,
+            example: {
+              fullName: "An Nguyen",
+              email: "an@example.test",
+              emailVerified: true,
+              phone: null,
+              canChangeEmail: true,
+              pendingEmailChange: null,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  registry.registerPath({
+    ...accountCommon,
+    method: "patch",
+    path: "/api/v1/account/profile",
+    operationId: "updateCustomerProfile",
+    summary: "Update Customer fullName and/or phone (ACC-02)",
+    description:
+      "Updates trimmed fullName (1–150 chars) and/or normalized optional phone (null clears phone). Missing fields are preserved and prior booking contact snapshots remain untouched.",
+    request: {
+      body: {
+        required: true,
+        description: "Permitted profile fields to update.",
+        content: {
+          "application/json": {
+            schema: AccountProfilePatch,
+            example: { fullName: "An Nguyen", phone: "+84901234567" },
+          },
+        },
+      },
+    },
+    responses: {
+      ...accountWriteErrors,
+      200: {
+        description: "Updated Customer profile.",
+        headers: accountNoStore,
+        content: {
+          "application/json": {
+            schema: AccountProfile,
+          },
+        },
+      },
+    },
+  });
+
+  registry.registerPath({
+    ...accountCommon,
+    method: "get",
+    path: "/api/v1/account/bookings",
+    operationId: "listCustomerBookings",
+    summary: "List authenticated Customer's own booking history (ACC-03)",
+    description:
+      "Returns a paginated list strictly scoped to the authenticated Customer, sorted by showtime start descending then booking ID descending, with optional status and Asia/Ho_Chi_Minh calendar date range filters.",
+    request: {
+      query: accountBookingsOpenApiQuery,
+    },
+    responses: {
+      ...accountBaseErrors,
+      422: accountError("Invalid query parameter, reversed date range, or unsupported filter."),
+      200: {
+        description: "Paginated owned booking history (never includes bookingCode).",
+        headers: accountNoStore,
+        content: {
+          "application/json": {
+            schema: BookingHistoryPage,
+            example: {
+              items: [
+                {
+                  id: "00000000-0000-4000-8000-000000000006",
+                  movieTitle: "River",
+                  cinemaName: "Riverside",
+                  scheduledStart: "2026-12-20T12:00:00.000Z",
+                  seatLabels: ["A5", "A6"],
+                  totalVnd: 180000,
+                  status: "confirmed",
+                },
+              ],
+              page: 1,
+              pageSize: 20,
+              totalItems: 1,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  registry.registerPath({
+    ...accountCommon,
+    method: "post",
+    path: "/api/v1/account/email-changes",
+    operationId: "requestCustomerEmailChange",
+    summary: "Initiate verified dual-mailbox email change (ACC-04)",
+    description:
+      "Verifies the Customer's current local password, enforces a 60-second cooldown and 5 requests per rolling hour, replaces any existing open request, and enqueues independent 30-minute confirmation proofs to both current and proposed mailboxes (BR-111).",
+    request: {
+      body: {
+        required: true,
+        description: "Proposed new email and current local password.",
+        content: {
+          "application/json": {
+            schema: EmailChangeRequest,
+            example: {
+              newEmail: "new@example.test",
+              currentPassword: "<user input>",
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      ...accountWriteErrors,
+      202: {
+        description: "Dual-mailbox confirmation request accepted.",
+        headers: accountNoStore,
+        content: {
+          "application/json": {
+            schema: EmailChangeProgress,
+            example: {
+              status: "pending",
+              expiresAt: "2026-12-20T12:30:00.000Z",
+              confirmed: { current: false, proposed: false },
+            },
+          },
+        },
+      },
+      409: accountError("Proposed email address is already registered (CONFLICT)."),
+    },
+  });
+
+  registry.registerPath({
+    ...accountCommon,
+    method: "post",
+    path: "/api/v1/account/email-changes/confirm",
+    operationId: "confirmCustomerEmailChange",
+    summary: "Confirm one mailbox proof of an email change (ACC-05)",
+    description:
+      "Accepts either mailbox proof once in either order for the signed-in Customer. On the second confirmation, rechecks uniqueness (409 CONFLICT), updates the verified email, increments session_version, revokes all active sessions and proofs, clears the refresh cookie, and queues completion notices to both addresses.",
+    request: {
+      body: {
+        required: true,
+        description: "Single-use confirmation proof extracted from the email fragment.",
+        content: {
+          "application/json": {
+            schema: EmailChangeConfirmRequest,
+            example: { proof: "<one-time proof>" },
+          },
+        },
+      },
+    },
+    responses: {
+      ...accountWriteErrors,
+      200: {
+        description: "Mailbox confirmation recorded (pending after first, completed after second).",
+        headers: accountNoStore,
+        content: {
+          "application/json": {
+            schema: EmailChangeProgress,
+            example: {
+              status: "completed",
+              expiresAt: "2026-12-20T12:30:00.000Z",
+              confirmed: { current: true, proposed: true },
+            },
+          },
+        },
+      },
+      409: accountError("Proposed email became unavailable before final confirmation (CONFLICT)."),
     },
   });
 
@@ -2339,6 +2628,10 @@ export function buildCoreOpenApiDocument() {
       {
         name: "Authentication",
         description: "Customer registration, email verification, credential sign-in, single-use refresh rotation, and logout.",
+      },
+      {
+        name: "Customer Account",
+        description: "Authenticated Customer profile management, dual-mailbox email change, and owned booking history (ACC-01 through ACC-05).",
       },
       {
         name: "Public Discovery",

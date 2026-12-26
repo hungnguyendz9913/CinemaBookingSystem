@@ -1,0 +1,61 @@
+## Context
+
+Issue [#37](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/37) (`DEV-03-01`) implements `SCR-ACC-01` (`/account/profile`, `/account/confirm-email`), `SCR-ACC-02` (`/account/bookings`), Core endpoints `ACC-01` through `ACC-05`, and the Notification `S2S-06`/`S2S-07` integration needed to deliver `email_change_confirmation` and `credential_change_notice` emails. Governing sources: `doc/api-design.md` §§2, 3, 4.2, 6.6, 7.1–7.2, 11.2, 11.6; `doc/business-rules.md` `BR-37`, `BR-70`, `BR-99`, `BR-109`, `BR-111`; `doc/database-design.md` §§2.2, 2.5, 4.2, 5.1–5.2; `doc/screen-specification.md` §§2–3, 5 (`SCR-ACC-01`, `SCR-ACC-02`); `doc/ui-states.md` §§4–5, 14; `doc/sitemap.md` §§4–6; `doc/system-architecture.md` §§5.4, 6.1, 7.3, 8.2–8.3, 11 (`AD-01`–`AD-10`).
+
+## Goals / Non-Goals
+
+- Deliver complete vertical slices (shared schemas → Core & Notification APIs/DB/workers → React SPA → unit/component/integration/Playwright E2E tests) for `T-037-01` through `T-037-04`.
+- Preserve backward compatibility with `#20` auth endpoints, `email_verification` notifications, and `BKG-04` booking snapshots.
+- Non-goals: password change/reset (`#38`), Google OAuth linking (`#75`), `SCR-BKG-07` booking detail / cancellation (`#44`), or `ticket_e_tickets` issuance (`#43`).
+
+## Decisions
+
+1. **Dedicated `email_change_requests` table (`doc/database-design.md` §2.2, `AD-02`).**
+   - Store `user_id`, nullable `proposed_email`, `issued_session_version`, nullable `current_proof_hash` and `proposed_proof_hash`, `current_confirmed_at`, `proposed_confirmed_at`, `status` (`pending | completed | replaced | expired | conflict | revoked`), `expires_at`, `closed_at`, and `created_at`.
+   - Enforce a single open request per user via partial unique index `uq_email_change_open_user (user_id) WHERE status = 'pending'`, proof digest uniqueness via partial unique indexes, and DB `CHECK` constraints guaranteeing that closed rows scrub `proposed_email` and both proof digests to `NULL` while `completed` rows require both confirmation timestamps.
+   - Keep the existing nullable refresh-token reason constraint. Run 202612250002 after the #44 booking cancellation migration. Expire and scrub abandoned requests every minute and delete sanitized metadata 24 hours after closure (§5.4). Add `idx_bookings_user_created (user_id, created_at DESC)` and `idx_bookings_user_status (user_id, status) WHERE user_id IS NOT NULL` for `ACC-03` performance (`PERF-01`).
+
+2. **Atomic serialization & committed closure on failure (`BR-111`, `AD-02`, `AD-04`).**
+   - `ACC-04` checks local password eligibility (`canChangeEmail`), verifies `currentPassword` outside the row lock, then acquires `users FOR UPDATE`, re-verifies eligibility/password hash/session version, checks email availability (`422` for same email, `409` for another account), enforces durable 60s replacement cooldown and 5/hour budget via `clock_timestamp()`, closes any prior pending row (`expired` or `replaced`) and supersedes pending confirmation outbox jobs, inserts the new `email_change_requests` row with two 32-byte CSPRNG proof SHA-256 digests (`30m` TTL), and enqueues two AES-256-GCM encrypted `email_change_confirmation.requested` outbox rows (one per mailbox).
+   - `ACC-05` returns structured outcomes from its transaction before throwing so that terminal closures (`expired`, `revoked`, `conflict`) commit atomically and scrub `proposed_email` and proof digests rather than rolling back.
+   - On the second valid confirmation (in either order), Core uses a `SAVEPOINT` around `UPDATE users SET email = ..., email_verified_at = clock_timestamp(), session_version = session_version + 1` so concurrent registrations or racing confirmations targeting the same email cleanly catch PostgreSQL `23505`, close the request as `conflict` without mutating `users`, and return `409 CONFLICT`.
+   - On successful email commit, within the same transaction Core acquires advisory locks on the user's refresh token families in ascending order, revokes every active refresh token (set `revoked_at`, leave `revoked_reason` null per database-design.md §2.2), revokes all unused `account_tokens` proofs, supersedes pending confirmation outbox jobs, and enqueues two `credential_change_notice.requested` outbox jobs (24-hour `sendBefore`, one to the previous email and one to the new email). The HTTP controller also clears `refresh_token` cookie.
+
+3. **Shared contact & query contracts (`doc/api-design.md` §§2, 4.2, `AD-10`).**
+   - `ACC-02` rechecks the Customer role and session version under the user lock and validates trimmed nonblank `fullName` (`1–150` chars, no control chars) and nullable `phone` (max 30 raw chars, strip spaces/parentheses/hyphens, `^\+?[0-9]{7,15}$`, reject blank strings, explicit `null` clears). Omitted fields are preserved; empty `{}` returns `422 VALIDATION_ERROR`. Prior `bookings.contact_*` snapshots are never mutated.
+   - `ACC-03` scopes strictly to `bookings.user_id = req.auth.userId`, supports `page`, `pageSize` (cap 100), `status`, `dateFrom`, `dateTo` (inclusive `Asia/Ho_Chi_Minh` local dates on `showtimes.scheduled_start`, rejecting reversed or invalid calendar dates and unknown query keys with `422`), sorts by `showtimes.scheduled_start DESC, bookings.id DESC`, batch-loads `seatLabels` without N+1 queries, and returns `totalVnd: null` only for unpriced unlocked drafts.
+
+4. **Backward-compatible Notification `S2S-06` and scoped `S2S-07` (`doc/api-design.md` §§2.2, 7.1–7.2).**
+   - Reuse the shared `createNotificationJobRequestSchema` as a discriminated union on `templateType` (`email_verification`, `operational_invitation`, `booking_lookup_otp`, `ticket_e_tickets`, `email_change_confirmation`, `credential_change_notice`).
+   - Validate `email_change_confirmation.data.confirmationUrl` strictly against `APP_ORIGIN`, pathname `/account/confirm-email`, empty query string, and non-empty `#proof=` fragment.
+   - Reuse `GET /api/v1/internal/notifications/jobs/:deliveryId` guarded by `createS2sAuthMiddleware(config, { requiredScope: "notification:read" })`, returning `{ deliveryId, status, sentAt }` only when `notification_jobs.sender_service` proves the job belongs to `req.s2s.senderService`, else `404 RESOURCE_NOT_FOUND`. Never expose recipient, proof, or SMTP details.
+
+5. **RAM-only proof handling & responsive UI (`SCR-ACC-01`, `SCR-ACC-02`, `UI-03`, `UI-04`).**
+   - `/account/confirm-email` mounts outside raw `RequireAuth` so it captures `#proof=` into SPA memory and clears `window.location.hash` via `history.replaceState` BEFORE redirecting unauthenticated visitors to `/sign-in?returnTo=%2Faccount%2Fconfirm-email`. Sets `<meta name="referrer" content="no-referrer">` while active. Never redeems on GET; requires explicit user confirmation button click. On `status === "completed"`, clears SPA private session/query cache, broadcasts `SESSION_CLEARED` (`email_changed`) across tabs, and prompts re-sign-in with the new email (`AUTH-12`).
+   - `SCR-ACC-01` preserves dirty navigation guard (`COMMON-09`), unknown-outcome reconciliation (`COMMON-13`), inline field errors (`COMMON-06`), rate-limit guidance (`COMMON-11`), and syncs updated `fullName` into in-memory `AuthSessionProvider` state.
+   - `SCR-ACC-02` syncs `status`, `dateFrom`, `dateTo`, `page` in URL search params so browser Back restores filters/page, handles `COMMON-04` empty vs filtered no-match and `R5` out-of-range page snapping, renders a table at `768`/`1280 px` and stacked cards at `360 px`, and links to `/bookings/:bookingId` when `bookingDetailRoute` is registered on `createAppRoutes`.
+
+## Risks / Trade-offs
+
+- With #61 merged, a cross-tab account switch can replace the active customer without leaving SCR-ACC-01. Key the editor by customer ID and discard late results after unmount. Refresh untouched fields from the profile query and submit only edited fields.
+- Reuse the session locking merged in #78. After password comparison, re-read and lock the current user in the transaction that inserts the session. Reject changed credentials. Refresh locks the user before the token family, matching the email-change transaction.
+- #80 registers `SCR-BKG-07` at `/bookings/:bookingId`. History sets `bookingOrigin: "history"` and passes the active list URL. Resolve detail through the signed-in owner flow (`BKG-12`, API design §6.6). Restore filters and page when returning to the list. Keep `BKG-04` for checkout.
+- Demo booking seed (`04_demo_customer_bookings.js`) uses completed historical demo showtimes without modifying upcoming `on_sale` inventory. Backfill one ticket per demo selection using the stored confirmation and cancellation timestamps. Preserve existing QR tokens and user edits. Do not enqueue delivery for historical fixtures.
+
+## Verification
+
+| Layer | Coverage |
+| --- | --- |
+| Unit (`packages/shared`, `services/core`, `services/notification`, `apps/web`) | >= 8 cases per new logic/schema module (`QA-01`): profile/contact/booking query schemas, email-change service/error mapping, notification templates/URL validators, proof memory store & history filter helpers. |
+| API & DB Integration (`services/core`, `services/notification`) | Real PostgreSQL 17: migration up/rollback/reapply, CHECK & partial unique constraints, `ACC-01`..`ACC-05` success/401/403/404/409/422/429, dual-mailbox order independence, single-use replay, expiry scrubbing, concurrent email uniqueness race, rollback on injected failure, post-commit session/refresh/proof revocation, prior booking snapshot preservation, `S2S-06`/`S2S-07` sender scoping & SMTP dispatch. |
+| Component (`apps/web`, RTL) | `SCR-ACC-01` profile edit/dirty guard/COMMON-13/email-change form/pending status, `/account/confirm-email` unauthenticated RAM proof handoff + 1st & 2nd confirmation + forced sign-out, `SCR-ACC-02` filters/pagination/empty vs no-match/read failure/authorized `bookingDetailRoute` navigation & Back restoration. |
+| End-to-End (`e2e`, Playwright on Docker Compose) | Real Core + Notification + Mailpit + Web: Customer edits profile & verifies reload + preserved booking contact, requests email change, receives both Mailpit emails, confirms current + proposed links (including unauthenticated handoff), observes session revocation & signs in with new email, browses/filters owned booking history, checks 360/768/1280 px viewports and Figma parity. |
+| Contracts & Quality Gates | `openapi:generate` + `check:openapi` (Core & Notification), `lint`, `typecheck`, `build`, `check:bundle` (<= 250 KB gzip). |
+
+## Recovery across account routes
+
+A failed query can retain a 429 error after its deadline expires. Both account screens use the active read deadline to decide whether to display a wait instruction. If the last read failed with 429 and the deadline has expired or a replacement login cleared it, show that retry is available. Keep any stale-data notice until a successful read. Expiry alone does not submit a write or mark an uncertain write as successful.
+
+Keep the retry deadline and unresolved write status per customer and operation in the in-memory query cache. Keep proofs separate in RAM. Ignore late results from replaced sessions, including reconciliation reads. A replacement login by the same customer marks in-flight account writes as uncertain and clears prior-session read cooldowns. Reconcile through ACC-01 before another write, honoring any active ACC-01 read `Retry-After` across `SCR-ACC-01`, `/account/confirm-email`, route transitions, and filter changes on `SCR-ACC-02`. For overlapping reads within the same session, retain the longest active `Retry-After` deadline so a late success or shorter `429` response never clears or shortens a newer deadline. After BKG-12 or BKG-13 verifies cancellation, remove inactive history pages and invalidate active pages for that owner across filters.
+
+ACC-02 and ACC-04 both update the cached ACC-01 response. Check the other operation synchronously before submission and disable the competing submit button during the write. Retain each form's input and independent retry deadline. Apply no-store to the Core account path before JSON parsing or global throttling so that early failures also follow the private response policy.
