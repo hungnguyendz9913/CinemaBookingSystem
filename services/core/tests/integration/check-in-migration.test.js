@@ -27,8 +27,8 @@ describe("check-in migrations", () => {
         .insert({ cinema_cluster_id: cluster.id, name: "CheckIn Room" })
         .returning("id");
       const [map] = await trx("seat_maps")
-        .where({ screening_room_id: room.id })
-        .select("id");
+        .insert({ screening_room_id: room.id })
+        .returning("id");
       const [version] = await trx("seat_map_versions")
         .insert({ seat_map_id: map.id, version_number: 1, is_current: true })
         .returning("id");
