@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ERROR_CODES, ROLES } from "@cinema-booking-system/shared/contracts";
 import { AuthSessionProvider } from "../../src/features/auth/auth-context.jsx";
 import { createAuthApi } from "../../src/features/auth/api.js";
+import { CHECK_IN_REQUEST_TIMEOUT_MS } from "../../src/features/check-in/api.js";
 import { createAppRoutes } from "../../src/routes/router.jsx";
 
 const SHOWTIME_ID = "93333333-3333-4333-8333-333333333333";
@@ -118,6 +119,7 @@ function renderCheckInRoute({
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -400,5 +402,256 @@ describe("SCR-OPS-04 audience list & QR check-in page", () => {
     );
     renderCheckInRoute({ fetchImpl: notFoundFetch });
     expect(await screen.findByText(/Không tìm thấy suất chiếu/i)).toBeVisible();
+  });
+
+  it("blocks reset and ordinary new submits during UNKNOWN_OUTCOME until reconciliation resolves", async () => {
+    const sentPayloads = [];
+    const sentKeys = [];
+    let attempt = 0;
+    const fetchMock = vi.fn(async (url, init) => {
+      if (String(url).includes("/check-in") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        sentPayloads.push(body.qrPayload);
+        sentKeys.push(init.headers["Idempotency-Key"]);
+        attempt += 1;
+        if (attempt === 1) {
+          throw new TypeError("Connection reset");
+        }
+        return Response.json({
+          ticketId: SAMPLE_AUDIENCE_ITEMS[0].ticketId,
+          bookingId: SAMPLE_AUDIENCE_ITEMS[0].bookingId,
+          showtimeId: SHOWTIME_ID,
+          seatLabels: ["B1"],
+          seatType: "regular",
+          status: "checked_in",
+          checkedInAt: "2026-12-20T11:45:00Z",
+          checkedInBy: { id: STAFF_ID, fullName: "Trần Nhân Viên Q1" },
+          replayed: true,
+        });
+      }
+      if (String(url).includes("/audience")) {
+        return Response.json({
+          items: SAMPLE_AUDIENCE_ITEMS,
+          page: 1,
+          pageSize: 20,
+          totalItems: 2,
+        });
+      }
+      return Response.json(SAMPLE_SHOWTIME);
+    });
+
+    renderCheckInRoute({ fetchImpl: fetchMock });
+
+    const qrInput = await screen.findByLabelText(/Mã QR vé/i);
+    fireEvent.change(qrInput, { target: { value: "tkt_first_scan" } });
+    fireEvent.click(screen.getByRole("button", { name: /Xác nhận soát vé/i }));
+
+    const reconcileBtn = await screen.findByRole("button", {
+      name: /Kiểm tra lại trạng thái/i,
+    });
+    expect(
+      screen.queryByRole("button", { name: /Quét vé tiếp theo/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Mã QR vé/i)).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /Xác nhận soát vé/i }),
+    ).toBeDisabled();
+
+    // Even programmatic form submit must not overwrite pending intent or call OPS-11
+    fireEvent.submit(qrInput.closest("form"));
+    expect(sentKeys).toHaveLength(1);
+
+    fireEvent.click(reconcileBtn);
+    expect(
+      await screen.findByText(/Đã xác nhận vé đã được soát trước đó/i),
+    ).toBeVisible();
+    expect(sentPayloads).toEqual(["tkt_first_scan", "tkt_first_scan"]);
+    expect(sentKeys[0]).toBe(sentKeys[1]);
+    expect(
+      screen.getByRole("button", { name: /Quét vé tiếp theo/i }),
+    ).toBeEnabled();
+    expect(screen.getByLabelText(/Mã QR vé/i)).toBeEnabled();
+  });
+
+  it("retains pending intent across timeout -> 429 reconciliation (honoring Retry-After) -> successful replay", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const sentKeys = [];
+    const sentPayloads = [];
+    let attempt = 0;
+    const fetchMock = vi.fn(async (url, init) => {
+      if (String(url).includes("/check-in") && init?.method === "POST") {
+        sentPayloads.push(JSON.parse(String(init.body)).qrPayload);
+        sentKeys.push(init.headers["Idempotency-Key"]);
+        attempt += 1;
+        if (attempt === 1) {
+          throw new TypeError("Network lost");
+        }
+        if (attempt === 2) {
+          return Response.json(
+            {
+              code: ERROR_CODES.RATE_LIMIT_EXCEEDED,
+              message: "Rate limited",
+              requestId: "req-429-reconcile",
+            },
+            { status: 429, headers: { "Retry-After": "2" } },
+          );
+        }
+        return Response.json({
+          ticketId: SAMPLE_AUDIENCE_ITEMS[0].ticketId,
+          bookingId: SAMPLE_AUDIENCE_ITEMS[0].bookingId,
+          showtimeId: SHOWTIME_ID,
+          seatLabels: ["B1"],
+          seatType: "regular",
+          status: "checked_in",
+          checkedInAt: "2026-12-20T11:45:00Z",
+          checkedInBy: { id: STAFF_ID, fullName: "Trần Nhân Viên Q1" },
+          replayed: true,
+        });
+      }
+      if (String(url).includes("/audience")) {
+        return Response.json({
+          items: SAMPLE_AUDIENCE_ITEMS,
+          page: 1,
+          pageSize: 20,
+          totalItems: 2,
+        });
+      }
+      return Response.json(SAMPLE_SHOWTIME);
+    });
+
+    renderCheckInRoute({ fetchImpl: fetchMock });
+
+    const qrInput = await screen.findByLabelText(/Mã QR vé/i);
+    fireEvent.change(qrInput, { target: { value: "tkt_timeout_then_429" } });
+    fireEvent.click(screen.getByRole("button", { name: /Xác nhận soát vé/i }));
+
+    const reconcileBtn = await screen.findByRole("button", {
+      name: /Kiểm tra lại trạng thái/i,
+    });
+    fireEvent.click(reconcileBtn);
+
+    const panel = await screen.findByRole("region", { name: /Kết quả soát vé/i });
+    expect(within(panel).getByText(/Tạm giới hạn quét/i)).toBeVisible();
+    expect(within(panel).getByText(/2 giây/i)).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /Quét vé tiếp theo/i }),
+    ).not.toBeInTheDocument();
+
+    const cooldownBtn = within(panel).getByRole("button", {
+      name: /Kiểm tra lại trạng thái/i,
+    });
+    expect(cooldownBtn).toBeDisabled();
+
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(
+      within(panel).getByRole("button", { name: /Kiểm tra lại trạng thái/i }),
+    ).toBeEnabled();
+
+    fireEvent.click(
+      within(panel).getByRole("button", { name: /Kiểm tra lại trạng thái/i }),
+    );
+
+    expect(
+      await screen.findByText(/Đã xác nhận vé đã được soát trước đó/i),
+    ).toBeVisible();
+    expect(sentPayloads).toEqual([
+      "tkt_timeout_then_429",
+      "tkt_timeout_then_429",
+      "tkt_timeout_then_429",
+    ]);
+    expect(sentKeys).toHaveLength(3);
+    expect(sentKeys[0]).toBe(sentKeys[1]);
+    expect(sentKeys[1]).toBe(sentKeys[2]);
+  });
+
+  it("aborts and times out a stalled fetch that never settles, transitions to UNKNOWN_OUTCOME, and ignores a late response after reconciliation", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const sentKeys = [];
+    /** @type {Array<AbortSignal | undefined>} */
+    const signals = [];
+    /** @type {(res: Response) => void} */
+    let resolveStalledFetch = () => {};
+    let attempt = 0;
+
+    const fetchMock = vi.fn((url, init) => {
+      if (String(url).includes("/check-in") && init?.method === "POST") {
+        sentKeys.push(init.headers["Idempotency-Key"]);
+        signals.push(init.signal);
+        attempt += 1;
+        if (attempt === 1) {
+          // Stalled fetch that never honors AbortSignal or resolves on its own
+          return new Promise((resolve) => {
+            resolveStalledFetch = resolve;
+          });
+        }
+        return Promise.resolve(
+          Response.json({
+            ticketId: SAMPLE_AUDIENCE_ITEMS[0].ticketId,
+            bookingId: SAMPLE_AUDIENCE_ITEMS[0].bookingId,
+            showtimeId: SHOWTIME_ID,
+            seatLabels: ["B1"],
+            seatType: "regular",
+            status: "checked_in",
+            checkedInAt: "2026-12-20T11:45:00Z",
+            checkedInBy: { id: STAFF_ID, fullName: "Trần Nhân Viên Q1" },
+            replayed: true,
+          }),
+        );
+      }
+      if (String(url).includes("/audience")) {
+        return Promise.resolve(
+          Response.json({
+            items: SAMPLE_AUDIENCE_ITEMS,
+            page: 1,
+            pageSize: 20,
+            totalItems: 2,
+          }),
+        );
+      }
+      return Promise.resolve(Response.json(SAMPLE_SHOWTIME));
+    });
+
+    renderCheckInRoute({ fetchImpl: fetchMock });
+
+    const qrInput = await screen.findByLabelText(/Mã QR vé/i);
+    fireEvent.change(qrInput, { target: { value: "tkt_stalled" } });
+    fireEvent.click(screen.getByRole("button", { name: /Xác nhận soát vé/i }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(
+      within(
+        screen.getByRole("region", { name: /Kết quả soát vé/i }),
+      ).getByText(/Đang kiểm tra/i),
+    ).toBeVisible();
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    expect(signals[0]?.aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(CHECK_IN_REQUEST_TIMEOUT_MS + 50);
+
+    expect(signals[0]?.aborted).toBe(true);
+    const reconcileBtn = await screen.findByRole("button", {
+      name: /Kiểm tra lại trạng thái/i,
+    });
+    expect(screen.getByText(/Chưa rõ kết quả/i)).toBeVisible();
+
+    fireEvent.click(reconcileBtn);
+    expect(
+      await screen.findByText(/Đã xác nhận vé đã được soát trước đó/i),
+    ).toBeVisible();
+    expect(sentKeys[0]).toBe(sentKeys[1]);
+
+    // Resolve the stalled first request late with an error response; it must not overwrite reconciliation success
+    resolveStalledFetch(
+      Response.json(
+        { code: ERROR_CODES.TICKET_INVALID, message: "Late error", requestId: "req-late" },
+        { status: 422 },
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(50);
+
+    const panel = screen.getByRole("region", { name: /Kết quả soát vé/i });
+    expect(within(panel).getByText(/Đã xác nhận vé đã được soát trước đó/i)).toBeVisible();
+    expect(within(panel).queryByText(/Vé không hợp lệ/i)).not.toBeInTheDocument();
   });
 });

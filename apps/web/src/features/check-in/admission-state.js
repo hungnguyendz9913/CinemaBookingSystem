@@ -157,13 +157,15 @@ export function mapCheckInErrorToOutcome(error, { reconciling = false } = {}) {
         : "Quét quá nhanh. Vui lòng chờ một lát trước khi thử lại.";
     return {
       phase: ADMISSION_PHASES.RATE_LIMITED,
-      keepPendingIntent: false,
+      keepPendingIntent: Boolean(reconciling),
       feedback: {
         code: normalized.code,
         variant: /** @type {const} */ ("warning"),
         badgeLabel: "Tạm giới hạn quét",
         title: "Tạm thời giới hạn thao tác soát vé",
-        description: waitGuidance,
+        description: reconciling
+          ? `${waitGuidance} Hãy dùng nút Kiểm tra lại trạng thái sau khi hết thời gian chờ.`
+          : waitGuidance,
         retryAfterSeconds: normalized.retryAfterSeconds,
         requestId: normalized.requestId,
       },
@@ -211,6 +213,7 @@ export function mapCheckInErrorToOutcome(error, { reconciling = false } = {}) {
  *   phase: string,
  *   qrInput: string,
  *   pendingIntent: { qrPayload: string, idempotencyKey: string } | null,
+ *   activeAttemptId: number | null,
  *   reconciling: boolean,
  *   result: any,
  *   feedback: {
@@ -237,6 +240,7 @@ export function createInitialAdmissionState() {
     phase: ADMISSION_PHASES.READY,
     qrInput: "",
     pendingIntent: null,
+    activeAttemptId: null,
     reconciling: false,
     result: null,
     feedback: null,
@@ -250,8 +254,13 @@ export function createInitialAdmissionState() {
  * @returns {AdmissionState}
  */
 export function admissionReducer(state, action) {
+  const hasUnresolvedIntent = Boolean(state.pendingIntent);
+
   switch (action.type) {
     case "SET_INPUT": {
+      if (state.phase === ADMISSION_PHASES.VERIFYING || hasUnresolvedIntent) {
+        return state;
+      }
       const nextValue = typeof action.value === "string" ? action.value : "";
       if (state.phase === ADMISSION_PHASES.INCOMPLETE_INPUT) {
         return {
@@ -268,7 +277,7 @@ export function admissionReducer(state, action) {
     }
 
     case "SUBMIT_INCOMPLETE":
-      if (state.phase === ADMISSION_PHASES.VERIFYING) {
+      if (state.phase === ADMISSION_PHASES.VERIFYING || hasUnresolvedIntent) {
         return state;
       }
       return {
@@ -289,10 +298,14 @@ export function admissionReducer(state, action) {
       if (state.phase === ADMISSION_PHASES.VERIFYING) {
         return state;
       }
+      if (hasUnresolvedIntent && !action.reconciling) {
+        return state;
+      }
       return {
         ...state,
         phase: ADMISSION_PHASES.VERIFYING,
         reconciling: Boolean(action.reconciling),
+        activeAttemptId: action.attemptId ?? state.activeAttemptId,
         pendingIntent: {
           qrPayload: action.qrPayload,
           idempotencyKey: action.idempotencyKey,
@@ -311,11 +324,19 @@ export function admissionReducer(state, action) {
       };
 
     case "ADMIT_SUCCESS":
+      if (
+        action.attemptId !== undefined &&
+        state.activeAttemptId !== null &&
+        action.attemptId !== state.activeAttemptId
+      ) {
+        return state;
+      }
       return {
         ...state,
         phase: ADMISSION_PHASES.ADMITTED,
         qrInput: "",
         pendingIntent: null,
+        activeAttemptId: null,
         reconciling: false,
         result: action.payload,
         feedback: {
@@ -332,6 +353,13 @@ export function admissionReducer(state, action) {
       };
 
     case "ADMIT_ERROR": {
+      if (
+        action.attemptId !== undefined &&
+        state.activeAttemptId !== null &&
+        action.attemptId !== state.activeAttemptId
+      ) {
+        return state;
+      }
       const outcome = mapCheckInErrorToOutcome(action.error, {
         reconciling: state.reconciling,
       });
@@ -340,6 +368,7 @@ export function admissionReducer(state, action) {
         phase: outcome.phase,
         qrInput: outcome.keepPendingIntent ? state.qrInput : "",
         pendingIntent: outcome.keepPendingIntent ? state.pendingIntent : null,
+        activeAttemptId: null,
         reconciling: false,
         result: null,
         feedback: outcome.feedback,
@@ -347,6 +376,9 @@ export function admissionReducer(state, action) {
     }
 
     case "RESET_FOR_NEXT_SCAN":
+      if (state.phase === ADMISSION_PHASES.VERIFYING || hasUnresolvedIntent) {
+        return state;
+      }
       return createInitialAdmissionState();
 
     default:

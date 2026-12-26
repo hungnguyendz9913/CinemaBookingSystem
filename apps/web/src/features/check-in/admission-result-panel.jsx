@@ -52,9 +52,15 @@ function formatOptionalTimestamp(value) {
  *   state: import("./admission-state.js").AdmissionState,
  *   onReconcile: () => void,
  *   onReset: () => void,
+ *   retryCooldownSeconds?: number,
  * }} props
  */
-export function AdmissionResultPanel({ state, onReconcile, onReset }) {
+export function AdmissionResultPanel({
+  state,
+  onReconcile,
+  onReset,
+  retryCooldownSeconds = 0,
+}) {
   if (state.phase === ADMISSION_PHASES.READY && !state.feedback) {
     return (
       <section aria-label="Kết quả soát vé" aria-live="polite">
@@ -85,8 +91,16 @@ export function AdmissionResultPanel({ state, onReconcile, onReset }) {
   const surfaceClass =
     SURFACE_CLASS_BY_VARIANT[feedback.variant] ?? SURFACE_CLASS_BY_VARIANT.neutral;
   const isVerifying = state.phase === ADMISSION_PHASES.VERIFYING;
+  const hasUnresolvedIntent = Boolean(state.pendingIntent);
+  const showReconcileAction =
+    hasUnresolvedIntent &&
+    !isVerifying &&
+    (state.phase === ADMISSION_PHASES.UNKNOWN_OUTCOME ||
+      state.phase === ADMISSION_PHASES.RATE_LIMITED);
   const showNextScanAction =
-    state.phase !== ADMISSION_PHASES.READY && !isVerifying;
+    state.phase !== ADMISSION_PHASES.READY &&
+    !isVerifying &&
+    !hasUnresolvedIntent;
   const safeRequestId = sanitizeRequestId(feedback.requestId);
   const priorCheckedInAt = formatOptionalTimestamp(feedback.priorCheckInAt);
   const admittedSeat =
@@ -179,21 +193,21 @@ export function AdmissionResultPanel({ state, onReconcile, onReset }) {
           </p>
         )}
 
-        {(state.phase === ADMISSION_PHASES.UNKNOWN_OUTCOME ||
-          showNextScanAction) && (
+        {(showReconcileAction || showNextScanAction) && (
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            {state.phase === ADMISSION_PHASES.UNKNOWN_OUTCOME &&
-              state.pendingIntent && (
-                <Button
-                  type="button"
-                  variant="primary"
-                  onClick={onReconcile}
-                  disabled={isVerifying}
-                >
-                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                  Kiểm tra lại trạng thái
-                </Button>
-              )}
+            {showReconcileAction && (
+              <Button
+                type="button"
+                variant="primary"
+                onClick={onReconcile}
+                disabled={isVerifying || retryCooldownSeconds > 0}
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                {retryCooldownSeconds > 0
+                  ? `Kiểm tra lại trạng thái (${retryCooldownSeconds}s)`
+                  : "Kiểm tra lại trạng thái"}
+              </Button>
+            )}
             {showNextScanAction && (
               <Button type="button" variant="outline" onClick={onReset}>
                 Quét vé tiếp theo

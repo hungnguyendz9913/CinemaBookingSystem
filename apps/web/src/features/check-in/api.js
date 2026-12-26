@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiError } from "../auth/api.js";
 import { useAuthSession } from "../auth/auth-context.jsx";
 
 export const CHECK_IN_AUDIENCE_QUERY_KEY = "check-in-audience";
+export const CHECK_IN_REQUEST_TIMEOUT_MS = 10_000;
 
 /**
  * Build the scoped query string for `OPS-10` audience list reads.
@@ -50,11 +52,15 @@ export function useAudienceQuery(showtimeId, filters, { enabled = true } = {}) {
 }
 
 /**
- * Execute `OPS-11` atomic QR check-in with caller-supplied `Idempotency-Key`
- * and refresh the scoped audience cache after completion.
+ * Execute `OPS-11` atomic QR check-in with caller-supplied `Idempotency-Key`,
+ * a bounded `AbortController` deadline, and scoped audience cache refresh.
  * @param {string | undefined} showtimeId
+ * @param {{ timeoutMs?: number }} [options]
  */
-export function useCheckInMutation(showtimeId) {
+export function useCheckInMutation(
+  showtimeId,
+  { timeoutMs = CHECK_IN_REQUEST_TIMEOUT_MS } = {},
+) {
   const { user, authorizedRequest } = useAuthSession();
   const queryClient = useQueryClient();
 
@@ -71,12 +77,42 @@ export function useCheckInMutation(showtimeId) {
 
   return useMutation({
     /** @param {{ qrPayload: string, idempotencyKey: string }} vars */
-    mutationFn: ({ qrPayload, idempotencyKey }) =>
-      authorizedRequest(`/operations/showtimes/${showtimeId}/check-in`, {
-        method: "POST",
-        idempotencyKey,
-        body: { qrPayload },
-      }),
+    mutationFn: async ({ qrPayload, idempotencyKey }) => {
+      const controller = new AbortController();
+      /** @type {ReturnType<typeof setTimeout> | undefined} */
+      let timerId;
+      const requestPromise = authorizedRequest(
+        `/operations/showtimes/${showtimeId}/check-in`,
+        {
+          method: "POST",
+          idempotencyKey,
+          body: { qrPayload },
+          signal: controller.signal,
+        },
+      );
+      // Prevent unhandled rejections if the aborted fetch settles after timeoutPromise wins.
+      requestPromise.catch(() => {});
+
+      const timeoutPromise = new Promise((_, reject) => {
+        timerId = setTimeout(() => {
+          controller.abort();
+          reject(
+            new ApiError({
+              status: 408,
+              code: "REQUEST_TIMEOUT",
+              message:
+                "Yêu cầu soát vé quá thời gian chờ. Vui lòng kiểm tra lại trạng thái.",
+            }),
+          );
+        }, timeoutMs);
+      });
+
+      try {
+        return await Promise.race([requestPromise, timeoutPromise]);
+      } finally {
+        clearTimeout(timerId);
+      }
+    },
     onSuccess: () => invalidateAudience(),
     onError: () => invalidateAudience(),
   });

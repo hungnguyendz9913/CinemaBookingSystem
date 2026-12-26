@@ -1,5 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { useParams } from "react-router";
+import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
+import { normalizeApiError } from "../../lib/api-error.js";
 import { Alert } from "../../components/ui/alert.jsx";
 import { ApiErrorFeedback } from "../../components/ui/api-error-feedback.jsx";
 import { Badge } from "../../components/ui/badge.jsx";
@@ -71,8 +73,13 @@ export function CheckInPage() {
   const { showtimeId } = useParams();
   const qrInputRef = useRef(/** @type {HTMLInputElement | null} */ (null));
   const didInitialFocusRef = useRef(false);
+  const activeAttemptIdRef = useRef(0);
+  const isMountedRef = useRef(true);
   const [focusTick, setFocusTick] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [retryUntilMs, setRetryUntilMs] = useState(
+    /** @type {number | null} */ (null),
+  );
   const [filters, setFilters] = useState({
     page: 1,
     pageSize: DEFAULT_PAGE_SIZE,
@@ -108,11 +115,38 @@ export function CheckInPage() {
   }, [focusTick]);
 
   useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     const timer = setInterval(() => {
       setNowMs(Date.now());
     }, 15_000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (retryUntilMs === null) return undefined;
+    const intervalId = setInterval(() => {
+      const current = Date.now();
+      setNowMs(current);
+      if (current >= retryUntilMs) {
+        setRetryUntilMs(null);
+      }
+    }, 250);
+    const delay = Math.max(0, retryUntilMs - Date.now());
+    const timeoutId = setTimeout(() => {
+      setNowMs(Date.now());
+      setRetryUntilMs(null);
+    }, delay);
+    return () => {
+      clearInterval(intervalId);
+      clearTimeout(timeoutId);
+    };
+  }, [retryUntilMs]);
 
   if (showtimeQuery.isPending) {
     return <LoadingOrError query={showtimeQuery} target={showtimesPath} />;
@@ -137,6 +171,11 @@ export function CheckInPage() {
 
   const showtime = showtimeQuery.data;
   const isVerifying = admissionState.phase === ADMISSION_PHASES.VERIFYING;
+  const hasUnresolvedIntent = Boolean(admissionState.pendingIntent);
+  const retryCooldownSeconds =
+    retryUntilMs !== null && nowMs < retryUntilMs
+      ? Math.max(1, Math.ceil((retryUntilMs - nowMs) / 1000))
+      : 0;
   const backToDetail = showtimeId
     ? `${showtimesPath}/${showtimeId}`
     : showtimesPath;
@@ -147,6 +186,7 @@ export function CheckInPage() {
 
   /**
    * Dispatch `OPS-11` using the provided `Idempotency-Key` (fresh or reconciling).
+   * Rejects stale responses from timed-out/superseded attempts via `attemptId`.
    * @param {{ qrPayload: string, idempotencyKey: string, reconciling?: boolean }} intent
    */
   async function submitCheckInIntent({
@@ -154,27 +194,54 @@ export function CheckInPage() {
     idempotencyKey,
     reconciling = false,
   }) {
+    if (isVerifying) return;
+    if (hasUnresolvedIntent && !reconciling) return;
+    if (reconciling && retryCooldownSeconds > 0) return;
+
+    const attemptId = activeAttemptIdRef.current + 1;
+    activeAttemptIdRef.current = attemptId;
+    setRetryUntilMs(null);
+
     dispatch({
       type: "START_VERIFY",
       qrPayload,
       idempotencyKey,
       reconciling,
+      attemptId,
     });
     try {
       const payload = await checkInMutation.mutateAsync({
         qrPayload,
         idempotencyKey,
       });
-      dispatch({ type: "ADMIT_SUCCESS", payload });
+      if (!isMountedRef.current || attemptId !== activeAttemptIdRef.current) {
+        return;
+      }
+      setRetryUntilMs(null);
+      dispatch({ type: "ADMIT_SUCCESS", payload, attemptId });
       setFocusTick((tick) => tick + 1);
     } catch (error) {
-      dispatch({ type: "ADMIT_ERROR", error });
+      if (!isMountedRef.current || attemptId !== activeAttemptIdRef.current) {
+        return;
+      }
+      const normalized = normalizeApiError(error);
+      if (
+        reconciling &&
+        (normalized.status === 429 ||
+          normalized.code === ERROR_CODES.RATE_LIMIT_EXCEEDED) &&
+        normalized.retryAfterSeconds !== null
+      ) {
+        const now = Date.now();
+        setNowMs(now);
+        setRetryUntilMs(now + normalized.retryAfterSeconds * 1000);
+      }
+      dispatch({ type: "ADMIT_ERROR", error, attemptId });
     }
   }
 
   function handleSubmit(event) {
     event.preventDefault();
-    if (isVerifying) return;
+    if (isVerifying || hasUnresolvedIntent) return;
     const validation = validateQrInputBeforeSubmit(admissionState.qrInput);
     if (!validation.valid) {
       dispatch({ type: "SUBMIT_INCOMPLETE" });
@@ -189,7 +256,9 @@ export function CheckInPage() {
   }
 
   function handleReconcile() {
-    if (isVerifying || !admissionState.pendingIntent) return;
+    if (isVerifying || !admissionState.pendingIntent || retryCooldownSeconds > 0) {
+      return;
+    }
     void submitCheckInIntent({
       ...admissionState.pendingIntent,
       reconciling: true,
@@ -197,6 +266,8 @@ export function CheckInPage() {
   }
 
   function handleReset() {
+    if (isVerifying || hasUnresolvedIntent) return;
+    setRetryUntilMs(null);
     dispatch({ type: "RESET_FOR_NEXT_SCAN" });
     setFocusTick((tick) => tick + 1);
   }
@@ -267,7 +338,7 @@ export function CheckInPage() {
                   invalid={
                     admissionState.phase === ADMISSION_PHASES.INCOMPLETE_INPUT
                   }
-                  disabled={isVerifying}
+                  disabled={isVerifying || hasUnresolvedIntent}
                   autoComplete="off"
                   spellCheck={false}
                   placeholder="Quét hoặc nhập mã…"
@@ -275,6 +346,7 @@ export function CheckInPage() {
                 <Button
                   type="submit"
                   className="shrink-0"
+                  disabled={hasUnresolvedIntent}
                   loading={isVerifying}
                   loadingLabel="Đang kiểm tra…"
                 >
@@ -288,6 +360,7 @@ export function CheckInPage() {
             state={admissionState}
             onReconcile={handleReconcile}
             onReset={handleReset}
+            retryCooldownSeconds={retryCooldownSeconds}
           />
         </div>
 

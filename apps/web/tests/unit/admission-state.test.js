@@ -223,6 +223,109 @@ describe("SCR-OPS-04 admission state machine (ADMISSION-01..ADMISSION-11)", () =
     expect(raceCancelled.pendingIntent).toBeNull();
   });
 
+  it("blocks reset, input edits, and new non-reconciling submits while pendingIntent is unresolved", () => {
+    const verifying = admissionReducer(createInitialAdmissionState(), {
+      type: "START_VERIFY",
+      qrPayload: "tkt_unresolved",
+      idempotencyKey: "key-unresolved-123456",
+      attemptId: 1,
+    });
+    const unknown = admissionReducer(verifying, {
+      type: "ADMIT_ERROR",
+      error: { status: 408, code: "REQUEST_TIMEOUT" },
+      attemptId: 1,
+    });
+    expect(unknown.phase).toBe(ADMISSION_PHASES.UNKNOWN_OUTCOME);
+    expect(unknown.pendingIntent).toEqual({
+      qrPayload: "tkt_unresolved",
+      idempotencyKey: "key-unresolved-123456",
+    });
+
+    expect(admissionReducer(unknown, { type: "RESET_FOR_NEXT_SCAN" })).toBe(
+      unknown,
+    );
+    expect(
+      admissionReducer(unknown, { type: "SET_INPUT", value: "tkt_other" }),
+    ).toBe(unknown);
+    expect(admissionReducer(unknown, { type: "SUBMIT_INCOMPLETE" })).toBe(
+      unknown,
+    );
+    expect(
+      admissionReducer(unknown, {
+        type: "START_VERIFY",
+        qrPayload: "tkt_new_qr",
+        idempotencyKey: "key-new-999999999999",
+        reconciling: false,
+        attemptId: 2,
+      }),
+    ).toBe(unknown);
+  });
+
+  it("preserves pendingIntent when reconciliation receives 429 and resolves on subsequent replay, ignoring stale attempt outcomes", () => {
+    const verifying = admissionReducer(createInitialAdmissionState(), {
+      type: "START_VERIFY",
+      qrPayload: "tkt_timeout",
+      idempotencyKey: "key-timeout-429-123456",
+      attemptId: 1,
+    });
+    const unknown = admissionReducer(verifying, {
+      type: "ADMIT_ERROR",
+      error: { status: 0, code: "NETWORK_ERROR" },
+      attemptId: 1,
+    });
+
+    const reconcilingAttempt = admissionReducer(unknown, {
+      type: "START_VERIFY",
+      qrPayload: unknown.pendingIntent.qrPayload,
+      idempotencyKey: unknown.pendingIntent.idempotencyKey,
+      reconciling: true,
+      attemptId: 2,
+    });
+    const throttled = admissionReducer(reconcilingAttempt, {
+      type: "ADMIT_ERROR",
+      error: {
+        status: 429,
+        code: ERROR_CODES.RATE_LIMIT_EXCEEDED,
+        retryAfterSeconds: 2,
+      },
+      attemptId: 2,
+    });
+
+    expect(throttled.phase).toBe(ADMISSION_PHASES.RATE_LIMITED);
+    expect(throttled.pendingIntent).toEqual({
+      qrPayload: "tkt_timeout",
+      idempotencyKey: "key-timeout-429-123456",
+    });
+    expect(throttled.feedback?.retryAfterSeconds).toBe(2);
+    expect(admissionReducer(throttled, { type: "RESET_FOR_NEXT_SCAN" })).toBe(
+      throttled,
+    );
+
+    const replayVerifying = admissionReducer(throttled, {
+      type: "START_VERIFY",
+      qrPayload: throttled.pendingIntent.qrPayload,
+      idempotencyKey: throttled.pendingIntent.idempotencyKey,
+      reconciling: true,
+      attemptId: 3,
+    });
+    // Late outcome from stale attemptId=1 cannot overwrite attemptId=3
+    expect(
+      admissionReducer(replayVerifying, {
+        type: "ADMIT_ERROR",
+        error: { status: 422, code: ERROR_CODES.TICKET_INVALID },
+        attemptId: 1,
+      }),
+    ).toBe(replayVerifying);
+
+    const replayed = admissionReducer(replayVerifying, {
+      type: "ADMIT_SUCCESS",
+      payload: { ...SAMPLE_RESULT, replayed: true },
+      attemptId: 3,
+    });
+    expect(replayed.phase).toBe(ADMISSION_PHASES.ADMITTED);
+    expect(replayed.pendingIntent).toBeNull();
+  });
+
   it("maps 429 RATE_LIMIT_EXCEEDED to rate_limited with Retry-After and keeps internal IDs out of copy", () => {
     const outcome = mapCheckInErrorToOutcome({
       status: 429,
