@@ -60,8 +60,11 @@ For each RED, GREEN, and REFACTOR phase, record test names, exact commands, and 
 ## 6. End-to-End Verification & Final QA Gates
 
 - [ ] 6.1 RED — Create `e2e/tests/check-in.spec.js` exercising `UC-22` / `UC-05` on Docker Compose (Staff/Manager `SCR-OPS-01` -> `SCR-OPS-03` -> `SCR-OPS-04`, Regular & Couple admission `ADMISSION-04`, duplicate `ADMISSION-07`, invalid/wrong-showtime/cancelled/cutoff `ADMISSION-05/06/08/09`, cross-cluster `404`, Admin `403` and no check-in CTA, `768px`/`1280px` responsive overflow check, and empty Web Storage check). Run against baseline and record failure evidence.
+  Test written at `e2e/tests/check-in.spec.js`; `pnpm --filter @cinema-booking-system/e2e lint` and `typecheck` pass. Blocked inside snap sandbox (no Docker daemon); run on host with `node scripts/isolated.js e2e`.
 - [ ] 6.2 GREEN — Verify `e2e/tests/check-in.spec.js` passes on the integrated Docker Compose stack and record passing results.
+  Blocked inside snap sandbox (requires host Docker Compose); run `pnpm run test:e2e` on host and record results.
 - [ ] 6.3 REFACTOR — Run full workspace verification (`pnpm run lint`, `pnpm run typecheck`, `pnpm run test:unit`, `pnpm run test:integration`, `pnpm --filter @cinema-booking-system/core test:coverage`, `pnpm --filter @cinema-booking-system/core check:openapi`, `pnpm run build`, `pnpm run test:e2e`, `pnpm run audit:ci`, and `./.tools/bin/openspec validate ticket-check-in-and-audience --strict`) and record exact outputs.
+  Sandbox-runnable gates passed after OpenAPI sync (`services/payment/openapi.yaml`, `services/notification/openapi.yaml` regenerated for shared `TICKET_*` codes): `pnpm run lint`, `pnpm run typecheck`, `pnpm run test:unit`, `pnpm run test:tooling` (`3 passed | 1 skipped`, `87 passed | 1 skipped`), `pnpm -r --if-present run check:openapi`, `pnpm run build` + `apps/web check:bundle` (`145.74 KB / 250.00 KB max`, 0 secrets), `pnpm run audit:ci` (`0 vulnerabilities` across 528 packages), and `./.tools/bin/openspec validate ticket-check-in-and-audience --strict` (`valid`). Host Docker gates (`pnpm run test:integration`, `node scripts/isolated.js coverage core`, `pnpm run test:e2e`) remain open until executed on host.
 
 ## Workflow follow-up
 
