@@ -19,8 +19,8 @@ import {
   escapeLikePattern,
 } from "../../src/services/catalog-search.js";
 
-describe("ACC private response headers", () => {
-  function accountClient() {
+describe("Private response headers", () => {
+  function privateClient() {
     const db = /** @type {any} */ (() => { throw new Error("Unexpected database access"); });
     return request(createApp({
       db,
@@ -29,13 +29,22 @@ describe("ACC private response headers", () => {
     }));
   }
 
+  it("keeps report and filter errors private when the global limiter runs first", async () => {
+    const client = privateClient();
+    await client.get("/api/v1/operations/reports").expect(401).expect("Cache-Control", "no-store");
+    for (const suffix of ["", "/options"]) {
+      await client.get("/api/v1/operations/reports" + suffix).expect(429)
+        .expect("Cache-Control", "no-store").expect("Retry-After", /^[1-9]\d*$/);
+    }
+  });
+
   it("prevents caching account errors before JSON parsing succeeds", async () => {
-    await accountClient().patch("/api/v1/account/profile").type("json").send("{")
+    await privateClient().patch("/api/v1/account/profile").type("json").send("{")
       .expect(400).expect("Cache-Control", "no-store");
   });
 
   it("prevents caching account reads and confirmation errors from the global limiter", async () => {
-    const client = accountClient();
+    const client = privateClient();
     await client.get("/api/v1/account/profile").expect(401).expect("Cache-Control", "no-store");
     await client.get("/api/v1/account/profile").expect(429).expect("Cache-Control", "no-store");
     await client.post("/api/v1/account/email-changes/confirm").send({}).expect(429).expect("Cache-Control", "no-store");

@@ -18,6 +18,8 @@ tags:
     description: "Code-based summary, OTP and authorized ticket detail."
   - name: "Operations"
     description: "Service health and readiness endpoints."
+  - name: "Business reports"
+    description: "Manager-scoped and Admin system-wide revenue, ticket sales, and physical-seat occupancy reports (OPS-12, OPS-13)."
   - name: "Showtime operations"
     description: "Scoped showtime reads and scheduling options."
   - name: "Ticket check-in"
@@ -4054,6 +4056,386 @@ components:
         - "expiresAt"
         - "redirectUrl"
         - "canStartNewAttempt"
+      additionalProperties: false
+    OperationsReportResponse:
+      type: "object"
+      properties:
+        filters:
+          type: "object"
+          properties:
+            dateFrom:
+              type: "string"
+              pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+            dateTo:
+              type: "string"
+              pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+            timezone:
+              type: "string"
+              enum:
+                - "Asia/Ho_Chi_Minh"
+            movieId:
+              type:
+                - "string"
+                - "null"
+              format: "uuid"
+            cinemaId:
+              type:
+                - "string"
+                - "null"
+              format: "uuid"
+            groupBy:
+              type: "string"
+              enum:
+                - "movie"
+                - "cinema"
+                - "date"
+                - "cinema_movie"
+          required:
+            - "dateFrom"
+            - "dateTo"
+            - "timezone"
+            - "movieId"
+            - "cinemaId"
+            - "groupBy"
+          additionalProperties: false
+        scope:
+          type: "object"
+          properties:
+            role:
+              type: "string"
+              enum:
+                - "manager"
+                - "admin"
+            isSystemWide:
+              type: "boolean"
+            cinema:
+              type:
+                - "object"
+                - "null"
+              properties:
+                id:
+                  type: "string"
+                  format: "uuid"
+                name:
+                  type: "string"
+                  minLength: 1
+                  maxLength: 150
+                status:
+                  type: "string"
+                  enum:
+                    - "active"
+                    - "archived"
+              required:
+                - "id"
+                - "name"
+                - "status"
+              additionalProperties: false
+          required:
+            - "role"
+            - "isSystemWide"
+            - "cinema"
+          additionalProperties: false
+        totals:
+          type: "object"
+          properties:
+            showtimeCount:
+              type: "integer"
+              minimum: 0
+            grossRevenueVnd:
+              type: "integer"
+              minimum: 0
+            completedRefundsVnd:
+              type: "integer"
+              minimum: 0
+            pendingRefundsVnd:
+              type: "integer"
+              minimum: 0
+            netRevenueVnd:
+              type: "integer"
+              minimum: 0
+            netTicketsSold:
+              type: "integer"
+              minimum: 0
+            bookedPhysicalSeats:
+              type: "integer"
+              minimum: 0
+            sellablePhysicalSeats:
+              type: "integer"
+              minimum: 0
+            occupancyPercent:
+              type:
+                - "number"
+                - "null"
+              minimum: 0
+              maximum: 100
+          required:
+            - "showtimeCount"
+            - "grossRevenueVnd"
+            - "completedRefundsVnd"
+            - "pendingRefundsVnd"
+            - "netRevenueVnd"
+            - "netTicketsSold"
+            - "bookedPhysicalSeats"
+            - "sellablePhysicalSeats"
+            - "occupancyPercent"
+          additionalProperties: false
+        breakdown:
+          type: "object"
+          properties:
+            items:
+              type: "array"
+              items:
+                type: "object"
+                properties:
+                  showtimeCount:
+                    type: "integer"
+                    minimum: 0
+                  grossRevenueVnd:
+                    type: "integer"
+                    minimum: 0
+                  completedRefundsVnd:
+                    type: "integer"
+                    minimum: 0
+                  pendingRefundsVnd:
+                    type: "integer"
+                    minimum: 0
+                  netRevenueVnd:
+                    type: "integer"
+                    minimum: 0
+                  netTicketsSold:
+                    type: "integer"
+                    minimum: 0
+                  bookedPhysicalSeats:
+                    type: "integer"
+                    minimum: 0
+                  sellablePhysicalSeats:
+                    type: "integer"
+                    minimum: 0
+                  occupancyPercent:
+                    type:
+                      - "number"
+                      - "null"
+                    minimum: 0
+                    maximum: 100
+                  key:
+                    type: "string"
+                    minLength: 1
+                  label:
+                    type: "string"
+                    minLength: 1
+                  date:
+                    type:
+                      - "string"
+                      - "null"
+                    pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+                  movie:
+                    type:
+                      - "object"
+                      - "null"
+                    properties:
+                      id:
+                        type: "string"
+                        format: "uuid"
+                      title:
+                        type: "string"
+                        minLength: 1
+                        maxLength: 255
+                      status:
+                        type: "string"
+                        enum:
+                          - "active"
+                          - "archived"
+                    required:
+                      - "id"
+                      - "title"
+                      - "status"
+                    additionalProperties: false
+                  cinema:
+                    type:
+                      - "object"
+                      - "null"
+                    properties:
+                      id:
+                        type: "string"
+                        format: "uuid"
+                      name:
+                        type: "string"
+                        minLength: 1
+                        maxLength: 150
+                      status:
+                        type: "string"
+                        enum:
+                          - "active"
+                          - "archived"
+                    required:
+                      - "id"
+                      - "name"
+                      - "status"
+                    additionalProperties: false
+                required:
+                  - "showtimeCount"
+                  - "grossRevenueVnd"
+                  - "completedRefundsVnd"
+                  - "pendingRefundsVnd"
+                  - "netRevenueVnd"
+                  - "netTicketsSold"
+                  - "bookedPhysicalSeats"
+                  - "sellablePhysicalSeats"
+                  - "occupancyPercent"
+                  - "key"
+                  - "label"
+                  - "date"
+                  - "movie"
+                  - "cinema"
+                additionalProperties: false
+            page:
+              type: "integer"
+              minimum: 1
+            pageSize:
+              type: "integer"
+              minimum: 1
+              maximum: 100
+            totalItems:
+              type: "integer"
+              minimum: 0
+          required:
+            - "items"
+            - "page"
+            - "pageSize"
+            - "totalItems"
+          additionalProperties: false
+      required:
+        - "filters"
+        - "scope"
+        - "totals"
+        - "breakdown"
+      additionalProperties: false
+    OperationsReportOptionsResponse:
+      type: "object"
+      properties:
+        scope:
+          type: "object"
+          properties:
+            role:
+              type: "string"
+              enum:
+                - "manager"
+                - "admin"
+            isSystemWide:
+              type: "boolean"
+            cinema:
+              type:
+                - "object"
+                - "null"
+              properties:
+                id:
+                  type: "string"
+                  format: "uuid"
+                name:
+                  type: "string"
+                  minLength: 1
+                  maxLength: 150
+                status:
+                  type: "string"
+                  enum:
+                    - "active"
+                    - "archived"
+              required:
+                - "id"
+                - "name"
+                - "status"
+              additionalProperties: false
+          required:
+            - "role"
+            - "isSystemWide"
+            - "cinema"
+          additionalProperties: false
+        cinemas:
+          type: "object"
+          properties:
+            items:
+              type: "array"
+              items:
+                type: "object"
+                properties:
+                  id:
+                    type: "string"
+                    format: "uuid"
+                  name:
+                    type: "string"
+                    minLength: 1
+                    maxLength: 150
+                  status:
+                    type: "string"
+                    enum:
+                      - "active"
+                      - "archived"
+                required:
+                  - "id"
+                  - "name"
+                  - "status"
+                additionalProperties: false
+            page:
+              type: "integer"
+              minimum: 1
+            pageSize:
+              type: "integer"
+              minimum: 1
+              maximum: 100
+            totalItems:
+              type: "integer"
+              minimum: 0
+          required:
+            - "items"
+            - "page"
+            - "pageSize"
+            - "totalItems"
+          additionalProperties: false
+        movies:
+          type: "object"
+          properties:
+            items:
+              type: "array"
+              items:
+                type: "object"
+                properties:
+                  id:
+                    type: "string"
+                    format: "uuid"
+                  title:
+                    type: "string"
+                    minLength: 1
+                    maxLength: 255
+                  status:
+                    type: "string"
+                    enum:
+                      - "active"
+                      - "archived"
+                required:
+                  - "id"
+                  - "title"
+                  - "status"
+                additionalProperties: false
+            page:
+              type: "integer"
+              minimum: 1
+            pageSize:
+              type: "integer"
+              minimum: 1
+              maximum: 100
+            totalItems:
+              type: "integer"
+              minimum: 0
+          required:
+            - "items"
+            - "page"
+            - "pageSize"
+            - "totalItems"
+          additionalProperties: false
+      required:
+        - "scope"
+        - "cinemas"
+        - "movies"
       additionalProperties: false
   parameters: {}
 paths:
@@ -11466,6 +11848,393 @@ paths:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         503:
           description: "Payment confirmation is temporarily unavailable. Retry the original event."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/operations/reports":
+    get:
+      operationId: "getOperationsBusinessReport"
+      tags:
+        - "Business reports"
+      summary: "Get scoped business reports and statistics (OPS-12)"
+      description: "Aggregates gross/net VND revenue, completed and pending cancellation refunds, net tickets sold (1 Couple = 1 ticket), and weighted physical-seat occupancy (1 Couple = 2 physical seats) in Asia/Ho_Chi_Minh local showtime date boundaries across on_sale, started, and completed showtimes (BR-94..BR-97, BR-106)."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "string"
+            pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+            description: "Inclusive start date (YYYY-MM-DD) in Asia/Ho_Chi_Minh local showtime time."
+            example: "2026-12-01"
+          required: true
+          description: "Inclusive start date (YYYY-MM-DD) in Asia/Ho_Chi_Minh local showtime time."
+          name: "dateFrom"
+          in: "query"
+        - schema:
+            type: "string"
+            pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+            description: "Inclusive end date (YYYY-MM-DD) in Asia/Ho_Chi_Minh local showtime time."
+            example: "2026-12-20"
+          required: true
+          description: "Inclusive end date (YYYY-MM-DD) in Asia/Ho_Chi_Minh local showtime time."
+          name: "dateTo"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "uuid"
+            description: "Optional movie UUID filter (active or archived)."
+          required: false
+          description: "Optional movie UUID filter (active or archived)."
+          name: "movieId"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "uuid"
+            description: "Optional cinema cluster UUID filter. Managers omitting cinemaId or supplying their assigned cluster succeed; foreign cinemaId returns 404 RESOURCE_NOT_FOUND (BR-92, AVS-07)."
+          required: false
+          description: "Optional cinema cluster UUID filter. Managers omitting cinemaId or supplying their assigned cluster succeed; foreign cinemaId returns 404 RESOURCE_NOT_FOUND (BR-92, AVS-07)."
+          name: "cinemaId"
+          in: "query"
+        - schema:
+            type: "string"
+            enum:
+              - "movie"
+              - "cinema"
+              - "date"
+              - "cinema_movie"
+            description: "Breakdown grouping dimension (default: movie)."
+            example: "movie"
+          required: false
+          description: "Breakdown grouping dimension (default: movie)."
+          name: "groupBy"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            description: "1-based breakdown page index (default: 1)."
+            example: 1
+          required: false
+          description: "1-based breakdown page index (default: 1)."
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            description: "Breakdown page size (default: 20, max: 100)."
+            example: 20
+          required: false
+          description: "Breakdown page size (default: 20, max: 100)."
+          name: "pageSize"
+          in: "query"
+      responses:
+        200:
+          description: "Consistent business report snapshot with totals and paginated breakdown."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+          content:
+            "application/json":
+              example:
+                filters:
+                  dateFrom: "2026-12-01"
+                  dateTo: "2026-12-20"
+                  timezone: "Asia/Ho_Chi_Minh"
+                  movieId: null
+                  cinemaId: "11111111-1111-4111-8111-111111111111"
+                  groupBy: "movie"
+                scope:
+                  role: "manager"
+                  isSystemWide: false
+                  cinema:
+                    id: "11111111-1111-4111-8111-111111111111"
+                    name: "Cinema Quận 1"
+                    status: "active"
+                totals:
+                  showtimeCount: 2
+                  grossRevenueVnd: 300000
+                  completedRefundsVnd: 100000
+                  pendingRefundsVnd: 0
+                  netRevenueVnd: 200000
+                  netTicketsSold: 1
+                  bookedPhysicalSeats: 2
+                  sellablePhysicalSeats: 30
+                  occupancyPercent: 6.67
+                breakdown:
+                  items:
+                    - key: "cccc1111-1111-4111-8111-111111111111"
+                      label: "Dòng Sông Ký Ức"
+                      date: null
+                      movie:
+                        id: "cccc1111-1111-4111-8111-111111111111"
+                        title: "Dòng Sông Ký Ức"
+                        status: "active"
+                      cinema: null
+                      showtimeCount: 2
+                      grossRevenueVnd: 300000
+                      completedRefundsVnd: 100000
+                      pendingRefundsVnd: 0
+                      netRevenueVnd: 200000
+                      netTicketsSold: 1
+                      bookedPhysicalSeats: 2
+                      sellablePhysicalSeats: 30
+                      occupancyPercent: 6.67
+                  page: 1
+                  pageSize: 20
+                  totalItems: 1
+              schema:
+                "$ref": "#/components/schemas/OperationsReportResponse"
+        401:
+          description: "Missing, expired, invalid, or revoked credentials."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Manager or Admin role required (Customer and Staff denied)."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Cinema cluster not found or outside Manager assigned scope (BR-92, AVS-07)."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid report filters, malformed/reversed calendar dates, unknown query keys, or pagination bounds."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+            Retry-After:
+              schema:
+                type: "integer"
+                minimum: 1
+              required: true
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/api/v1/operations/reports/options":
+    get:
+      operationId: "getOperationsReportOptions"
+      tags:
+        - "Business reports"
+      summary: "List scoped filter options for business reports (OPS-13)"
+      description: "Returns the caller's authorized cinema scope, paginated cinema clusters and movies using the same page and pageSize with separate totals. Cinema clusters are scoped (restricted strictly to the assigned cluster for Manager), and movies with qualifying showtimes in that cluster for Manager (or filtered cluster / full catalog for Admin), retaining archived historical records (BR-92, BR-106)."
+      security:
+        - BearerAuth: []
+      parameters:
+        - schema:
+            type: "integer"
+            minimum: 1
+            description: "1-based page index applied to both option lists (default: 1)."
+            example: 1
+          required: false
+          description: "1-based page index applied to both option lists (default: 1)."
+          name: "page"
+          in: "query"
+        - schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            description: "Maximum items per option list (default: 20, max: 100)."
+            example: 20
+          required: false
+          description: "Maximum items per option list (default: 20, max: 100)."
+          name: "pageSize"
+          in: "query"
+        - schema:
+            type: "string"
+            format: "uuid"
+            description: "Optional cinema cluster UUID scope verification. Manager foreign cinemaId returns 404 RESOURCE_NOT_FOUND."
+          required: false
+          description: "Optional cinema cluster UUID scope verification. Manager foreign cinemaId returns 404 RESOURCE_NOT_FOUND."
+          name: "cinemaId"
+          in: "query"
+        - schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
+            description: "Optional case-insensitive substring filter for movie titles."
+          required: false
+          description: "Optional case-insensitive substring filter for movie titles."
+          name: "q"
+          in: "query"
+      responses:
+        200:
+          description: "Scoped cinema cluster and movie filter options."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+          content:
+            "application/json":
+              example:
+                scope:
+                  role: "manager"
+                  isSystemWide: false
+                  cinema:
+                    id: "11111111-1111-4111-8111-111111111111"
+                    name: "Cinema Quận 1"
+                    status: "active"
+                cinemas:
+                  items:
+                    - id: "11111111-1111-4111-8111-111111111111"
+                      name: "Cinema Quận 1"
+                      status: "active"
+                  page: 1
+                  pageSize: 20
+                  totalItems: 1
+                movies:
+                  items:
+                    - id: "cccc1111-1111-4111-8111-111111111111"
+                      title: "Dòng Sông Ký Ức"
+                      status: "active"
+                  page: 1
+                  pageSize: 20
+                  totalItems: 1
+              schema:
+                "$ref": "#/components/schemas/OperationsReportOptionsResponse"
+        401:
+          description: "Missing, expired, invalid, or revoked credentials."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        403:
+          description: "Manager or Admin role required (Customer and Staff denied)."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        404:
+          description: "Cinema cluster not found or outside Manager assigned scope (BR-92, AVS-07)."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        422:
+          description: "Invalid report filters, malformed/reversed calendar dates, unknown query keys, or pagination bounds."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        429:
+          description: "Global IP rate limit exceeded."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
+            Retry-After:
+              schema:
+                type: "integer"
+                minimum: 1
+              required: true
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        500:
+          description: "Unexpected internal server error."
+          headers:
+            Cache-Control:
+              schema:
+                type: "string"
+                enum:
+                  - "no-store"
+              required: true
           content:
             "application/json":
               schema:
