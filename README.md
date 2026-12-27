@@ -95,6 +95,7 @@ captures local email. See [Architecture §9.1](doc/system-architecture.md) and
 | `pnpm run test:infra` | Verify the database, private network and Mailpit without starting the application |
 | `pnpm test` | Tooling tests plus available workspace unit and component suites |
 | `pnpm run test:tooling` | CI scheduling, missing scripts and coverage thresholds |
+| `pnpm run test:performance` | Benchmark tooling tests, without k6 or a live stack |
 | `pnpm run lint`, `pnpm run typecheck` | ESLint and JavaScript type checks |
 | `node scripts/workspaces.js plan` | Report pending integrations and missing required scripts |
 
@@ -182,7 +183,8 @@ Customer, Staff, Manager and Admin demo logins remain pending seed integration.
 
 Under [Architecture §§9–10](doc/system-architecture.md), web builds `dist` and
 `check:bundle` verifies the 250 KB gzip entry budget and scans for secrets.
-Services expose `check:openapi` for Redocly drift checks. Each `test:coverage`
+Services expose `check:openapi` for Redocly validation. Core also compares the generated
+document with its committed YAML. Each `test:coverage`
 combines unit and integration suites, writes text, HTML, LCOV and
 `coverage/coverage-summary.json`, and must reach 60% separately for lines,
 branches, functions and statements. Reports must include at least one measured
