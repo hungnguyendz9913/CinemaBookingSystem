@@ -814,6 +814,7 @@ Booking = {id: Id, bookingVersion: string, status: BookingStatus, showtime: Show
            unavailableComboIds: Id[], allowedPaymentModes: CheckoutMode[],
            latestAttempt: Nullable<AttemptSummary>, canStartNewAttempt: boolean,
            compensations: CompensationSummary[], tickets: TicketSummary}
+CheckoutBooking = Booking + {bookingCode?: string}
 ```
 
 `BKG-01` includes indicative prices for one unit
@@ -860,7 +861,7 @@ accepted the submission. Ticket validity follows the booking state.
 | `BKG-01` | `GET /showtimes/{showtimeId}/seats` | Public snapshot. `checkout?: boolean` requests Guest browser bootstrap if the viewer is a Guest. | `200 SeatSnapshot` | The snapshot is advisory and never creates a hold. Example `?checkout=true` returns seats plus a Guest cookie if needed. |
 | `BKG-02` | `POST /showtimes/{showtimeId}/holds` | Guest checkout session or Customer. `HoldRequest`, **Key** | `201 Hold` for creation, `200 Hold` for successful replacement | Example `{unitIds:["<unit-id>"]}` creates a booking/hold. Supplying the owned `bookingId` changes its requested final selection. Return `409` for conflict or expiry, `422` for invalid units or isolation, `429` at the hold limit. |
 | `BKG-03` | `GET /bookings/{bookingId}/concession-options` | Customer owner or matching checkout grant. Page/search. | `200 Page<ConcessionOption>` | Return active combos sorted by name. Example `?pageSize=20` returns an empty page when concessions are unavailable. |
-| `BKG-04` | `GET /bookings/{bookingId}` | Customer owner or matching checkout grant | `200 Booking` | Read-only view of current eligibility, totals and result. When a selected combo becomes inactive, include its ID in `unavailableComboIds` while the checkout is editable. A stale or foreign grant never reveals data. |
+| `BKG-04` | `GET /bookings/{bookingId}` | Customer owner or matching live Guest checkout grant | `200 CheckoutBooking` | Read-only view of current eligibility, totals and result. The stored `bookingCode` is returned only for confirmed bookings. When a selected combo becomes inactive, include its ID in `unavailableComboIds` while the checkout is editable. A stale or foreign grant never reveals data. |
 | `BKG-05` | `PATCH /bookings/{bookingId}/checkout` | Customer owner or matching checkout grant. `CheckoutPatch` | `200 Booking` | Example `{expectedVersion:"b2",concessions:[]}` removes all optional combos. When concessions are supplied, they replace the previous selection. Reprice on accepted edits. Reject an archived combo, expiry or a locked booking. |
 | `BKG-06` | `POST /bookings/{bookingId}/checkout-confirmation` | Customer owner or matching checkout grant. `{expectedVersion: string, reviewVersion: string}`, **Key** | `200 Booking` with `checkoutLocked:true` | Example `{expectedVersion:"b3",reviewVersion:"<from-quote>"}`. Recheck eligibility, contact, active combos and prices in the lock transaction. A changed review requires the customer to refetch and confirm again. |
 | `BKG-07` | `POST /bookings/{bookingId}/payment-attempts` | Customer owner or matching checkout grant. `{mode: CheckoutMode}`, **Key** | `202 Attempt` with a durable attempt ID | Example `{mode:"simulated"}` → pending attempt. A new key cannot start a second unresolved attempt. A VNPAY redirect can become available during status polling. |
@@ -917,6 +918,16 @@ the original deadline. At expiry the hold is invalid. On conflict, read
 
 ### 6.4 Checkout boundaries and payment handling
 
+[Issue #97 R2](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/97#r2--booking-code-a-18)
+defines the target `CheckoutBooking` contract for `BKG-04`. After verifying the
+Customer owner or the matching live Guest checkout grant, Core returns the stored
+`bookingCode` for `confirmed` bookings, with a maximum length of 32 characters
+(BR-34, Database Design §2.5). Core omits the field for pending, expired and
+cancelled bookings. The read uses `Cache-Control: no-store`, retains the
+existing ticket and email status fields, and excludes QR payloads.
+`BKG-05/06` use the shared `Booking` response, including confirmation replays.
+Code-based lookup and QR access follow §6.6.
+
 | Situation | Contract behavior |
 | --- | --- |
 | Concurrent seat claim, insufficient hold, expired hold or sale cutoff | Return `409` at the mutation. The client re-reads the seat snapshot and authorized booking. At equality with expiry or scheduled start, reject the operation. |
@@ -955,9 +966,8 @@ showtimes that leave public visibility. [AD-05 and §6.4](system-architecture.md
 
 **Team approved.** This supplement covers `T-044-01`,
 `SCR-BKG-06/07/08` and `UC-14/15`. All paths use the Core `/api/v1` prefix.
-`BKG-04` keeps its existing checkout projection, including ticket count and
-email status. Use this supplement to define the additional operations before
-implementing them.
+`BKG-04` uses the checkout projection in §§6.1–6.4, including ticket count and
+email status. This supplement defines lookup, QR access and cancellation.
 
 | ID | Method and path | Authority and success |
 | --- | --- | --- |
@@ -2377,7 +2387,9 @@ Cache-Control: no-store
 
 #### BKG-04 — `GET /bookings/{bookingId}`
 
-**Headers** Customer or Guest. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope. `401 AUTH_UNAUTHORIZED` when the session or checkout credential is missing or expired. Pending/expired booking status returns `200` while its read authorization is still valid.
+**Headers** Customer or Guest. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope. `401 AUTH_UNAUTHORIZED` when the session or checkout credential is missing or expired. Pending, expired and cancelled bookings return `200` while read authorization is still valid and omit `bookingCode`.
+
+Confirmed checkout response under #97 R2.
 
 ```http
 GET /api/v1/bookings/00000000-0000-4000-8000-000000000006 HTTP/1.1
@@ -2392,6 +2404,7 @@ Cache-Control: no-store
 {
   "id": "00000000-0000-4000-8000-000000000006",
   "status": "confirmed",
+  "bookingCode": "CBS-8F4K2M",
   "showtime": {
     "id": "00000000-0000-4000-8000-000000000005",
     "movieId": "00000000-0000-4000-8000-000000000001",
