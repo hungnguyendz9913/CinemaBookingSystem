@@ -25,6 +25,7 @@ jobs:
       - run: pnpm run audit:ci
       - name: Verify CI tooling
         run: pnpm run test:tooling
+      - run: pnpm run test:performance
       - id: plan
         run: node scripts/workspaces.js plan
       - run: pnpm run lint

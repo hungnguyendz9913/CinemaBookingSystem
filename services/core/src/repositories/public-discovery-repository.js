@@ -143,10 +143,11 @@ export function createPublicDiscoveryRepository(db) {
   /**
    * Evaluate `00:00:00` of the current `Asia/Ho_Chi_Minh` calendar date once from PostgreSQL
    * `clock_timestamp()` so downstream queries can bind a fixed `timestamptz` for Index Cond range pruning.
+   * @param {import("knex").Knex} [executor]
    * @returns {Promise<Date | string>}
    */
-  async function fetchStartOfTodayIct() {
-    const result = await db.raw(
+  async function fetchStartOfTodayIct(executor = db) {
+    const result = await executor.raw(
       `SELECT ${START_OF_TODAY_ICT_SQL} AS start_of_today`,
     );
     return result.rows[0]?.start_of_today;
@@ -185,6 +186,7 @@ export function createPublicDiscoveryRepository(db) {
   }
   /**
    * Batch-load up to 3 upcoming public `on_sale` showtimes per movie matching active filters (`PERF-01`, `M-01`).
+   * @param {import("knex").Knex} executor
    * @param {string[]} movieIds
    * @param {{
    *   cinemaClusterId?: string,
@@ -193,7 +195,7 @@ export function createPublicDiscoveryRepository(db) {
    *   timeSlot?: string,
    * }} filters
    */
-  async function loadUpcomingShowtimesByMovieIds(movieIds, filters) {
+  async function loadUpcomingShowtimesByMovieIds(executor, movieIds, filters) {
     const map = new Map();
     for (const id of movieIds) {
       map.set(id, []);
@@ -203,7 +205,7 @@ export function createPublicDiscoveryRepository(db) {
     }
 
     const filterClause = buildShowtimeFilterClause(filters, "s", "cc");
-    const result = await db.raw(
+    const result = await executor.raw(
       `
       SELECT
         ranked.id,
@@ -287,78 +289,79 @@ export function createPublicDiscoveryRepository(db) {
         "s",
         "cc",
       );
-      const startOfTodayIct =
-        hasShowtimeFilters && !date ? await fetchStartOfTodayIct() : undefined;
-      const existsShowtimeClause = buildShowtimeFilterClause(
-        showtimeFilters,
-        "s",
-        "cc",
-        { startOfTodayIct },
-      );
-
-      const applyMovieFilters = (qb) => {
-        qb.where("m.is_active", true);
-        applyCatalogSearchFilter(qb, {
-          column: "m.title",
-          searchTextColumn: "m.search_text",
-          search,
-        });
-        if (hasShowtimeFilters) {
-          applyPublicShowtimeExistsFilter(qb, existsShowtimeClause);
-        }
-      };
-
-      const countQuery = db("movies as m");
-      applyMovieFilters(countQuery);
-      const countRow = await countQuery.count({ total: "*" }).first();
-      const totalItems = Number(countRow?.total ?? 0);
-
-      if (totalItems === 0 || (page - 1) * pageSize >= totalItems) {
-        return { items: [], totalItems };
-      }
-
-      const listQuery = db("movies as m").select("m.id", "m.title", "m.poster_url");
-      applyMovieFilters(listQuery);
-
-      if (sort === DISCOVERY_SORT_OPTIONS.TITLE) {
-        listQuery.orderBy([
-          { column: "m.title", order: "asc" },
-          { column: "m.id", order: "asc" },
-        ]);
-      } else {
-        listQuery.select(
-          db.raw(
-            `(
-              SELECT MIN(s.scheduled_start)
-              FROM showtimes s
-              JOIN screening_rooms sr ON sr.id = s.screening_room_id AND sr.is_active = TRUE
-              JOIN cinema_clusters cc ON cc.id = sr.cinema_cluster_id AND cc.is_active = TRUE
-              WHERE s.movie_id = m.id
-                AND s.status = 'on_sale'
-                AND s.scheduled_start > clock_timestamp()
-                ${showtimeClause.andSql}
-            ) AS next_showtime_start`,
-            showtimeClause.bindings,
-          ),
+      // One snapshot keeps the total, page and related data consistent during concurrent edits.
+      return db.transaction(async (trx) => {
+        const startOfTodayIct =
+          hasShowtimeFilters && !date ? await fetchStartOfTodayIct(trx) : undefined;
+        const existsShowtimeClause = buildShowtimeFilterClause(
+          showtimeFilters,
+          "s",
+          "cc",
+          { startOfTodayIct },
         );
-        listQuery.orderByRaw("next_showtime_start ASC NULLS LAST, m.id ASC");
-      }
 
-      const rows = await listQuery.limit(pageSize).offset((page - 1) * pageSize);
-      const movieIds = rows.map((row) => row.id);
-      const [genresByMovieId, showtimesByMovieId] = await Promise.all([
-        loadGenresByMovieIds(db, movieIds),
-        loadUpcomingShowtimesByMovieIds(movieIds, showtimeFilters),
-      ]);
+        const applyMovieFilters = (qb) => {
+          qb.where("m.is_active", true);
+          applyCatalogSearchFilter(qb, {
+            column: "m.title",
+            searchTextColumn: "m.search_text",
+            search,
+          });
+          if (hasShowtimeFilters) {
+            applyPublicShowtimeExistsFilter(qb, existsShowtimeClause);
+          }
+        };
 
-      return {
-        items: rows.map((row) => ({
-          ...row,
-          genres: genresByMovieId.get(row.id) ?? [],
-          upcomingShowtimes: showtimesByMovieId.get(row.id) ?? [],
-        })),
-        totalItems,
-      };
+        const countQuery = trx("movies as m");
+        applyMovieFilters(countQuery);
+        const countRow = await countQuery.count({ total: "*" }).first();
+        const totalItems = Number(countRow?.total ?? 0);
+
+        if (totalItems === 0 || (page - 1) * pageSize >= totalItems) {
+          return { items: [], totalItems };
+        }
+
+        const listQuery = trx("movies as m").select("m.id", "m.title", "m.poster_url");
+        applyMovieFilters(listQuery);
+
+        if (sort === DISCOVERY_SORT_OPTIONS.TITLE) {
+          listQuery.orderBy([
+            { column: "m.title", order: "asc" },
+            { column: "m.id", order: "asc" },
+          ]);
+        } else {
+          listQuery.select(
+            trx.raw(
+              `(
+                SELECT MIN(s.scheduled_start)
+                FROM showtimes s
+                JOIN screening_rooms sr ON sr.id = s.screening_room_id AND sr.is_active = TRUE
+                JOIN cinema_clusters cc ON cc.id = sr.cinema_cluster_id AND cc.is_active = TRUE
+                WHERE s.movie_id = m.id
+                  AND s.status = 'on_sale'
+                  AND s.scheduled_start > clock_timestamp()
+                  ${showtimeClause.andSql}
+              ) AS next_showtime_start`,
+              showtimeClause.bindings,
+            ),
+          );
+          listQuery.orderByRaw("next_showtime_start ASC NULLS LAST, m.id ASC");
+        }
+
+        const rows = await listQuery.limit(pageSize).offset((page - 1) * pageSize);
+        const movieIds = rows.map((row) => row.id);
+        const genresByMovieId = await loadGenresByMovieIds(trx, movieIds);
+        const showtimesByMovieId = await loadUpcomingShowtimesByMovieIds(trx, movieIds, showtimeFilters);
+
+        return {
+          items: rows.map((row) => ({
+            ...row,
+            genres: genresByMovieId.get(row.id) ?? [],
+            upcomingShowtimes: showtimesByMovieId.get(row.id) ?? [],
+          })),
+          totalItems,
+        };
+      }, { isolationLevel: "repeatable read", readOnly: true });
     },
 
     /**

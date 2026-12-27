@@ -261,6 +261,8 @@ test("Manager pages through real breakdown rows and returns to the first page", 
     password: DEMO_PASSWORD,
   });
   await page.getByRole("link", { name: "Báo cáo" }).click();
+  // The showtimes table stays on screen while the reports page loads.
+  await expect(page.getByTestId("kpi-net-revenue-value")).toBeVisible();
   const table = page.getByRole("table");
   await expect(table.getByText("Dòng Sông Ký Ức")).toBeVisible();
   await page.getByRole("button", { name: "Trang sau" }).click();

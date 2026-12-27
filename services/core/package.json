@@ -15,7 +15,7 @@
     "db:seed": "knex --knexfile knexfile.js seed:run",
     "admin:reset-password": "node src/scripts/admin-password-reset.js",
     "openapi:generate": "node src/openapi/generate.js",
-    "check:openapi": "redocly lint openapi.yaml"
+    "check:openapi": "node src/openapi/generate.js --check && redocly lint openapi.yaml"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "9.3.0",
