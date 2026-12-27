@@ -85,7 +85,8 @@ export const DEMO_USERS = Object.freeze([
 
 /**
  * Idempotent Core database seed (OPS-04).
- * Always seeds fixed system roles; seeds local/test demo clusters & users only when DEMO_SEED_ENABLED=true outside production.
+ * Always restores fixed system roles. Seeds local/test demo clusters & users only when DEMO_SEED_ENABLED=true
+ * outside production, and never overwrites administrator edits to them.
  * @param {import("knex").Knex} knex
  */
 export async function seed(knex) {
@@ -102,7 +103,7 @@ export async function seed(knex) {
   await knex("cinema_clusters")
     .insert(DEMO_CLUSTERS)
     .onConflict("id")
-    .merge(["name", "location", "is_active"]);
+    .ignore();
 
   const bcryptRounds = process.env.NODE_ENV === "test" ? 10 : 12;
   const passwordHash = await bcrypt.hash(DEMO_PASSWORD, bcryptRounds);
