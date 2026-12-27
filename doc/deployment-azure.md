@@ -43,6 +43,49 @@ and [database design §6](database-design.md#6-knex-migration--seed-architecture
 | Database               | Separate `core_role`, `payment_role`, and `notification_role` with their own databases and migration histories                                                                                                                   |
 | Host proxy and Mailpit | Loopback published ports for the proxied Web/Core and operator Mailpit access. Keep SMTP and the other internal services private. Retain the configured demo mail transport and simulated payment.                               |
 
+## Proxy chain and browser protection
+
+`TRUST_PROXY_HOPS` must equal the number of proxies that API requests cross
+before Core. Too few merges every visitor into one rate-limit bucket. Too
+many can let a client choose its own address.
+
+| API route | `TRUST_PROXY_HOPS` |
+| --- | --- |
+| Caddy to Core | `1` |
+| Caddy to Web Nginx to Core | `2` |
+| Local Compose, Web Nginx to Core | `1` |
+
+Read-only inspection of the VM on 27 December 2026, running
+`2aaab7f4c0426330859d440abeb40219fad48b39`, found Caddy 2.11.9 in the
+`cinema-https-caddy-1` container with host networking and the configuration
+at `~/cinema-https/Caddyfile`. It proxies `/api`, `/share` and `/ws` to Core on
+`127.0.0.1:4000` and everything else to Web Nginx on `127.0.0.1:3000`. Core runs
+with `TRUST_PROXY_HOPS=1`, which matches this route. Caddy must keep its
+default of discarding `X-Forwarded-For` from untrusted clients, so do not add a
+broad `trusted_proxies` range. Change the hop count whenever this route changes.
+
+Web Nginx sends the CSP, `X-Frame-Options`, `nosniff` and gzip for JS and CSS.
+Core sends its own headers. HSTS belongs to Caddy, which terminates HTTPS.
+The site block contains this line. The `?` keeps the value Core already sends.
+
+```caddyfile
+header ?Strict-Transport-Security "max-age=31536000"
+```
+
+It was applied on 27 December 2026 and verified publicly on SPA, API and SSR
+responses. The previous file is kept beside it as
+`Caddyfile.bak-20261227T070528Z`. The container bind-mounts the file, so edit it
+in place, then run `caddy validate` and `caddy reload` in the container.
+
+After deployment, check the headers and assets with
+`BASE_URL=https://<public-domain> pnpm --dir e2e exec playwright test tests/web-headers.spec.js`
+and confirm `Strict-Transport-Security` on `/` with `curl -sI`.
+
+Payment refuses to start in production with the development Core public key, API
+key hash or relay credentials, or without the complete result relay. The
+production overlay requires the matching Core values. The VM values passed this check on 27 December
+2026. Repeat it after rotating credentials.
+
 ## Invoke over SSH
 
 From the authorized workstation, use your existing SSH destination (shown as
