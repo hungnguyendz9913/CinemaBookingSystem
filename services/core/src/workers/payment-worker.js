@@ -1,3 +1,4 @@
+import { safeErrorCode } from "@cinema-booking-system/shared/error-log";
 import { createCompensationSchema, createPaymentExecutionSchema } from "@cinema-booking-system/shared/schemas";
 import {
   paymentEligibility,
@@ -291,7 +292,7 @@ function runPeriodically(processNext, logger) {
     interval = setInterval(() => {
       if (running) return;
       running = processNext()
-        .catch(() => logger.error("Core Payment worker tick failed"))
+        .catch((error) => logger.error({ errorCode: safeErrorCode(error) }, "Core Payment worker tick failed"))
         .finally(() => {
           running = undefined;
         });

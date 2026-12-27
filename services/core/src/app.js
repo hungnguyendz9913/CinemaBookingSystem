@@ -1,3 +1,4 @@
+import { serializeErrorForLog } from "@cinema-booking-system/shared/error-log";
 import compression from "compression";
 import cookieParser from "cookie-parser";
 import cors from "cors";
@@ -82,6 +83,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
     pinoHttp({
       logger,
       serializers: {
+        err: serializeErrorForLog,
         req(req) {
           const path = req.url?.split("?")[0];
           if (

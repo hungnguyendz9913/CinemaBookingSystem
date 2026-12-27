@@ -1,4 +1,27 @@
+import { createPrivateKey, createPublicKey } from "node:crypto";
 import { z } from "zod";
+
+const DEV_TEXT_PATTERN = /local-dev-|do-not-use-in-prod/i;
+const DEV_CORE_PUBLIC_KEY = "MCowBQYDK2VwAyEALBgF0ERJvjbTImAz9z4GlfraOGwX+Euf1OgvFij/55k=";
+const DEV_API_KEY_HASH = "952a843b53413969d9e0b5fa4794779035953df41ab6e352db7c3c282109d4c2";
+
+/**
+ * Derive the base64 SPKI public key from PEM or base64 DER key material, so one
+ * comparison covers every encoding of the development key pair.
+ * @param {string} raw @param {"public" | "private"} kind
+ */
+function publicKeyOf(raw, kind) {
+  try {
+    const pem = raw.includes("-----BEGIN");
+    const input = pem ? raw.replaceAll("\\n", "\n") : Buffer.from(raw, "base64");
+    const key = kind === "private"
+      ? createPublicKey(pem ? createPrivateKey(input) : createPrivateKey({ key: input, format: "der", type: "pkcs8" }))
+      : pem ? createPublicKey(input) : createPublicKey({ key: input, format: "der", type: "spki" });
+    return key.export({ type: "spki", format: "der" }).toString("base64");
+  } catch {
+    return null;
+  }
+}
 
 const paymentEnvSchema = z.object({
   NODE_ENV: z
@@ -29,6 +52,21 @@ const paymentEnvSchema = z.object({
     if (url.username || url.password || url.search || url.hash || url.pathname !== "/") {
       ctx.addIssue({ code: "custom", path: ["CORE_WEBHOOK_URL"], message: "Expected a Core service origin" });
     }
+  }
+  if (config.NODE_ENV !== "production") return;
+  // Without the relay, Core learns results only by polling, so production requires it.
+  for (const name of /** @type {const} */ (["CORE_WEBHOOK_URL", "CORE_PAYMENT_EVENTS_API_KEY", "CORE_WEBHOOK_HMAC_SECRET", "PAYMENT_EVENTS_SIGNING_KEY"])) {
+    if (!config[name]) ctx.addIssue({ code: "custom", path: [name], message: "Required in production" });
+  }
+  const developmentCredentials = {
+    CORE_S2S_ED25519_PUBLIC_KEY: publicKeyOf(config.CORE_S2S_ED25519_PUBLIC_KEY, "public") === DEV_CORE_PUBLIC_KEY,
+    CORE_PAYMENT_API_KEY_HASH: config.CORE_PAYMENT_API_KEY_HASH.toLowerCase() === DEV_API_KEY_HASH,
+    CORE_PAYMENT_EVENTS_API_KEY: DEV_TEXT_PATTERN.test(config.CORE_PAYMENT_EVENTS_API_KEY ?? ""),
+    CORE_WEBHOOK_HMAC_SECRET: DEV_TEXT_PATTERN.test(config.CORE_WEBHOOK_HMAC_SECRET ?? ""),
+    PAYMENT_EVENTS_SIGNING_KEY: publicKeyOf(config.PAYMENT_EVENTS_SIGNING_KEY ?? "", "private") === DEV_CORE_PUBLIC_KEY,
+  };
+  for (const [name, isDevelopment] of Object.entries(developmentCredentials)) {
+    if (isDevelopment) ctx.addIssue({ code: "custom", path: [name], message: "Must not use a development credential in production" });
   }
 });
 

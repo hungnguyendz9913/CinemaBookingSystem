@@ -112,6 +112,7 @@ services:
       dockerfile: services/payment/Dockerfile
     environment:
       PORT: "4001"
+      NODE_ENV: ${NODE_ENV:-development}
       PAYMENT_DATABASE_URL: "postgresql://payment_role:${PAYMENT_DB_PASSWORD:?Required}@postgres:5432/payment_db"
       CORE_WEBHOOK_URL: http://core:4000
       CORE_PAYMENT_EVENTS_API_KEY: ${CORE_PAYMENT_EVENTS_API_KEY:-}

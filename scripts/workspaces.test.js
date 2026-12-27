@@ -375,3 +375,16 @@ test("base services Compose omits dev secret fallbacks and prod overlay requires
     "production",
   );
 });
+
+test("Payment runs in development locally and requires the result relay in production", () => {
+  const base = parse(readFileSync("services/docker-compose.yml", "utf8")).services;
+  const prod = parse(readFileSync("services/docker-compose.prod.yml", "utf8")).services;
+  // The image defaults to production, which rejects the local development credentials.
+  expect(base.payment.environment.NODE_ENV).toBe("${NODE_ENV:-development}");
+  expect(prod.payment.environment.NODE_ENV).toBe("production");
+  for (const key of ["CORE_PAYMENT_EVENTS_API_KEY", "PAYMENT_EVENTS_SIGNING_KEY"])
+    expect(prod.payment.environment[key]).toBe(`\${${key}:?Required}`);
+  expect(prod.payment.environment.CORE_WEBHOOK_HMAC_SECRET).toBe("${PAYMENT_WEBHOOK_HMAC_SECRET:?Required}");
+  for (const key of ["PAYMENT_EVENTS_API_KEY_HASH", "PAYMENT_EVENTS_PUBLIC_KEY", "PAYMENT_WEBHOOK_HMAC_SECRET"])
+    expect(prod.core.environment[key]).toBe(`\${${key}:?Required}`);
+});

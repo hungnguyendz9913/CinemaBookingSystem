@@ -4,6 +4,7 @@ import {
   createPaymentExecutionSchema,
   paymentOperationParamsSchema,
 } from "@cinema-booking-system/shared/schemas";
+import { serializeErrorForLog } from "@cinema-booking-system/shared/error-log";
 import compression from "compression";
 import express from "express";
 import helmet from "helmet";
@@ -23,7 +24,7 @@ export function createApp({ db, config, logger, clock }) {
   const app = express();
   app.disable("x-powered-by");
   app.use(requestIdMiddleware);
-  app.use(pinoHttp({ logger, genReqId: (req) => resRequestId(req) }));
+  app.use(pinoHttp({ logger, serializers: { err: serializeErrorForLog }, genReqId: (req) => resRequestId(req) }));
   const perimeter = helmet();
   const docsPerimeter = helmet({ contentSecurityPolicy: false });
   app.use((req, res, next) =>

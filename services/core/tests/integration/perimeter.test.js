@@ -1,4 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
+import { once } from "node:events";
+import http from "node:http";
+import { PassThrough } from "node:stream";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../../src/app.js";
@@ -189,5 +192,82 @@ describe("Core API perimeter integration", () => {
       requestId: "req-not-found-404",
     });
     expect(JSON.stringify(res.body)).not.toMatch(/stack|SELECT|nonexistent-endpoint/i);
+  });
+
+  it("logs a real constraint failure by SQLSTATE without its bound values", async () => {
+    const chunks = [];
+    const destination = new PassThrough();
+    destination.on("data", (chunk) => chunks.push(String(chunk)));
+    const logged = createApp({
+      config: buildTestConfig(), db, logger: createLogger({ destination }),
+      extraRoutes(router) {
+        router.get("/test/duplicate", async () => {
+          await db.transaction(async (trx) => {
+            await trx.raw("create temporary table log_probe (email text constraint log_probe_email unique) on commit drop");
+            await trx("log_probe").insert({ email: "alice@example.test" });
+            await trx("log_probe").insert({ email: "alice@example.test" });
+          });
+        });
+      },
+    });
+    const response = await request(logged).get("/test/duplicate").expect(500);
+    expect(JSON.stringify(response.body)).not.toContain("23505");
+    const output = chunks.join("");
+    expect(output).toContain('"errorCode":"23505"');
+    expect(output).toContain("log_probe_email");
+    expect(output).not.toContain("alice@example.test");
+  });
+
+  describe("client attribution through trusted proxies", () => {
+    /** @type {http.Server[]} */
+    const servers = [];
+    afterAll(() => Promise.all(servers.map((server) => new Promise((done) => server.close(done)))));
+
+    /** @param {http.RequestListener} handler */
+    async function listen(handler) {
+      const server = http.createServer(handler).listen(0, "127.0.0.1");
+      await once(server, "listening");
+      servers.push(server);
+      return /** @type {import("node:net").AddressInfo} */ (server.address()).port;
+    }
+
+    /** Caddy discards untrusted forwarding headers. Nginx appends its peer. */
+    const proxy = (/** @type {number} */ target, /** @type {boolean} */ append) => listen((req, res) => {
+      const peer = req.socket.remoteAddress ?? "";
+      const forwarded = append && req.headers["x-forwarded-for"] ? `${req.headers["x-forwarded-for"]}, ${peer}` : peer;
+      req.pipe(http.request({ host: "127.0.0.1", port: target, path: req.url, method: req.method,
+        headers: { ...req.headers, "x-forwarded-for": forwarded } }, (reply) => {
+        res.writeHead(reply.statusCode ?? 502, reply.headers);
+        reply.pipe(res);
+      }));
+    });
+
+    /** @param {number} port @param {string} localAddress @param {string} spoof */
+    async function status(port, localAddress, spoof) {
+      const req = http.get({ host: "127.0.0.1", port, path: "/test/limited", localAddress, agent: false,
+        headers: { "X-Forwarded-For": spoof } });
+      const [response] = await once(req, "response");
+      response.resume();
+      await once(response, "end");
+      return response.statusCode;
+    }
+
+    it.each([
+      ["Caddy to Core with one hop", "1", false, [200, 200, 429, 200]],
+      ["Caddy to Nginx to Core with two hops", "2", true, [200, 200, 429, 200]],
+      ["Caddy to Nginx to Core with a missing hop, which merges clients", "1", true, [200, 200, 429, 429]],
+    ])("%s", async (_name, hops, nginx, expected) => {
+      const limited = createApp({
+        config: buildTestConfig({ TRUST_PROXY_HOPS: hops, RATE_LIMIT_GLOBAL_MAX: "2" }), db,
+        logger: createLogger({ level: "silent" }),
+        extraRoutes: (router) => { router.get("/test/limited", (_req, res) => { res.json({}); }); },
+      });
+      const core = await listen(limited);
+      const edge = await proxy(nginx ? await proxy(core, true) : core, false);
+      const actual = [];
+      for (const [address, spoof] of [["127.0.0.2", "198.51.100.1"], ["127.0.0.2", "198.51.100.2"],
+        ["127.0.0.2", "198.51.100.3"], ["127.0.0.3", "198.51.100.1"]]) actual.push(await status(edge, address, spoof));
+      expect(actual).toEqual(expected);
+    });
   });
 });

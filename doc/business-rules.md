@@ -27,6 +27,8 @@ All rules below form the active business baseline.
 
 - **BR-07 [Approved]:** Couple seats shall be reserved and booked as a complete unit.
 
+- **BR-112 [Approved] (FR-04, SEC-06).** One booking shall hold at most 8 physical seats, for Guests and Customers, on creation and on change. A couple-seat pair counts as two seats. A rejected change shall leave the existing reservation intact.
+
 ## 2. Seat reservation expiration
 
 - **BR-08 [Approved]:** A seat reservation shall expire 10 minutes after it is successfully created.
@@ -425,7 +427,7 @@ and the [OWASP Email Validation and Verification Cheat Sheet](https://cheatsheet
 | Requirement                                            | Related business rules                                                          |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------- |
 | FR-03: Seat map and seat types                         | BR-01, BR-07                                                                    |
-| FR-04: Seat synchronization and reservation control    | BR-02–BR-12, BR-61–BR-63                                                        |
+| FR-04: Seat synchronization and reservation control    | BR-02–BR-12, BR-61–BR-63, BR-112                                                |
 | FR-05: Booking workflow                                | BR-01, BR-21–BR-23, BR-25, BR-32, BR-73–BR-74, BR-84, BR-108                    |
 | FR-06: Guest checkout | BR-25–BR-26, BR-30, BR-73, BR-99, BR-102–BR-103 |
 | FR-07: Simulated payment                               | BR-28, BR-32, BR-35, BR-63–BR-65, BR-77–BR-80, BR-84                            |
@@ -445,7 +447,7 @@ and the [OWASP Email Validation and Verification Cheat Sheet](https://cheatsheet
 | ARC-07: Currency display                               | BR-19                                                                           |
 | SEC-03: Authorization and IDOR                         | BR-37, BR-45, BR-52, BR-58, BR-67, BR-69–BR-70, BR-75–BR-76, BR-89–BR-90, BR-92–BR-93 |
 | SEC-02: Account sessions | BR-101, BR-109–BR-111 |
-| SEC-06: DoS and rate limiting | BR-03, BR-71, BR-98, BR-103, BR-110 |
+| SEC-06: DoS and rate limiting | BR-03, BR-71, BR-98, BR-103, BR-110, BR-112 |
 | SEC-08: Personal information protection | BR-30, BR-67, BR-70, BR-91, BR-98, BR-102–BR-103 |
 | QA-01: Unit testing of isolated-seat rules and pricing | BR-13–BR-17, BR-20–BR-24, BR-81–BR-88                                           |
 

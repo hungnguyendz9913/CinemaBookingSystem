@@ -1,3 +1,4 @@
+import { serializeErrorForLog } from "@cinema-booking-system/shared/error-log";
 import pino from "pino";
 
 export const LOGGER_REDACT_PATHS = Object.freeze([
@@ -108,6 +109,7 @@ export function createLogger({ level = "info", destination } = {}) {
   const pinoOptions = {
     level,
     base: { service: "core" },
+    serializers: { err: serializeErrorForLog },
     redact: {
       paths: [...LOGGER_REDACT_PATHS],
       censor: "[Redacted]",

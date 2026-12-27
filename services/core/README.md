@@ -72,7 +72,7 @@ Validated fail-fast on startup in `src/config/env.js`:
 | `CORE_DATABASE_URL` | PostgreSQL connection URL for `core_db` |
 | `APP_ORIGIN` | Public SPA origin for verification links |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated explicit trusted origins (wildcard forbidden) |
-| `TRUST_PROXY_HOPS` | Express `trust proxy` hop count (default `1`) |
+| `TRUST_PROXY_HOPS` | Express `trust proxy` hop count (default `1`). Must equal the number of proxies between the client and Core. See `doc/deployment-azure.md`, "Proxy chain and browser protection" |
 | `COOKIE_SECURE` | Sets `Secure` attribute on `refresh_token` cookie (required `true` in production) |
 | `DEMO_SEED_ENABLED` | Enables local/test demo clusters & accounts in `db:seed` (required `false` in production) |
 | `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ACCESS_TTL_SECONDS`, `JWT_ACCESS_SECRET` | HS256 access token signing configuration (`>= 32` byte secret) |

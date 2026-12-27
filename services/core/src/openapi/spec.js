@@ -2482,7 +2482,7 @@ export function buildCoreOpenApiDocument() {
   registry.registerPath({
     method: "post", path: "/api/v1/showtimes/{showtimeId}/holds", operationId: "reserveShowtimeSeats",
     tags: ["Seat reservations"], summary: "Create or atomically replace a seat hold (BKG-02)",
-    description: "Creation takes unique unitIds. Replacement also requires an owned bookingId and expectedVersion. A replacement preserves the original expiry. Cookie-authenticated requests require an allowed Origin.",
+    description: "Creation takes unique unitIds. A booking holds at most 8 physical seats, counting a Couple unit as two. Replacement also requires an owned bookingId and expectedVersion. A replacement preserves the original expiry. Cookie-authenticated requests require an allowed Origin.",
     security: [{ [bearerAuth.name]: [] }, { [guestCheckout.name]: [] }],
     request: { params: showtimeParamsSchema, headers: z.object({ "Idempotency-Key": seatMapIdempotencyKeySchema }), body: requiredShowtimeBody(holdRequest) },
     responses: {
@@ -2494,7 +2494,7 @@ export function buildCoreOpenApiDocument() {
       404: jsonError("Showtime or booking missing or outside the authorized scope."),
       409: jsonError("HOLD_EXPIRED, SHOWTIME_CLOSED, SEAT_UNAVAILABLE, CHECKOUT_LOCKED, IDEMPOTENCY_CONFLICT or BOOKING_VERSION_CONFLICT."),
       413: jsonError("Request body exceeds the configured limit."),
-      422: jsonError("Invalid request, units, or isolated-seat selection."),
+      422: jsonError("Invalid request, units, isolated-seat selection, or more than 8 physical seats."),
       429: jsonError("Request rate limit or active-hold cap exceeded."),
     },
   });
