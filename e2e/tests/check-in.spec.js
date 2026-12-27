@@ -33,6 +33,8 @@ async function submitQr(page, qrValue) {
 
 test.describe("UC-22 Scoped Audience List & Atomic QR Check-in E2E (SCR-OPS-04)", () => {
   test("Staff completes Regular and Couple admission, sees Couple 1-row projection, and rejects duplicate, invalid, wrong-showtime, and cancelled scans without storing raw QR tokens", async ({
+    browser,
+    baseURL,
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -86,6 +88,11 @@ test.describe("UC-22 Scoped Audience List & Atomic QR Check-in E2E (SCR-OPS-04)"
     await expect(resultPanel.getByText(/Thiếu mã QR/i)).toBeVisible();
 
     // ADMISSION-04: valid Regular ticket check-in updates row & shows no undo CTA
+    const admission = page.waitForResponse((response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/v1/operations/showtimes/" + DEMO_Q1_ON_SALE_SHOWTIME_ID + "/check-in" &&
+      response.ok(),
+    );
     await submitQr(page, DEMO_QR.Q1_REGULAR_VALID);
     await expect(
       resultPanel.getByText(/Soát vé thành công — Cho phép vào rạp/i),
@@ -110,6 +117,31 @@ test.describe("UC-22 Scoped Audience List & Atomic QR Check-in E2E (SCR-OPS-04)"
     await expect(
       audienceTable.getByRole("row", { name: /D1, D2/ }).getByText("Đã soát vé"),
     ).toBeVisible();
+
+    const { bookingId, ticketId, checkedInAt } = await (await admission).json();
+    const managerContext = await browser.newContext({ baseURL });
+    try {
+      const manager = await managerContext.newPage();
+      const path = "/operations/bookings/" + bookingId;
+      const detailResponse = manager.waitForResponse((response) =>
+        response.request().method() === "GET" && new URL(response.url()).pathname === "/api/v1" + path && response.ok(),
+      );
+      await signInViaUi(manager, {
+        email: "manager.q1@cinema.local",
+        password: DEMO_PASSWORD,
+        query: "?returnTo=" + encodeURIComponent(path),
+      });
+      const detail = await (await detailResponse).json();
+      const timeZone = "Asia/Ho_Chi_Minh";
+      const instant = new Date(checkedInAt);
+      const date = new Intl.DateTimeFormat("vi-VN", { timeZone, day: "2-digit", month: "2-digit", year: "numeric" }).format(instant);
+      const time = new Intl.DateTimeFormat("vi-VN", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(instant);
+      const row = manager.getByRole("listitem").filter({ has: manager.getByText("B1", { exact: true }) });
+      await expect(row.getByText(date + " " + time, { exact: true })).toBeVisible();
+      expect(detail.tickets.find((entry) => entry.ticketId === ticketId)?.checkedInAt).toBe(checkedInAt);
+    } finally {
+      await managerContext.close();
+    }
 
     // ADMISSION-07: duplicate rescan never reports success
     await submitQr(page, DEMO_QR.Q1_REGULAR_VALID);
