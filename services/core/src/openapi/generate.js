@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCoreOpenApiDocument } from "./spec.js";
@@ -55,17 +55,33 @@ export function toYaml(value, indent = 0) {
   return String(value);
 }
 
+const DEFAULT_OUTPUT = resolve(dirname(fileURLToPath(import.meta.url)), "../../openapi.yaml");
+
+/** @param {ReturnType<typeof buildCoreOpenApiDocument>} document */
+const renderYaml = (document) => `${toYaml(document)}\n`;
+
+/**
+ * Compare a committed file with the generated document without writing it.
+ * @param {string} [path]
+ * @returns {number | null} First differing line, or null when the file is current.
+ */
+export function findCoreOpenApiDrift(path = DEFAULT_OUTPUT) {
+  const expected = renderYaml(buildCoreOpenApiDocument()).split("\n");
+  const actual = readFileSync(path, "utf8").replaceAll("\r\n", "\n").split("\n");
+  for (let line = 0; line < Math.max(expected.length, actual.length); line += 1) {
+    if (expected[line] !== actual[line]) return line + 1;
+  }
+  return null;
+}
+
 /**
  * Write services/core/openapi.yaml from the live Zod-derived OpenAPI 3.1 document.
  * @param {string} [outputPath]
  */
 export function writeCoreOpenApiFile(outputPath) {
-  const target =
-    outputPath ??
-    resolve(dirname(fileURLToPath(import.meta.url)), "../../openapi.yaml");
+  const target = outputPath ?? DEFAULT_OUTPUT;
   const document = buildCoreOpenApiDocument();
-  const yamlContent = `${toYaml(document)}\n`;
-  writeFileSync(target, yamlContent, "utf8");
+  writeFileSync(target, renderYaml(document), "utf8");
   return { target, document };
 }
 
@@ -73,6 +89,16 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  const { target } = writeCoreOpenApiFile();
-  console.log(`Generated Core OpenAPI 3.1 spec at ${target}`);
+  if (process.argv[2] === "--check") {
+    const line = findCoreOpenApiDrift(process.argv[3]);
+    if (line === null) {
+      console.log("Core OpenAPI YAML is up to date");
+    } else {
+      console.error(`Core OpenAPI YAML is stale from line ${line}. Run: pnpm --filter ./services/core run openapi:generate`);
+      process.exitCode = 1;
+    }
+  } else {
+    const { target } = writeCoreOpenApiFile();
+    console.log(`Generated Core OpenAPI 3.1 spec at ${target}`);
+  }
 }
