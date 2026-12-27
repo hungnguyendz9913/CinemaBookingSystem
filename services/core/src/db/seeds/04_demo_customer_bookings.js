@@ -29,12 +29,12 @@ export const DEMO_CUSTOMER_BOOKINGS = Object.freeze([
 ]);
 
 /**
- * Backfill pre-ticket demo rows without changing an issued QR or user edits.
+ * Backfill ticket and confirming payment details without changing an issued QR or user edits.
  * @param {import("knex").Knex.Transaction} trx
  * @param {(typeof DEMO_CUSTOMER_BOOKINGS)[number]} spec
  * @param {string} customerId
  */
-async function ensureDemoTicket(trx, spec, customerId) {
+async function ensureDemoBookingDetails(trx, spec, customerId) {
   const booking = await trx("bookings")
     .where({
       id: spec.id,
@@ -43,12 +43,41 @@ async function ensureDemoTicket(trx, spec, customerId) {
       status: spec.status,
     })
     .forUpdate()
-    .first("confirmed_at", "cancelled_at");
+    .first(
+      "confirmed_at",
+      "cancelled_at",
+      "confirming_payment_id",
+      "total_amount_vnd",
+      "refund_status",
+    );
   if (
     !booking?.confirmed_at ||
     (spec.status === "cancelled" && !booking.cancelled_at)
   )
     return;
+  // BR-95 attributes cancellation refunds to the confirming payment only.
+  const cancelled = spec.status === "cancelled";
+  if (
+    booking.confirming_payment_id === spec.confirmingPaymentId &&
+    Number(booking.total_amount_vnd) === spec.totalAmountVnd &&
+    booking.refund_status === (cancelled ? "completed" : "none")
+  ) {
+    await trx("booking_payments")
+      .insert({
+        booking_id: spec.id,
+        operation_id: spec.confirmingPaymentId,
+        payment_id: spec.confirmingPaymentId,
+        execution_mode: "simulated",
+        amount_vnd: spec.totalAmountVnd,
+        collected_amount_vnd: spec.totalAmountVnd,
+        attempt_status: "succeeded",
+        compensation_status: cancelled ? "completed" : "none",
+        compensation_reason: cancelled ? "user_cancellation" : null,
+        compensation_completed_at: booking.cancelled_at,
+      })
+      .onConflict()
+      .ignore();
+  }
   const selection = await trx("seat_selections")
     .where({ id: spec.selectionId, booking_id: spec.id })
     .first("id");
@@ -91,7 +120,9 @@ export async function seed(knex) {
   for (const spec of DEMO_CUSTOMER_BOOKINGS) {
     const existing = await knex("bookings").where({ id: spec.id }).first("id");
     if (existing) {
-      await knex.transaction((trx) => ensureDemoTicket(trx, spec, customer.id));
+      await knex.transaction((trx) =>
+        ensureDemoBookingDetails(trx, spec, customer.id),
+      );
       continue;
     }
 
@@ -225,7 +256,7 @@ export async function seed(knex) {
           .onConflict(["seat_selection_id", "showtime_seat_id"])
           .ignore();
       }
-      await ensureDemoTicket(trx, spec, customer.id);
+      await ensureDemoBookingDetails(trx, spec, customer.id);
     });
   }
 }

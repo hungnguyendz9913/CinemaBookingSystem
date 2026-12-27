@@ -279,6 +279,30 @@ export const S2S_CONTRACTS = Object.freeze({
     "credential_change_notice.requested",
 });
 
+export const REPORT_TIME_ZONE = "Asia/Ho_Chi_Minh";
+
+export const REPORT_GROUP_BY = Object.freeze({
+  MOVIE: "movie",
+  CINEMA: "cinema",
+  DATE: "date",
+  CINEMA_MOVIE: "cinema_movie",
+});
+
+/** @type {readonly ["movie", "cinema", "date", "cinema_movie"]} */
+export const REPORT_GROUP_BY_LIST = Object.freeze([
+  REPORT_GROUP_BY.MOVIE,
+  REPORT_GROUP_BY.CINEMA,
+  REPORT_GROUP_BY.DATE,
+  REPORT_GROUP_BY.CINEMA_MOVIE,
+]);
+
+/** @type {readonly ["on_sale", "started", "completed"]} */
+export const REPORT_INCLUDED_SHOWTIME_STATUSES = Object.freeze([
+  "on_sale",
+  "started",
+  "completed",
+]);
+
 /**
  * Build a uniform REST error envelope per system-architecture.md §5.2 & OPS-02.
  * @param {{ code: string, message: string, requestId: string, details?: Array<{ field: string, message: string }> }} params

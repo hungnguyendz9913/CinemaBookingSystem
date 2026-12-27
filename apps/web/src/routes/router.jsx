@@ -304,8 +304,10 @@ export function createAppRoutes({ extraRoutes = [], bookingDetailRoute = {
             {
               index: true,
               lazy: async () => {
-                const mod = await import("./chunks/ops-routes.jsx");
-                return { Component: mod.OpsReportsRoute };
+                const { BusinessReportsPage } = await import(
+                  "../features/reports/reports-page.jsx"
+                );
+                return { Component: BusinessReportsPage };
               },
             },
           ],

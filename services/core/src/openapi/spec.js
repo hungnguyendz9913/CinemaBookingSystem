@@ -60,6 +60,8 @@ import {
   healthResponseSchema,
   loginRequestSchema,
   movieDetailSchema,
+  operationsReportOptionsResponseSchema,
+  operationsReportResponseSchema,
   pageSchema,
   paymentAttemptRequestSchema,
   paymentAttemptSchema,
@@ -3020,6 +3022,217 @@ export function buildCoreOpenApiDocument() {
       503: jsonError("Payment confirmation is temporarily unavailable. Retry the original event."),
     },
   });
+  const OperationsReportResponse = registerSharedSchema(
+    registry,
+    "OperationsReportResponse",
+    operationsReportResponseSchema,
+  );
+  const OperationsReportOptionsResponse = registerSharedSchema(
+    registry,
+    "OperationsReportOptionsResponse",
+    operationsReportOptionsResponseSchema,
+  );
+  const reportDatePattern = /^\d{4}-\d{2}-\d{2}$/;
+  const operationsReportQueryOpenApi = z.object({
+    dateFrom: z.string().regex(reportDatePattern).openapi({
+      description: "Inclusive start date (YYYY-MM-DD) in Asia/Ho_Chi_Minh local showtime time.",
+      example: "2026-12-01",
+    }),
+    dateTo: z.string().regex(reportDatePattern).openapi({
+      description: "Inclusive end date (YYYY-MM-DD) in Asia/Ho_Chi_Minh local showtime time.",
+      example: "2026-12-20",
+    }),
+    movieId: z.uuid().optional().openapi({
+      description: "Optional movie UUID filter (active or archived).",
+    }),
+    cinemaId: z.uuid().optional().openapi({
+      description:
+        "Optional cinema cluster UUID filter. Managers omitting cinemaId or supplying their assigned cluster succeed; foreign cinemaId returns 404 RESOURCE_NOT_FOUND (BR-92, AVS-07).",
+    }),
+    groupBy: z
+      .enum(["movie", "cinema", "date", "cinema_movie"])
+      .optional()
+      .openapi({
+        description: "Breakdown grouping dimension (default: movie).",
+        example: "movie",
+      }),
+    page: z.number().int().min(1).optional().openapi({
+      description: "1-based breakdown page index (default: 1).",
+      example: 1,
+    }),
+    pageSize: z.number().int().min(1).max(100).optional().openapi({
+      description: "Breakdown page size (default: 20, max: 100).",
+      example: 20,
+    }),
+  });
+  const operationsReportOptionsQueryOpenApi = z.object({
+    page: z.number().int().min(1).optional().openapi({
+      description: "1-based page index applied to both option lists (default: 1).",
+      example: 1,
+    }),
+    pageSize: z.number().int().min(1).max(100).optional().openapi({
+      description: "Maximum items per option list (default: 20, max: 100).",
+      example: 20,
+    }),
+    cinemaId: z.uuid().optional().openapi({
+      description:
+        "Optional cinema cluster UUID scope verification. Manager foreign cinemaId returns 404 RESOURCE_NOT_FOUND.",
+    }),
+    q: z.string().min(1).max(100).optional().openapi({
+      description: "Optional case-insensitive substring filter for movie titles.",
+    }),
+  });
+  const reportExample = {
+    filters: {
+      dateFrom: "2026-12-01",
+      dateTo: "2026-12-20",
+      timezone: "Asia/Ho_Chi_Minh",
+      movieId: null,
+      cinemaId: "11111111-1111-4111-8111-111111111111",
+      groupBy: "movie",
+    },
+    scope: {
+      role: "manager",
+      isSystemWide: false,
+      cinema: {
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "Cinema Quận 1",
+        status: "active",
+      },
+    },
+    totals: {
+      showtimeCount: 2,
+      grossRevenueVnd: 300000,
+      completedRefundsVnd: 100000,
+      pendingRefundsVnd: 0,
+      netRevenueVnd: 200000,
+      netTicketsSold: 1,
+      bookedPhysicalSeats: 2,
+      sellablePhysicalSeats: 30,
+      occupancyPercent: 6.67,
+    },
+    breakdown: {
+      items: [
+        {
+          key: "cccc1111-1111-4111-8111-111111111111",
+          label: "Dòng Sông Ký Ức",
+          date: null,
+          movie: {
+            id: "cccc1111-1111-4111-8111-111111111111",
+            title: "Dòng Sông Ký Ức",
+            status: "active",
+          },
+          cinema: null,
+          showtimeCount: 2,
+          grossRevenueVnd: 300000,
+          completedRefundsVnd: 100000,
+          pendingRefundsVnd: 0,
+          netRevenueVnd: 200000,
+          netTicketsSold: 1,
+          bookedPhysicalSeats: 2,
+          sellablePhysicalSeats: 30,
+          occupancyPercent: 6.67,
+        },
+      ],
+      page: 1,
+      pageSize: 20,
+      totalItems: 1,
+    },
+  };
+  const reportOptionsExample = {
+    scope: {
+      role: "manager",
+      isSystemWide: false,
+      cinema: {
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "Cinema Quận 1",
+        status: "active",
+      },
+    },
+    cinemas: {
+      items: [
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          name: "Cinema Quận 1",
+          status: "active",
+        },
+      ],
+      page: 1,
+      pageSize: 20,
+      totalItems: 1,
+    },
+    movies: {
+      items: [
+        {
+          id: "cccc1111-1111-4111-8111-111111111111",
+          title: "Dòng Sông Ký Ức",
+          status: "active",
+        },
+      ],
+      page: 1,
+      pageSize: 20,
+      totalItems: 1,
+    },
+  };
+  const reportError = (/** @type {string} */ description, headers = noStoreHeaders) => ({ ...jsonError(description), headers });
+  const reportCommonErrors = {
+    401: reportError("Missing, expired, invalid, or revoked credentials."),
+    403: reportError("Manager or Admin role required (Customer and Staff denied)."),
+    404: reportError("Cinema cluster not found or outside Manager assigned scope (BR-92, AVS-07)."),
+    422: reportError("Invalid report filters, malformed/reversed calendar dates, unknown query keys, or pagination bounds."),
+    429: reportError("Global IP rate limit exceeded.", noStoreHeaders.extend({
+      "Retry-After": z.number().int().min(1),
+    })),
+    500: reportError("Unexpected internal server error."),
+  };
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/operations/reports",
+    operationId: "getOperationsBusinessReport",
+    tags: ["Business reports"],
+    summary: "Get scoped business reports and statistics (OPS-12)",
+    description:
+      "Aggregates gross/net VND revenue, completed and pending cancellation refunds, net tickets sold (1 Couple = 1 ticket), and weighted physical-seat occupancy (1 Couple = 2 physical seats) in Asia/Ho_Chi_Minh local showtime date boundaries across on_sale, started, and completed showtimes (BR-94..BR-97, BR-106).",
+    security: [{ [bearerAuth.name]: [] }],
+    request: { query: operationsReportQueryOpenApi },
+    responses: {
+      200: {
+        description: "Consistent business report snapshot with totals and paginated breakdown.",
+        headers: noStoreHeaders,
+        content: {
+          "application/json": {
+            schema: OperationsReportResponse,
+            example: reportExample,
+          },
+        },
+      },
+      ...reportCommonErrors,
+    },
+  });
+  registry.registerPath({
+    method: "get",
+    path: "/api/v1/operations/reports/options",
+    operationId: "getOperationsReportOptions",
+    tags: ["Business reports"],
+    summary: "List scoped filter options for business reports (OPS-13)",
+    description:
+      "Returns the caller's authorized cinema scope, paginated cinema clusters and movies using the same page and pageSize with separate totals. Cinema clusters are scoped (restricted strictly to the assigned cluster for Manager), and movies with qualifying showtimes in that cluster for Manager (or filtered cluster / full catalog for Admin), retaining archived historical records (BR-92, BR-106).",
+    security: [{ [bearerAuth.name]: [] }],
+    request: { query: operationsReportOptionsQueryOpenApi },
+    responses: {
+      200: {
+        description: "Scoped cinema cluster and movie filter options.",
+        headers: noStoreHeaders,
+        content: {
+          "application/json": {
+            schema: OperationsReportOptionsResponse,
+            example: reportOptionsExample,
+          },
+        },
+      },
+      ...reportCommonErrors,
+    },
+  });
   const generator = new OpenApiGeneratorV31(registry.definitions);
   const document = generator.generateDocument({
     openapi: "3.1.0",
@@ -3049,6 +3262,10 @@ export function buildCoreOpenApiDocument() {
       {
         name: "Operations",
         description: "Service health and readiness endpoints.",
+      },
+      {
+        name: "Business reports",
+        description: "Manager-scoped and Admin system-wide revenue, ticket sales, and physical-seat occupancy reports (OPS-12, OPS-13).",
       },
       {
         name: "Showtime operations",

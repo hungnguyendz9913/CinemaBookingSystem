@@ -22,6 +22,7 @@ import { createBookingLookupRouter } from "./routes/booking-lookup.js";
 import { createCheckInRouter } from "./routes/check-in.js";
 import { createOperationalBookingsRouter } from "./routes/operational-bookings.js";
 import { createHealthRouter } from "./routes/health.js";
+import { createOperationsReportsRouter } from "./routes/operations-reports.js";
 import { createPaymentEventRouter } from "./routes/payment-events.js";
 import { createPublicDiscoveryRouter } from "./routes/public-discovery.js";
 import { createPublicShareRouter } from "./routes/public-share.js";
@@ -119,7 +120,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
     }),
   );
   app.use(cookieParser());
-  app.use(["/api/v1/auth", "/api/v1/account", "/api/v1/booking-lookup", "/api/v1/bookings/:bookingId/detail", "/api/v1/bookings/:bookingId/cancel"], (_req, res, next) => {
+  app.use(["/api/v1/auth", "/api/v1/account", "/api/v1/operations/reports", "/api/v1/booking-lookup", "/api/v1/bookings/:bookingId/detail", "/api/v1/bookings/:bookingId/cancel"], (_req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     next();
   });
@@ -161,6 +162,7 @@ export function createApp({ config, db, logger, extraRoutes, resolveSeatPrices, 
     (config.NOTIFICATION_SERVICE_URL && config.NOTIFICATION_S2S_API_KEY
       ? createNotificationClient(config)
       : undefined);
+  app.use("/api/v1/operations/reports", createOperationsReportsRouter({ db, authenticate }));
   app.use(createAccountRouter({ db, config, rateLimiters, authenticate }));
   app.use(createBookingLookupRouter({ db, config, rateLimiters, authenticate, notificationClient: notification, logger }));
   app.use(createOperationalBookingsRouter({ db, authenticate }));
