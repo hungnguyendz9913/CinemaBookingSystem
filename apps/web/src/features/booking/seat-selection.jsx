@@ -1,7 +1,7 @@
 import { useBookingDraft } from "./use-booking-draft.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { createsIsolatedSeat, ROLES } from "@cinema-booking-system/shared";
+import { countPhysicalSeats, createsIsolatedSeat, MAX_PHYSICAL_SEATS_PER_BOOKING, ROLES } from "@cinema-booking-system/shared";
 import { Alert } from "../../components/ui/alert.jsx";
 import { ApiErrorFeedback } from "../../components/ui/api-error-feedback.jsx";
 import { Button } from "../../components/ui/button.jsx";
@@ -18,7 +18,7 @@ const vnd = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" 
 const modes = { live: "Đang đồng bộ trực tiếp", polling: "Đang cập nhật định kỳ", stale: "Đang xác minh lại tình trạng ghế", loading: "Đang tải sơ đồ ghế" };
 const messages = {
   SEAT_UNAVAILABLE: "Ghế vừa được người khác giữ. Vui lòng chọn lại.",
-  INVALID_SEAT_SELECTION: "Lựa chọn không hợp lệ. Hãy chọn trọn ghế đôi và tránh để lại ghế lẻ.",
+  INVALID_SEAT_SELECTION: `Lựa chọn không hợp lệ. Hãy chọn trọn ghế đôi, không quá ${MAX_PHYSICAL_SEATS_PER_BOOKING} ghế và tránh để lại ghế lẻ.`,
   BOOKING_VERSION_CONFLICT: "Đặt chỗ đã thay đổi. Vui lòng kiểm tra lại ghế đang giữ.",
   HOLD_EXPIRED: "Đã hết thời gian giữ ghế. Vui lòng chọn lại.",
   SHOWTIME_CLOSED: "Suất chiếu đã ngừng nhận đặt chỗ.",
@@ -182,8 +182,11 @@ function SeatSelection({ showtimeId, auth }) {
   const unchanged = heldIds.length > 0 && heldIds.length === finalIds.length && heldIds.every((id) => finalIds.includes(id));
   const isolation = finalIds.length > 0 && !unchanged && createsIsolatedSeat(units, finalIds, heldIds);
 
+  const seatCount = countPhysicalSeats(units, finalIds);
+  const overLimit = !unchanged && seatCount > MAX_PHYSICAL_SEATS_PER_BOOKING;
+
   async function submit(retry = null) {
-    if (busy || (!retry && (!fresh || !bookable || isolation || !finalIds.length || hold?.locked))) return;
+    if (busy || (!retry && (!fresh || !bookable || isolation || overLimit || !finalIds.length || hold?.locked))) return;
     if (unchanged && !retry) {
       navigate(`/checkout/${encodeURIComponent(hold.bookingId)}/concessions`, { state: { showtimeId } });
       return;
@@ -254,16 +257,18 @@ function SeatSelection({ showtimeId, auth }) {
       <Card className="space-y-4" aria-labelledby="seat-summary-heading">
         <h2 id="seat-summary-heading" className="text-lg font-semibold">Ghế đã chọn</h2>
         <p>{labels.length ? labels.join(", ") : "Chưa chọn ghế"}</p>
+        {seatCount > 0 && <p className="text-sm text-muted-foreground">Đã chọn {`${seatCount}/${MAX_PHYSICAL_SEATS_PER_BOOKING}`} ghế</p>}
         {remaining > 0 && <dl><dt>Thời gian giữ ghế</dt><dd className="font-semibold tabular-nums">{seconds}</dd></dl>}
         {hold?.locked ? <p className="text-sm">{messages.CHECKOUT_LOCKED}</p>
           : snapshot.pricingStatus !== "resolved" ? <p className="text-sm">Chưa có giá tham khảo cho suất chiếu này.</p>
           : labels.length > 0 && price != null && <p>Giá ghế tham khảo <strong>{vnd.format(price)}</strong></p>}
+        {overLimit && <Alert variant="warning">Mỗi đặt chỗ được giữ tối đa {MAX_PHYSICAL_SEATS_PER_BOOKING} ghế. Ghế đôi được tính là 2 ghế.</Alert>}
         {isolation && <Alert variant="info">Lựa chọn này để lại ghế lẻ trong dãy.</Alert>}
         {hold?.locked ? <Button className="w-full" disabled={!fresh || !bookable || !remaining || busy}
           onClick={() => navigate(`/checkout/${encodeURIComponent(hold.bookingId)}/review`)}>
           Quay lại xem đặt chỗ
         </Button> : <Button className="w-full" loading={busy} loadingLabel="Đang giữ ghế…"
-          disabled={!fresh || !bookable || !finalIds.length || isolation} onClick={() => submit()}>
+          disabled={!fresh || !bookable || !finalIds.length || isolation || overLimit} onClick={() => submit()}>
           {unchanged ? "Tiếp tục" : remaining > 0 ? "Cập nhật ghế" : "Giữ ghế"}
         </Button>}
         {retryIntent && !hold?.locked && <Button variant="outline" onClick={() => submit(retryIntent)}>Kiểm tra lại yêu cầu giữ ghế</Button>}

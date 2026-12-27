@@ -858,7 +858,7 @@ accepted the submission. Ticket validity follows the booking state.
 | ID | Operation | Access and request | Success response | Validation and example |
 | --- | --- | --- | --- | --- |
 | `BKG-01` | `GET /showtimes/{showtimeId}/seats` | Public snapshot. `checkout?: boolean` requests Guest browser bootstrap if the viewer is a Guest. | `200 SeatSnapshot` | The snapshot is advisory and never creates a hold. Example `?checkout=true` returns seats plus a Guest cookie if needed. |
-| `BKG-02` | `POST /showtimes/{showtimeId}/holds` | Guest checkout session or Customer. `HoldRequest`, **Key** | `201 Hold` for creation, `200 Hold` for successful replacement | Example `{unitIds:["<unit-id>"]}` creates a booking/hold. Supplying the owned `bookingId` changes its requested final selection. Return `409` for conflict or expiry, `422` for invalid units or isolation, `429` at the hold limit. |
+| `BKG-02` | `POST /showtimes/{showtimeId}/holds` | Guest checkout session or Customer. `HoldRequest`, **Key** | `201 Hold` for creation, `200 Hold` for successful replacement | Example `{unitIds:["<unit-id>"]}` creates a booking/hold. Supplying the owned `bookingId` changes its requested final selection. Return `409` for conflict or expiry, `422` for invalid units, isolation or more than 8 physical seats, `429` at the active-hold quota. |
 | `BKG-03` | `GET /bookings/{bookingId}/concession-options` | Customer owner or matching checkout grant. Page/search. | `200 Page<ConcessionOption>` | Return active combos sorted by name. Example `?pageSize=20` returns an empty page when concessions are unavailable. |
 | `BKG-04` | `GET /bookings/{bookingId}` | Customer owner or matching checkout grant | `200 Booking` | Read-only view of current eligibility, totals and result. When a selected combo becomes inactive, include its ID in `unavailableComboIds` while the checkout is editable. A stale or foreign grant never reveals data. |
 | `BKG-05` | `PATCH /bookings/{bookingId}/checkout` | Customer owner or matching checkout grant. `CheckoutPatch` | `200 Booking` | Example `{expectedVersion:"b2",concessions:[]}` removes all optional combos. When concessions are supplied, they replace the previous selection. Reprice on accepted edits. Reject an archived combo, expiry or a locked booking. |
@@ -906,6 +906,12 @@ allowlisted summary and then use the separate booking-code/OTP flow
 cancellation rights. [Guest reload and recovery](user-flows.md#14-cross-check-against-screen-specification-and-ui-states) ·
 [OWASP browser session controls](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#cookies)
 
+One booking holds at most **8 physical seats**, for Guests and Customers alike.
+A Couple unit counts as two. Core counts seats from its own locked inventory
+on creation and replacement and returns `422 INVALID_SEAT_SELECTION` above
+the limit. This is separate from the active-hold quota, which counts holds.
+[BR-112](business-rules.md)
+
 To replace a hold, send its `bookingId`, `expectedVersion` and the full
 final selection to `BKG-02`. Core rechecks ownership, availability, sale
 eligibility and server time. The change is atomic. A failed replacement
@@ -920,7 +926,7 @@ the original deadline. At expiry the hold is invalid. On conflict, read
 | Situation | Contract behavior |
 | --- | --- |
 | Concurrent seat claim, insufficient hold, expired hold or sale cutoff | Return `409` at the mutation. The client re-reads the seat snapshot and authorized booking. At equality with expiry or scheduled start, reject the operation. |
-| Half a Couple or newly isolated seat | Return `422` with safe field details. Couple units hold two physical seats atomically and issue one QR when confirmed. |
+| Half a Couple, newly isolated seat or more than 8 physical seats | Return `422` with safe field details. Couple units hold two physical seats atomically and issue one QR when confirmed. |
 | Missing or ambiguous price tables | Block the checkout confirmation with `409`. Return `pricing_unavailable` or `pricing_conflict` in the authorized booking view. |
 | Combo archived before lock | Return `409` on the stale write or lock, identify the unavailable selection in `BKG-04`, and return the customer to concessions. Recalculate the quote and require confirmation. A completed lock keeps its original contents. |
 | Quote changed since review | Return `409`. Fetch the new quote and confirm its new `reviewVersion`. |
@@ -2309,7 +2315,7 @@ Set-Cookie: guest_checkout=<opaque guest session>; Max-Age=600; Path=/api/v1; Se
 
 #### BKG-02 — `POST /showtimes/{showtimeId}/holds`
 
-**Headers** Customer or Guest + key. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope. `409 HOLD_EXPIRED` or `SHOWTIME_CLOSED` when checkout is no longer eligible. `409 SEAT_UNAVAILABLE` for a lost seat claim. `409 CHECKOUT_LOCKED` on post-lock replacement. `422 INVALID_SEAT_SELECTION` for invalid units, incomplete pairs or isolation. `429 RATE_LIMIT_EXCEEDED` for hold quotas. `409 IDEMPOTENCY_CONFLICT` for a changed replay. `422 VALIDATION_ERROR` for missing replacement fields, empty or duplicate units. `409 BOOKING_VERSION_CONFLICT` for a stale booking version.
+**Headers** Customer or Guest + key. **Applicable errors** `404 RESOURCE_NOT_FOUND` when a record is missing or outside the authorized scope. `409 HOLD_EXPIRED` or `SHOWTIME_CLOSED` when checkout is no longer eligible. `409 SEAT_UNAVAILABLE` for a lost seat claim. `409 CHECKOUT_LOCKED` on post-lock replacement. `422 INVALID_SEAT_SELECTION` for invalid units, incomplete pairs, isolation or more than 8 physical seats. `429 RATE_LIMIT_EXCEEDED` for hold quotas. `409 IDEMPOTENCY_CONFLICT` for a changed replay. `422 VALIDATION_ERROR` for missing replacement fields, empty or duplicate units. `409 BOOKING_VERSION_CONFLICT` for a stale booking version.
 
 ```http
 POST /api/v1/showtimes/00000000-0000-4000-8000-000000000005/holds HTTP/1.1

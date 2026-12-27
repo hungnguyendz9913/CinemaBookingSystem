@@ -9578,7 +9578,7 @@ paths:
       tags:
         - "Seat reservations"
       summary: "Create or atomically replace a seat hold (BKG-02)"
-      description: "Creation takes unique unitIds. Replacement also requires an owned bookingId and expectedVersion. A replacement preserves the original expiry. Cookie-authenticated requests require an allowed Origin."
+      description: "Creation takes unique unitIds. A booking holds at most 8 physical seats, counting a Couple unit as two. Replacement also requires an owned bookingId and expectedVersion. A replacement preserves the original expiry. Cookie-authenticated requests require an allowed Origin."
       security:
         - BearerAuth: []
         - GuestCheckout: []
@@ -9685,7 +9685,7 @@ paths:
               schema:
                 "$ref": "#/components/schemas/ErrorEnvelope"
         422:
-          description: "Invalid request, units, or isolated-seat selection."
+          description: "Invalid request, units, isolated-seat selection, or more than 8 physical seats."
           content:
             "application/json":
               schema:

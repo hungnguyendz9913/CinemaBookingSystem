@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createsIsolatedSeat, ERROR_CODES } from "@cinema-booking-system/shared";
+import { countPhysicalSeats, createsIsolatedSeat, ERROR_CODES, MAX_PHYSICAL_SEATS_PER_BOOKING } from "@cinema-booking-system/shared";
 import { AppError } from "../errors/app-error.js";
 import { notFoundError, unauthorizedError } from "../errors/auth-errors.js";
 import { liveGuestSession, requireGuestGrant } from "../services/guest-checkout.js";
@@ -110,6 +110,10 @@ export async function reserveSeats(db, { showtimeId, actor, ipHash, limits, key,
     const requested = unitIds.map((id) => byUnitId.get(id));
     if (requested.some((unit) => !unit)) {
       throw holdError(ERROR_CODES.INVALID_SEAT_SELECTION, "Select complete units from this showtime", 422);
+    }
+    if (countPhysicalSeats(units, unitIds) > MAX_PHYSICAL_SEATS_PER_BOOKING) {
+      throw holdError(ERROR_CODES.INVALID_SEAT_SELECTION,
+        `A booking can hold at most ${MAX_PHYSICAL_SEATS_PER_BOOKING} physical seats`, 422);
     }
     if (requested.some((unit) => unit.status !== "available" && !ownedIds.has(unit.unitId))) {
       throw holdError(ERROR_CODES.SEAT_UNAVAILABLE, "One or more selected units are unavailable");

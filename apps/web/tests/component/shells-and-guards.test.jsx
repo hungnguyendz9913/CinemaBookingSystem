@@ -4082,6 +4082,31 @@ describe("SCR-BKG-01 seat selection", () => {
     expect(await screen.findByRole("heading", { name: "Chọn combo bắp nước (Tùy chọn)" })).toBeInTheDocument();
   });
 
+  it("limits a hold to eight physical seats and counts a Couple as two", async () => {
+    const seat = (name, gridX, gridY, seatType = "regular") => ({ ...snapshot.units[0].slots[0], label: name,
+      rowLabel: name[0], seatNumber: gridX + 1, segmentOrder: gridX, gridX, gridY, seatType,
+      coupleGroup: seatType === "couple" ? "B-couple" : null });
+    const units = [
+      ...Array.from({ length: 10 }, (_, x) => ({ unitId: `a${x}`, seatType: "regular", status: "available", slots: [seat(`A${x + 1}`, x, 0)] })),
+      { unitId: "pair", seatType: "couple", status: "available", slots: [seat("B1", 0, 1, "couple"), seat("B2", 1, 1, "couple")] },
+    ];
+    const requestAuthorized = vi.fn().mockResolvedValue({ ...snapshot, units });
+    renderApp({ initialEntries: [seatPath], initialAuthState: authedState(DEMO_USERS.customer), authApi: { requestAuthorized } });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /^B1 \/ B2,/ }));
+    for (let number = 1; number <= 6; number++) await user.click(screen.getByRole("button", { name: new RegExp(`^A${number},`) }));
+    const submit = screen.getByRole("button", { name: "Giữ ghế" });
+    expect(screen.getByText("Đã chọn 8/8 ghế")).toBeVisible();
+    expect(submit).toBeEnabled();
+    const ninth = screen.getByRole("button", { name: /^A7,/ });
+    await user.click(ninth);
+    expect(screen.getByText(/tối đa 8 ghế/i)).toBeVisible();
+    expect(submit).toBeDisabled();
+    await user.click(ninth);
+    expect(screen.queryByText(/tối đa 8 ghế/i)).toBeNull();
+    expect(submit).toBeEnabled();
+  });
+
   it("refreshes conflicts and never displays ownership inferred from a public held flag", async () => {
     const requestAuthorized = vi.fn()
       .mockResolvedValueOnce(snapshot)
