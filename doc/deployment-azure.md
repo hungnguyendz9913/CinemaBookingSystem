@@ -145,6 +145,30 @@ ARCHIVE` there. Verify schema, owners and sample records in that isolated
 instance. An in-place restore requires a separate operator decision about
 downtime and transactions written after the snapshot.
 
+## Verify Core documentation
+
+The Azure targets are [Swagger UI](https://cinema-hcmus-project.malaysiawest.cloudapp.azure.com/docs) and
+[OpenAPI JSON](https://cinema-hcmus-project.malaysiawest.cloudapp.azure.com/openapi.json).
+Issue #95 is pending deployment and public verification. Before updating,
+record the running SHA and inspect the active Caddy site, Web Nginx routes
+and published ports. Confirm that the HTTPS proxy preserves the path and
+host for Web or Core, including the entire `/docs/` subtree and exact
+`/openapi.json`. Keep internal services and databases private.
+
+After deploying the reviewed SHA, run this read-only check from the repository
+root on a workstation with project dependencies and Playwright Chromium installed.
+
+```sh
+BASE_URL=https://cinema-hcmus-project.malaysiawest.cloudapp.azure.com pnpm --dir e2e exec playwright test tests/swagger.spec.js
+```
+
+For a local stack, use `BASE_URL=http://localhost:3000`. The check accepts
+a redirect from `/docs` to `/docs/`, verifies Swagger markup, CSS, JavaScript
+and OpenAPI 3.1 JSON, and executes `GET /api/v1/movies` (PUB-01) through
+**Try it out** on the same origin. A 200 SPA response for docs fails the check.
+Record the deployed SHA, date, URLs and sanitized results here and in the README
+after completing the checks below.
+
 ## Verify an Azure update
 
 Capture sanitized evidence during the approved maintenance window:
