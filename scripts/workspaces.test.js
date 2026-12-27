@@ -388,3 +388,15 @@ test("Payment runs in development locally and requires the result relay in produ
   for (const key of ["PAYMENT_EVENTS_API_KEY_HASH", "PAYMENT_EVENTS_PUBLIC_KEY", "PAYMENT_WEBHOOK_HMAC_SECRET"])
     expect(prod.core.environment[key]).toBe(`\${${key}:?Required}`);
 });
+
+test("CI runs benchmark tooling tests on every change", () => {
+  const step = jobs.verify.steps.find((step) => step.run === "pnpm run test:performance");
+  expect(step).toBeDefined();
+  expect(step.if).toBeUndefined();
+  expect(JSON.parse(readFileSync("package.json", "utf8")).scripts["test:performance"]).toBe("vitest run tests/performance");
+});
+
+test("Core OpenAPI check compares generated YAML before the Redocly lint", () => {
+  const { scripts } = JSON.parse(readFileSync("services/core/package.json", "utf8"));
+  expect(scripts["check:openapi"]).toBe("node src/openapi/generate.js --check && redocly lint openapi.yaml");
+});

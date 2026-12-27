@@ -13,7 +13,7 @@ $origin = 'http://localhost:3000'
 $api = 'http://127.0.0.1:3000/api/v1'
 ```
 
-Use a seeded active cinema and published movie. The reference catalogue uses **Cinema Quận 1** and **Dòng Sông Ký Ức**. Some demo showtimes already have on-sale status but have no materialized seat snapshot. For a repeatable 80-unit fixture in this isolated development stack, publish an eight-row, ten-seat regular layout and use the open-sales operation to initialize the snapshot. The setup requires the local seeded Admin account. The actual benchmark uses public APIs without Admin credentials.
+Use a seeded active cinema and published movie. The reference catalogue uses **Cinema Quận 1** and **Dòng Sông Ký Ức**. Demo showtimes have only a small seat map. For a repeatable 80-unit fixture in this isolated development stack, publish an eight-row, ten-seat regular layout and use the open-sales operation to initialize the snapshot. The setup requires the local seeded Admin account. The actual benchmark uses public APIs without Admin credentials.
 
 ```powershell
 $credential = Get-Credential -UserName 'admin@cinema.local' -Message 'Local Compose Admin'

@@ -314,6 +314,7 @@ export function buildDemoShowtimes(now, createdBy, versionByRoomId) {
 /**
  * Idempotent venue & showtime demo seed (`P-04`, OPS-04).
  * Seeds rooms, seat maps, current versions, sample seats, and showtimes only when DEMO_SEED_ENABLED=true outside production.
+ * Existing clusters and rooms keep administrator edits.
  * @param {import("knex").Knex} knex
  */
 export async function seed(knex) {
@@ -353,12 +354,12 @@ export async function seed(knex) {
   await knex("cinema_clusters")
     .insert(DEMO_ARCHIVED_CLUSTER)
     .onConflict("id")
-    .merge(["name", "location", "is_active"]);
+    .ignore();
 
   await knex("screening_rooms")
     .insert([...DEMO_SCREENING_ROOMS])
     .onConflict("id")
-    .merge(["cinema_cluster_id", "name", "is_active"]);
+    .ignore();
 
   const roomIds = DEMO_SCREENING_ROOMS.map((room) => room.id);
 
