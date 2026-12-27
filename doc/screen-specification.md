@@ -638,7 +638,10 @@ BR-38–BR-42 and BR-75–BR-76/93.
 **Purpose:** Inspect a booking. Admin may cancel an eligible whole booking.
 
 **Displayed information:** Authorized booking, showtime, seats/combos, locked
-amount, ticket/admission facts and separate refund status.
+amount, ticket/admission facts and separate refund status. Show the recorded
+check-in time beside the ticket status in the cinema business timezone when
+`OPS-08` supplies `checkedInAt` (#97 R3, API Design §5.6). Tickets with a null
+timestamp show their status without an admission time.
 
 **Actions and validation.** Manager can refresh or navigate to the related
 showtime. For an eligible booking, Admin can select `Hủy toàn bộ đặt chỗ`.
