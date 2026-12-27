@@ -7,7 +7,7 @@ import { createLogger } from "./config/logger.js";
 import { createDb } from "./db/knex.js";
 import { createOutboxWorker } from "./workers/outbox-worker.js";
 import { createProofCleanupWorker } from "./workers/proof-cleanup-worker.js";
-import { createCompensationDispatcher, createPaymentWorker } from "./workers/payment-worker.js";
+import { createCompensationDispatcher, createPaymentReconciliationWorker, createPaymentWorker } from "./workers/payment-worker.js";
 import { createPasswordManagementService } from "./services/password-management-service.js";
 import { createPaymentClient } from "./services/payment-client.js";
 import { createTicketIntentWriter } from "./services/ticket-issuance.js";
@@ -66,8 +66,10 @@ export function startServer(rawEnv = process.env) {
     ? createPaymentClient(config) : undefined;
   const paymentWorker = paymentClient && createPaymentWorker({ db, logger, client: paymentClient, writeTicketIntent });
   const compensationDispatcher = paymentClient && createCompensationDispatcher({ db, logger, client: paymentClient });
+  const paymentReconciliationWorker = paymentClient && createPaymentReconciliationWorker({ db, logger, client: paymentClient, writeTicketIntent });
   paymentWorker?.start();
   compensationDispatcher?.start();
+  paymentReconciliationWorker?.start();
   const stopEmailCleanup = startEmailChangeCleanup({ db, logger });
   const stopSeatExpiryWorker = startSeatExpiryWorker({ db, logger });
 
@@ -92,6 +94,7 @@ export function startServer(rawEnv = process.env) {
       await stopEmailCleanup();
       await paymentWorker?.stop();
       await compensationDispatcher?.stop();
+      await paymentReconciliationWorker?.stop();
       await db.destroy();
       process.exit(0);
     });

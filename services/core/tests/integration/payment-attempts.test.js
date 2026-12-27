@@ -291,8 +291,12 @@ it("keeps one attempt and one intent across concurrent submissions and replay", 
     aggregate_id: row.id,
     target_service: "payment",
   });
-  expect(jobs).toHaveLength(1);
-  expect(jobs[0].payload).toMatchObject({
+  expect(jobs.map(({ event_type }) => event_type).sort()).toEqual([
+    "payment_attempt.reconciliation_required", "payment_attempt.requested",
+  ]);
+  expect(jobs.find(({ event_type }) => event_type === "payment_attempt.reconciliation_required").payload)
+    .toEqual({ originalOperationId: row.operation_id });
+  expect(jobs.find(({ event_type }) => event_type === "payment_attempt.requested").payload).toMatchObject({
     operationId: row.operation_id,
     bookingId: owner.id,
     expiresAt: owner.expiresAt.toISOString(),
@@ -419,7 +423,7 @@ async function relayFixture(options = {}) {
     .send(mode)
     .expect(202);
   const job = await db("core_outbox_events")
-    .where({ aggregate_id: attempt.id })
+    .where({ aggregate_id: attempt.id, event_type: "payment_attempt.requested" })
     .first();
   return { owner, attempt, job };
 }
@@ -1056,4 +1060,179 @@ it("shows the latest attempt on checkout reload and permits retry after verified
         .expect(200)
     ).body.status,
   ).toBe("failed");
+});
+
+it("reconciles an acknowledged pending payment in the background without a status read or webhook", async () => {
+  const { owner, job, attempt } = await relayFixture();
+  const workers = await import("../../src/workers/payment-worker.js");
+  const paymentId = randomUUID();
+  const evidence = { ...job.payload, paymentId, redirectUrl: null };
+  const submit = vi.fn().mockResolvedValue({ kind: "found", value: {
+    ...evidence, status: "pending", amountCollectedVnd: null, evidenceSource: null,
+  } });
+  const lookup = vi.fn().mockResolvedValue({ kind: "found", value: {
+    ...evidence, status: "succeeded", amountCollectedVnd: 90000, evidenceSource: "simulated",
+  } });
+  const deps = { db, logger, client: { lookup, submit, lookupCompensation: vi.fn() }, writeTicketIntent: ticketWriterFixture };
+  const sender = workers.createPaymentWorker(deps);
+  await sender.processNext();
+  expect(await db("core_outbox_events").where({ id: job.id }).first("status")).toEqual({ status: "delivered" });
+  expect(await db("booking_payments").where({ id: attempt.id }).first("attempt_status"))
+    .toEqual({ attempt_status: "pending" });
+
+  await workers.createPaymentReconciliationWorker(deps).processNext();
+
+  expect(await db("bookings").where({ id: owner.id }).first("status", "confirming_payment_id"))
+    .toEqual({ status: "confirmed", confirming_payment_id: paymentId });
+  expect(await db("test_payment_tickets").where({ booking_id: owner.id })).toHaveLength(1);
+  expect(await db("core_outbox_events").where({ aggregate_id: owner.id, event_type: "ticket_e_tickets" }))
+    .toHaveLength(1);
+  expect(lookup).toHaveBeenCalledExactlyOnceWith(job.operation_id, job.request_id);
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it("completes a late unused-charge reversal through lookups while preserving a reassigned seat", async () => {
+  const { owner, job, attempt } = await relayFixture();
+  const workers = await import("../../src/workers/payment-worker.js");
+  const paymentId = randomUUID();
+  const base = { ...job.payload, paymentId, redirectUrl: null };
+  const submit = vi.fn().mockResolvedValue({ kind: "found", value: {
+    ...base, status: "pending", amountCollectedVnd: null, evidenceSource: null,
+  } });
+  const lookup = vi.fn().mockResolvedValue({ kind: "found", value: {
+    ...base, status: "succeeded", amountCollectedVnd: 90000, evidenceSource: "simulated",
+  } });
+  const submitCompensation = vi.fn().mockImplementation(async (command) => ({
+    kind: "found", value: { ...command, status: "required", completedAt: null },
+  }));
+  const completedAt = new Date().toISOString();
+  const lookupCompensation = vi.fn().mockImplementation(async () => {
+    const obligation = await reversalJobs(owner.id).first();
+    return { kind: "found", value: { ...obligation.payload, status: "completed", completedAt } };
+  });
+  const deps = { db, logger, client: { lookup, submit, submitCompensation, lookupCompensation },
+    writeTicketIntent: ticketWriterFixture };
+  const sender = workers.createPaymentWorker(deps);
+  await sender.processNext();
+  await db("seat_reservations").where({ id: owner.hold }).update({ expires_at: new Date() });
+  await reapExpiredHolds(db);
+  const replacement = randomUUID();
+  const newHold = randomUUID();
+  await db("bookings").insert({ id: replacement, showtime_id: owner.showtime, user_id: user.id,
+    booking_code: randomUUID().replaceAll("-", "") });
+  await db("seat_reservations").insert({ id: newHold, booking_id: replacement,
+    showtime_id: owner.showtime, expires_at: new Date(Date.now() + 600_000) });
+  await db("showtime_seats").where({ id: owner.inventory }).update({ status: "held", active_reservation_id: newHold });
+  const reconciler = workers.createPaymentReconciliationWorker(deps);
+  await reconciler.processNext();
+  const reversals = await reversalJobs(owner.id);
+  expect(reversals).toHaveLength(1);
+  expect(reversals[0].payload).toMatchObject({ kind: "reversal", reason: "late_payment", paymentId, amountVnd: 90000 });
+  await workers.createCompensationDispatcher(deps).processNext();
+  expect(await db("booking_payments").where({ id: attempt.id }).first("compensation_status"))
+    .toEqual({ compensation_status: "required" });
+
+  await reconciler.processNext();
+  expect(await db("booking_payments").where({ id: attempt.id }).first())
+    .toMatchObject({ compensation_status: "completed", compensation_completed_at: new Date(completedAt) });
+  expect(await db("showtime_seats").where({ id: owner.inventory }).first())
+    .toMatchObject({ status: "held", active_reservation_id: newHold });
+  expect(await db("test_payment_tickets").where({ booking_id: owner.id })).toHaveLength(0);
+  expect(await db("core_outbox_events").where({ aggregate_id: owner.id, event_type: "ticket_e_tickets" }))
+    .toHaveLength(0);
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submitCompensation).toHaveBeenCalledTimes(1);
+});
+
+it("keeps unknown results unresolved with a durable lookup budget across restarts", async () => {
+  const { owner, job, attempt } = await relayFixture();
+  const workers = await import("../../src/workers/payment-worker.js");
+  const lookup = vi.fn().mockResolvedValue({ kind: "missing" })
+    .mockResolvedValueOnce({ kind: "retry", code: "peer_timeout" });
+  const submit = vi.fn().mockResolvedValue({ kind: "found", value: {
+    ...job.payload, paymentId: randomUUID(), status: "pending", evidenceSource: null,
+    amountCollectedVnd: null, redirectUrl: null,
+  } });
+  const deps = { db, logger, client: { submit, lookup, lookupCompensation: vi.fn() } };
+  const sender = workers.createPaymentWorker(deps);
+  await sender.processNext();
+  const scope = () => db("core_outbox_events").where({ aggregate_id: attempt.id,
+    event_type: "payment_attempt.reconciliation_required" });
+  for (let round = 0; round < 6; round++) {
+    await scope().update({ next_retry_at: new Date(0) });
+    await workers.createPaymentReconciliationWorker(deps).processNext();
+  }
+  await workers.createPaymentReconciliationWorker(deps).processNext();
+  expect(lookup).toHaveBeenCalledTimes(6);
+  expect(await scope().first()).toMatchObject({ attempts: 6, status: "failed_terminal" });
+  expect(await db("bookings").where({ id: owner.id }).first("status")).toEqual({ status: "pending" });
+  expect(await db("booking_payments").where({ id: attempt.id }).first("attempt_status"))
+    .toEqual({ attempt_status: "pending" });
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it("applies concurrent background lookup and webhook evidence only once", async () => {
+  const { owner, job } = await relayFixture();
+  const workers = await import("../../src/workers/payment-worker.js");
+  const event = successEvent(job);
+  const submit = vi.fn().mockResolvedValue({ kind: "found", value: {
+    ...job.payload, paymentId: event.paymentId, status: "pending", evidenceSource: null,
+    amountCollectedVnd: null, redirectUrl: null,
+  } });
+  let observed = () => {};
+  const started = new Promise((resolve) => { observed = () => resolve(undefined); });
+  const apiWithTickets = request(createApp({ db, config, logger, writeTicketIntent: ticketWriterFixture }));
+  const lookup = vi.fn().mockImplementation(async () => {
+    observed();
+    return { kind: "found", value: { ...job.payload, paymentId: event.paymentId, status: "succeeded",
+      amountCollectedVnd: 90000, evidenceSource: "simulated", redirectUrl: null } };
+  });
+  const deps = { db, logger, client: { submit, lookup, lookupCompensation: vi.fn() }, writeTicketIntent: ticketWriterFixture };
+  const sender = workers.createPaymentWorker(deps);
+  await sender.processNext();
+  const running = workers.createPaymentReconciliationWorker(deps).processNext();
+  await Promise.race([started, running]);
+  const [eventResponse] = await Promise.all([reportResult(event, apiWithTickets), running]);
+  expect(eventResponse.status).toBe(204);
+  expect(lookup).toHaveBeenCalledTimes(1);
+  expect(await db("test_payment_tickets").where({ booking_id: owner.id })).toHaveLength(1);
+  expect(await db("core_outbox_events").where({ aggregate_id: owner.id, event_type: "ticket_e_tickets" }))
+    .toHaveLength(1);
+  expect(await reversalJobs(owner.id)).toHaveLength(0);
+});
+
+it("prepares delivered legacy attempts for lookup without adding duplicate jobs", async () => {
+  const { job, attempt } = await relayFixture();
+  const scope = () => db("core_outbox_events").where({ aggregate_id: attempt.id,
+    event_type: "payment_attempt.reconciliation_required" });
+  await scope().delete();
+  await db("core_outbox_events").where({ id: job.id }).update({ status: "delivered", attempts: 1 });
+  const migration = await import("../../src/db/migrations/202612270001_payment_reconciliation_jobs.js");
+  await migration.up(db);
+  await migration.up(db);
+  const jobs = await scope();
+  expect(jobs).toHaveLength(1);
+  expect(jobs[0].payload).toEqual({ originalOperationId: job.operation_id });
+  expect(jobs[0].operation_id).not.toBe(job.operation_id);
+});
+
+it("fences a result obtained by a worker whose lookup lease has expired", async () => {
+  const { job, owner, attempt } = await relayFixture();
+  await db("core_outbox_events").where({ id: job.id }).update({ status: "delivered", attempts: 1 });
+  const scope = () => db("core_outbox_events").where({ aggregate_id: attempt.id,
+    event_type: "payment_attempt.reconciliation_required" });
+  const lookup = vi.fn().mockImplementation(async () => {
+    await scope().update({ locked_until: new Date(0) });
+    return { kind: "found", value: { ...job.payload, paymentId: randomUUID(), status: "succeeded",
+      amountCollectedVnd: 90000, evidenceSource: "simulated", redirectUrl: null } };
+  });
+  const { createPaymentReconciliationWorker } = await import("../../src/workers/payment-worker.js");
+  const reconciler = createPaymentReconciliationWorker({ db, logger, client: { lookup, lookupCompensation: vi.fn() },
+    writeTicketIntent: ticketWriterFixture });
+  await reconciler.processNext();
+  expect(await scope().first()).toMatchObject({ attempts: 1, status: "processing" });
+  expect(await db("bookings").where({ id: owner.id }).first("status")).toEqual({ status: "pending" });
+  expect(await db("test_payment_tickets").where({ booking_id: owner.id })).toHaveLength(0);
+  await reconciler.processNext();
+  expect(await scope().first()).toMatchObject({ attempts: 2, status: "processing" });
 });

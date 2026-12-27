@@ -3,11 +3,13 @@ import {
   paymentEligibility,
   PAYMENT_INITIATION_EVENT,
 } from "../services/payment-attempts.js";
-import { applyPaymentEvidence, lockPaymentBooking } from "../services/payment-reconciliation.js";
+import { applyPaymentEvidence, lockPaymentBooking, reconcileCompensationEvent } from "../services/payment-reconciliation.js";
+import { ATTEMPT_LOOKUP_EVENT, REVERSAL_LOOKUP_EVENT } from "../services/payment-reconciliation-jobs.js";
 import { PaymentConfirmationUnavailable } from "../services/payment-disposition.js";
 import { CORE_OUTBOX_RETRY_DELAYS_SECONDS } from "./outbox-worker.js";
 
 const MAX_ATTEMPTS = CORE_OUTBOX_RETRY_DELAYS_SECONDS.length + 1;
+class ReconciliationLeaseExpired extends Error {}
 
 /** @param {{ db: import("knex").Knex, logger: import("pino").Logger, client: import("../services/payment-client.js").PaymentClient,
  * writeTicketIntent?: import("../services/payment-disposition.js").WriteTicketIntent }} deps */
@@ -304,4 +306,122 @@ function runPeriodically(processNext, logger) {
     await running;
   }
   return { processNext, start, stop };
+}
+
+/** @param {{ db: import('knex').Knex, logger: import('pino').Logger,
+ * client: Pick<import('../services/payment-client.js').PaymentClient, 'lookup'> &
+ * Pick<import('../services/payment-client.js').CompensationClient, 'lookupCompensation'>,
+ * writeTicketIntent?: import('../services/payment-disposition.js').WriteTicketIntent }} deps */
+export function createPaymentReconciliationWorker({ db, logger, client, writeTicketIntent }) {
+  /** @param {import('knex').Knex | import('knex').Knex.Transaction} connection @param {any} job */
+  const owned = (connection, job) => connection("core_outbox_events")
+    .where({ id: job.id, status: "processing", locked_until: job.locked_until })
+    .whereRaw("locked_until > clock_timestamp()");
+
+  async function claim() {
+    return db.transaction(async (tx) => {
+      const job = await tx("core_outbox_events as lookup")
+        .where("lookup.target_service", "payment")
+        .whereIn("lookup.event_type", [ATTEMPT_LOOKUP_EVENT, REVERSAL_LOOKUP_EVENT])
+        .whereRaw(`((lookup.status = 'pending' AND lookup.next_retry_at <= clock_timestamp())
+          OR (lookup.status = 'processing' AND lookup.locked_until <= clock_timestamp()))`)
+        .whereExists(tx("core_outbox_events as command").select(tx.raw("1"))
+          .whereRaw("command.operation_id::text = lookup.payload ->> 'originalOperationId'")
+          .whereRaw("command.aggregate_id = lookup.aggregate_id")
+          .whereRaw("(command.attempts > 0 OR command.status = 'delivered')"))
+        .orderBy("lookup.next_retry_at").orderBy("lookup.id").forUpdate().skipLocked().first("lookup.*");
+      if (!job) return null;
+      if (job.attempts >= MAX_ATTEMPTS) {
+        await tx("core_outbox_events").where({ id: job.id }).update({
+          status: "failed_terminal", locked_until: null, last_error: "reconciliation_budget_exhausted",
+          updated_at: tx.raw("clock_timestamp()"),
+        });
+        return null;
+      }
+      const [claimed] = await tx("core_outbox_events").where({ id: job.id }).update({
+        status: "processing", attempts: job.attempts + 1,
+        locked_until: tx.raw("date_trunc('milliseconds', clock_timestamp()) + interval '60 seconds'"),
+        updated_at: tx.raw("clock_timestamp()"),
+      }).returning("*");
+      return claimed;
+    });
+  }
+
+  /** @param {import('knex').Knex | import('knex').Knex.Transaction} connection @param {any} job
+   * @param {'resolved' | 'retry' | 'terminal'} outcome @param {string | null} code @param {number} [retryAfter] */
+  function finish(connection, job, outcome, code, retryAfter = 0) {
+    const retry = outcome === "retry" && job.attempts < MAX_ATTEMPTS && retryAfter <= 3600;
+    const delay = retry ? Math.max(CORE_OUTBOX_RETRY_DELAYS_SECONDS[job.attempts - 1], retryAfter) : 0;
+    return owned(connection, job).update({
+      status: outcome === "resolved" ? "delivered" : retry ? "pending" : "failed_terminal",
+      locked_until: null,
+      last_error: outcome === "retry" && !retry ? "reconciliation_budget_exhausted" : code,
+      updated_at: connection.raw("clock_timestamp()"),
+      ...(retry && { next_retry_at: connection.raw("clock_timestamp() + make_interval(secs => ?)", [delay]) }),
+    });
+  }
+
+  async function processNext() {
+    const job = await claim();
+    if (!job) return false;
+    const reversal = job.event_type === REVERSAL_LOOKUP_EVENT;
+    const command = await db("core_outbox_events").where({ operation_id: job.payload.originalOperationId,
+      aggregate_id: job.aggregate_id, target_service: "payment",
+      event_type: reversal ? "payment_compensation.required" : PAYMENT_INITIATION_EVENT }).first();
+    if (!command || (reversal && command.payload.kind !== "reversal")) {
+      await finish(db, job, "terminal", "reconciliation_command_mismatch");
+      return true;
+    }
+
+    // Read from Payment without holding checkout or outbox row locks.
+    const result = reversal
+      ? await client.lookupCompensation(command.operation_id, job.request_id)
+      : await client.lookup(command.operation_id, job.request_id);
+    try {
+      await db.transaction(async (tx) => {
+        const booking = await lockPaymentBooking(tx, command.payload.bookingId);
+        if (!(await owned(tx, job).forUpdate().first("id"))) return;
+        /** @param {'resolved' | 'retry' | 'terminal'} outcome @param {string | null} code @param {number} [retryAfter] */
+        const settle = async (outcome, code, retryAfter) => {
+          if (!(await finish(tx, job, outcome, code, retryAfter))) throw new ReconciliationLeaseExpired();
+        };
+        const attempt = await tx("booking_payments").where({ id: job.aggregate_id }).first();
+        if (!booking || !attempt) {
+          await settle("terminal", "reconciliation_subject_missing");
+          return;
+        }
+        const settled = reversal ? attempt.compensation_status === "completed"
+          : attempt.attempt_status === "failed" || (attempt.attempt_status === "succeeded"
+            && (attempt.payment_id === booking.confirming_payment_id || attempt.compensation_status !== "none"));
+        if (result.kind !== "found") {
+          if (settled) await settle("resolved", null);
+          else if (result.kind === "missing") await settle("retry", "reconciliation_unknown");
+          else await settle(result.kind, result.code, result.retryAfter);
+          return;
+        }
+
+        const { value } = result;
+        let accepted;
+        if (reversal && "kind" in value) {
+          accepted = value.reason === command.payload.reason && value.amountVnd === command.payload.amountVnd
+            && value.operationId === command.operation_id && value.bookingId === command.payload.bookingId
+            && value.paymentId === command.payload.paymentId && value.kind === command.payload.kind
+            && (await reconcileCompensationEvent(tx, value)) !== 409;
+        } else {
+          accepted = !reversal && await applyPaymentEvidence(tx, booking, command, value, writeTicketIntent);
+        }
+        const pending = value.status === "pending" || value.status === "required";
+        if (!accepted) await settle("terminal", "reconciliation_evidence_mismatch");
+        else if (pending && !settled) await settle("retry", "reconciliation_pending");
+        else await settle("resolved", null);
+      });
+    } catch (error) {
+      if (error instanceof ReconciliationLeaseExpired) return true;
+      if (!(error instanceof PaymentConfirmationUnavailable)) throw error;
+      await finish(db, job, "retry", "payment_confirmation_unavailable");
+    }
+    return true;
+  }
+
+  return runPeriodically(processNext, logger);
 }

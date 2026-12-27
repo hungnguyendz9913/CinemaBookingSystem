@@ -7,6 +7,7 @@ import { notFoundError, unauthorizedError } from "../errors/auth-errors.js";
 import { showtimeSummaries } from "../repositories/showtime-repository.js";
 import { reviewEligibility, selectedSeats } from "./checkout-eligibility.js";
 import { applyPaymentEvidence, lockPaymentBooking } from "./payment-reconciliation.js";
+import { ATTEMPT_LOOKUP_EVENT, enqueuePaymentLookup } from "./payment-reconciliation-jobs.js";
 import { PaymentConfirmationUnavailable } from "./payment-disposition.js";
 
 /** @typedef {import("knex").Knex} Db */
@@ -216,6 +217,8 @@ export function createPaymentAttempt(
       payload: command,
       request_id: requestId,
     });
+    await enqueuePaymentLookup(tx, { eventType: ATTEMPT_LOOKUP_EVENT, attemptId: row.id,
+      operationId: command.operationId, requestId });
     await tx("booking_payment_replays").insert({
       ...scope,
       mode,
