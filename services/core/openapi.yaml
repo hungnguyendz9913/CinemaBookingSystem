@@ -3763,6 +3763,7 @@ components:
                   - "string"
                   - "null"
                 format: "date-time"
+                description: "Recorded check-in time in UTC, or null when the ticket has no admission record."
             required:
               - "ticketId"
               - "seatLabels"

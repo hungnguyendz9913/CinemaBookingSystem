@@ -2727,7 +2727,9 @@ export function buildCoreOpenApiDocument() {
     ...operationsBookingSummary.shape,
     ...authorizedDetail.pick({ seats: true, concessions: true }).shape,
     tickets: z.array(authorizedDetail.shape.tickets.element.omit({ qrPayload: true }).extend({
-      checkedInAt: z.iso.datetime().nullable(),
+      checkedInAt: z.iso.datetime().nullable().openapi({
+        description: "Recorded check-in time in UTC, or null when the ticket has no admission record.",
+      }),
     })),
     cancellation: authorizedDetail.shape.cancellation.optional(),
     cancelledAt: z.iso.datetime().nullable(),
