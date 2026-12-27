@@ -1122,6 +1122,13 @@ and payment IDs, even when the event arrives first. After a lost response,
 query `S2S-02` by operation ID. A `404` leaves the outcome unknown. Retry
 the original command with the same ID within the delivery budget.
 
+For a submitted simulated attempt awaiting a final result, Core also schedules
+bounded `S2S-02` reads independently of `BKG-08` and `S2S-05` delivery. After
+checkout cutoff, read reconciliation can still discover an unused charge and
+apply the reversal rules. An outstanding unused-charge reversal is verified via
+`S2S-04` or `payment_compensation_result`, with both paths applying the same
+completion checks in Core.
+
 `amountVnd` on an execution or browser attempt summary is the locked request. `amountCollectedVnd`
 is required exactly on success and null otherwise. A success requires
 a matching evidence source. Reconciliation via `S2S-02` follows
