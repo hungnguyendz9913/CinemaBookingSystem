@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectConfirmedBookingCodeAfterReload } from "./helpers/expect-confirmed-booking-code.js";
 import { DEMO_PASSWORD, signInViaUi } from "./helpers/auth-ui.js";
 import { openShowtime } from "./helpers/showtime-fixtures.js";
 
@@ -28,6 +29,8 @@ test("renews an expired Customer session for owned booking detail and cancellati
     if (await recheck.isVisible() && await recheck.isEnabled()) await recheck.click();
     await expect(ticketLink).toBeVisible({ timeout: 1_000 });
   }).toPass({ timeout: 25_000 });
+
+  await expectConfirmedBookingCodeAfterReload(page);
 
   const bookingPath = `/api/v1${await ticketLink.getAttribute("href")}`;
   const detailPath = `**${bookingPath}/detail`;
