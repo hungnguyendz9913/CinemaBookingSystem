@@ -1,3 +1,4 @@
+import { serializeErrorForLog } from "@cinema-booking-system/shared/error-log";
 import compression from "compression";
 import express from "express";
 import helmet from "helmet";
@@ -27,6 +28,7 @@ export function createApp({ config, db, logger, extraRoutes }) {
   app.use(requestIdMiddleware);
   app.use(
     pinoHttp({
+      serializers: { err: serializeErrorForLog },
       logger,
       genReqId: (req) =>
         /** @type {any} */ (req).requestId ?? String(req.headers["x-request-id"] ?? ""),

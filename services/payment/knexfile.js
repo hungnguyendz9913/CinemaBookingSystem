@@ -11,6 +11,8 @@ export function createKnexConfig(
 ) {
   return {
     client: "pg",
+    // Keep bound values, which can be personal data, out of error messages (SEC-09).
+    compileSqlOnError: false,
     connection,
     pool: {
       min: 1,

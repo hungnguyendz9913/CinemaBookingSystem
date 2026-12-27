@@ -1,3 +1,4 @@
+import { safeErrorCode } from "@cinema-booking-system/shared/error-log";
 /**
  * The conditional UPDATE rechecks pending status after concurrent confirmation.
  * Expiration is effective at expires_at even if Core was offline at the deadline.
@@ -30,8 +31,8 @@ export function startEmailChangeCleanup({ db, logger }) {
   function tick() {
     if (running) return;
     running = cleanupEmailChanges(db)
-      .catch(() => {
-        logger.error("Email change cleanup failed");
+      .catch((error) => {
+        logger.error({ errorCode: safeErrorCode(error) }, "Email change cleanup failed");
       })
       .finally(() => {
         running = undefined;

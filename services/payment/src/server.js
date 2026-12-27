@@ -1,3 +1,4 @@
+import { safeErrorCode } from "@cinema-booking-system/shared/error-log";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createApp } from "./app.js";
@@ -53,9 +54,9 @@ export function startServer(rawEnv = process.env) {
         drain(() => processPendingExecution(db)), relay && drain(relay),
         drain(() => processPendingCompensation(db)),
       ]);
-      if (results[0].status === "rejected") logger.error("Payment simulation batch failed");
-      if (results[1].status === "rejected") logger.error("Payment result relay batch failed");
-      if (results[2].status === "rejected") logger.error("Payment compensation batch failed");
+      if (results[0].status === "rejected") logger.error({ errorCode: safeErrorCode(results[0].reason) }, "Payment simulation batch failed");
+      if (results[1].status === "rejected") logger.error({ errorCode: safeErrorCode(results[1].reason) }, "Payment result relay batch failed");
+      if (results[2].status === "rejected") logger.error({ errorCode: safeErrorCode(results[2].reason) }, "Payment compensation batch failed");
     })().finally(() => { activeBatch = undefined; });
   }, 250);
   timer.unref();

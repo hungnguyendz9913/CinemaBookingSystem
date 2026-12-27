@@ -1,4 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
+import { PassThrough } from "node:stream";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../../src/app.js";
@@ -189,5 +190,29 @@ describe("Core API perimeter integration", () => {
       requestId: "req-not-found-404",
     });
     expect(JSON.stringify(res.body)).not.toMatch(/stack|SELECT|nonexistent-endpoint/i);
+  });
+
+  it("logs a real constraint failure by SQLSTATE without its bound values", async () => {
+    const chunks = [];
+    const destination = new PassThrough();
+    destination.on("data", (chunk) => chunks.push(String(chunk)));
+    const logged = createApp({
+      config: buildTestConfig(), db, logger: createLogger({ destination }),
+      extraRoutes(router) {
+        router.get("/test/duplicate", async () => {
+          await db.transaction(async (trx) => {
+            await trx.raw("create temporary table log_probe (email text constraint log_probe_email unique) on commit drop");
+            await trx("log_probe").insert({ email: "alice@example.test" });
+            await trx("log_probe").insert({ email: "alice@example.test" });
+          });
+        });
+      },
+    });
+    const response = await request(logged).get("/test/duplicate").expect(500);
+    expect(JSON.stringify(response.body)).not.toContain("23505");
+    const output = chunks.join("");
+    expect(output).toContain('"errorCode":"23505"');
+    expect(output).toContain("log_probe_email");
+    expect(output).not.toContain("alice@example.test");
   });
 });

@@ -96,7 +96,7 @@ export function errorHandler(err, req, res, _next) {
     return;
   }
 
-  req.log?.error({ errorName: err?.name, requestId }, "Unhandled server error");
+  req.log?.error({ err, requestId }, "Unhandled server error");
   res.status(500).json(
     createErrorEnvelope({
       code: ERROR_CODES.INTERNAL_ERROR,
