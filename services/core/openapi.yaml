@@ -3171,6 +3171,15 @@ components:
         - "canStartNewAttempt"
         - "compensations"
         - "tickets"
+    CheckoutBooking:
+      allOf:
+        - "$ref": "#/components/schemas/Booking"
+        - type: "object"
+          properties:
+            bookingCode:
+              type: "string"
+              maxLength: 32
+              description: "Stored booking code returned only for a confirmed booking."
     BookingCodeInput:
       type: "object"
       properties:
@@ -9870,7 +9879,7 @@ paths:
           content:
             "application/json":
               schema:
-                "$ref": "#/components/schemas/Booking"
+                "$ref": "#/components/schemas/CheckoutBooking"
         400:
           description: "Invalid JSON, content type or idempotency key."
           content:

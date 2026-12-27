@@ -196,6 +196,64 @@ async function fixture({
   return { id, hold, inventory, showtime, expiresAt, guestToken, headers };
 }
 
+it.each([false, true])("returns the stored booking code only on authorized confirmed checkout reads (guest=%s)", async (guest) => {
+  const { id, headers } = await fixture({ guest });
+  const bookingCode = "Legacy-" + id.slice(0, 18);
+  const version = randomUUID();
+  const result = { id, status: "pending", checkoutLocked: true };
+  await db("checkout_confirmations").insert({
+    booking_id: id,
+    key: version,
+    expected_version: version,
+    review_version: version,
+    result,
+    expires_at: new Date(Date.now() + 3600_000),
+  });
+  const client = api();
+  const url = "/api/v1/bookings/" + id;
+  const read = () => client.get(url).set(headers).expect("Cache-Control", "no-store").expect(200);
+  expect((await read()).body).not.toHaveProperty("bookingCode");
+  await db("bookings").where({ id }).update({ status: "expired", expired_at: new Date() });
+  expect((await read()).body).toMatchObject({ status: "expired" });
+  expect((await read()).body).not.toHaveProperty("bookingCode");
+  await db("bookings").where({ id }).update({
+    booking_code: bookingCode,
+    status: "confirmed",
+    confirmed_at: new Date(),
+    confirming_payment_id: randomUUID(),
+  });
+  const confirmed = await read();
+  const replay = await client.post(url + "/checkout-confirmation").set(headers)
+    .set("Idempotency-Key", version)
+    .send({ expectedVersion: version, reviewVersion: version }).expect(200);
+  expect(replay.body).toEqual(result);
+  expect((await client.get(url).expect(401)).body).not.toHaveProperty("bookingCode");
+  if (guest) {
+    const foreign = await fixture({ guest: true });
+    expect((await client.get(url).set(foreign.headers).expect(404)).body).not.toHaveProperty("bookingCode");
+    await db("guest_checkout_grants").where({ booking_id: id }).update({ expires_at: new Date(0) });
+    expect((await client.get(url).set(headers).expect(401)).body).not.toHaveProperty("bookingCode");
+    await db("guest_checkout_grants").where({ booking_id: id })
+      .update({ expires_at: new Date(Date.now() + 3600_000) });
+  } else {
+    const other = { ...user, id: randomUUID(), email: "other-checkout-owner@example.test" };
+    await db("users").insert(other);
+    const token = await signAccessToken({ config, user: other });
+    expect((await client.get(url).set("Authorization", "Bearer " + token).expect(404)).body)
+      .not.toHaveProperty("bookingCode");
+  }
+  await db("bookings").where({ id }).update({
+    status: "cancelled",
+    cancelled_at: new Date(),
+    cancellation_source: guest ? "booking_code" : "customer_owner",
+    cancelled_by_user_id: guest ? null : user.id,
+  });
+  const cancelled = await read();
+  expect(cancelled.body).toMatchObject({ status: "cancelled" });
+  expect(cancelled.body).not.toHaveProperty("bookingCode");
+  expect(confirmed.body).toMatchObject({ status: "confirmed", bookingCode });
+});
+
 it("requires authorization and validates keys, request bodies, Origin and path IDs", async () => {
   const owner = await fixture();
   const guest = await fixture({ guest: true });

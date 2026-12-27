@@ -305,7 +305,7 @@ async function createLockedBookingWithPayment({
     .expect(202);
 
   const job = await db("core_outbox_events")
-    .where({ aggregate_id: attempt.id, target_service: "payment" })
+    .where({ aggregate_id: attempt.id, event_type: "payment_attempt.requested" })
     .first();
 
   return {
