@@ -13,10 +13,13 @@ import { bookingStatusLabels } from "../booking-lookup/booking-display.js";
 import { cinemaOptionsPath, formatBusinessTime, selectClass, titleClass } from "../showtimes/data.js";
 import { bookingsPath, operationalError, refundLabels, useCodeFilter, useOperationalBookingOptions, useOperationalBookingQuery } from "./data.js";
 
+// Share label, control and feedback rows among fields at tablet and desktop widths.
+const filterFieldClass = "grid min-w-0 items-stretch gap-1.5 md:row-span-3 md:grid-rows-subgrid";
+
 function Filter({ name, label, options, value, onChange, optionQuery = undefined }) {
   const id = useId();
   return (
-    <div className="grid min-w-0 gap-1.5">
+    <div className={filterFieldClass}>
       <label htmlFor={id} className="text-sm font-semibold">{label}</label>
       <select id={id} className={selectClass} name={name} value={value} onChange={onChange}>
         <option value="">Tất cả</option>
@@ -34,6 +37,7 @@ function Filter({ name, label, options, value, onChange, optionQuery = undefined
 export function OperationalBookingsList() {
   const { user } = useAuthSession();
   const isAdmin = user?.role === ROLES.ADMIN;
+  const bookingCodeId = useId();
   const [search, setSearch] = useSearchParams();
   const { bookingCode, setBookingCode } = useCodeFilter();
   const [draft, setDraft] = useState(bookingCode);
@@ -124,17 +128,22 @@ export function OperationalBookingsList() {
         {!isAdmin && <p className="mt-1 text-sm text-muted-foreground">Chỉ xem đặt chỗ trong cụm rạp được phân quyền.</p>}
       </header>
       <Card>
-        <form className="grid items-start gap-4 min-[768px]:grid-cols-2 xl:grid-cols-4" onSubmit={submitCode}>
-          <label className="grid min-w-0 gap-1.5 text-sm font-semibold">
-            Mã đặt chỗ
-            <Input value={draft} aria-invalid={codeError} aria-describedby={codeError ? "code-error" : undefined}
+        <form
+          className={`grid gap-4 md:grid-cols-2 md:gap-y-1.5 ${isAdmin ? "xl:grid-cols-5" : "xl:grid-cols-4"}`}
+          onSubmit={submitCode}
+        >
+          <div className={filterFieldClass}>
+            <label htmlFor={bookingCodeId} className="text-sm font-semibold">Mã đặt chỗ</label>
+            <Input id={bookingCodeId} value={draft} aria-invalid={codeError} aria-describedby={codeError ? "code-error" : undefined}
               onChange={(event) => { setDraft(event.target.value); setCodeError(false); }} />
-          </label>
+            {codeError && <p className="text-sm text-destructive" role="alert" id="code-error">Nhập mã có tối đa 32 chữ cái, chữ số hoặc dấu gạch nối.</p>}
+          </div>
           {isAdmin && <Filter name="cinemaClusterId" label="Cụm rạp" value={cinemaClusterId} options={cinemaOptions} onChange={setFilter} optionQuery={cinemas} />}
           <Filter name="showtimeId" label="Suất chiếu" value={showtimeId} options={showtimeOptions} onChange={setFilter} optionQuery={showtimes} />
           <Filter name="status" label="Trạng thái đơn" value={status} options={Object.entries(bookingStatusLabels)} onChange={setFilter} />
-          {codeError && <p className="text-sm text-destructive" role="alert" id="code-error">Nhập mã có tối đa 32 chữ cái, chữ số hoặc dấu gạch nối.</p>}
-          <Button type="submit" variant="outline" className="justify-self-start">Lọc đặt chỗ</Button>
+          <div className={filterFieldClass}>
+            <Button type="submit" variant="outline" className="justify-self-start md:row-start-2">Lọc đặt chỗ</Button>
+          </div>
         </form>
         {(showtimes.isError || (isAdmin && cinemas.isError)) && (
           <Alert variant="error" title="Không thể tải lựa chọn bộ lọc.">
