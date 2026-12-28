@@ -86,6 +86,50 @@ key hash or relay credentials, or without the complete result relay. The
 production overlay requires the matching Core values. The VM values passed this check on 27 December
 2026. Repeat it after rotating credentials.
 
+## Demo inbox
+
+For the Azure demonstration, open
+[Mailpit](https://cinema-hcmus-project.malaysiawest.cloudapp.azure.com/mailpit/)
+and sign in with the separate inbox credential supplied by the operator. Give
+this credential only to authorized demo participants. The inbox is shared and
+contains verification links, booking codes and ticket emails.
+
+The production Compose overlay sets `MP_WEBROOT=/mailpit/`. The Mailpit web
+port remains at `127.0.0.1:8025`, and Notification sends to `mailpit:1025` on
+the private Compose network. Add these directives inside the existing HTTPS site
+block in the host Caddyfile. Use a password hash from `caddy hash-password`
+and keep the password outside the repository. The proxy preserves the path for
+the UI, assets, API and live inbox connection.
+
+```caddyfile
+redir /mailpit /mailpit/ 308
+handle /mailpit/* {
+    basic_auth {
+        cinema-demo-inbox <password-hash>
+    }
+    header Cache-Control "no-store"
+    reverse_proxy 127.0.0.1:8025 {
+        header_up -Authorization
+    }
+}
+```
+
+Before recreating Mailpit, check the message count. Export any existing messages
+to an operator-private directory and verify the export before recreating the
+container. Mailpit uses temporary mail storage on this VM. With the production
+Compose files and existing project name, run
+`docker compose up -d --no-deps --no-build --pull never --wait mailpit`.
+Restore exported messages through Mailpit's SMTP ingest command if needed.
+Validate and reload Caddy. Verify the exact redirect, an HTTP 401 for
+unauthenticated UI and API requests, assets and live updates after signing in,
+and a synthetic message delivered through Cinema.
+
+To disable demo access, remove the redirect and the entire Mailpit `handle`
+block from the host Caddyfile, then validate and reload Caddy. Verify that
+`/mailpit/` and `/mailpit/api/v1/messages` no longer serve Mailpit publicly.
+The operator can still access `http://127.0.0.1:8025/mailpit/` over an authorized
+SSH tunnel.
+
 ## Invoke over SSH
 
 From the authorized workstation, use your existing SSH destination (shown as

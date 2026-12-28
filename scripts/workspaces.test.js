@@ -400,3 +400,13 @@ test("Core OpenAPI check compares generated YAML before the Redocly lint", () =>
   const { scripts } = JSON.parse(readFileSync("services/core/package.json", "utf8"));
   expect(scripts["check:openapi"]).toBe("node src/openapi/generate.js --check && redocly lint openapi.yaml");
 });
+
+test("Azure Mailpit uses the demo subpath with a private listener", () => {
+  const base = parse(readFileSync("services/docker-compose.yml", "utf8")).services;
+  const production = parse(readFileSync("services/docker-compose.prod.yml", "utf8")).services;
+
+  expect(production.mailpit?.environment?.MP_WEBROOT).toBe("/mailpit/");
+  expect(base.mailpit.environment?.MP_WEBROOT).toBeUndefined();
+  expect(base.mailpit.ports).toEqual(["127.0.0.1:${MAILPIT_PORT:-8025}:8025"]);
+  expect(production.mailpit.ports).toBeUndefined();
+});
