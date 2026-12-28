@@ -1,31 +1,31 @@
-# Đo EXT-05 trên Azure bằng k6
+# Run the EXT-05 k6 benchmark on Azure
 
-Hướng dẫn cho người quản lý Azure đo hai API công khai trên bản đang deploy. `PUB-05` đọc danh sách lịch chiếu, `BKG-01` đọc trạng thái ghế. Cả hai dùng `GET` qua HTTPS và chạy với bộ dữ liệu mẫu đã được duyệt. [Issue #81](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/81) · [Hợp đồng API, mục 11.1 và 11.5](../api-design.md#11-endpoint-request-and-response-examples)
+Use this runbook to measure two public APIs on the running Azure deployment. `PUB-05` lists showtimes and `BKG-01` reads seat availability. Both scenarios use HTTPS GET requests against approved sample data. [Issue #81](https://github.com/hungnguyendz9913/CinemaBookingSystem/issues/81) · [API Design, sections 11.1 and 11.5](../api-design.md#11-endpoint-request-and-response-examples)
 
-## 1. Chốt cấu hình đo
+## 1. Confirm the benchmark inputs
 
-- **Bản deploy.** Ghi lại URL HTTPS công khai và SHA thực tế đang chạy từ lần deploy đã xác minh. Nếu dùng công cụ deploy của dự án, đối chiếu bản ghi `last-healthy` với deployment hiện tại. [Hướng dẫn deploy Azure](../deployment-azure.md)
-- **Máy đo.** Dùng máy riêng ngoài VM ứng dụng, có Git, PowerShell và k6. Ghi lại vùng hoặc mạng của máy đo, phiên bản k6 và SHA của bộ script. Hai API công khai dùng được từ máy đo mà không cần đăng nhập.
-- **Dữ liệu.** Chọn một suất chiếu công khai còn mở bán, bắt đầu sau khi dự kiến đo xong và đã có sơ đồ ghế. Lấy UUID phim, UUID suất chiếu và ngày chiếu theo `Asia/Ho_Chi_Minh`. Có thể lấy từ phản hồi `GET /api/v1/showtimes` lúc duyệt lịch. Ghi lại số cụm rạp công khai, phim công khai, suất chiếu tương lai đang mở bán trong bộ dữ liệu và số đơn vị ghế trong `units` của suất đã chọn. Nếu lấy số đếm từ API, dùng `totalItems` cho danh sách cụm rạp và phim, duyệt đủ trang khi đếm suất tương lai mở bán.
-- **Mức tải và khung giờ.** Xác nhận giới hạn theo IP ở Core và ingress, thời gian của cửa sổ giới hạn, khung giờ đo và mức tải được phép. Ví dụ dưới dùng 1 → 2 → 3 VU, hai lần ramp 15 giây, giữ tải 60 giây và nghỉ 2 giây sau mỗi request. Đỉnh xấp xỉ 90 request/phút từ máy đo. Dùng cấu hình này khi còn đủ dư địa cho lưu lượng khác. Nếu mức được duyệt thấp hơn, chỉnh số VU hoặc thời gian nghỉ trước khi chạy và giữ cùng cấu hình trong toàn bộ đợt đo. [Tham số k6](../../tests/performance/README.md#run-each-operation)
+- **Deployment.** Record the public HTTPS origin and the Git SHA verified to be running. If you use the project's deployment helper, check its `last-healthy` record against the current deployment. [Azure deployment guide](../deployment-azure.md)
+- **Runner.** Use a machine separate from the application VM with Git, PowerShell, and k6 installed. Record its region or network, k6 version, and the benchmark script's Git SHA. Both public APIs are accessible without signing in.
+- **Sample data.** Choose a public showtime on sale with a populated seat map that starts after the measurement window. Get the movie UUID, showtime UUID, and screening date in `Asia/Ho_Chi_Minh` from `GET /api/v1/showtimes`. Record the number of public cinema clusters, public movies, future showtimes on sale, and entries in `units` for the selected showtime. Use `totalItems` for cinema and movie counts. Check every page when counting future showtimes on sale.
+- **Load and test window.** Confirm the per-IP limits at Core and ingress, the rate-limit window, the approved test window, and the permitted request volume. The example uses 1 → 2 → 3 virtual users, two 15-second ramps, a 60-second steady stage, and a 2-second pause between requests. At peak, the runner can send approximately 90 requests per minute. Allow room for other traffic. If the approved budget is lower, adjust the virtual-user counts or pause before starting and keep those settings fixed across the series. [k6 parameters](../../tests/performance/README.md#run-each-operation)
 
-## 2. Điền cấu hình trong PowerShell
+## 2. Set the PowerShell configuration
 
-Tại thư mục gốc repository trên máy đo, mở phiên PowerShell mới. Chạy `git rev-parse HEAD` để lưu SHA của bộ script và `k6 version` để lấy phiên bản k6. Điền các giá trị thực tế vào khối dưới. Nếu cửa sổ giới hạn dài hơn 60 giây, tăng `$cooldownSeconds` tương ứng.
+Open a fresh PowerShell session at the repository root on the runner. Run `git rev-parse HEAD` to record the benchmark script's Git SHA and `k6 version` to get the runner version. Fill in the values below. If the effective rate-limit window is longer than 60 seconds, increase `$cooldownSeconds` to match.
 
 ```powershell
-$env:BASE_URL = 'https://<ten-mien-azure>'
-$env:APP_REVISION = '<sha-dang-chay-tren-azure>'
+$env:BASE_URL = 'https://<azure-hostname>'
+$env:APP_REVISION = '<deployed-commit-sha>'
 $env:ENVIRONMENT = 'azure'
-$env:RUNNER_VERSION = '<phien-ban-k6>'
-$env:MOVIE_ID = '<uuid-phim>'
+$env:RUNNER_VERSION = '<k6-version>'
+$env:MOVIE_ID = '<movie-uuid>'
 $env:SHOWTIME_DATE = '<yyyy-mm-dd>'
-$env:SHOWTIME_IDS = '<uuid-suat-chieu>'
+$env:SHOWTIME_IDS = '<showtime-uuid>'
 $env:FIXTURE_COUNTS = (@{
-    cinemas = [int](Read-Host 'So cum rap cong khai')
-    movies = [int](Read-Host 'So phim cong khai')
-    showtimes = [int](Read-Host 'So suat chieu tuong lai dang mo ban')
-    seatUnits = [int](Read-Host 'So don vi ghe cua suat da chon')
+    cinemas = [int](Read-Host 'Number of public cinema clusters')
+    movies = [int](Read-Host 'Number of public movies')
+    showtimes = [int](Read-Host 'Number of future showtimes on sale')
+    seatUnits = [int](Read-Host 'Number of seat units for the selected showtime')
 } | ConvertTo-Json -Compress)
 $env:PAGE_SIZE = '20'
 $env:START_VUS = '1'
@@ -37,9 +37,9 @@ $env:PACE_SECONDS = '2'
 $cooldownSeconds = 60
 ```
 
-## 3. Chạy và lấy kết quả
+## 3. Run the benchmark and collect results
 
-Trong cùng phiên PowerShell, dán khối sau một lần. Khối lệnh kiểm tra suất chiếu và số đơn vị ghế trước, rồi chạy smoke cho cả hai API. Khi cả hai lượt smoke qua, kịch bản chạy tuần tự ba lượt đo tải cho mỗi API, nghỉ giữa các lượt và lưu JSON riêng. Dừng bằng `Ctrl+C` nếu thấy dịch vụ bị ảnh hưởng hoặc phát hiện bản deploy hay dữ liệu đã đổi.
+Paste the following block into the same PowerShell session. It checks the showtime and seat unit count, then runs smoke tests for both APIs. If both pass, it runs three staged trials per API in sequence, waits between trials, and writes a separate JSON file for each run. Press `Ctrl+C` if the service is affected or if the deployment or sample data changes.
 
 ```powershell
 $api = "$($env:BASE_URL.TrimEnd('/'))/api/v1"
@@ -48,19 +48,19 @@ $list = Invoke-RestMethod $listUrl -ErrorAction Stop
 $showtime = $list.items | Where-Object { $_.id -eq $env:SHOWTIME_IDS }
 if (-not $showtime -or -not $showtime.bookable -or
     [DateTimeOffset]$showtime.scheduledStart -le [DateTimeOffset]::UtcNow) {
-    throw 'Suat chieu phai o trang dau, con mo ban va chua bat dau.'
+    throw 'The showtime must appear on the first page, be on sale, and start in the future.'
 }
 $snapshot = Invoke-RestMethod "$api/showtimes/$($env:SHOWTIME_IDS)/seats" -ErrorAction Stop
 $expectedUnits = ($env:FIXTURE_COUNTS | ConvertFrom-Json).seatUnits
 if ($snapshot.showtime.id -ne $env:SHOWTIME_IDS -or $snapshot.seatVersion -notmatch '^\d+$' -or
     $snapshot.units.Count -eq 0 -or $snapshot.units.Count -ne $expectedUnits) {
-    throw 'Kiem tra lai suat chieu, phien ban so do va so don vi ghe.'
+    throw 'Check the showtime, seat map version, and seat unit count.'
 }
 
 $outputDir = Join-Path ([IO.Path]::GetTempPath()) "cinema-ext05-$([guid]::NewGuid())"
 New-Item -ItemType Directory -Path $outputDir -ErrorAction Stop | Out-Null
 $runLog = Join-Path $outputDir 'runs.csv'
-Write-Host "Ket qua: $outputDir"
+Write-Host "Results: $outputDir"
 
 function Invoke-Ext05Run($endpoint, $profile, $attempt) {
     $env:ENDPOINT = $endpoint
@@ -81,20 +81,20 @@ function Invoke-Ext05Run($endpoint, $profile, $attempt) {
     } | Export-Csv -LiteralPath $runLog -Append -NoTypeInformation
 
     if (-not (Test-Path -LiteralPath $env:OUTPUT_PATH)) {
-        throw "Dung do: $fileName khong duoc tao (exit $exitCode)."
+        throw "Stopping because $fileName was not created (exit $exitCode)."
     }
     $result = Get-Content -LiteralPath $env:OUTPUT_PATH -Raw | ConvertFrom-Json
     if ($result.totals.rateLimitedRequests -gt 0 -or
         $result.totals.httpFailures -gt 0 -or
         $result.totals.contentFailures -gt 0 -or
         $result.measurement.validResponses -eq 0) {
-        throw "Dung do: $fileName co loi HTTP, loi du lieu hoac thieu mau hop le."
+        throw "Stopping because $fileName reports HTTP errors, content errors, or no valid samples."
     }
     if ($exitCode -ne 0) {
         if ($profile -ne 'staged' -or $exitCode -ne 99 -or $result.comparison.passed -ne $false) {
-            throw "Dung do: $fileName (exit $exitCode)."
+            throw "Stopping after $fileName (exit $exitCode)."
         }
-        Write-Warning "$fileName vuot hoac cham nguong p95. Giu lai ket qua nay."
+        Write-Warning "$fileName reached or exceeded the p95 threshold. Keep this result."
     }
 }
 
@@ -110,6 +110,6 @@ foreach ($endpoint in $endpoints) {
 }
 ```
 
-Gửi lại các file JSON, `runs.csv`, SHA script, thông tin máy đo và giới hạn đã dùng. Nếu một lượt bị ngắt, ghi thời điểm, API và lý do, kể cả khi chưa tạo được JSON. Rà soát dữ liệu trước khi chia sẻ và giữ thông tin xác thực bên ngoài báo cáo.
+Share the JSON files, `runs.csv`, the benchmark script's Git SHA, the runner details, and the rate limits used. For an interrupted run, record the time, API, and reason even if the JSON file was never created. Review the files before sharing and keep credentials out of the report.
 
-Đọc p50, p95, p99 và throughput trong `measurement` của các lượt `staged`, cùng số lỗi HTTP, lỗi nội dung và số `429` trong `totals`. So sánh p95 chưa làm tròn với **dưới 200 ms** cho lịch chiếu (PERF-06) và **dưới 100 ms** cho trạng thái ghế (PERF-07). Đây là thời gian HTTP nhìn từ máy đo qua HTTPS công khai. [Yêu cầu hiệu năng](../requirement.md) · [Cách đọc JSON](../../tests/performance/README.md#read-the-report)
+Read p50, p95, p99, and throughput from `measurement` in the staged results. Read HTTP failures, content failures, and HTTP `429` counts from `totals`. Compare the unrounded p95 against the strict targets of **under 200 ms** for the showtime list (PERF-06) and **under 100 ms** for seat availability (PERF-07). These are HTTP response times observed by the runner over the public HTTPS path. [Performance requirements](../requirement.md) · [How to read the JSON](../../tests/performance/README.md#read-the-report)
