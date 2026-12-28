@@ -3,6 +3,10 @@
 #   docker compose -f docker-compose.yml -f services/docker-compose.prod.yml up -d
 #   docker compose -f services/docker-compose.yml -f services/docker-compose.prod.yml up -d
 services:
+  mailpit:
+    environment:
+      MP_WEBROOT: /mailpit/
+
   payment:
     environment:
       NODE_ENV: production
