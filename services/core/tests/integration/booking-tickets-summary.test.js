@@ -310,7 +310,7 @@ async function confirmBooking(client, fixture) {
     .send({ mode: "simulated" })
     .expect(202);
   const job = await db("core_outbox_events")
-    .where({ aggregate_id: attempt.id, target_service: "payment" })
+    .where({ aggregate_id: attempt.id, event_type: "payment_attempt.requested" })
     .first();
 
   const event = {
@@ -400,7 +400,7 @@ describe("Core BKG-04 TicketSummary projection and post-commit S2S-07 lookup", (
     expect(lookupDeliveryStatus).not.toHaveBeenCalled();
   });
 
-  it("projects issued ticket count (Couple = 1) and outbox pending/failed_terminal without leaking QR or bookingCode", async () => {
+  it("projects the stored booking code, issued ticket count and email status without exposing QR payloads", async () => {
     const lookupDeliveryStatus = vi.fn();
     const client = request(
       createApp({
@@ -426,11 +426,11 @@ describe("Core BKG-04 TicketSummary projection and post-commit S2S-07 lookup", (
     });
     expect(lookupDeliveryStatus).not.toHaveBeenCalled();
 
-    // Ensure no QR tokens or bookingCode leak in BKG-04 JSON
+    // BKG-04 exposes the booking reference while protecting the QR credentials.
     const serialized = JSON.stringify(pendingEmailRes.body);
     expect(serialized).not.toContain("tkt_");
     expect(serialized).not.toContain("qrPayload");
-    expect(serialized).not.toContain(fixture.bookingCode);
+    expect(pendingEmailRes.body.bookingCode).toBe(fixture.bookingCode);
 
     // Outbox failed_terminal -> emailStatus = failed, zero S2S-07 calls
     await db("core_outbox_events")
@@ -440,6 +440,7 @@ describe("Core BKG-04 TicketSummary projection and post-commit S2S-07 lookup", (
       .get(`/api/v1/bookings/${fixture.bookingId}`)
       .set(fixture.headers)
       .expect(200);
+    expect(failedEmailRes.body.bookingCode).toBe(fixture.bookingCode);
     expect(failedEmailRes.body.tickets).toEqual({
       available: true,
       count: 2,
@@ -1249,6 +1250,46 @@ describe("Operational booking reads (OPS-07/08)", () => {
       await db("users").where({ id: operator.manager.id }).update({ cinema_cluster_id: cinemaId });
     }
   });
+
+  it("returns the stored check-in time to authorized booking readers", async () => {
+    const booking = await createBookingFixture();
+    await confirmBooking(client, booking);
+    const [admitted, other] = await db("tickets").where({ booking_id: booking.bookingId }).orderBy("id");
+    const instant = "2026-12-20T11:15:46.123Z";
+    await db.transaction(async (tx) => {
+      await tx("tickets").where({ id: admitted.id }).update({ status: "checked_in" });
+      await tx("check_ins").insert({
+        ticket_id: admitted.id, showtime_id: booking.showtimeId,
+        checked_in_by: operator.staff.id, checked_in_at: new Date(instant),
+      });
+    });
+    const detail = path + "/" + booking.bookingId;
+    for (const role of ["admin", "manager"]) {
+      const { body } = await client.get(detail).set(headers[role]).expect(200).expect("Cache-Control", "no-store");
+      expect(body.tickets).toEqual([
+        { ticketId: admitted.id, seatLabels: expect.any(Array), seatType: expect.any(String), status: "checked_in", checkedInAt: instant },
+        { ticketId: other.id, seatLabels: expect.any(Array), seatType: expect.any(String), status: "valid", checkedInAt: null },
+      ]);
+      if (role === "admin") expect(body.cancellation).toEqual({ eligible: false, reason: "TICKET_CHECKED_IN" });
+      else expect(body).not.toHaveProperty("cancellation");
+    }
+    await db("tickets").where({ id: other.id }).update({ status: "checked_in" });
+    const historical = await client.get(detail).set(headers.manager).expect(200);
+    expect(historical.body.tickets[1]).toMatchObject({ ticketId: other.id, status: "checked_in", checkedInAt: null });
+    await client.get(detail).expect(401);
+    await client.get(detail).set(headers.staff).expect(403);
+    await client.get(detail).set(headers.customer).expect(403);
+    await db("users").where({ id: operator.manager.id }).update({ cinema_cluster_id: otherCluster });
+    try {
+      const outside = await client.get(detail).set(headers.manager).expect(404);
+      const missing = await client.get(path + "/" + randomUUID()).set(headers.manager).expect(404);
+      expect(outside.body.code).toBe(missing.body.code);
+      expect(outside.body).not.toHaveProperty("tickets");
+    } finally {
+      await db("users").where({ id: operator.manager.id }).update({ cinema_cluster_id: cinemaId });
+    }
+  });
+
 
   it("returns historical prices and tickets without exposing private fields", async () => {
     const response = await client.get(`${path}/${confirmed.bookingId}`).set(headers.manager).expect(200);

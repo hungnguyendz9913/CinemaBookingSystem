@@ -85,6 +85,25 @@ function matchesOpenApiStringOrNull(schema, value) {
 }
 
 describe("BKG-03 to BKG-06 contract", () => {
+  it("documents the optional stored booking code on BKG-04 only", () => {
+    const read = paths[base].get.responses[200].content["application/json"].schema;
+    const schema = "$ref" in read
+      ? doc.components.schemas[read.$ref.split("/").at(-1)]
+      : read;
+    const fields = "allOf" in schema ? schema.allOf : [schema];
+    expect(fields).toContainEqual(expect.objectContaining({
+      properties: expect.objectContaining({
+        bookingCode: expect.objectContaining({ type: "string", maxLength: 32 }),
+      }),
+    }));
+    expect(fields.flatMap((field) => field.required ?? [])).not.toContain("bookingCode");
+    for (const op of [paths[base + "/checkout"].patch, paths[base + "/checkout-confirmation"].post]) {
+      expect(op.responses[200].content["application/json"].schema).toEqual({
+        $ref: "#/components/schemas/Booking",
+      });
+    }
+    expect(doc.components.schemas.Booking).not.toHaveProperty("properties.bookingCode");
+  });
   it.each([
     ["get", ""],
     ["get", "/concession-options"],

@@ -354,6 +354,7 @@ export async function checkout(
       };
       const current = {
         status: b.status,
+        ...(!input && b.status === "confirmed" ? { bookingCode: b.booking_code } : {}),
         serverTime: clock.now.toISOString(),
         showtime,
         holdExpiresAt: hold.expires_at.toISOString(),

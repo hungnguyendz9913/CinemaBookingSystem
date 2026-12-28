@@ -2597,6 +2597,15 @@ export function buildCoreOpenApiDocument() {
       }),
     }),
   );
+  const checkoutBookingSchema = registerSharedSchema(
+    registry,
+    "CheckoutBooking",
+    bookingSchema.extend({
+      bookingCode: z.string().max(32).optional().openapi({
+        description: "Stored booking code returned only for a confirmed booking.",
+      }),
+    }),
+  );
   const comboOptions = pageSchema(
     z.object({ id: z.uuid(), name: z.string(), description: z.string().nullable(), unitPriceVnd: z.int() }),
   );
@@ -2654,7 +2663,7 @@ export function buildCoreOpenApiDocument() {
     summary: "Read the authoritative booking (BKG-04)",
     description: "An unpriceable stored selection returns a null quote and its current booking version. Remove or replace invalid concessions before confirmation. Overflow on writes returns 422.",
     request: { params },
-    responses: bookingResponses(bookingSchema),
+    responses: bookingResponses(checkoutBookingSchema),
   });
 
   const bookingAccess = registry.registerComponent("securitySchemes", "BookingAccess", {
@@ -2718,7 +2727,9 @@ export function buildCoreOpenApiDocument() {
     ...operationsBookingSummary.shape,
     ...authorizedDetail.pick({ seats: true, concessions: true }).shape,
     tickets: z.array(authorizedDetail.shape.tickets.element.omit({ qrPayload: true }).extend({
-      checkedInAt: z.iso.datetime().nullable(),
+      checkedInAt: z.iso.datetime().nullable().openapi({
+        description: "Recorded check-in time in UTC, or null when the ticket has no admission record.",
+      }),
     })),
     cancellation: authorizedDetail.shape.cancellation.optional(),
     cancelledAt: z.iso.datetime().nullable(),

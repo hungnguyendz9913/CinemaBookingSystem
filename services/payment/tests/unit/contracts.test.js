@@ -94,6 +94,29 @@ describe("Payment wire contracts", () => {
 });
 
 describe("Payment runtime configuration", () => {
+  const relayOrigin = { CORE_WEBHOOK_URL: "http://core:4000" };
+  const relayCredentials = {
+    CORE_PAYMENT_EVENTS_API_KEY: "test-only-events-key",
+    CORE_WEBHOOK_HMAC_SECRET: "test-only-hmac-secret",
+    PAYMENT_EVENTS_SIGNING_KEY: "test-signing-key",
+  };
+
+  it("supports the default Compose origin with the relay credentials disabled", () => {
+    const env = parseEnv({ ...config, ...relayOrigin, CORE_PAYMENT_EVENTS_API_KEY: "",
+      CORE_WEBHOOK_HMAC_SECRET: "", PAYMENT_EVENTS_SIGNING_KEY: "" });
+    expect(env.CORE_WEBHOOK_URL).toBe(relayOrigin.CORE_WEBHOOK_URL);
+    expect(env.CORE_PAYMENT_EVENTS_API_KEY).toBeUndefined();
+    expect(env.CORE_WEBHOOK_HMAC_SECRET).toBeUndefined();
+    expect(env.PAYMENT_EVENTS_SIGNING_KEY).toBeUndefined();
+  });
+
+  it("requires a service origin and a complete credential set when enabling the relay", () => {
+    expect(parseEnv({ ...config, ...relayOrigin, ...relayCredentials })).toMatchObject(relayCredentials);
+    expect(() => parseEnv({ ...config, ...relayOrigin,
+      CORE_PAYMENT_EVENTS_API_KEY: relayCredentials.CORE_PAYMENT_EVENTS_API_KEY })).toThrow(/CORE_WEBHOOK_URL/);
+    expect(() => parseEnv({ ...config, ...relayCredentials })).toThrow(/CORE_WEBHOOK_URL/);
+  });
+
   it("defaults to the internal Payment port", () => {
     expect(parseEnv(config)).toMatchObject({
       PORT: 4001,

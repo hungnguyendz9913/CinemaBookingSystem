@@ -147,10 +147,49 @@ function verifyRefundLedgers(sql) {
   console.log("Refund ledgers agree on one full refund, one financial effect and one Core result receipt");
 }
 
+/** @param {(owner: string, db: string, query: string) => string} sql @param {boolean} late */
+function verifyUnattendedPaymentLedgers(sql, late) {
+  const core = JSON.parse(sql("core", "core", `
+    SELECT coalesce(json_agg(json_build_object('bookingId', b.id, 'paymentId', p.payment_id,
+      'operationId', p.operation_id, 'status', b.status, 'compensation', p.compensation_status,
+      'tickets', (SELECT count(*) FROM tickets t WHERE t.booking_id = b.id),
+      'emailIntents', (SELECT count(*) FROM core_outbox_events e WHERE e.aggregate_id = b.id
+        AND e.event_type = 'ticket_e_tickets.requested'),
+      'reversals', (SELECT count(*) FROM core_outbox_events e WHERE e.aggregate_id = p.id
+        AND e.event_type = 'payment_compensation.required')
+    )), '[]'::json)
+    FROM booking_payments p JOIN bookings b ON b.id = p.booking_id
+    WHERE EXISTS (SELECT 1 FROM core_outbox_events e WHERE e.aggregate_id = p.id
+      AND e.event_type = 'payment_attempt.requested')
+  `));
+  assert.equal(core.length, 1, "Expected one checkout attempt in the isolated journey");
+  const [{ bookingId, paymentId, operationId, ...observed }] = core;
+  assert.deepEqual(observed, late
+    ? { status: "expired", compensation: "completed", tickets: 0, emailIntents: 0, reversals: 1 }
+    : { status: "confirmed", compensation: "none", tickets: 1, emailIntents: 1, reversals: 0 });
+  for (const id of [bookingId, paymentId, operationId]) {
+    assert.match(id, /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/);
+  }
+  const payment = JSON.parse(sql("payment", "payment", `
+    SELECT coalesce(json_agg(json_build_object('id', p.id, 'operationId', p.operation_id,
+      'status', p.attempt_status, 'compensation', p.compensation_status,
+      'effects', (SELECT count(*) FROM simulated_compensation_receipts r
+        WHERE r.operation_id = p.compensation_operation_id)
+    )), '[]'::json) FROM payments p WHERE p.booking_id = '${bookingId}'
+  `));
+  assert.deepEqual(payment, [{ id: paymentId, operationId, status: "succeeded",
+    compensation: late ? "completed" : "none", effects: late ? 1 : 0 }]);
+  console.log("Core and Payment agree on the single unattended checkout outcome");
+}
+
 function runCli() {
   const [mode, service] = process.argv.slice(2);
   const stack = mode === "e2e" ? plan() : null;
   const refundJourney = mode === "e2e" && service === "refund";
+  const unattendedPaymentJourney = mode === "e2e" && [
+    "unattended-payment", "unattended-payment-late", "unattended-payment-webhook",
+  ].includes(service ?? "");
+  const latePaymentJourney = unattendedPaymentJourney && service === "unattended-payment-late";
   if (stack && (!stack.e2e || process.exitCode)) {
     console.error(
       "Cannot start E2E until the required workspaces and scripts are ready.",
@@ -222,11 +261,19 @@ function runCli() {
         }
       : {}),
   };
+  if (unattendedPaymentJourney && service !== "unattended-payment-webhook") {
+    env.CORE_PAYMENT_EVENTS_API_KEY = "";
+    env.PAYMENT_EVENTS_API_KEY_HASH = "";
+    env.PAYMENT_WEBHOOK_HMAC_SECRET = "";
+    env.PAYMENT_EVENTS_SIGNING_KEY = "";
+    env.PAYMENT_EVENTS_PUBLIC_KEY = "";
+  }
   for (const name of services)
     env[name.toUpperCase() + "_DB_PASSWORD"] = token();
 
   const composeFiles = ["-f", "docker-compose.yml", ...googleOAuth.composeFiles];
   if (refundJourney) composeFiles.push("-f", "e2e/compose-refund.yml");
+  if (latePaymentJourney) composeFiles.push("-f", "e2e/compose-payment-cutoff.yml");
 
   function compose(...args) {
     execFileSync(
@@ -375,10 +422,13 @@ function runCli() {
         compose,
         services: refundJourney
           ? [...stack.services, ...googleOAuth.extraServices, "refund-transport"]
-          : [...stack.services, ...googleOAuth.extraServices],
-        command: refundJourney ? "pnpm exec playwright test tests/electronic-tickets.spec.js" : undefined,
+          : [...stack.services, ...googleOAuth.extraServices, ...(latePaymentJourney ? ["payment-cutoff"] : [])],
+        command: unattendedPaymentJourney
+          ? `PAYMENT_E2E_LATE=${latePaymentJourney ? "1" : "0"} pnpm exec playwright test tests/unattended-payment.spec.js`
+          : refundJourney ? "pnpm exec playwright test tests/electronic-tickets.spec.js" : undefined,
       });
       if (refundJourney) verifyRefundLedgers(sql);
+      if (unattendedPaymentJourney) verifyUnattendedPaymentLedgers(sql, latePaymentJourney);
     } else if (
       ["integration", "coverage"].includes(mode) &&
       services.includes(service)

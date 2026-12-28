@@ -328,10 +328,13 @@ function BookingResult({ loaded, hasBookingDetailRoute }) {
             <dt className="text-sm font-semibold text-[var(--muted-foreground)]">
               Mã đặt chỗ
             </dt>
-            {/* BKG-04 does not currently return a public reference. */}
-            <dd className="font-bold">
-              <span aria-hidden="true">—</span>
-              <span className="sr-only">Chưa có mã đặt chỗ</span>
+            <dd className="min-w-0 break-all text-right font-bold">
+              {booking.bookingCode || (
+                <>
+                  <span aria-hidden="true">—</span>
+                  <span className="sr-only">Chưa có mã đặt chỗ</span>
+                </>
+              )}
             </dd>
           </div>
         )}

@@ -1,0 +1,14 @@
+services:
+  core:
+    environment:
+      PAYMENT_SERVICE_URL: http://payment-cutoff:4012
+  payment-cutoff:
+    build:
+      context: ..
+      dockerfile: services/core/Dockerfile
+    command: [node, /repo/services/core/payment-cutoff.mjs]
+    networks: [cinema_net]
+    environment:
+      CORE_DATABASE_URL: postgresql://core_role:${CORE_DB_PASSWORD:?Required}@postgres:5432/core_db
+    volumes:
+      - ../e2e/fixtures/payment-cutoff.js:/repo/services/core/payment-cutoff.mjs:ro

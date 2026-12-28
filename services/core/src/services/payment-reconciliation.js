@@ -103,7 +103,8 @@ export async function reconcilePaymentEvent(tx, event, requestId, writeTicketInt
 }
 
 /** @param {Tx} tx
- * @param {import("zod").infer<typeof import("@cinema-booking-system/shared/schemas").compensationResultEventSchema>} event
+ * @param {Pick<import("zod").infer<typeof import("@cinema-booking-system/shared/schemas").compensationResultEventSchema>,
+ * "operationId" | "bookingId" | "paymentId" | "kind" | "status" | "completedAt">} event
  * @returns {Promise<void | 409>} */
 export async function reconcileCompensationEvent(tx, event) {
   const obligation = await tx("core_outbox_events").where({

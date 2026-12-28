@@ -65,8 +65,10 @@ export function readOperationalBooking(db, bookingId, cinemaClusterId, includeCa
     const concessions = await tx("concession_selections").where({ booking_id: bookingId })
       .orderBy(["combo_name_snapshot", "id"])
       .select({ name: "combo_name_snapshot", quantity: "quantity", unitPriceVnd: "unit_price_vnd" });
-    const ticketRows = await tx("tickets as t").where("t.booking_id", bookingId)
-      .orderBy("t.id").select("t.id", "t.seat_selection_id", "t.status");
+    const ticketRows = await tx("tickets as t")
+      .leftJoin("check_ins as ci", "ci.ticket_id", "t.id")
+      .where("t.booking_id", bookingId)
+      .orderBy("t.id").select("t.id", "t.seat_selection_id", "t.status", "ci.checked_in_at");
     const hasAdmission = ticketRows.some(({ status }) => status === "checked_in");
     const reason = booking.booking_status !== "confirmed" ? "BOOKING_NOT_CONFIRMED"
       : booking.status !== "on_sale" || !booking.before_start ? "SHOWTIME_CLOSED"
@@ -78,9 +80,9 @@ export function readOperationalBooking(db, bookingId, cinemaClusterId, includeCa
         seatLabels, seatType, amountVnd: priceById.get(selectionId),
       })),
       concessions,
-      tickets: ticketRows.map(({ id, seat_selection_id: selectionId, status }) => {
+      tickets: ticketRows.map(({ id, seat_selection_id: selectionId, status, checked_in_at: checkedInAt }) => {
         const group = groupsById.get(selectionId);
-        return { ticketId: id, seatLabels: group.seatLabels, seatType: group.seatType, status, checkedInAt: null };
+        return { ticketId: id, seatLabels: group.seatLabels, seatType: group.seatType, status, checkedInAt: checkedInAt?.toISOString() ?? null };
       }),
       cancelledAt: booking.cancelled_at?.toISOString() ?? null,
       ...(includeCancellation && { cancellation: { eligible: reason === null, reason } }),

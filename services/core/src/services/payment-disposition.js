@@ -3,6 +3,7 @@ import { ERROR_CODES } from "@cinema-booking-system/shared/contracts";
 import { AppError } from "../errors/app-error.js";
 import { releaseExpiredReservations, showtimeSummaries } from "../repositories/showtime-repository.js";
 import { reviewEligibility, selectedSeats } from "./checkout-eligibility.js";
+import { enqueuePaymentLookup, REVERSAL_LOOKUP_EVENT } from "./payment-reconciliation-jobs.js";
 
 /** @typedef {import("knex").Knex.Transaction} Tx */
 /** @typedef {(tx: Tx, input: { booking: { id: string, showtime_id: string, booking_code?: string, contact_email?: string | null, user_id?: string | null }, selectionIds: string[], requestId: string }) => Promise<void>} WriteTicketIntent */
@@ -24,6 +25,7 @@ async function requireReversal(tx, attempt, paymentId, amountVnd, reason, reques
     aggregate_id: attempt.id, request_id: requestId,
     payload: { operationId, paymentId, bookingId: attempt.booking_id, kind: "reversal", reason, amountVnd },
   });
+  await enqueuePaymentLookup(tx, { eventType: REVERSAL_LOOKUP_EVENT, attemptId: attempt.id, operationId, requestId });
 }
 
 /** @param {Tx} tx @param {any} booking @param {any} hold @param {string[]} seatIds */

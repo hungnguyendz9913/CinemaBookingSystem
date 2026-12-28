@@ -393,8 +393,12 @@ booking context. A client redirect is not confirmation evidence.
 
 **Displayed information:** Current booking status, independently verified payment
 outcome, issued-ticket availability, email-delivery information when exposed, and
-distinct outstanding/completed compensation information. No QR is shown before valid
-issuance.
+distinct outstanding/completed compensation information. For issue #97 R2, the
+authorized confirmed result displays the stored code from `BKG-04` in “Mã đặt chỗ”,
+independent of ticket issuance and email delivery (BR-34, API Design §6.4).
+Use the same read on reload or recheck and keep the code out of URLs. An older
+confirmed response without the code shows an accessible placeholder. QR payloads
+are available through the authorized ticket detail flow in SCR-BKG-07.
 
 **Actions and validation:** Supported actions include rechecking an unknown result,
 viewing confirmed tickets, returning to payment when Core verifies that a new
@@ -634,7 +638,10 @@ BR-38–BR-42 and BR-75–BR-76/93.
 **Purpose:** Inspect a booking. Admin may cancel an eligible whole booking.
 
 **Displayed information:** Authorized booking, showtime, seats/combos, locked
-amount, ticket/admission facts and separate refund status.
+amount, ticket/admission facts and separate refund status. Show the recorded
+check-in time beside the ticket status in the cinema business timezone when
+`OPS-08` supplies `checkedInAt` (#97 R3, API Design §5.6). Tickets with a null
+timestamp show their status without an admission time.
 
 **Actions and validation.** Manager can refresh or navigate to the related
 showtime. For an eligible booking, Admin can select `Hủy toàn bộ đặt chỗ`.

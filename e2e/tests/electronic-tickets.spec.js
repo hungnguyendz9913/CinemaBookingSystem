@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { expectConfirmedBookingCodeAfterReload } from "./helpers/expect-confirmed-booking-code.js";
 import { expect, test } from "@playwright/test";
 import { expectNoHorizontalOverflow } from "./helpers/auth-ui.js";
 import { getMailpitUrl, waitForTicketEmail } from "./helpers/mailpit.js";
@@ -239,6 +240,8 @@ test.describe("Electronic Ticket Issuance & QR Email Delivery E2E (FR-08, UC-13)
     ).toBeVisible();
     await expect(page.getByText("2 vé điện tử")).toBeVisible();
     await expect(page.getByText("Máy chủ email đã tiếp nhận")).toBeVisible();
+
+    await expectConfirmedBookingCodeAfterReload(page);
 
     // 6. Verify real Mailpit delivery: exactly 1 email, Couple 1-QR, booking details, 2 inline PNG QR attachments
     const email = await waitForTicketEmail({ recipientEmail: buyerEmail });
