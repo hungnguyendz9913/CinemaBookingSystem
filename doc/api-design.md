@@ -96,7 +96,7 @@ The following codes extend the #20 error enum without changing the envelope.
 | --- | --- | --- |
 | `SEAT_UNAVAILABLE` | `409` | Another caller owns a requested seat. Refresh availability and the current booking. |
 | `HOLD_EXPIRED`, `SHOWTIME_CLOSED` | `409` | Core time or showtime state blocks the command. Return to seat selection or fetch the current payment result. |
-| `INVALID_SEAT_SELECTION` | `422` | Invalid units, incomplete Couple unit or new isolated seat. Use `details` to identify the applicable selection field. |
+| `INVALID_SEAT_SELECTION` | `422` | Invalid units, incomplete Couple unit or an isolated-seat violation under BR-86. Use `details` to identify the applicable selection field. |
 | `CHECKOUT_LOCKED`, `QUOTE_CHANGED` | `409` | A locked checkout rejected an edit, or prices/inputs changed before lock. Render the latest authoritative booking. |
 | `PRICE_TABLE_UNAVAILABLE`, `PRICE_TABLE_CONFLICT`, `COMBO_UNAVAILABLE` | `409` | Review cannot lock while pricing is unresolved or a selected combo has been archived. Refetch the review and use available selections. |
 | `PAYMENT_IN_PROGRESS`, `PAYMENT_MODE_UNAVAILABLE` | `409` | Core refuses another attempt or an unavailable mode. Inspect the existing attempt or re-read allowed modes. |
@@ -915,7 +915,7 @@ the limit. This is separate from the active-hold quota, which counts holds.
 
 To replace a hold, send its `bookingId`, `expectedVersion` and the full
 final selection to `BKG-02`. Core rechecks ownership, availability, sale
-eligibility and server time. The change is atomic. A failed replacement
+eligibility, server time and the [BR-86 isolated-seat rule](business-rules.md#3-isolated-seat-restrictions), including the unavoidable edge exception. The change is atomic. A failed replacement
 keeps the old hold while eligible. Neither success nor failure extends
 the original deadline. At expiry the hold is invalid. On conflict, read
 `BKG-04` and `BKG-01` for current ownership and availability.
@@ -937,7 +937,7 @@ Code-based lookup and QR access follow §6.6.
 | Situation | Contract behavior |
 | --- | --- |
 | Concurrent seat claim, insufficient hold, expired hold or sale cutoff | Return `409` at the mutation. The client re-reads the seat snapshot and authorized booking. At equality with expiry or scheduled start, reject the operation. |
-| Half a Couple, newly isolated seat or more than 8 physical seats | Return `422` with safe field details. Couple units hold two physical seats atomically and issue one QR when confirmed. |
+| Half a Couple, an isolated-seat violation under BR-86 or more than 8 physical seats | Return `422` with safe field details. Couple units hold two physical seats atomically and issue one QR when confirmed. |
 | Missing or ambiguous price tables | Block the checkout confirmation with `409`. Return `pricing_unavailable` or `pricing_conflict` in the authorized booking view. |
 | Combo archived before lock | Return `409` on the stale write or lock, identify the unavailable selection in `BKG-04`, and return the customer to concessions. Recalculate the quote and require confirmation. A completed lock keeps its original contents. |
 | Quote changed since review | Return `409`. Fetch the new quote and confirm its new `reviewVersion`. |

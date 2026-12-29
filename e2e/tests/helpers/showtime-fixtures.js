@@ -17,8 +17,9 @@ export async function adminFixtureHeaders(request, origin) {
  * @param {import("@playwright/test").APIRequestContext} request
  * @param {{Authorization: string}} headers
  * @param {string} clusterId
+ * @param {number} [seatCount]
  */
-export async function publishSchedulingRoom(request, headers, clusterId) {
+export async function publishSchedulingRoom(request, headers, clusterId, seatCount = 1) {
   const name = "Showtime test " + randomUUID().slice(0, 8);
   const created = await request.post(
     `/api/v1/admin/cinema-clusters/${clusterId}/rooms`,
@@ -32,19 +33,17 @@ export async function publishSchedulingRoom(request, headers, clusterId) {
       headers: { ...headers, "Idempotency-Key": randomUUID() },
       data: {
         expectedVersion: null,
-        seats: [
-          {
-            rowLabel: "A",
-            seatNumber: 1,
-            label: "A1",
-            segmentIndex: 0,
-            segmentOrder: 0,
-            gridX: 0,
-            gridY: 0,
-            seatType: "regular",
-            coupleGroup: null,
-          },
-        ],
+        seats: Array.from({ length: seatCount }, (_, index) => ({
+          rowLabel: "A",
+          seatNumber: index + 1,
+          label: `A${index + 1}`,
+          segmentIndex: 0,
+          segmentOrder: index,
+          gridX: index,
+          gridY: 0,
+          seatType: "regular",
+          coupleGroup: null,
+        })),
       },
     },
   );
@@ -52,8 +51,8 @@ export async function publishSchedulingRoom(request, headers, clusterId) {
   return { id, name };
 }
 
-/** @param {import("@playwright/test").APIRequestContext} request @param {string} origin */
-export async function openShowtime(request, origin) {
+/** @param {import("@playwright/test").APIRequestContext} request @param {string} origin @param {number} [seatCount] */
+export async function openShowtime(request, origin, seatCount = 1) {
   const headers = await adminFixtureHeaders(request, origin);
   const cluster = await request.post("/api/v1/admin/cinema-clusters", {
     headers, data: { name: `Seats ${randomUUID()}`, location: "Quận 1" },
@@ -69,7 +68,7 @@ export async function openShowtime(request, origin) {
     },
   });
   expect(pricing.status()).toBe(201);
-  const room = await publishSchedulingRoom(request, headers, clusterId);
+  const room = await publishSchedulingRoom(request, headers, clusterId, seatCount);
   const options = await request.get("/api/v1/operations/showtime-options?type=movie", { headers });
   expect(options.ok()).toBe(true);
   const { items: [movie] } = await options.json();

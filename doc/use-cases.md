@@ -468,9 +468,10 @@ to competing users. Under proposed BR-08/12, expiry is 10 minutes after creation
 and the hold is valid only while server time is strictly earlier than expiry.
 **Alternatives and exceptions:** A competing request wins or a seat becomes
 unavailable: reject the affected reservation and return current availability for
-reselection. A partial Couple selection or selection creating a new isolated seat
-is rejected under the proposed rules. Existing isolated seats may be selected if
-no new isolated unit is created. Expiry releases only seats still held by that
+reselection. A partial Couple selection or a selection that violates BR-86 is
+rejected. BR-86 allows an unavoidable isolated unit at a physical segment edge
+for a contiguous group. Existing isolated units may be filled or preserved under
+BR-16. Expiry releases only seats still held by that
 reservation; confirmed bookings are unaffected. Refresh/payment retry never extends
 the hold. Expired holds require a new valid selection; rate limits prevent abuse.
 Continuous synchronization is mandatory and uses WebSocket real-time updates

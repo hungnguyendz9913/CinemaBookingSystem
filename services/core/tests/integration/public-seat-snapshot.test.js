@@ -65,10 +65,12 @@ describe("BKG-01 public seat snapshot", () => {
   const logger = createLogger({ level: "silent" });
   const client = request(createApp({ db, config, logger }));
 
-  async function hold(showtimeId, customer, input, key = randomUUID()) {
+  async function hold(showtimeId, customer, input, key = randomUUID(), ip = undefined) {
     const token = await signAccessToken({ config, user: customer });
-    return client.post(`/api/v1/showtimes/${showtimeId}/holds`)
-      .set("Authorization", `Bearer ${token}`).set("Idempotency-Key", key).send(input);
+    const pending = client.post(`/api/v1/showtimes/${showtimeId}/holds`)
+      .set("Authorization", `Bearer ${token}`).set("Idempotency-Key", key);
+    if (ip) pending.set("X-Forwarded-For", ip);
+    return pending.send(input);
   }
 
   beforeAll(async () => {
@@ -182,6 +184,77 @@ describe("BKG-01 public seat snapshot", () => {
     expect(await db("showtime_seats").where({ active_reservation_id: winner.holdId }).pluck("seat_id"))
       .toEqual(expect.arrayContaining(seatIds.slice(2)));
     expect(winner.seatVersion).toBe("9007199254740994");
+  });
+
+  async function regularRowShowtime(seatCount) {
+    const room = randomUUID();
+    const map = randomUUID();
+    const layout = randomUUID();
+    const showtime = randomUUID();
+    const customer = { ...firstCustomer, id: randomUUID(), email: `edge-${showtime}@example.test` };
+    const seats = Array.from({ length: seatCount }, (_, index) => ({
+      id: randomUUID(), seat_map_version_id: layout, row_label: "A", seat_number: index + 1,
+      seat_label: `A${index + 1}`, segment_index: 0, segment_order: index,
+      grid_x: index, grid_y: 0, seat_type: "regular",
+    }));
+    await db("users").insert(customer);
+    await db("screening_rooms").insert({ id: room, cinema_cluster_id: cinemaId, name: `Edge ${showtime}` });
+    await db("seat_maps").insert({ id: map, screening_room_id: room });
+    await db("seat_map_versions").insert({ id: layout, seat_map_id: map, version_number: 1, is_current: true });
+    await db("seats").insert(seats);
+    await db("showtimes").insert({
+      id: showtime, movie_id: movieId, screening_room_id: room, seat_map_version_id: layout,
+      scheduled_start: db.raw("clock_timestamp() + interval '1 day'"),
+      scheduled_end: db.raw("clock_timestamp() + interval '25 hours 30 minutes'"),
+      format: "2d", status: "on_sale", created_by: adminId,
+    });
+    await db("showtime_seats").insert(seats.map(({ id }) => ({ showtime_id: showtime, seat_id: id })));
+    const { body } = await client.get(path(showtime)).expect(200);
+    return {
+      showtime, unitIds: body.units.map(({ unitId }) => unitId),
+      // Keep these holds outside the loopback IP quota used by the rest of the suite.
+      placeHold: (input) => hold(showtime, customer, input, randomUUID(), "192.0.2.109"),
+    };
+  }
+
+  it.each(/** @type {const} */ ([0, 1]))("accepts a three-person hold starting at offset %i in a four-seat segment", async (offset) => {
+    const { showtime, unitIds, placeHold } = await regularRowShowtime(4);
+    const selected = unitIds.slice(offset, offset + 3);
+    const created = await placeHold({ unitIds: selected });
+    expect(created.status).toBe(201);
+    expect(created.body.unitIds).toEqual(expect.arrayContaining(selected));
+
+    const { bookingId, bookingVersion, holdId, expiresAt } = created.body;
+    const replacement = { bookingId, expectedVersion: bookingVersion };
+    const rejected = await placeHold({ ...replacement, unitIds: [unitIds[0], unitIds[1], unitIds[3]] });
+    expect(rejected.status).toBe(422);
+    expect(rejected.body.code).toBe("INVALID_SEAT_SELECTION");
+    const current = await client.get(path(showtime)).expect(200);
+    expect(current.body.units.filter(({ status }) => status === "held").map(({ unitId }) => unitId)).toEqual(selected);
+    expect(await db("seat_reservations").where({ id: holdId }).first("status")).toEqual({ status: "active" });
+
+    const opposite = unitIds.slice(1 - offset, 4 - offset);
+    const shortened = await placeHold({
+      ...replacement, unitIds: offset ? selected.slice(1) : selected.slice(0, 2),
+    });
+    expect(shortened.status).toBe(200);
+    const accepted = await placeHold({
+      bookingId, expectedVersion: shortened.body.bookingVersion, unitIds: opposite,
+    });
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.expiresAt).toBe(expiresAt);
+    expect(accepted.body.unitIds).toEqual(expect.arrayContaining(opposite));
+  });
+
+  it("accepts four adjacent seats and rejects avoidable or multiple gaps in a five-seat segment", async () => {
+    const { unitIds, placeHold } = await regularRowShowtime(5);
+    for (const size of [2, 3]) {
+      const rejected = await placeHold({ unitIds: unitIds.slice(1, size + 1) });
+      expect(rejected.status).toBe(422);
+      expect(rejected.body.code).toBe("INVALID_SEAT_SELECTION");
+    }
+    const accepted = await placeHold({ unitIds: unitIds.slice(1) });
+    expect(accepted.status).toBe(201);
   });
 
   it("rejects split or isolating selections and preserves the hold on stale replacement", async () => {
