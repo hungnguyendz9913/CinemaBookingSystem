@@ -1218,7 +1218,7 @@ sequenceDiagram
         Core->>CDB: Begin TX and lock Showtime -> Booking -> ShowtimeSeat
         Core->>CDB: Re-read seats and verify on_sale and Core DB time before start
         Core->>Shared: Expand Couple pairs and run pure segment check on locked rows
-        alt All seats free, Couple intact, and no new isolated gap created
+        alt Seats available, Couple intact, and selection satisfies BR-86
             Core->>CDB: Reserve unit seats (expires_at = Core DB time + 10 min)
             CDB-->>Core: Commit transaction
             Core-->>SPA: Broadcast held seats to channel subscribers [WSS, EXT-01]
@@ -1245,8 +1245,8 @@ sequenceDiagram
 
 - **Continuous seating segments (`BR-15`, `BR-88`):** Seat layouts partition each row into ordered **seating segments** split wherever an aisle, structural gap, or row boundary occurs. Units across separate segments are never treated as adjacent, and a `Couple` unit counts as one contiguous selectable node within its segment (`BR-87`).
 - **Before-vs-after differential invariant (`BR-14`, `BR-16`, `BR-85`, `BR-86`):** Every unit `booked` or `held` by *another* caller is treated as unavailable; the requesting caller's own active holds are overlaid with their requested final selection (`BR-85`). An `available` unit is isolated when it has no `available` neighbor within the same segment. The server compares isolated units *before* and *after* applying the requested selection:
-  - **Rejected (`422`):** Any selection that introduces at least one **new** isolated available unit (`isolated(after) \ isolated(before) ≠ ∅`).
-  - **Permitted:** Any selection leaving zero new isolated units, including selections that fill or preserve a pre-existing isolated gap (`BR-16`).
+  - **Permitted:** Selections that leave zero new isolated units may fill or preserve a pre-existing isolated gap (BR-16). BR-86 also permits a contiguous group with exactly one newly isolated unit at a physical segment edge when the same segment offers no eligible gap-free placement of the same party size and seat-type counts.
+  - **Rejected (`422`):** New isolation outside the BR-86 exception.
 - **Single pure domain implementation (`packages/shared`, `QA-01`, `AVS-06`):** Both segment partitioning and isolated-seat diff evaluation live as pure, side-effect-free JavaScript functions in `packages/shared`. `React SPA` runs them locally before dispatch for immediate UX guidance, while `Core Service` re-executes the identical function inside its serialized `Core DB` transaction over locked seat rows (`BR-17`). Keeping the logic pure guarantees FE/BE parity and lets Vitest verify edge cases (aisles, row edges, Couple units, existing holds, pre-existing gaps) without a database.
 
 ### 6.5 Operational report calculation

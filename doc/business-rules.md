@@ -55,7 +55,7 @@ All rules below form the active business baseline.
 
 - **BR-85 [Approved]:** Booked seats and seats held by other users shall be treated as unavailable. The user's existing held seats shall be evaluated according to the requested final selection.
 
-- **BR-86 [Approved]:** The system shall compare the seating state before and after applying the requested selection. A selection shall be rejected if it creates any new isolated available seat units.
+- **BR-86 [Approved]:** The system shall compare the seating state before and after applying the requested selection. A selection that creates a new isolated available unit shall be rejected unless the selection seats at least two people contiguously in one segment and creates exactly one isolated unit at a physical edge of that segment. The exception applies only when no available contiguous placement in that segment for the same party size and counts of Regular, VIP, and Couple units avoids creating any new isolated unit. Core evaluates both new holds and replacements against current inventory, applying BR-85 to the attempted selection and each alternative. A physical edge is the end of a segment defined by BR-15.
 
 - **BR-87 [Approved]:** A couple-seat pair shall be treated as one selectable reservation unit. Both physical seats shall become unavailable when the unit is held or booked.
 
@@ -63,16 +63,20 @@ All rules below form the active business baseline.
 
 ### Validation examples
 
-| Scenario                                                                           | Expected result                                   |
-| ---------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Selection leaves one available seat between two unavailable seats                  | Reject                                            |
-| Selection leaves one available seat between an unavailable seat and a row boundary | Reject                                            |
-| Selection removes an existing isolated seat without creating a new one             | Allow                                             |
-| Selection leaves an existing isolated seat unchanged                               | Allow, if no new isolated seat is created         |
-| A seat is held by another user                                                     | Treat as unavailable                              |
-| A seat is booked                                                                   | Treat as unavailable                              |
-| A couple-seat pair is selected                                                     | Evaluate the complete pair as one selectable unit |
-| Two seats are separated by an aisle                                                | Do not treat them as adjacent                     |
+| Scenario                                                                           | Expected result                                                         |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Selection leaves one available seat between two unavailable seats                  | Reject                                                                  |
+| Four available Regular seats A1–A4, with selection A1–A3 or A2–A4                  | Allow either placement. Each leaves exactly one isolated edge unit      |
+| Five available Regular seats A1–A5, with selection A2–A5                           | Allow. Either four-seat placement leaves exactly one isolated edge unit |
+| Five available Regular seats A1–A5, with selection A2–A4                           | Reject. The selection isolates both edges                               |
+| Five available Regular seats A1–A5, with selection A2–A3                           | Reject. A1–A2 seats the same party without creating an isolated unit    |
+| Four available Regular seats A1–A4, with selection A1, A2 and A4                   | Reject. A3 is an interior gap                                           |
+| Selection removes an existing isolated seat without creating a new one             | Allow                                                                   |
+| Selection leaves an existing isolated seat unchanged                               | Evaluate only newly isolated units against BR-86                        |
+| A seat is held by another user                                                     | Treat as unavailable                                                    |
+| A seat is booked                                                                   | Treat as unavailable                                                    |
+| A couple-seat pair is selected                                                     | Evaluate the complete pair as one selectable unit                       |
+| Two seats are separated by an aisle                                                | Do not treat them as adjacent                                           |
 
 ## 4. Ticket and concession pricing
 

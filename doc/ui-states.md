@@ -155,16 +155,15 @@ the pair makes both physical seats unavailable together (BR-07/87).
 | SEAT-04 Held by this attempt | Core accepted ownership and current hold remains valid | Accepted-hold marker, server deadline, summary | Continue or request allowed pre-payment selection revision; revalidate ownership; G-03 |
 | SEAT-05 Held by another attempt | Server reports held without this attempt's ownership | Unavailable/held label and non-color marker | Cannot select; continue synchronization; no other customer's identity; BR-05/85 |
 | SEAT-06 Booked | Server reports booked | Unavailable/booked marker | Cannot select; refresh/choose other units; BR-04/05 |
-| SEAT-07 Invalid selection | Mixed showing, incomplete Couple unit, new isolated unit, or other selection guard fails | Identify the user's affected selection and explain the safe rule | Adjust selection; server evaluates final units/segments before acceptance; G-04, BR-06/07/14-17/85-88 |
+| SEAT-07 Invalid selection | Mixed showing, incomplete Couple unit, isolated-seat violation under BR-86, or other selection guard fails | Identify the user's affected selection and explain the safe rule | Adjust selection; server evaluates final units/segments before acceptance; G-04, BR-06/07/14-17/85-88 |
 | SEAT-08 Availability conflict | Another reservation/confirmation wins before this request commits | Remove false hold confirmation, announce changed availability | Refetch seats and select alternatives; never silently replace chosen seats; BR-05/61/80 |
 | SEAT-09 Synchronization uncertain | Availability read fails or data is stale | Stale/offline banner; availability unverified until refreshed | Reconnect/reload and revalidate before a hold or continuation; BR-02 |
 | SEAT-10 No eligible selection | No available units, no valid map, or showing not eligible | Distinguish sold-out/unavailable from missing-map error | Other showtime -> SCR-PUB-02/01, or safe read retry; no checkout bypass; G-02 |
 
-An already isolated unit may be selected if the selection creates no new
-isolated available unit. Validation compares the seating state before
-and after the final selection; aisles, gaps, and row boundaries separate segments
-(BR-14 through BR-17, BR-85 through BR-88). Single-seat bookings and pre-existing
-isolated seats are not broadly prohibited. Local hints are provisional; Core makes the
+Validation compares the seating state before and after the final selection.
+BR-86 allows a contiguous group to leave one unavoidable isolated unit at a physical
+segment edge. Aisles, gaps, and row boundaries separate segments, and BR-16 permits
+selecting pre-existing isolated units. Local hints are provisional. Core makes the
 acceptance decision.
 
 ## 7. CHECKOUT: hold, contact, pricing, and editability states
@@ -338,7 +337,7 @@ and transitions of its referenced source model.
 | Exactly at hold expiry; BR-12, G-03 | Continue/confirm cannot succeed on that hold; CHECKOUT-06, even if local timer lags |
 | Refresh/payment retry before deadline; BR-10 | Original server deadline remains; no new 10-minute countdown |
 | Two users reserve the same unit; BR-05/61 | Only accepted owner gets SEAT-04; loser gets conflict/refreshed map |
-| Final selection creates a new isolated unit; BR-14-17/85-88 | Rejection explains rule; no false accepted-hold state; pre-existing isolated unit is not automatically prohibited |
+| Final selection violates the isolated-seat rule; BR-14-17/85-88 | Rejection explains rule; no false accepted-hold state; pre-existing isolated unit is not automatically prohibited |
 | Old release arrives after a new hold; BR-09 | Current new ownership remains; UI cannot mark those seats available from stale old-hold data |
 | Payment succeeds after expiry/start cutoff; BR-78/80 | No new booking confirmation/tickets; display expiry plus outstanding/verified reversal independently |
 | Wrong amount succeeds for the correct booking while still eligible; BR-32/78, State Analysis section 9 | Reject confirmation and show the separate reversal status; if Core verifies a pending booking eligible for a new attempt, offer return to SCR-BKG-04 without changing locked contents or the original deadline |

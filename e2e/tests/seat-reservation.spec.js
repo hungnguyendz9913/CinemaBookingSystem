@@ -3,6 +3,25 @@ import { expect, test } from "@playwright/test";
 import { DEMO_PASSWORD, expectNoHorizontalOverflow, signInViaUi } from "./helpers/auth-ui.js";
 import { openShowtime } from "./helpers/showtime-fixtures.js";
 
+for (const seats of [[1, 2, 3], [2, 3, 4]]) {
+  test(`Guest holds A${seats[0]}–A${seats[2]} in a four-seat row`, async ({ page, request, baseURL }) => {
+    const path = await openShowtime(request, new URL(baseURL).origin, 4);
+    await page.goto(path);
+    for (const seat of seats) {
+      await page.getByRole("button", { name: new RegExp(`^A${seat},.*Còn trống`) }).click();
+    }
+    const submit = page.getByRole("button", { name: "Giữ ghế" });
+    await expect(submit).toBeEnabled();
+    const hold = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/holds"));
+    await submit.click();
+    expect((await hold).status()).toBe(201);
+    await expect(page.getByText("Thời gian giữ ghế")).toBeVisible();
+    for (const seat of seats) {
+      await expect(page.getByRole("button", { name: new RegExp(`^A${seat},.*Bạn đang giữ`) })).toBeVisible();
+    }
+  });
+}
+
 /** @param {import("@playwright/test").Page} page @param {string} path */
 async function verifyLockedRecovery(page, path) {
   const reviewUrl = page.url();
